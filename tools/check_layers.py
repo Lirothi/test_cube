@@ -13,6 +13,10 @@ Today's violations are the allowance, tools/arch_layers_allow.txt (one `source -
 sources/). A violation that is not in it is a finding; an allowance line whose include is gone is a finding too (the
 ratchet only tightens: --update removes it). Exit code = findings.
 
+A second rule (architecture plan R11, the editor's part of the frame): rendering/ asks whether the build has the editor
+in ONE file, rendering/core/EditorChannels.h -- `WITH_EDITOR` anywhere else under rendering/ is a finding. What follows
+from it is code every build compiles, switched by that file's constants (render::kObjectIdChannel, kSelectionOutline...).
+
     python tools/check_layers.py              # check
     python tools/check_layers.py --update     # drop allowance lines whose include is gone (never adds one)
     python tools/check_layers.py --summary    # violations by row pair, allowed or not
@@ -88,6 +92,20 @@ LAYERS = [
 ROOT_ROW = "(root)"  # pch.h / pch.cpp: platform headers only, outside the layers
 
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"')
+EDITOR_SWITCH_FILE = "rendering/core/EditorChannels.h"
+EDITOR_SWITCH_RE = re.compile(r"\bWITH_EDITOR\b")
+
+
+def editor_switches(files):
+    """`file:line` of every WITH_EDITOR under rendering/ outside EditorChannels.h (comments too: one place says it)."""
+    found = []
+    for rel, lines in files.items():
+        if not rel.startswith("rendering/") or rel == EDITOR_SWITCH_FILE:
+            continue
+        for n, line in enumerate(lines, 1):
+            if EDITOR_SWITCH_RE.search(line):
+                found.append(f"{rel}:{n}")
+    return found
 
 
 def load_sources(src=SRC):
@@ -292,6 +310,16 @@ def selftest():
         failures += 1
     except KeyError:
         print("  ok   a folder outside the table is an error")
+    # The editor's switch: one file under rendering/ may say it; any other there, and only there, is a finding.
+    switch_files = {
+        "rendering/core/EditorChannels.h": ["#if WITH_EDITOR"],
+        "rendering/scene/S.cpp": ["int a;", "#if WITH_EDITOR", "#endif"],
+        "app/App.cpp": ["#if WITH_EDITOR"],
+    }
+    got = editor_switches(switch_files)
+    ok = got == ["rendering/scene/S.cpp:2"]
+    print(f"  {'ok' if ok else 'FAIL':4s} WITH_EDITOR under rendering/ outside EditorChannels.h is a finding: {got}")
+    failures += not ok
     print(f"check_layers selftest: {'PASS' if failures == 0 else 'FAIL'} ({failures} failing)")
     return failures
 
@@ -314,7 +342,10 @@ def main(argv):
         print(f"check_layers: allowance {len(set(allowed))} -> {len(set(kept))} lines")
         allowed = kept
     new, stale = check(files, allowed)
-    findings = len(new) + len(stale)
+    switches = editor_switches(files)
+    for where in switches:
+        print(f"WITH_EDITOR outside {EDITOR_SWITCH_FILE}: {where} (switch on its constants instead)")
+    findings = len(new) + len(stale) + len(switches)
     print(f"check_layers: {findings} finding(s); {len(set(allowed))} allowed include(s) up or sideways")
     return findings
 

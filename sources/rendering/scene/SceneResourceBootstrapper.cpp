@@ -1,4 +1,5 @@
 #include "core/diagnostics/ArtifactWriter.h"
+#include "rendering/core/EditorChannels.h" // R11: render::kSelectionOutline
 #include "core/diagnostics/BootProfile.h" // game thread plan G10d: the level load's phases
 #include <cstdio>
 #include <utility>
@@ -13,9 +14,7 @@
 
 namespace
 {
-#if WITH_EDITOR
-    constexpr UINT kEditorSelectionStencilBit = 0x80u;
-#endif
+    constexpr UINT kEditorSelectionStencilBit = 0x80u; // the selection outline's stencil (render::kSelectionOutline)
 }
 
 void SceneLightingCBHandles::Populate(Material* material)
@@ -468,7 +467,7 @@ void SceneExposureSolveCBHandles::Populate(Material* material)
     nightOpenSky = material->ComputeCB0FieldHandle("nightOpenSky");
 }
 
-#if WITH_EDITOR
+// The selection outline's constants (render::kSelectionOutline; architecture plan R11: compiled in every build).
 void SceneSelectionOutlineCBHandles::Populate(Material* material)
 {
     *this = {};
@@ -482,7 +481,6 @@ void SceneSelectionOutlineCBHandles::Populate(Material* material)
     outlineRadius = material->ComputeCB0FieldHandle("outlineRadius");
     outlineColor = material->ComputeCB0FieldHandle("outlineColor");
 }
-#endif
 
 void SceneResourceBootstrapper::Initialize(Renderer* renderer, ID3D12GraphicsCommandList* uploadCmdList, UploadList* uploadKeepAlive)
 {
@@ -843,41 +841,43 @@ void SceneResourceBootstrapper::EnsureMaterials(Renderer* renderer)
         matBlur_ = mm->GetOrCreateCompute(renderer, cd);
     }
 
-#if WITH_EDITOR
-    if (!matSelectionOutlineCS_)
+    // The selection outline's materials: only with the editor (render::kSelectionOutline), never loaded without it.
+    if constexpr (render::kSelectionOutline)
     {
-        Material::ComputeDesc cd{};
-        cd.shaderFile = L"shaders/selection_outline_cs.hlsl";
-        cd.csEntry = "CSMain";
-        matSelectionOutlineCS_ = mm->GetOrCreateCompute(renderer, cd);
-    }
+        if (!matSelectionOutlineCS_)
+        {
+            Material::ComputeDesc cd{};
+            cd.shaderFile = L"shaders/selection_outline_cs.hlsl";
+            cd.csEntry = "CSMain";
+            matSelectionOutlineCS_ = mm->GetOrCreateCompute(renderer, cd);
+        }
 
-    if (!matSelectionStencil_)
-    {
-        Material::GraphicsDesc gd{};
-        gd.shaderFile = L"shaders/selection_stencil.hlsl";
-        gd.vsEntry = "VSMain";
-        gd.psEntry = "PSMain";
-        gd.inputLayoutKey = "PosNormTanUV";
-        gd.numRT = 0;
-        gd.dsvFormat = renderer->GetDsvFormat();
-        // Selection uses an x-ray silhouette: stencil the selected mesh even
-        // where scene geometry is closer, then outline that projected contour.
-        gd.depth.DepthEnable = FALSE;
-        gd.depth.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-        gd.depth.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-        gd.depth.StencilEnable = TRUE;
-        gd.depth.StencilReadMask = 0xff;
-        gd.depth.StencilWriteMask = kEditorSelectionStencilBit;
-        gd.depth.FrontFace.StencilFailOp = D3D12_STENCIL_OP_KEEP;
-        gd.depth.FrontFace.StencilDepthFailOp = D3D12_STENCIL_OP_KEEP;
-        gd.depth.FrontFace.StencilPassOp = D3D12_STENCIL_OP_REPLACE;
-        gd.depth.FrontFace.StencilFunc = D3D12_COMPARISON_FUNC_ALWAYS;
-        gd.depth.BackFace = gd.depth.FrontFace;
-        gd.raster.CullMode = D3D12_CULL_MODE_NONE;
-        matSelectionStencil_ = mm->GetOrCreateGraphics(renderer, gd);
+        if (!matSelectionStencil_)
+        {
+            Material::GraphicsDesc gd{};
+            gd.shaderFile = L"shaders/selection_stencil.hlsl";
+            gd.vsEntry = "VSMain";
+            gd.psEntry = "PSMain";
+            gd.inputLayoutKey = "PosNormTanUV";
+            gd.numRT = 0;
+            gd.dsvFormat = renderer->GetDsvFormat();
+            // Selection uses an x-ray silhouette: stencil the selected mesh even
+            // where scene geometry is closer, then outline that projected contour.
+            gd.depth.DepthEnable = FALSE;
+            gd.depth.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+            gd.depth.DepthFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+            gd.depth.StencilEnable = TRUE;
+            gd.depth.StencilReadMask = 0xff;
+            gd.depth.StencilWriteMask = kEditorSelectionStencilBit;
+            gd.depth.FrontFace.StencilFailOp = D3D12_STENCIL_OP_KEEP;
+            gd.depth.FrontFace.StencilDepthFailOp = D3D12_STENCIL_OP_KEEP;
+            gd.depth.FrontFace.StencilPassOp = D3D12_STENCIL_OP_REPLACE;
+            gd.depth.FrontFace.StencilFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+            gd.depth.BackFace = gd.depth.FrontFace;
+            gd.raster.CullMode = D3D12_CULL_MODE_NONE;
+            matSelectionStencil_ = mm->GetOrCreateGraphics(renderer, gd);
+        }
     }
-#endif
 
     // S6 RT debug viz: a cs_6_5 RayQuery shader. Only built on RT-capable
     // hardware (else the cs_6_5 compile would fail / fall back); the debug pass
@@ -1044,9 +1044,7 @@ void SceneResourceBootstrapper::RefreshHandles()
     debugPreviewHandles_.Populate(matDebugPreviewCS_.get());
     ssrHandles_.Populate(matSSR_.get());
     blurHandles_.Populate(matBlur_.get());
-#if WITH_EDITOR
     selectionOutlineHandles_.Populate(matSelectionOutlineCS_.get());
-#endif
 }
 
 UINT SceneResourceBootstrapper::GetLightingCBSizeBytes() const
@@ -1668,12 +1666,10 @@ UINT SceneResourceBootstrapper::GetExposureSolveCBSizeBytes() const
     return matExposureSolveCS_ ? matExposureSolveCS_->GetCBSizeBytesAligned(0, render::kConstantBufferAlignment) : 0u;
 }
 
-#if WITH_EDITOR
 UINT SceneResourceBootstrapper::GetSelectionOutlineCBSizeBytes() const
 {
     return matSelectionOutlineCS_ ? matSelectionOutlineCS_->GetCBSizeBytesAligned(0, render::kConstantBufferAlignment) : 0u;
 }
-#endif
 
 void SceneResourceBootstrapper::WriteLightingConstants(const LightingPassConstants& data, uint8_t* dest) const
 {
@@ -2100,7 +2096,6 @@ void SceneResourceBootstrapper::WriteFxaaConstants(const FxaaPassConstants& data
     matFxaaCS_->UpdateCBField(handles.edgeThresholdMin, data.edgeThresholdMin, dest);
 }
 
-#if WITH_EDITOR
 void SceneResourceBootstrapper::WriteSelectionOutlineConstants(const SelectionOutlinePassConstants& data, uint8_t* dest) const
 {
     if (!matSelectionOutlineCS_ || !dest)
@@ -2114,4 +2109,3 @@ void SceneResourceBootstrapper::WriteSelectionOutlineConstants(const SelectionOu
     matSelectionOutlineCS_->UpdateCBField(handles.outlineRadius, data.outlineRadius, dest);
     matSelectionOutlineCS_->UpdateCBField(handles.outlineColor, data.outlineColor, dest);
 }
-#endif

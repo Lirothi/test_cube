@@ -238,7 +238,7 @@ void RenderableObject::Render(Renderer* renderer, ID3D12GraphicsCommandList* cl,
     drawLodFade_ = 0.0f;
 }
 
-#if WITH_EDITOR
+// The selection outline's stencil (render::kSelectionOutline; architecture plan R11: compiled in every build).
 void RenderableObject::RenderSelectionStencil(Renderer* renderer, ID3D12GraphicsCommandList* cl, Material* material, const Camera& camera)
 {
     if (!renderer) { return; }
@@ -269,7 +269,6 @@ void RenderableObject::RenderSelectionStencil(Renderer* renderer, ID3D12Graphics
     material->Bind(cl, ctx, false);
     DrawGeometry(cl, cameraLod_);
 }
-#endif
 
 void RenderableObject::SetLodScreenSizes(const std::vector<float>& sizes)
 {

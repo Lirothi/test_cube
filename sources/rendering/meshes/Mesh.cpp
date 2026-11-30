@@ -26,10 +26,8 @@ void Mesh::CreateGPUFlexible(ID3D12Device* device,
     vertexStride_ = vertexStride;
     indexFormat_ = indexFormat;
 
-#if WITH_EDITOR
     raycastPositions_.clear();
     raycastIndices_.clear();
-#endif
 
     // Default single submesh spanning the whole buffer (material slot 0). CreateGPU_PNTUV may
     // replace this with a multi-material table; every other caller keeps the single submesh.
@@ -131,17 +129,18 @@ void Mesh::CreateGPU_PNTUV(ID3D12Device* device,
         boundingSphereRadius_ = std::sqrt(maxRadiusSq);
     }
 
-#if WITH_EDITOR
-    raycastPositions_.reserve(verts.size());
-    for (const VertexPNTUV& vert : verts)
+    if constexpr (render::kMeshRaycastCopy)
     {
-        raycastPositions_.emplace_back(vert.position.x, vert.position.y, vert.position.z);
+        raycastPositions_.reserve(verts.size());
+        for (const VertexPNTUV& vert : verts)
+        {
+            raycastPositions_.emplace_back(vert.position.x, vert.position.y, vert.position.z);
+        }
+        if (indices && indexCount >= 3)
+        {
+            raycastIndices_.assign(indices, indices + indexCount);
+        }
     }
-    if (indices && indexCount >= 3)
-    {
-        raycastIndices_.assign(indices, indices + indexCount);
-    }
-#endif
 }
 
 void Mesh::MarkChunkedSubmeshes(const std::vector<VertexPNTUV>& verts,
@@ -174,7 +173,7 @@ void Mesh::MarkChunkedSubmeshes(const std::vector<VertexPNTUV>& verts,
     chunkedSubmeshes_ = true;
 }
 
-#if WITH_EDITOR
+// The editor's narrow phase (render::kMeshRaycastCopy: without the copy there are no triangles and it finds nothing).
 bool Mesh::RaycastLocal(const Math::float3& origin, const Math::float3& direction,
     float* outDistance) const
 {
@@ -244,7 +243,6 @@ bool Mesh::RaycastLocal(const Math::float3& origin, const Math::float3& directio
     }
     return true;
 }
-#endif
 
 UINT Mesh::ResolveRuntimeLod(UINT lod) const {
     if (!render::g_lodEnabled) { return 0u; }

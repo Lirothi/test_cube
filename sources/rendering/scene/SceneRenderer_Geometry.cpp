@@ -159,9 +159,10 @@ void SceneRenderer::RenderObjectBatch(Renderer* renderer,
                 {
                     const auto& D = renderer->GetDeferredForFrame();
                     renderer->Transition(t.cl, D.gbVelocity.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
-#if WITH_EDITOR
-                    renderer->Transition(t.cl, D.objectID.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
-#endif
+                    if constexpr (render::kObjectIdChannel)
+                    {
+                        renderer->Transition(t.cl, D.objectID.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+                    }
                     if (targets == BatchTargets::Water)
                     {
                         // Plan S1: the water's G-buffer layer, declared at Main_Transparent's `rebind`.
@@ -343,8 +344,8 @@ void SceneRenderer::Pass_GBuffer(Renderer* renderer, RenderGraphPassContext ctx,
             });
     }
 
-#if WITH_EDITOR
-    if (frame_->selectedEditorObjectCount != 0)
+    // The selection outline's stencil of the selected opaque objects (render::kSelectionOutline).
+    if (render::kSelectionOutline && frame_->selectedEditorObjectCount != 0)
     {
         RenderGraph<kGBufferRenderGraphPassCount>::DependencyList selectedDeps;
         selectedDeps.push_back(pOpaqueSimple);
@@ -384,7 +385,6 @@ void SceneRenderer::Pass_GBuffer(Renderer* renderer, RenderGraphPassContext ctx,
             renderer->EndThreadCommandList(t, sub.batchIndex, kSelectionStencilGBufferLocalOrder);
             });
     }
-#endif
 
     rgGB.Execute(renderer);
 }
@@ -578,8 +578,8 @@ void SceneRenderer::Pass_Translucent(Renderer* renderer, RenderGraphPassContext 
         }
         });
 
-#if WITH_EDITOR
-    if (frame_ && frame_->selectedEditorObjectCount != 0)
+    // ...and of the selected transparent ones (render::kSelectionOutline).
+    if (render::kSelectionOutline && frame_ && frame_->selectedEditorObjectCount != 0)
     {
         RenderGraph<kTranslucentRenderGraphPassCount>::DependencyList selectedDeps;
         selectedDeps.push_back(pTranslucentSimple);
@@ -619,7 +619,6 @@ void SceneRenderer::Pass_Translucent(Renderer* renderer, RenderGraphPassContext 
             renderer->EndThreadCommandList(t, sub.batchIndex, kSelectionStencilTransparentLocalOrder);
             });
     }
-#endif
 
     rgTl.Execute(renderer);
 }
@@ -748,7 +747,7 @@ void SceneRenderer::Pass_DebugDraw(Renderer* renderer, RenderGraphPassContext ct
     renderer->EndThreadCommandList(t, ctx.batchIndex);
 }
 
-#if WITH_EDITOR
+// The selection outline (render::kSelectionOutline; architecture plan R11: compiled in every build).
 void SceneRenderer::Pass_SelectionOutline(Renderer* renderer, RenderGraphPassContext ctx,
     std::uint32_t point)
 {
@@ -810,7 +809,6 @@ void SceneRenderer::Pass_SelectionOutline(Renderer* renderer, RenderGraphPassCon
     }
     ctx.EndCL(t);
 }
-#endif
 
 // ---- Pass_OcclusionQueries (occlusion plan S3a) ----
 // The camera prepare's box queries against the G-buffer depth: depth bound read-only (the
@@ -924,9 +922,7 @@ void SceneRenderer::BuildGBuffer(Renderer* renderer, GraphBuild& gb)
         p.Use(DG.gb1.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
         p.Use(DG.gb2.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
         p.Use(DG.gbVelocity.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
-#if WITH_EDITOR
-        p.Use(DG.objectID.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
-#endif
+        if constexpr (render::kObjectIdChannel) { p.Use(DG.objectID.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET); }
         p.Use(DG.gbAux.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
         p.Use(DG.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
 
@@ -1009,9 +1005,7 @@ void SceneRenderer::BuildGBuffer(Renderer* renderer, GraphBuild& gb)
                 ctx.Use(DG.gb1.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
                 ctx.Use(DG.gb2.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
                 ctx.Use(DG.gbVelocity.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
-#if WITH_EDITOR
-                ctx.Use(DG.objectID.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
-#endif
+                if constexpr (render::kObjectIdChannel) { ctx.Use(DG.objectID.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET); }
                 ctx.Use(DG.gbAux.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
                 ctx.Use(DG.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
                 return [this, renderer, bindPoint](RenderGraphPassContext c) {
@@ -1252,9 +1246,7 @@ void SceneRenderer::BuildForward(Renderer* renderer, GraphBuild& gb)
         p.Use(DT.scene.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
         p.Use(DT.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
         p.Use(DT.gbVelocity.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
-#if WITH_EDITOR
-        p.Use(DT.objectID.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
-#endif
+        if constexpr (render::kObjectIdChannel) { p.Use(DT.objectID.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET); }
         // Plan S1 (docs/ocean_gbuffer_ssr_unification_plan.md): the water's G-buffer layer, UE's
         // SingleLayerWater. Lighting and compose are done with these four, so the water overwrites
         // them where it covers the opaque scene. Main_WaterReflection reads them and returns them
@@ -1462,9 +1454,7 @@ void SceneRenderer::BuildForward(Renderer* renderer, GraphBuild& gb)
         p.Use(DT.scene.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
         p.Use(DT.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
         p.Use(DT.gbVelocity.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
-#if WITH_EDITOR
-        p.Use(DT.objectID.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
-#endif
+        if constexpr (render::kObjectIdChannel) { p.Use(DT.objectID.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET); }
         // 2. Per-object reads (particle sim buffers), on fan-out workers -- the same shape the
         // undivided pass had, and the point the workers' own Transition calls resolve against.
         if (frame_->objects)
@@ -1483,19 +1473,19 @@ void SceneRenderer::BuildForward(Renderer* renderer, GraphBuild& gb)
     });
 }
 
-// overlays.debugAndSelection: the object-id pick, the debug draw, the selection outline.
-void SceneRenderer::BuildOverlays(Renderer* renderer, GraphBuild& gb)
+// editor.objectIdPick: the editor's click-to-select -- the object-id channel read back under the cursor, on a frame a pick
+// is pending (render::kObjectIdChannel; architecture plan R11).
+void SceneRenderer::BuildObjectIdPick(Renderer* renderer, GraphBuild& gb)
 {
     auto& rg = gb.rg;
     const auto& D = gb.D;
-#if WITH_EDITOR
-    size_t pObjectIdReadback = gb.pLightShafts;
-    if (renderer->HasPendingObjectIdPick())
+    gb.pObjectIdReadback = gb.pLightShafts;
+    if (render::kObjectIdChannel && renderer->HasPendingObjectIdPick())
     {
         // pass-flow S5: with AddPass2 the builder is attached at Add time, so the old trap this
         // `if` guarded against (a Prepare set on an index that ALIASES pTransp when there is no
         // pending pick) cannot happen — there is no second call to misplace.
-        pObjectIdReadback = rg.AddPass2(RenderPass::Main_ObjectIdReadback, { gb.pLightShafts }, /*mtDeps=*/{},
+        gb.pObjectIdReadback = rg.AddPass2(RenderPass::Main_ObjectIdReadback, { gb.pLightShafts }, /*mtDeps=*/{},
             { { D.objectID.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE } },
             [renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
                 ctx.UseDeclared();
@@ -1509,11 +1499,15 @@ void SceneRenderer::BuildOverlays(Renderer* renderer, GraphBuild& gb)
                 };
             });
     }
-#else
-    const size_t pObjectIdReadback = gb.pLightShafts;
-#endif
+}
 
-    auto pDebugDraw = rg.AddPass2(RenderPass::Main_DebugDraw, { pObjectIdReadback }, /*mtDeps=*/{},
+// overlays.debugDraw: the debug geometry and Tessy's cluster view.
+void SceneRenderer::BuildDebugDraw(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+
+    auto pDebugDraw = rg.AddPass2(RenderPass::Main_DebugDraw, { gb.pObjectIdReadback }, /*mtDeps=*/{},
         { { D.scene.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET },
           { D.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE } },
         [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
@@ -1530,12 +1524,18 @@ void SceneRenderer::BuildOverlays(Renderer* renderer, GraphBuild& gb)
         });
 
     gb.pSelectionOutline = pDebugDraw;
-#if WITH_EDITOR
-    if (frame_->selectedEditorObjectCount != 0)
+}
+
+// editor.selectionOutline: the outline over the selected objects (render::kSelectionOutline; architecture plan R11).
+void SceneRenderer::BuildSelectionOutline(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    if (render::kSelectionOutline && frame_->selectedEditorObjectCount != 0)
     {
         // pass-flow S5: the material / CB-size / handle checks the body used to make AFTER
         // declaring depth -> NPS and scene -> UAV are the builder's now.
-        gb.pSelectionOutline = rg.AddPass2(RenderPass::Main_SelectionOutline, { pDebugDraw }, /*mtDeps=*/{},
+        gb.pSelectionOutline = rg.AddPass2(RenderPass::Main_SelectionOutline, { gb.pSelectionOutline }, /*mtDeps=*/{},
             { { D.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
               { D.scene.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS } },
             [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
@@ -1553,5 +1553,4 @@ void SceneRenderer::BuildOverlays(Renderer* renderer, GraphBuild& gb)
                 };
             });
     }
-#endif
 }

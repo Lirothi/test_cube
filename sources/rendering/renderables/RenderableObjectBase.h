@@ -146,7 +146,7 @@ public:
     // viewCB: GPU VA of the per-pass shared view/frame constant buffer bound at b1
     // (camera matrices for the gbuffer/transparent pass, light viewProj for shadows).
     virtual void Render(Renderer* renderer, ID3D12GraphicsCommandList* cl, const Camera& camera, D3D12_GPU_VIRTUAL_ADDRESS viewCB) = 0;
-#if WITH_EDITOR
+    // The selection outline's stencil draw (render::kSelectionOutline; SceneRenderer draws it for the selected objects).
     virtual void RenderSelectionStencil(Renderer* renderer, ID3D12GraphicsCommandList* cl, Material* material, const Camera& camera)
     {
         (void)renderer;
@@ -154,7 +154,6 @@ public:
         (void)material;
         (void)camera;
     }
-#endif
     virtual void ExecuteCompute(Renderer* renderer, ID3D12GraphicsCommandList* cl) { (void)renderer; (void)cl; }
     // Barrier plan step 5: register the states ExecuteCompute will transition to, in body order.
     // Over-registering costs a redundant barrier; MISSING one is a silent corruption, so mirror
@@ -333,17 +332,10 @@ public:
     void AddRenderLayer(RenderLayer layer) { EnableLayer(renderLayerMask_, layer); }
     void RemoveRenderLayer(RenderLayer layer) { DisableLayer(renderLayerMask_, layer); }
 
-#if WITH_EDITOR
+    // The editor's id of this object (what the object-id channel writes, what the selection names); 0 for a runtime
+    // object, and always 0 in a build without the editor (only the editor sets it).
     void SetEditorObjectId(std::uint64_t id) { editorObjectId_ = id; }
-#endif
-    std::uint64_t GetEditorObjectId() const
-    {
-#if WITH_EDITOR
-        return editorObjectId_;
-#else
-        return 0;
-#endif
-    }
+    std::uint64_t GetEditorObjectId() const { return editorObjectId_; }
 
     // R7.1: the render half's copy of this object, whole (ObjectRenderState).
     const ObjectRenderState& RenderState() const { return render_; }
@@ -418,9 +410,7 @@ public:
 
 protected:
     uint32_t renderLayerMask_ = RenderLayerMask(RenderLayer::Default);
-#if WITH_EDITOR
     std::uint64_t editorObjectId_ = 0;
-#endif
     std::uint64_t cameraVisibleFrame_ = ~0ull;
     ObjectRenderState render_; // R7.1: the render half's copy (RenderState)
     std::uint8_t worldLinks_ = 0; // R7.2: the modules that keep something of this object (ObjectWorldLinks.h), a bit each

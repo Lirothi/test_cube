@@ -417,9 +417,7 @@ void SceneRenderer::Render(Renderer* renderer, const SceneFrameData& frame, GpuI
         });
     epilogueRG.Execute(renderer);
     renderer->EndFrame();
-#if WITH_EDITOR
-    renderer->ResolveObjectIdPickReadback();
-#endif
+    if constexpr (render::kObjectIdChannel) { renderer->ResolveObjectIdPickReadback(); } // the editor's pick, read back
 
     frame_ = nullptr;
 }

@@ -353,7 +353,7 @@ struct SceneExposureSolveCBHandles
     void Populate(Material* material);
 };
 
-#if WITH_EDITOR
+// The selection outline's (render::kSelectionOutline: its materials exist only with the editor).
 struct SceneSelectionOutlineCBHandles
 {
     Material::CBFieldHandle screenSize;
@@ -363,7 +363,6 @@ struct SceneSelectionOutlineCBHandles
 
     void Populate(Material* material);
 };
-#endif
 
 // P6B GTAO. Mirrors the `GtaoCB` in shaders/gtao_cs.hlsl.
 struct GtaoPassConstants
@@ -1072,7 +1071,6 @@ struct ExposureMeteringConstants
     float nightOpenSky[4] = {};
 };
 
-#if WITH_EDITOR
 struct SelectionOutlinePassConstants
 {
     float2 screenSize{};
@@ -1080,7 +1078,6 @@ struct SelectionOutlinePassConstants
     uint32_t outlineRadius = 1;
     float4 outlineColor{};
 };
-#endif
 
 class SceneResourceBootstrapper
 {
@@ -1183,10 +1180,8 @@ public:
     std::shared_ptr<Material> GetSkyVisFilterHistoryMaterial() const { return matSkyVisFilterHistory_; }
     std::shared_ptr<Material> GetRtResolveMaterial() const { return matRtResolve_; }
     std::shared_ptr<Material> GetGlassReflPrepassMaterial() const { return matGlassReflPrepass_; } // S15b, null on non-RT HW
-#if WITH_EDITOR
     std::shared_ptr<Material> GetSelectionOutlineMaterial() const { return matSelectionOutlineCS_; }
     std::shared_ptr<Material> GetSelectionStencilMaterial() const { return matSelectionStencil_; }
-#endif
 
     const SceneLightingCBHandles& LightingHandles() const { return lightingHandles_; }
     const ScenePointLightCBHandles& PointHandles() const { return pointHandles_; }
@@ -1195,9 +1190,7 @@ public:
     const SceneBlurCBHandles& BlurHandles() const { return blurHandles_; }
     const SceneComposeCBHandles& ComposeHandles() const { return composeHandles_; }
     const SceneFxaaCBHandles& FxaaHandles() const { return fxaaHandles_; }
-#if WITH_EDITOR
     const SceneSelectionOutlineCBHandles& SelectionOutlineHandles() const { return selectionOutlineHandles_; }
-#endif
 
     UINT GetLightingCBSizeBytes() const;
     UINT GetPointLightCBSizeBytes() const;
@@ -1212,9 +1205,7 @@ public:
     UINT GetExposureSolveCBSizeBytes() const;
     UINT GetExposureBaseLumCBSizeBytes() const;
     UINT GetExposureBilateralCBSizeBytes() const;
-#if WITH_EDITOR
     UINT GetSelectionOutlineCBSizeBytes() const;
-#endif
 
     void WriteLightingConstants(const LightingPassConstants& data, uint8_t* dest) const;
     void WritePointLightConstants(const PointLightPassConstants& data, uint8_t* dest) const;
@@ -1238,9 +1229,7 @@ public:
     void WriteExposureSolveConstants(const ExposureMeteringConstants& data, uint8_t* dest) const;
     void WriteExposureBaseLumConstants(uint8_t* dest, uint32_t stage, float blurRadiusTexels) const;
     void WriteExposureBilateralConstants(uint8_t* dest) const;
-#if WITH_EDITOR
     void WriteSelectionOutlineConstants(const SelectionOutlinePassConstants& data, uint8_t* dest) const;
-#endif
 
 private:
     void RefreshObjectMaterials(Renderer* renderer,
@@ -1295,10 +1284,8 @@ private:
     std::shared_ptr<Material> matRtResolve_; // shade phase (the only RT consumer of lightT)
     std::shared_ptr<Material> matRtWindDeform_; // RW wind deform for dynamic BLASes  // S7 Tier-1 RT reflections (RayQuery cs_6_5); only on RT HW
     std::shared_ptr<Material> matGlassReflPrepass_; // S15b glass refl G-buffer prepass; only on RT HW
-#if WITH_EDITOR
     std::shared_ptr<Material> matSelectionOutlineCS_;
     std::shared_ptr<Material> matSelectionStencil_;
-#endif
 
     SceneLightingCBHandles lightingHandles_{};
     GtaoHandles gtaoHandles_{};
@@ -1325,7 +1312,5 @@ private:
     SceneExposureSolveCBHandles exposureSolveHandles_{};
     SceneExposureBaseLumCBHandles exposureBaseLumHandles_{};
     SceneExposureBilateralCBHandles exposureBilateralHandles_{};
-#if WITH_EDITOR
     SceneSelectionOutlineCBHandles selectionOutlineHandles_{};
-#endif
 };

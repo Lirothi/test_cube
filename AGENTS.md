@@ -132,7 +132,7 @@ check: extend MCP first (the owner stopped a ~1 h series of one-exe-a-frame shot
   It rewrites `imgui.ini` and `editor_state.json`: copy both before, put them back after. End it with `Stop-Process` on
   its PID, never by closing it.
 - Tools: `run_action`/`preview_action` (the local model's `{action, target, params}`), `query`, `get_camera`,
-  `set_camera`, `screenshot`, `undo`, `open_level`, `save_level` (= Ctrl+S: ONLY when the owner asked), `set_settings`,
+  `set_camera`, `screenshot`, `pick` (click-to-select by the object-id channel), `undo`, `open_level`, `save_level` (= Ctrl+S: ONLY when the owner asked), `set_settings`,
   `get_settings`, `reset_settings`, `get_readouts`, `get_profile`, `get_memory`, `thumbnails`, `play`/`stop`,
   `build_dist`. In Play, `run_action`, `undo`, `save_level` and `import_asset` are refused; `open_level` refuses over
   unsaved edits unless `discardChanges` (the owner's call).

@@ -179,9 +179,7 @@ void RenderTargetManager::Create(ID3D12Device* dev, const Formats& formats, cons
             case DeferredRtvSlot::GB2:        D.gbRTV[2] = outRTV; break;
             case DeferredRtvSlot::GBVelocity: D.gbRTV[3] = outRTV; break;
             case DeferredRtvSlot::GBAux:      D.gbAuxRTV = outRTV; break;
-#if WITH_EDITOR
             case DeferredRtvSlot::ObjectID:   D.objectIDRTV = outRTV; break;
-#endif
             case DeferredRtvSlot::Light:      D.lightRTV = outRTV; break;
             case DeferredRtvSlot::Scene:      D.sceneRTV = outRTV; break;
             default: break;
@@ -211,7 +209,7 @@ void RenderTargetManager::Create(ID3D12Device* dev, const Formats& formats, cons
             outRes.DeclareCreated(decls, canonical, nullptr);
         };
 
-#if WITH_EDITOR
+    // The object-id channel's target (render::kObjectIdChannel: CreateGBufferTargets makes it only with the channel).
     auto CreateObjectIdTarget = [&](UINT f)
         {
             D3D12_RESOURCE_DESC rd = MakeTex2DDesc(formats.objectID, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
@@ -237,7 +235,6 @@ void RenderTargetManager::Create(ID3D12Device* dev, const Formats& formats, cons
 
             D.objectID.DeclareCreated(decls, D3D12_RESOURCE_STATE_RENDER_TARGET, nullptr);
         };
-#endif
 
     auto CreateSrvTexture = [&](D3D12_RESOURCE_STATES canonical, // step 7 prereq: created DIRECTLY in its
                                           // resting state, so creation == canonical
@@ -418,9 +415,7 @@ void RenderTargetManager::Create(ID3D12Device* dev, const Formats& formats, cons
     struct Factory
     {
         decltype(CreateRT)& CreateRT;
-#if WITH_EDITOR
         decltype(CreateObjectIdTarget)& CreateObjectIdTarget;
-#endif
         decltype(CreateSrvTexture)& CreateSrvTexture;
         decltype(CreateSrvUavTexture)& CreateSrvUavTexture;
         decltype(CreateDepth)& CreateDepth;
@@ -438,11 +433,7 @@ void RenderTargetManager::Create(ID3D12Device* dev, const Formats& formats, cons
         ResourceDeclarations decls;
         D3D12_HEAP_PROPERTIES& heapProps;
     };
-    Factory fx{ CreateRT,
-#if WITH_EDITOR
-                CreateObjectIdTarget,
-#endif
-                CreateSrvTexture, CreateSrvUavTexture, CreateDepth, MakeTex2DDesc, DeferredName,
+    Factory fx{ CreateRT, CreateObjectIdTarget, CreateSrvTexture, CreateSrvUavTexture, CreateDepth, MakeTex2DDesc, DeferredName,
                 currentTargetWidth, currentTargetHeight, formats, sizes, rtWidth, rtHeight, displayWidthClamped,
                 displayHeightClamped, dev, decls, heapProps };
 
@@ -492,9 +483,7 @@ template <class Factory>
 void RenderTargetManager::CreateGBufferTargets(Factory& fx, UINT f)
 {
     auto& CreateRT = fx.CreateRT;
-#if WITH_EDITOR
     auto& CreateObjectIdTarget = fx.CreateObjectIdTarget;
-#endif
     auto& CreateSrvTexture = fx.CreateSrvTexture;
     auto& CreateDepth = fx.CreateDepth;
     auto& currentTargetWidth = fx.currentTargetWidth;
@@ -512,9 +501,10 @@ void RenderTargetManager::CreateGBufferTargets(Factory& fx, UINT f)
     CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.velocity, DeferredRtvSlot::GBVelocity, DeferredSrvSlot::GBVelocity, DeferredSrvSlot::Count, f, D.gbVelocity, D.gbRTV[3], D.gbSRV[3], MemTag::FrameGbuffer, L"GBVelocity");
     CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gbAux, DeferredRtvSlot::GBAux, DeferredSrvSlot::GBAux, DeferredSrvSlot::Count,
         f, D.gbAux, D.gbAuxRTV, D.gbAuxSRV, MemTag::FrameGbuffer, L"GBAux", float4(1, 1, 0, 0));
-#if WITH_EDITOR
-    CreateObjectIdTarget(f);
-#endif
+    if constexpr (render::kObjectIdChannel)
+    {
+        CreateObjectIdTarget(f);
+    }
 
     CreateDepth(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.depth, DeferredDsvSlot::Depth, DeferredSrvSlot::Depth, f, D.depth, D.dsv, /*outDepthSRV*/ D.depthSRV,
         MemTag::FrameGbuffer, L"Depth",
@@ -1161,11 +1151,12 @@ void RenderTargetManager::NameTargets(Factory& fx, UINT f)
     nameRes(D.gb2.Get(), L"GB2", kNps);
     nameRes(D.gbVelocity.Get(), L"GBVelocity", kNps);
     nameRes(D.gbAux.Get(), L"GBAux", kNps);
-#if WITH_EDITOR
-    // Never read as an SRV in a normal frame; the pick readback copies from it and puts it
-    // back, so it rests where it was created.
-    nameRes(D.objectID.Get(), L"ObjectID", D3D12_RESOURCE_STATE_RENDER_TARGET);
-#endif
+    if constexpr (render::kObjectIdChannel)
+    {
+        // Never read as an SRV in a normal frame; the pick readback copies from it and puts it
+        // back, so it rests where it was created.
+        nameRes(D.objectID.Get(), L"ObjectID", D3D12_RESOURCE_STATE_RENDER_TARGET);
+    }
     nameRes(D.depth.Get(), L"Depth", kNps);
     nameRes(D.depthCopy.Get(), L"DepthCopy", kPs);
     nameRes(D.depthWater.Get(), L"DepthWater", kPs);
@@ -1595,9 +1586,7 @@ void RenderTargetManager::Destroy(ResourceDeclarations decls)
         collect(D.gb2);
         collect(D.gbVelocity);
         collect(D.gbAux);
-#if WITH_EDITOR
-        collect(D.objectID);
-#endif
+        if constexpr (render::kObjectIdChannel) { collect(D.objectID); }
         collect(D.depth);
         collect(D.depthCopy);
         collect(D.depthWater);

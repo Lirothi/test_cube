@@ -65,11 +65,10 @@ namespace scene_internal
         return std::max(camera.GetZNear(), std::max(a.volumetricStartDistance, 0.0f));
     }
 
-#if WITH_EDITOR
+    // The selection outline's stencil (render::kSelectionOutline, rendering/core/EditorChannels.h).
     constexpr UINT kSelectionStencilBit = 0x80u;
     constexpr uint32_t kSelectionStencilGBufferLocalOrder = 0xfffffffeu;
     constexpr uint32_t kSelectionStencilTransparentLocalOrder = 0xfffffffeu;
-#endif
     // Occlusion plan S4: the indirect G-buffer list, after every CPU opaque list and before the
     // editor's selection stencil (depth-tested opaque draws: the position only has to be past
     // the driver). Every configuration, not just the editor's.
@@ -80,7 +79,7 @@ namespace scene_internal
         return static_cast<size_t>(type);
     }
 
-#if WITH_EDITOR
+    // The editor's selection (render::kSelectionOutline): empty without the editor, so nothing is ever selected there.
     inline bool IsSelectedEditorObject(const SceneFrameData& frame, std::uint64_t id)
     {
         if (id == 0)
@@ -121,7 +120,6 @@ namespace scene_internal
         }
         return true;
     }
-#endif
 
     inline void FilterShadowCasters(SceneRenderQueue& queue)
     {

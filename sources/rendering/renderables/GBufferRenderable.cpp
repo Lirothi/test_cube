@@ -989,23 +989,16 @@ void GBufferRenderable::ConfigureGraphicsPipeline(Renderer* renderer, Material::
 {
     RenderableObject::ConfigureGraphicsPipeline(renderer, desc);
 
-#if WITH_EDITOR
-    desc.numRT = 6;
-#else
-    desc.numRT = 5;
-#endif
+    // The object-id channel (render::kObjectIdChannel) between the velocity and the aux target: Renderer::BindGBuffer's slots.
+    desc.numRT = 5 + render::kObjectIdTargets;
     if (renderer)
     {
         desc.rtvFormats[0] = renderer->GetGBuffer0Format();
         desc.rtvFormats[1] = renderer->GetGBuffer1Format();
         desc.rtvFormats[2] = renderer->GetGBuffer2Format();
         desc.rtvFormats[3] = renderer->GetGBufferVelocityFormat();
-#if WITH_EDITOR
-        desc.rtvFormats[4] = renderer->GetObjectIdFormat();
-        desc.rtvFormats[5] = renderer->GetGBufferAuxFormat();
-#else
-        desc.rtvFormats[4] = renderer->GetGBufferAuxFormat();
-#endif
+        if constexpr (render::kObjectIdChannel) { desc.rtvFormats[4] = renderer->GetObjectIdFormat(); }
+        desc.rtvFormats[4 + render::kObjectIdTargets] = renderer->GetGBufferAuxFormat();
         desc.dsvFormat = renderer->GetDeferredDepthFormat();
     }
 
@@ -1013,9 +1006,7 @@ void GBufferRenderable::ConfigureGraphicsPipeline(Renderer* renderer, Material::
     // cull mode come from slot 0's MaterialData (per-slot PSOs replace C1's union-of-flags;
     // slots 1+ get their own materials in BuildSlotMaterials).
     ApplySlotPipelineOverrides(desc, 0);
-#if WITH_EDITOR
-    desc.defines.emplace_back("EDITOR_OBJECT_ID", "1");
-#endif
+    if constexpr (render::kObjectIdChannel) { desc.defines.emplace_back("EDITOR_OBJECT_ID", "1"); }
     // I0: a material file can override the gbuffer shader ("shader" key — vegetation sway etc.).
     // Applied here, NOT in ApplySlotPipelineOverrides — the instanced descs reuse that helper
     // with their own shader. The shadow PSO follows automatically: BuildShadowDesc derives
@@ -1082,15 +1073,14 @@ void GBufferRenderable::BuildGlassMaterials(Renderer* renderer)
         gd.defines.emplace_back("NORMALMAP_IS_RG", md->normalIsRG ? "1" : "0");
         gd.defines.emplace_back("MR_LAYOUT_GLTF", md->mrLayoutGltf ? "1" : "0");
         // The translucent pass's targets (TransparentStaticMesh's): scene colour, velocity, object id.
-#if WITH_EDITOR
-        gd.numRT = 3;
-        gd.rtvFormats[2] = renderer->GetObjectIdFormat();
-        gd.defines.emplace_back("EDITOR_OBJECT_ID", "1");
-        gd.blend.RenderTarget[2].BlendEnable = FALSE;
-        gd.blend.RenderTarget[2].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
-#else
-        gd.numRT = 2;
-#endif
+        gd.numRT = 2 + render::kObjectIdTargets;
+        if constexpr (render::kObjectIdChannel)
+        {
+            gd.rtvFormats[2] = renderer->GetObjectIdFormat();
+            gd.defines.emplace_back("EDITOR_OBJECT_ID", "1");
+            gd.blend.RenderTarget[2].BlendEnable = FALSE;
+            gd.blend.RenderTarget[2].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        }
         gd.rtvFormats[0] = renderer->GetSceneColorFormat();
         gd.rtvFormats[1] = renderer->GetGBufferVelocityFormat();
         gd.dsvFormat = renderer->GetDsvFormat();

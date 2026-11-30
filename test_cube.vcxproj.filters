@@ -2072,6 +2072,9 @@
     <ClInclude Include="sources/rendering/core/GpuIdlePoint.h">
       <Filter>sources\rendering\core</Filter>
     </ClInclude>
+    <ClInclude Include="sources/rendering/core/EditorChannels.h">
+      <Filter>sources\rendering\core</Filter>
+    </ClInclude>
     <ClInclude Include="sources/rendering/core/RenderConstants.h">
       <Filter>sources\rendering\core</Filter>
     </ClInclude>

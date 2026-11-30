@@ -47,10 +47,10 @@ class RenderScene
 {
 public:
     RenderScene(std::vector<std::unique_ptr<RenderableObjectBase>>& objects,
-#if WITH_EDITOR
-                const std::vector<std::uint64_t>& objectIds,
-#endif
                 LightManager& lights, const std::unique_ptr<Skybox>& sky);
+    // The editor's ids of the objects, lockstep with them (0 for a runtime object): the editor's world hands its list once
+    // (architecture plan R11: rendering/ no longer asks the build; without the editor nobody calls this).
+    void SetEditorObjectIds(const std::vector<std::uint64_t>* objectIds) { objectIds_ = objectIds; }
     RenderScene(const RenderScene&) = delete;
     RenderScene& operator=(const RenderScene&) = delete;
 
@@ -121,9 +121,7 @@ private:
 
     // The world's containers (Scene's), read by the render half; see the class comment.
     std::vector<std::unique_ptr<RenderableObjectBase>>& objects_;
-#if WITH_EDITOR
-    const std::vector<std::uint64_t>& objectIds_; // lockstep with objects_: the editor id of each, 0 for a runtime object
-#endif
+    const std::vector<std::uint64_t>* objectIds_ = nullptr; // lockstep with objects_ (SetEditorObjectIds); null without the editor
     LightManager& lightManager_;
     const std::unique_ptr<Skybox>& skyBox_;
     OceanSimulation* oceanSimulation_ = nullptr; // R6.4a: the ocean's simulation (Systems), handed over at Sync

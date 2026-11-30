@@ -18,6 +18,15 @@ class Renderer;
 class Scene final : public World
 {
 public:
+    Scene()
+    {
+#if WITH_EDITOR
+        // The editor's ids of the objects, for the render half (architecture plan R11: RenderScene no longer asks the
+        // build; the list is the world's and lives as long as the render half).
+        render_.SetEditorObjectIds(&objectIds_);
+#endif
+    }
+
     // The render half's camera (RenderScene::RenderCamera).
     const Camera& RenderCamera() const { return render_.RenderCamera(); }
     // The render half's sun (RenderScene::RenderSun).
@@ -96,9 +105,5 @@ private:
 
     // R6.4a: the render half -- what Sync hands it and what it keeps to draw (RenderScene.h). Declared after the world's
     // containers it holds references to (World, the base, is made first and goes last).
-    RenderScene render_{ objects_,
-#if WITH_EDITOR
-                         objectIds_,
-#endif
-                         lightManager_, skyBox_ };
+    RenderScene render_{ objects_, lightManager_, skyBox_ };
 };

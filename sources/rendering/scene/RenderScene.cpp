@@ -41,14 +41,8 @@
 #include "core/containers/inl_vector.h"
 
 RenderScene::RenderScene(std::vector<std::unique_ptr<RenderableObjectBase>>& objects,
-#if WITH_EDITOR
-                         const std::vector<std::uint64_t>& objectIds,
-#endif
                          LightManager& lights, const std::unique_ptr<Skybox>& sky)
     : objects_(objects)
-#if WITH_EDITOR
-    , objectIds_(objectIds)
-#endif
     , lightManager_(lights)
     , skyBox_(sky)
 {
@@ -1551,34 +1545,36 @@ void RenderScene::Render(Renderer* renderer) {
     // for writing (AppController::WaitForHudBuild returned before Scene::Render was called, and
     // TextManager::Build runs later, inside SceneRenderer::Render). Off by default; the body
     // early-outs on the mode before touching anything.
-#if WITH_EDITOR
     // The editor selection, resolved from ids to pointers here because objectIds_ is what holds the
     // lockstep mapping. Kept out of SceneFrameData: this is a same-frame main-thread read, and the
     // frame data is for what the render threads consume.
     // Only the LOD view's "selected only" filter reads the pointers, and the view is off by default: resolved every frame
     // regardless, the walk below (a binary search per object) was 0.5 ms of the render thread's Debug frame on
     // wind_test with nothing selected (2026-11-03).
-    if (render::g_lodDebugMode != render::LodDebugMode::Off)
+    // Without the editor (render::kEditorBuild) there is no selection: the view draws every object.
+    if constexpr (!render::kEditorBuild)
+    {
+        render::DrawLodDebug(renderer, renderCamera_, objects_);
+    }
+    else if (render::g_lodDebugMode != render::LodDebugMode::Off && objectIds_)
     {
         CPU_SCOPE(ProfilerScopes::kSceneEditorSelection);
+        const std::vector<std::uint64_t>& objectIds = *objectIds_;
         // One pass over the objects testing each against the sorted selection, instead of a scan
         // of every object per selected id -- the old shape was O(selection x objects) and a few
         // hundred selected meshes made it the most expensive thing in the editor frame.
         std::vector<const RenderableObjectBase*> sel;
         sel.reserve(renderSelection_.size());
-        for (size_t o = 0; o < objectIds_.size() && o < objects_.size() && !renderSelection_.empty(); ++o)
+        for (size_t o = 0; o < objectIds.size() && o < objects_.size() && !renderSelection_.empty(); ++o)
         {
             if (std::binary_search(renderSelection_.begin(),
-                    renderSelection_.end(), objectIds_[o]))
+                    renderSelection_.end(), objectIds[o]))
             {
                 sel.push_back(objects_[o].get());
             }
         }
         render::DrawLodDebug(renderer, renderCamera_, objects_, sel.data(), sel.size());
     }
-#else
-    render::DrawLodDebug(renderer, renderCamera_, objects_);
-#endif
 
     // Rung 0 / Step 2: upload the active shadow views' frustum planes (the per-view cull input)
     // into this frame's ring region. Fixed slot layout [cascades | spots | point-faces] so a

@@ -332,9 +332,7 @@ public:
     DXGI_FORMAT GetDsvFormat() const { return render::kDeferredDepthFormat; }
     DXGI_FORMAT GetDepthSrvFormat() const { return render::kDeferredDepthSrvFormat; }
     DXGI_FORMAT GetGBufferVelocityFormat() const { return render::kGBufferVelocityFormat; }
-#if WITH_EDITOR
-    DXGI_FORMAT GetObjectIdFormat() const { return render::kObjectIdFormat; }
-#endif
+    DXGI_FORMAT GetObjectIdFormat() const { return render::kObjectIdFormat; } // the object-id channel's (EditorChannels.h)
     DXGI_FORMAT GetReflectionFormat() const { return render::kReflectionFormat; }
     DXGI_FORMAT GetReflectionScratchFormat() const { return render::kReflectionScratchFormat; }
 
@@ -385,13 +383,14 @@ public:
     // signature declares t0..t2 whether or not the material has anything to put there.
     D3D12_CPU_DESCRIPTOR_HANDLE NullMaterialTextureSrv() { EnsureVsmDummySrvs(); return nullMaterialTexSrv_; }
 
-#if WITH_EDITOR
+    // The editor's click-to-select through the object-id channel (render::kObjectIdChannel): a request from the game half,
+    // the readback pass the frame registers while one is pending (SceneRenderer's editor.objectIdPick step), the result.
+    // Without the channel nothing makes a request and these are never reached.
     bool RequestObjectIdPick(float displayX, float displayY);
     bool HasPendingObjectIdPick() const { return objectIdPickRequested_; }
     void RecordObjectIdPickReadback(ID3D12GraphicsCommandList* cl);
     void ResolveObjectIdPickReadback();
     bool ConsumeObjectIdPick(uint32_t& outObjectId);
-#endif
 
     // Utility functions
     // Full synchronization: from the game half it parks the render half, sends the hand-over submits, waits for the RHI
@@ -898,9 +897,7 @@ private:
     static void DumpSubmitOrder(const char* queueName, const std::vector<ID3D12CommandList*>& lists);
     std::pair<UINT, UINT> ComputeScaledTextureSize(UINT referenceWidth, UINT referenceHeight, Math::float2 scale) const;
     std::pair<UINT, UINT> ComputeReflectionTextureSize(UINT referenceWidth, UINT referenceHeight) const;
-#if WITH_EDITOR
     void ResetObjectIdPickState();
-#endif
     void RecreateDeferredTargets();
     void UpdateRenderResolutionFromScale();
 
@@ -939,8 +936,7 @@ private:
     UINT  renderWidth_ = width_;
     UINT  renderHeight_ = height_;
 
-#if WITH_EDITOR
-    Microsoft::WRL::ComPtr<ID3D12Resource> objectIdReadback_;
+    Microsoft::WRL::ComPtr<ID3D12Resource> objectIdReadback_; // the object-id channel's pick (render::kObjectIdChannel)
     UINT objectIdPickX_ = 0;
     UINT objectIdPickY_ = 0;
     // The result and its flag are atomic: the gizmo asks every frame from the game half (ConsumeObjectIdPick) while
@@ -949,7 +945,6 @@ private:
     bool objectIdPickRequested_ = false;
     bool objectIdPickInFlight_ = false;
     std::atomic<bool> objectIdPickResultValid_{false};
-#endif
 
     // Reflection targets (this and the ocean's below) as a fraction of the RENDER resolution.
     Math::float2 reflectionTextureScale_ = Math::float2(0.5f, 0.5f);

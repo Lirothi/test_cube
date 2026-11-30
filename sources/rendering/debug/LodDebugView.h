@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstddef>
+
+#include "rendering/core/EditorChannels.h" // R11: no selection exists without the editor
 #include <memory>
 #include <vector>
 
@@ -45,11 +47,8 @@ enum class LodDebugFilter : int
     Selected,
 };
 
-#if WITH_EDITOR
-inline LodDebugFilter g_lodDebugFilter = LodDebugFilter::Selected;
-#else
-inline LodDebugFilter g_lodDebugFilter = LodDebugFilter::All; // no selection exists in this build
-#endif
+// Without the editor no selection exists: every object then.
+inline LodDebugFilter g_lodDebugFilter = render::kEditorBuild ? LodDebugFilter::Selected : LodDebugFilter::All;
 inline LodDebugFilter g_lodDebugFilter_game = g_lodDebugFilter; // game thread plan G5: the game's copy
 inline const bool g_lodDebugFilter_knob = ::knob::Register(g_lodDebugFilter_game, g_lodDebugFilter, "render::g_lodDebugFilter");
 

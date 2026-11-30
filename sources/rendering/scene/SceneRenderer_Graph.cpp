@@ -77,6 +77,8 @@ const SceneRenderer::Feature SceneRenderer::kFeatures[] = {
     { "glass", nullptr, nullptr },
     { "forward", nullptr, nullptr },
     { "overlays", nullptr, nullptr },
+    // The editor's part of the frame (rendering/core/EditorChannels.h: its steps register nothing without the editor).
+    { "editor", nullptr, nullptr },
     { "post", nullptr, nullptr },
 };
 
@@ -114,7 +116,9 @@ const SceneRenderer::Step SceneRenderer::kFrameSteps[] = {
     { "ocean", "readback", &SceneRenderer::BuildOceanReadback },
     { "forward", "translucency", &SceneRenderer::BuildForward },
     { "lightShafts", "bloom", &SceneRenderer::BuildLightShafts },
-    { "overlays", "debugAndSelection", &SceneRenderer::BuildOverlays },
+    { "editor", "objectIdPick", &SceneRenderer::BuildObjectIdPick },
+    { "overlays", "debugDraw", &SceneRenderer::BuildDebugDraw },
+    { "editor", "selectionOutline", &SceneRenderer::BuildSelectionOutline },
     { "sky", "debug", &SceneRenderer::BuildSkyDebug },
     { "exposure", "metering", &SceneRenderer::BuildExposureMetering },
     { "dlss", "upscale", &SceneRenderer::BuildDlss },

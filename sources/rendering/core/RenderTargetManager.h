@@ -6,6 +6,7 @@
 
 #include "rhi/ResourceDeclarations.h"
 #include "rendering/core/RenderConstants.h"
+#include "rendering/core/EditorChannels.h" // R11: the object-id channel
 #include "core/math/Math.h"
 
 // Owns the per-frame deferred render targets (G-buffer, light/scene color,
@@ -43,21 +44,16 @@ public:
     struct DeferredTargets {
         // Only a reserve() hint for the Destroy sweep, but keep it honest: P8C-2 added the
         // lens-flare target and P8C-2l the streak pyramid's two halves.
-        static constexpr size_t kResourceCount =
-#if WITH_EDITOR
-            40; // Runtime targets plus the editor-only objectID target (+2 fog volumes, +3 light shafts, +3 sky visibility, +2 reflection pyramids, +1 sky payload).
-#else
-            39;
-#endif
+        // Runtime targets plus the object-id channel's (+2 fog volumes, +3 light shafts, +3 sky visibility, +2 reflection
+        // pyramids, +1 sky payload).
+        static constexpr size_t kResourceCount = 39 + render::kObjectIdTargets;
         // Resources
         GpuResource gb0;   // albedo+metal
         GpuResource gb1;   // encoded normal RGB; A2 remains unused
         GpuResource gb2;   // emissive
         GpuResource gbVelocity; // motion vectors
         GpuResource gbAux; // AO, indirect specular scale, shading model
-#if WITH_EDITOR
-        GpuResource objectID; // editor object id (0 = none)
-#endif
+        GpuResource objectID; // the object-id channel (render::kObjectIdChannel; 0 = none); never created without it
         GpuResource depth;
         GpuResource depthCopy; // Copy of depth before transparent pass
         GpuResource depthWater; // ...and after it: the water's depth in (Main_Translucent), the particles' soft fade
@@ -203,9 +199,7 @@ public:
         // CPU descriptors
         D3D12_CPU_DESCRIPTOR_HANDLE gbRTV[4]{};
         D3D12_CPU_DESCRIPTOR_HANDLE gbAuxRTV{};
-#if WITH_EDITOR
-        D3D12_CPU_DESCRIPTOR_HANDLE objectIDRTV{};
-#endif
+        D3D12_CPU_DESCRIPTOR_HANDLE objectIDRTV{}; // render::kObjectIdChannel
         D3D12_CPU_DESCRIPTOR_HANDLE dsv{};
         D3D12_CPU_DESCRIPTOR_HANDLE gbSRV[4]{}; // GB0,GB1,GB2,GBVelocity
         D3D12_CPU_DESCRIPTOR_HANDLE gbAuxSRV{};
@@ -309,9 +303,7 @@ public:
         DXGI_FORMAT gb2;
         DXGI_FORMAT gbAux;
         DXGI_FORMAT velocity;
-#if WITH_EDITOR
-        DXGI_FORMAT objectID;
-#endif
+        DXGI_FORMAT objectID = DXGI_FORMAT_UNKNOWN; // render::kObjectIdChannel
         DXGI_FORMAT depth;
         DXGI_FORMAT depthSrv;
         DXGI_FORMAT light;
@@ -399,9 +391,7 @@ public:
 private:
     enum class DeferredRtvSlot : UINT {
         GB0, GB1, GB2, GBVelocity, GBAux,
-#if WITH_EDITOR
-        ObjectID,
-#endif
+        ObjectID, // render::kObjectIdChannel; its slot stays unused without the channel
         Light, Scene, GlassReflNormal, LensFlare, Count
     };
     enum class DeferredSrvSlot : UINT { GB0, GB1, GB2, GBVelocity, GBAux, Depth, Stencil, DepthCopy, DepthWater, Light, LightUAV, Scene, SceneUAV, SceneOpaque, Reflection, ReflectionScratch, OceanReflection, Shadow, SpotShadow, PointShadow, ReflectionUAV, ReflectionScratchUAV, OceanReflectionUAV, Tonemap, TonemapUAV, Fxaa, FxaaUAV, DLSSOutput, DLSSOutputUAV, GlassReflNormal, GlassReflDepth, GlassReflection, GlassReflectionUAV, Gtao, GtaoUAV, GtaoFiltered, GtaoFilteredUAV, GtaoHistory, GtaoHistoryUAV, GtaoUpsampled, GtaoUpsampledUAV, SkyVis, SkyVisUAV, SkyVisAccum, SkyVisAccumUAV, SkyVisCount, SkyVisCountUAV, SkyVisRaw, SkyVisRawUAV, ReflectionHistory, ReflectionHistoryUAV,

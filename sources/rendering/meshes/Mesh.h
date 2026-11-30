@@ -11,6 +11,7 @@ using namespace Microsoft::WRL;
 
 #include "core/math/AABB.h"
 #include "rendering/meshes/LodSelect.h" // render::kLodScreenSizes (GetLodScreenSizes)
+#include "rendering/core/EditorChannels.h" // R11: render::kMeshRaycastCopy
 
 // NEW "full" format for textures/lighting
 // order matches the layout preset "PosNormTanUV":
@@ -265,8 +266,8 @@ public:
     // Unlike AABB::GetRadius(), this does not include empty box corners.
     float GetBoundingSphereRadius() const { return boundingSphereRadius_; }
 
-#if WITH_EDITOR
-    // Editor picking/placement narrow phase. Geometry stays in mesh-local space;
+    // Editor picking/placement narrow phase (render::kMeshRaycastCopy: empty in a build without the editor, which never
+    // asks). Geometry stays in mesh-local space;
     // callers transform the ray so its parameter remains a world-ray distance.
     bool HasRaycastTriangles() const { return !raycastPositions_.empty() && raycastIndices_.size() >= 3; }
     // The same mesh-local positions the narrow phase tests, exposed so a placement tool can ask
@@ -282,7 +283,6 @@ public:
     const std::vector<uint32_t>& RaycastIndices() const { return raycastIndices_; }
     bool RaycastLocal(const Math::float3& origin, const Math::float3& direction,
         float* outDistance) const;
-#endif
 
 private:
     // Step 6: a coarser LOD = a reduced index buffer over the SAME (base) vertex buffer.
@@ -326,10 +326,8 @@ private:
     Microsoft::WRL::ComPtr<ID3D12Resource> dagIndexBuffer_;
     UINT dagIndexCount_ = 0;
 
-#if WITH_EDITOR
-    // Position-only CPU copy of base LOD geometry. This avoids GPU readback and retains
+    // Position-only CPU copy of base LOD geometry (render::kMeshRaycastCopy). This avoids GPU readback and retains
     // substantially less data than the complete PNTUV vertex stream.
     std::vector<Math::float3> raycastPositions_;
     std::vector<uint32_t> raycastIndices_;
-#endif
 };

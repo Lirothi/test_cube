@@ -567,6 +567,19 @@ namespace editormcp
                     { "maxDistance", { { "type", "number" }, { "description", "metres, default 1000" } } } }) },
             },
             {
+                { "name", "pick" },
+                { "description",
+                  "The viewport's click-to-select, without the mouse: a pick at a point of the screen through the object-id "
+                  "channel the G-buffer and the forward passes write (the editor's own picking road). The frame in flight reads "
+                  "the id under the point back and the viewport selects that object -- or clears the selection on empty "
+                  "space -- a frame or two later, as a click does; read the result with `query` (selection). Refused while "
+                  "another pick is in flight." },
+                { "inputSchema", ObjectSchema({
+                    { "u", { { "type", "number" }, { "description", "0..1 across the display, left to right" } } },
+                    { "v", { { "type", "number" }, { "description", "0..1 down the display, top to bottom" } } } },
+                    json::array({ "u", "v" })) },
+            },
+            {
                 { "name", "get_camera" },
                 { "description", "Where the editor's camera is and which way it faces." },
                 { "inputSchema", ObjectSchema() },
@@ -1223,6 +1236,30 @@ namespace editormcp
             }
             ToolResult result;
             result.text = answer.dump();
+            return result;
+        }
+
+        if (name == "pick")
+        {
+            // Architecture plan R11 (the editor's part of the frame): the object-id channel's one user, reachable without a
+            // mouse -- Renderer::RequestObjectIdPick as ViewportGizmo makes it on a click; the gizmo consumes the result.
+            const json u = arguments.value("u", json());
+            const json v = arguments.value("v", json());
+            if (!u.is_number() || !v.is_number() || u.get<double>() < 0.0 || u.get<double>() > 1.0 ||
+                v.get<double>() < 0.0 || v.get<double>() > 1.0)
+            {
+                return Error("pick needs u and v, each 0..1 (across and down the display).");
+            }
+            const float x = static_cast<float>(u.get<double>()) * static_cast<float>(ctx.renderer.GetWidth());
+            const float y = static_cast<float>(v.get<double>()) * static_cast<float>(ctx.renderer.GetHeight());
+            if (!ctx.renderer.RequestObjectIdPick(std::min(x, static_cast<float>(ctx.renderer.GetWidth()) - 0.5f),
+                                                  std::min(y, static_cast<float>(ctx.renderer.GetHeight()) - 0.5f)))
+            {
+                return Error("The pick was refused: no frame to read it from, or another pick is still in flight.");
+            }
+            ToolResult result;
+            result.text = "Pick requested at (" + std::to_string(x) + ", " + std::to_string(y) +
+                          ") display pixels; the viewport selects what is there within a few frames -- query selection.";
             return result;
         }
 

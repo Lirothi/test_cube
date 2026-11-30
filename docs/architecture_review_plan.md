@@ -6086,6 +6086,51 @@ Debug, реестр настроек и таблица графики, вкла�
   **Волна 3 закрыта.** Открыто владельцу: папка `bckp/` (не в git, 472 МБ — удалять только по слову); фича редактора
   вместо 78 `#if WITH_EDITOR` в `rendering/` (раскладка MRT, отдельный шаг).
 
+  **R11.4 — фича редактора вместо `#if WITH_EDITOR` в `rendering/` (2026-11-30, владелец: «Do this task here»).**
+  Опись: 78 мест в 20 файлах — канал object-id (цель MRT `objectID`, её RTV и формат, привязки G-буфера, сцены со
+  скоростью и воды, очистки, PSO G-буфера, стекла и прозрачных с `EDITOR_OBJECT_ID`, объявления в построителях, чтение
+  выбора), обводка выделения (материалы и их константы, трафарет выбранных во внутренних графах G-буфера и
+  прозрачных, пасс `Main_SelectionOutline`), id объектов редактора (`editorObjectId_`, список id в `RenderScene`), CPU-копия
+  меша для пикинга и умолчание фильтра LOD-вида. Подшаги: W0 — инструмент MCP `pick` (щелчок-выбор по точке экрана через
+  тот же `Renderer::RequestObjectIdPick`, что у вьюпорта; случай в `TestMcpDrivesTheSameRoad`) и эталон; W1 — одно место,
+  где `rendering/` спрашивает сборку: `rendering/core/EditorChannels.h` (`kEditorBuild`, `kObjectIdChannel`,
+  `kObjectIdTargets`, `kSelectionOutline`, `kMeshRaycastCopy`); W2 — всё остальное становится кодом каждой сборки под этими
+  константами; W3 — фича `editor` в `kFeatures` и её шаги; W4 — правило в `check_layers.py`.
+  **Решение по MRT:** раскладка целей остаётся сборочной — редакторская сборка пишет седьмую цель, остальные нет, —
+  но вопрос задаётся в одном месте. Канал временем исполнения значил бы по два PSO на каждый материал G-буфера и прозрачных
+  (и пересборку при переключении) ради цели, которую читает только редактор.
+
+  **Сделано R11.4 (2026-11-30).** W0: `pick {u, v}` в `EditorMcpServer.cpp` (+ строка в AGENTS.md), в регрессии — отказ
+  точки вне экрана и отказ без кадра. W1-W2: `#if WITH_EDITOR` в `rendering/` — только в `EditorChannels.h`; остальное —
+  `if constexpr` / константы: `RenderTargetManager` (цель и её слот RTV есть всегда, создаётся и именуется только с
+  каналом, `kResourceCount = 39 + kObjectIdTargets`), `Renderer` (привязки строят список целей от `kObjectIdTargets`:
+  G-буфер `[gb0..vel, objectID?, aux]`, сцена `[scene, vel, objectID?]`, вода — `objectID` последней; функции пикинга
+  компилируются всегда, без канала их никто не зовёт), PSO `GBufferRenderable` / стекла / `TransparentStaticMesh`
+  (`numRT = N + kObjectIdTargets`), `RenderableObject(Base)` (`RenderSelectionStencil`, `SetEditorObjectId` — всегда; без
+  редактора id никто не ставит, 0), `Mesh` (копия для пикинга под `kMeshRaycastCopy`), `LodDebugView` (умолчание от
+  `kEditorBuild`), `SceneResourceBootstrapper` (материалы обводки создаются только под `kSelectionOutline`, остальное —
+  всегда), `SceneRenderInternal`, `SceneRenderer`. `RenderScene` больше не принимает список id в конструкторе:
+  `SetEditorObjectIds(&objectIds_)` зовёт редакторская `Scene` (её собственный `#if` — в `app/`, где живёт список).
+  W3: шаг `overlays.debugAndSelection` разрезан на три — `editor.objectIdPick`, `overlays.debugDraw`,
+  `editor.selectionOutline` (порядок регистрации тот же; `GraphBuild::pObjectIdReadback`), фича `editor` в `kFeatures`.
+  W4: `check_layers.py` — `WITH_EDITOR` под `rendering/` вне `EditorChannels.h` = находка (самотест: файл рендера —
+  находка, `EditorChannels.h` и `app/` — нет; контроль: один `#if WITH_EDITOR`, возвращённый в `SceneRenderer.cpp`, —
+  1 находка, файл возвращён побайтно). Цена для сборок без редактора: мёртвый код пикинга и обводки (не вызывается),
+  +8 байт на объект (`editorObjectId_`), пустой слот RTV на кадр, два пустых вектора на меш.
+  Проверено: Debug, Release_Editor, Release, Shipping, Development, Cook; `check_*.py` (с `check_shaders`) и
+  `settings_names.py` 0; CRLF; обе регрессии PASS. Гейт фичи редактора (`editor_feature.py` рабочей папки: свой
+  редактор, MCP 8176, wind_test; эталон — Release_Editor на W0, дважды): дамп формы без выбора и с 251 выбранной пальмой
+  — скелет как у эталона (с выбором есть `SelectionOutline`), пикинг — центр кадра и низ дают пальму, небо очищает выбор —
+  как у эталона, память целей по тегам та же, снимок с обводкой — 0.17 % при шуме эталона 0.17 % (обводка на снимке
+  видна); форма графа на 46 плечах (`graph_shape.py`) — скелет 46 из 46; Release без редактора — первый кадр
+  (`--dump-barriers`) побайтно тот же, что у эталона (скелет, использования, барьеры; `ObjectID` нигде), снимок в шуме
+  (1.06 % при 2.39 % эталона с собой); Release `--scene-stress=150 --rt-audit` CLEAN, `rt audit: PASS`; Debug
+  `--scene-stress=12` CLEAN; суженный GBV (Debug, `GBuffer, Transparent, Translucent, Transparent.Water, Skybox` с
+  самотестом Skybox, вид на море): чисто — единственная строка валидации — внедрённая самотестом id=935 в Skybox, live objects at exit: none, clean shutdown. Контроль (`ctl_we.py`: оба шага фичи ничего не регистрируют) — гейт FAIL:
+  пикинг ничего не выбирает, пасса обводки нет, ресурсов тега `editor` 7 вместо 8, снимок 2.9 % при шуме 0.17 %; файл
+  возвращён побайтно, пересобрано. Попутно: Release_Editor и Cook дважды падали C1002 в LTCG с «Permission denied» на
+  `.ipdb` — снова испорченное инкрементальное состояние; `.iobj` / `.ipdb` удалены, собралось.
+
 ### 11.3 Как проверять
 
 Тип шага определяет набор. Команды — в 11.5.

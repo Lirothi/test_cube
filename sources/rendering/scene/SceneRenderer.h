@@ -278,6 +278,7 @@ private:
         size_t pWaterMask = kNone;  // ocean.waterMask -> forward (the transparent pass)
         size_t pTranslucent = kNone;// forward -> light shafts
         size_t pLightShafts = kNone;// light shafts -> overlays
+        size_t pObjectIdReadback = kNone; // editor.objectIdPick -> overlays.debugDraw (the light shafts' when no pick)
         size_t pExposure = kNone;   // exposure -> tonemap
         size_t pDlss = kNone;       // dlss -> tonemap
         bool useRtReflections = false; // reflections.toCompose -> glass (the RT source ran)
@@ -324,7 +325,9 @@ private:
     void BuildOceanReadback(Renderer* renderer, GraphBuild& gb);
     void BuildForward(Renderer* renderer, GraphBuild& gb);
     void BuildLightShafts(Renderer* renderer, GraphBuild& gb);
-    void BuildOverlays(Renderer* renderer, GraphBuild& gb);
+    void BuildObjectIdPick(Renderer* renderer, GraphBuild& gb);
+    void BuildDebugDraw(Renderer* renderer, GraphBuild& gb);
+    void BuildSelectionOutline(Renderer* renderer, GraphBuild& gb);
     void BuildExposureMetering(Renderer* renderer, GraphBuild& gb);
     void BuildDlss(Renderer* renderer, GraphBuild& gb);
     void BuildTonemap(Renderer* renderer, GraphBuild& gb);
@@ -759,9 +762,7 @@ private:
         const Camera& camera, std::uint32_t point);
     void Pass_DebugDraw(Renderer* r, RenderGraphPassContext ctx,
         const Camera& camera, std::uint32_t point);
-#if WITH_EDITOR
-    void Pass_SelectionOutline(Renderer* r, RenderGraphPassContext ctx, std::uint32_t point);
-#endif
+    void Pass_SelectionOutline(Renderer* r, RenderGraphPassContext ctx, std::uint32_t point); // render::kSelectionOutline
     // pass-flow S6: the metering pass's decision + its four points, in the order the body takes
     // them. `apply` is UNCONDITIONAL — the body hands `scene` to the metering read before it looks
     // at whether the camera is dormant, and that has to keep happening on every frame.

@@ -983,6 +983,15 @@ void TestPhysicsRoad(const EditorActionContext& actionCtx)
     const std::optional<json> ray = call(5, "physics_raycast", { { "origin", { 0.0, 100.0, 0.0 } }, { "direction", { 0.0, -1.0, 0.0 } } });
     Check(!(*ray)["result"]["isError"].get<bool>(), "physics_raycast answers: " + text(ray));
 
+    // pick (architecture plan R11): the viewport's click-to-select. Out-of-range coordinates are refused by the tool; here,
+    // with no device, the renderer refuses the request itself, and the tool says so instead of claiming a pick.
+    const std::optional<json> badPick = call(8, "pick", { { "u", 1.5 }, { "v", 0.5 } });
+    Check((*badPick)["result"]["isError"].get<bool>() && text(badPick).find("0..1") != std::string::npos,
+          "pick refuses a point off the display: " + text(badPick));
+    const std::optional<json> noFrame = call(9, "pick", { { "u", 0.5 }, { "v", 0.5 } });
+    Check((*noFrame)["result"]["isError"].get<bool>() && text(noFrame).find("refused") != std::string::npos,
+          "pick without a frame says it was refused: " + text(noFrame));
+
     // The level's Player Start: one per level, one undo entry each, out of the document again by undo (docs/play_mode_plan.md).
     {
         const auto placeStart = [](double x)
