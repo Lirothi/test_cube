@@ -435,13 +435,6 @@ void Renderer::InitD3D12(HWND window, UINT width, UINT height) {
         BOOT_SCOPE("ExposureMetering::EnsureResources");
         exposureMetering_.EnsureResources(this);
     }
-
-    InitFence();
-}
-
-void Renderer::InitFence() {
-    // Compatibility with your main.cpp — safe no-op if initialization already happened
-    frame_.Scheduler().InitFence(GetDevice());
 }
 
 void Renderer::InitTextSystem(ID3D12GraphicsCommandList* uploadCl,

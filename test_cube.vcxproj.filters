@@ -187,12 +187,6 @@
     <Filter Include="third_party\meshoptimizer\src">
       <UniqueIdentifier>{4553a5f5-caac-4252-88c8-9c10cacab476}</UniqueIdentifier>
     </Filter>
-    <Filter Include="third_party\enkiTS">
-      <UniqueIdentifier>{4f1b643a-7bfe-4677-bb0a-effcb5754eef}</UniqueIdentifier>
-    </Filter>
-    <Filter Include="third_party\enkiTS\src">
-      <UniqueIdentifier>{2123397a-80ef-4fc1-af02-75b8aed52681}</UniqueIdentifier>
-    </Filter>
     <Filter Include="third_party\imgui">
       <UniqueIdentifier>{f8e1a35c-06be-43cf-9883-c139d4d4192f}</UniqueIdentifier>
     </Filter>
@@ -900,16 +894,10 @@
     <ClCompile Include="sources/core/profiling/ProfilerScopes.cpp">
       <Filter>sources\core\profiling</Filter>
     </ClCompile>
-    <ClCompile Include="sources\core\task\TaskSystemEnki.cpp">
-      <Filter>sources\core\task</Filter>
-    </ClCompile>
     <ClCompile Include="sources/core/task/diagnostics/TaskSystemStress.cpp">
       <Filter>sources\core\task\diagnostics</Filter>
     </ClCompile>
     <ClCompile Include="sources/core/task/TaskSystemLockFree.cpp">
-      <Filter>sources\core\task</Filter>
-    </ClCompile>
-    <ClCompile Include="sources/core/task/TaskSystemTBB.cpp">
       <Filter>sources\core\task</Filter>
     </ClCompile>
     <ClCompile Include="sources/core/threading/ThreadRole.cpp">
@@ -1894,12 +1882,6 @@
     </ClInclude>
     <ClInclude Include="sources/core/threading/RenderThread.h">
       <Filter>sources\core\threading</Filter>
-    </ClInclude>
-    <ClInclude Include="sources/core/task/TaskSystemEnki.h">
-      <Filter>sources\core\task</Filter>
-    </ClInclude>
-    <ClInclude Include="sources/core/task/TaskSystemTBB.h">
-      <Filter>sources\core\task</Filter>
     </ClInclude>
     <ClInclude Include="sources/input/ActionMap.h">
       <Filter>sources\input</Filter>

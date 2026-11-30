@@ -266,7 +266,6 @@ public:
 
     // Initialize device/queue/swap/RTV/DSV plus frame resources and the fence
     void InitD3D12(HWND window, UINT width, UINT height);
-    void InitFence(); // kept for compatibility; does nothing if already initialized
 
     // Frame cycle
     void BeginFrame();                 // waits for its frame, resets allocator and command list

@@ -103,7 +103,6 @@ THIRD_PARTY = [
     ("Jolt Physics", "https://github.com/jrouwe/JoltPhysics", "third_party/JoltPhysics/LICENSE", None),
     ("meshoptimizer", "https://github.com/zeux/meshoptimizer", "third_party/meshoptimizer/LICENSE.md", None),
     ("DirectXTex", "https://github.com/microsoft/DirectXTex", "third_party/DirectXTex/LICENSE", None),
-    ("enkiTS", "https://github.com/dougbinks/enkiTS", "third_party/enkiTS/License.txt", None),
     ("zlib", "https://zlib.net", "third_party/zlib/LICENSE", None),
     ("Zstandard", "https://github.com/facebook/zstd", "third_party/zstd/LICENSE", None),
     ("cgltf", "https://github.com/jkuhlmann/cgltf", None, "Copyright (c) 2018-2021 Johannes Kuhlmann"),

@@ -6049,6 +6049,20 @@ Debug, реестр настроек и таблица графики, вкла�
   44 `#if WITH_EDITOR` в `rendering/` → фича редактора; библиотеки по слоям (**В3**) — с линковочной проверкой
   нижнего слоя (§5, R11): сами библиотеки направление зависимостей не держат.
 
+  **Сделано R11 (2026-11-30), по ответам В3 и В4.** Библиотек по слоям нет (В3: один exe и храповик include). Удалено:
+  `Renderer::InitFence` — пустая обёртка, звавшая `FrameScheduler::InitFence` второй раз после настоящего вызова;
+  бэкенды `TaskSystem` TBB и enkiTS (В4) — `TaskSystemTBB.*`, `TaskSystemEnki.*`, статическая библиотека enkiTS
+  (`third_party/third_party_tasks.vcxproj`, `third_party/enkiTS/`, её ссылка из `test_cube.vcxproj`, проект в
+  `test_cube.sln`, строка лицензии в `tools/build_dist.py`); `TaskSystem.h` включает только `TaskSystemLockFree.h`.
+  Сама TBB осталась: `AssetImporter.cpp` зовёт `tbb::parallel_for` (кубические карты) — её `tbb12.dll`, пути и
+  лицензия на месте. Конфигурации `Debug|Win32`, `Release|Win32`, `Release_Editor|Win32` — из `test_cube.vcxproj` (по
+  три блока на конфигурацию), платформа x86 — из `test_cube.sln` (у всех проектов). Проверено: `test_cube.sln` Debug x64
+  собирается (решение читается); Debug, Release_Editor, Release, Shipping, Development, Cook; `model_reaper`; обе
+  регрессии PASS; `check_*.py` (с `check_shaders`) и `settings_names.py` 0; Release `--scene-stress=150 --rt-audit`
+  CLEAN, `rt audit: PASS`. Не сделано: папка `bckp/` — не в git (`content.zip`, 472 МБ, и снимок профиля): удаление
+  необратимо, ждёт слова владельца; 78 `#if WITH_EDITOR` в 20 файлах `rendering/` → фича редактора через интерфейс R8 —
+  это раскладка MRT G-буфера и прозрачных PSO (канал object-id) и материалы обводки, не уборка: отдельный шаг.
+
 ### 11.3 Как проверять
 
 Тип шага определяет набор. Команды — в 11.5.
