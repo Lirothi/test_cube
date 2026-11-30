@@ -16,12 +16,84 @@
 #include <cstddef>
 #include <cstring>
 #include <type_traits>
+#include <utility>
 #include <vector>
 
 #include "core/threading/ThreadRole.h"
 
 namespace knob
 {
+// A struct knob has no padding (architecture review 10.1, item 8). The exchange compares bytes, and a padding byte is
+// no value: two copies with the same fields may differ there (a struct built on the stack and assigned), and the
+// exchange would see a change nobody made and copy the game's struct over one the render half made.
+// std::has_unique_object_representations says it for integers but refuses every float (+0 and -0, the NaNs), and a
+// float compared by its bits is just what the exchange wants. So the question is only whether the fields fill the
+// struct: an aggregate is built from one SizeField per field, each adding its field's filled size (an array field
+// takes one per element, a struct field is asked the same question).
+namespace detail
+{
+template <class T>
+constexpr std::size_t FilledBytes();
+
+struct AnyField
+{
+    template <class U>
+    operator U() const; // declared only: FieldCount asks whether T{...} compiles
+};
+
+struct SizeField
+{
+    std::size_t* bytes;
+    template <class U>
+    constexpr operator U() const
+    {
+        *bytes += FilledBytes<U>();
+        return U{};
+    }
+};
+
+template <class T, class... Fields>
+constexpr std::size_t FieldCount()
+{
+    if constexpr (requires { T{ Fields{}..., AnyField{} }; })
+    {
+        return FieldCount<T, Fields..., AnyField>();
+    }
+    else
+    {
+        return sizeof...(Fields);
+    }
+}
+
+template <class T>
+constexpr std::size_t FilledBytes()
+{
+    if constexpr (std::is_class_v<T>)
+    {
+        return []<std::size_t... I>(std::index_sequence<I...>) {
+            std::size_t bytes = 0;
+            const T value{ (static_cast<void>(I), SizeField{ &bytes })... };
+            static_cast<void>(value);
+            return bytes;
+        }(std::make_index_sequence<FieldCount<T>()>{});
+    }
+    else
+    {
+        return sizeof(T);
+    }
+}
+
+template <class T>
+inline constexpr bool kNoPadding = FilledBytes<T>() == sizeof(T);
+
+// The check checks: a hole after a bool, a hole before a nested struct's neighbour, and the same struct filled.
+struct HoleProbe { bool a; int b; };
+struct FilledProbe { int a; float b; bool c; unsigned char tail[3]; };
+struct NestedHoleProbe { FilledProbe inner; double d; };
+static_assert(!kNoPadding<HoleProbe> && kNoPadding<FilledProbe> && !kNoPadding<NestedHoleProbe>,
+              "knob::detail::kNoPadding must see padding");
+} // namespace detail
+
 struct Entry
 {
     void* game = nullptr;
@@ -41,6 +113,13 @@ template <class T>
 bool Register(T& game, T& render, const char* name)
 {
     static_assert(std::is_trivially_copyable_v<T>, "a knob is copied byte for byte");
+    if constexpr (std::is_class_v<T>)
+    {
+        static_assert(std::is_aggregate_v<T>, "a struct knob is a plain aggregate: its fields are counted");
+        static_assert(detail::kNoPadding<T>,
+                      "a struct knob is compared byte for byte: no padding -- spell the hole as a zeroed field "
+                      "(unsigned char padding[n] = {})");
+    }
     Entry e;
     e.game = &game;
     e.render = &render;

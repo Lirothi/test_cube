@@ -76,7 +76,7 @@ void Profiler::CollectGpuResolvedSamples(std::vector<ScopeSample>& sampleOut,
     size_t count = 0;
     for (UINT i = 0; i < kGpuReadbackFrameSlots; ++i) {
         const auto& batch = gpuResolvedBatches_[i];
-        if (batch.queryCount && batch.fenceValue != UINT64_MAX && completed >= batch.fenceValue) { ready[count++] = i; }
+        if (batch.queryCount && completed >= batch.fenceValue) { ready[count++] = i; }
     }
     if (!count) { return; }
     std::sort(ready.begin(), ready.begin() + count, [this](UINT a, UINT b) {

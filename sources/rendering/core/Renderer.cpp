@@ -144,7 +144,7 @@ void Renderer::Shutdown()
 
     // 0) Fully wait for the GPU (and close all outstanding command lists)
     if (hasDevice && hasQueue && hasFence) {
-        WaitForPreviousFrame(); // your full-synchronization helper :contentReference[oaicite:2]{index=2}
+        WaitForPreviousFrame(); // the full synchronization: both queues drained, the RHI thread's ops done
     }
     frame_.Queue().SetThreaded(false); // G10b: the RHI thread is joined; anything after this runs inline
     // R16.1: the GPU is idle -- what still waits for its frame goes now, and what the teardown below retires goes at once.
@@ -218,7 +218,7 @@ void Renderer::Shutdown()
     frame_.Timeline().Clear();
 
     // 2) Offscreen targets (G-Buffer/Light/Scene/Depth) — destroy these first
-    DestroyDeferredTargets(); // properly resets resources and heaps, and clears knownStates_ :contentReference[oaicite:4]{index=4}
+    DestroyDeferredTargets(); // resets the targets' resources and heaps, and clears knownStates_
 
     // 2b) P1: the persistent exposure buffers. Before the canonical clear below, so they undeclare
     // themselves properly instead of being swept by it.

@@ -25,13 +25,22 @@ namespace physics
             bool registered = false;    // the worlds know it: its first motion
         };
 
+        // A buoyant object and its entry: CollectFloaters reads the motion every frame without a lookup (the reconciliation
+        // of 2026-11-30: a find per floater, ~90 on wind_test, was +0.007 ms of Scene::Tick). A value of an unordered_map
+        // keeps its address until it is erased, and ObjectDetached erases the entry and drops the floater together.
+        struct Floating
+        {
+            RenderableObject* object = nullptr;
+            const ObjectEntry* entry = nullptr;
+        };
+
         // Never destroyed: objects living in statics are torn down after function-local statics made later, and a link's
         // ObjectDetached from a destructor must not find the table gone.
         struct ObjectTable
         {
             std::mutex mutex;
             std::unordered_map<const RenderableObjectBase*, ObjectEntry> entries;
-            std::vector<RenderableObject*> floaters; // the buoyant ones, in the order they became so
+            std::vector<Floating> floaters; // the buoyant ones, in the order they became so
         };
         ObjectTable& TheTable()
         {
@@ -42,7 +51,7 @@ namespace physics
         void DropFloater(ObjectTable& table, const RenderableObjectBase* object)
         {
             table.floaters.erase(std::remove_if(table.floaters.begin(), table.floaters.end(),
-                                                [object](const RenderableObject* f) { return static_cast<const RenderableObjectBase*>(f) == object; }),
+                                                [object](const Floating& f) { return static_cast<const RenderableObjectBase*>(f.object) == object; }),
                                  table.floaters.end());
         }
 
@@ -188,7 +197,7 @@ namespace physics
         {
             entry.buoyant = buoyant;
             ObjectTable& table = TheTable(); // under Change's lock
-            if (buoyant) { table.floaters.push_back(&object); }
+            if (buoyant) { table.floaters.push_back(Floating{ &object, &entry }); }
             else { DropFloater(table, &object); }
             return true; // kinematic against static
         });
@@ -208,10 +217,6 @@ namespace physics
         out.clear();
         ObjectTable& table = TheTable();
         std::lock_guard<std::mutex> lock(table.mutex);
-        for (RenderableObject* object : table.floaters)
-        {
-            const auto it = table.entries.find(object);
-            out.push_back(Floater{ object, it != table.entries.end() && it->second.motion == Motion::Dynamic });
-        }
+        for (const Floating& f : table.floaters) { out.push_back(Floater{ f.object, f.entry->motion == Motion::Dynamic }); }
     }
 } // namespace physics

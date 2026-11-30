@@ -461,8 +461,13 @@ void Profiler::EndFrame() {
                 ? queueSignalHook_(gpuQueue_[q], gpuDrainFence_[q].Get(), batch.fenceValue) // G10: the queues' road
                 : SUCCEEDED(gpuQueue_[q]->Signal(gpuDrainFence_[q].Get(), batch.fenceValue));
             if (!signalled) {
-                LOG_ERROR(logging::LogCategory::Profiling, "GPU profiler fence signal failed on queue {}", q);
-                batch.fenceValue = UINT64_MAX; // never reuse a slot whose completion is unknown
+                // The batch keeps its value (architecture review 10.16, item 6): the next batch's signal, behind this
+                // frame's work on the same queue, carries a greater one, and its completion is this batch's too. Marked
+                // never-complete instead, the slot was never read nor freed: the ring stopped recording when it came
+                // round to it, and a capture holding its frame drained for ever.
+                LOG_ERROR(logging::LogCategory::Profiling,
+                    "GPU profiler fence signal failed on queue {} (frame {}): its samples are read after the next batch's",
+                    q, frameNo_);
                 break;
             }
         }

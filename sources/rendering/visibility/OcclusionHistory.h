@@ -91,6 +91,9 @@ struct OcclusionSettings
     // stage runs -- its query would only feed the verdict bit the GPU test already supersedes.
     // true = the pre-S6 behaviour (both systems test it), the A/B lever: --set=vis.indirectQueries:1
     bool  indirectQueries = false;
+    // A knob is compared byte for byte (core/threading/Knob.h): the struct's tail after the bool is a field, zeroed,
+    // not padding a stack copy could fill with anything.
+    unsigned char padding[3] = {};
 };
 inline OcclusionSettings g_occlusion;
 inline OcclusionSettings g_occlusion_game;

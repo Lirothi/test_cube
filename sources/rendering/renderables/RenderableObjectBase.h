@@ -60,9 +60,12 @@ namespace worldlinks { void Changed(RenderableObjectBase& object, std::uint8_t l
 
 // Architecture plan R7.3: a class that answers As<Class>() (RenderableObjectBase::QueryCapability) -- its tag (one address
 // a class, no central list of types) and its name as the owner of that tag (As<T> refuses a T whose tag is a base's).
+// Not const: the tag IS its address, and the linker's /OPT:ICF may give identical read-only data one address -- two
+// classes would then answer each other's As<T>, a static_cast to the wrong type. Writable data is never folded (the
+// reconciliation of 2026-11-30; LLVM's `static char ID` is the same idiom).
 #define TC_RENDERABLE_CAPABILITY(Class) \
     using CapabilityOwner = Class;      \
-    static inline const char kCapabilityTag = 0
+    static inline char kCapabilityTag = 0
 
 enum class SceneObjectSyncReason
 {
@@ -101,14 +104,18 @@ struct RenderBatchKey
 // (SyncSwitchesToRender, SyncSceneState: Scene::Sync) or with the render half parked. The game's copies -- the
 // visibility (gameVisible_), RenderableObject's position (pos_) and shadow switch (gameCastsShadow_) -- are what the
 // editor, the buoyancy and the game write at any time; --rt-audit hashes every field here (kObjectRenderStateFields).
+// The flags first: the queues read IsVisible() of every object every frame (SceneRenderQueue::Bucketize, BucketizeCull),
+// and behind the two matrices and the position it lay at the object's byte ~170, two cache lines past the vptr and the
+// layer mask the same loop reads -- R7.1 made BucketizeCull 0.004 -> 0.007 ms on wind_test that way (architecture plan,
+// the reconciliation of 2026-11-30). The field table below goes by offsetof: the order is free.
 struct ObjectRenderState
 {
-    Math::mat4 model;        // as the frame draws it: the authored S*R*T with the render offset (RenderableObject)
-    Math::mat4 prevModel;    // last frame's: the motion vectors
-    Math::float3 position{}; // the position as the hand-over took it (RenderableObject::GetRenderPosition)
     bool visible = true;     // IsVisible: the queues, the casters, RT
     bool castsShadow = true; // RenderableObject's shadow switch (CastsShadow)
     bool moved = false;      // the model matrix moved this frame (RenderableObject::MovedThisFrame, Step 7)
+    Math::float3 position{}; // the position as the hand-over took it (RenderableObject::GetRenderPosition)
+    Math::mat4 model;        // as the frame draws it: the authored S*R*T with the render offset (RenderableObject)
+    Math::mat4 prevModel;    // last frame's: the motion vectors
 };
 
 // R7.1: ObjectRenderState's fields by name -- what --rt-audit hashes one by one (Scene::HashFrozenState) and its

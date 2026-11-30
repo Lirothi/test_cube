@@ -35,6 +35,7 @@ struct ProfilerTestAccess {
     static void SetTraceEventLimit(Profiler& p, size_t limit) { std::lock_guard<std::mutex> lock(p.mtx_); p.traceEventLimit_ = limit; }
     static size_t DefaultTraceEventLimit() { return Profiler::kTraceEventLimit; }
     static size_t TraceFilesKept() { return Profiler::kTraceFilesKept; }
+    static UINT ReadbackSlots() { return Profiler::kGpuReadbackFrameSlots; }
 };
 
 namespace {
@@ -328,6 +329,57 @@ void GpuTests(Profiler& p) {
     End(p); WaitQueue(device.Get(), direct.Get()); WaitQueue(device.Get(), compute.Get());
     p.BeginFrame(212); p.CollectGpuResults(); End(p);
     Check(Find(p, "Regression.GpuInner", true).usages == 7, "query exhaustion drops excess nested scopes safely");
+
+    // Architecture review 10.16 p. 6: a batch whose drain-fence signal was refused got fenceValue UINT64_MAX, so its
+    // slot was never read nor freed -- the ring stopped recording when it came round to it, and a capture holding its
+    // frame never finished. One frame's signal refused (the hook, as the queues' road would on a refusal): the GPU
+    // samples go on past two turns of the ring, and a capture over that frame is written with every frame's sample.
+    {
+        const auto refused = Profiler::RegisterTraceLiteral(L"Regression.SignalRefused");
+        constexpr uint64_t first = 400, failing = 401, captured = 4;
+        const uint64_t last = failing + 2 * ProfilerTestAccess::ReadbackSlots() + 2;
+        const std::string before = p.GetTraceCaptureStatus().lastPath;
+        uint64_t now = 0;
+        size_t refusals = 0;
+        p.SetQueueSignalHook([&](ID3D12CommandQueue* queue, ID3D12Fence* fence, UINT64 value) {
+            if (now == failing) { ++refusals; return false; }
+            return SUCCEEDED(queue->Signal(fence, value));
+        });
+        p.RequestTraceCapture(static_cast<uint32_t>(captured));
+        bool recording = true;
+        for (uint64_t frame = first; frame <= last; ++frame) {
+            now = frame;
+            p.BeginFrame(frame);
+            p.CollectGpuResults();
+            Commands list(device.Get(), D3D12_COMMAND_LIST_TYPE_DIRECT);
+            { Profiler::ScopedGpu scope(list.list.Get(), refused); }
+            recording = recording && ProfilerTestAccess::QueryCount(p) == 2;
+            Hr(list.list->Close());
+            ID3D12CommandList* one[] = { list.list.Get() };
+            direct->ExecuteCommandLists(1, one);
+            End(p);
+            WaitQueue(device.Get(), direct.Get()); WaitQueue(device.Get(), compute.Get());
+        }
+        p.SetQueueSignalHook(nullptr);
+        ProfilerTestAccess::FlushWriter(p);
+        const auto after = p.GetTraceCaptureStatus();
+        size_t sampled = 0;
+        if (!after.pending && !after.lastPath.empty() && after.lastPath != before) {
+            std::ifstream input(after.lastPath);
+            const auto trace = nlohmann::json::parse(input);
+            for (const auto& e : trace["traceEvents"]) {
+                if (e.value("ph", "") != "X" || e.value("name", "") != "Regression.SignalRefused") { continue; }
+                const auto frame = e["args"]["frame"].get<uint64_t>();
+                sampled += frame >= first && frame < first + captured ? 1u : 0u;
+            }
+        }
+        LOG_INFO(logging::LogCategory::Profiling,
+            "signal refused at frame {} ({} refusal): recording through frame {} {}, capture pending={} file={} ({} of {} "
+            "frames sampled)", failing, refusals, last, recording ? "kept" : "STOPPED", after.pending, after.lastPath,
+            sampled, captured);
+        Check(refusals == 1 && recording && !after.pending && sampled == captured,
+            "a refused drain-fence signal strands no ring slot: recording goes on, the capture over it is written");
+    }
     p.ShutdownGpu();
     WaitQueue(device.Get(), direct.Get()); WaitQueue(device.Get(), compute.Get());
     size_t findings = 0;

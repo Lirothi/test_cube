@@ -252,6 +252,35 @@ namespace
 
     // ---- scenarios ------------------------------------------------------------------------------
 
+    // First, before anything sets a threshold: every category starts at its build's default (Info without
+    // asserts, Debug with them). The table once listed 15 values for 18 categories, and the three it left out
+    // (physics, vfs, cook) started at Trace in every build -- the VFS's Debug lines in a Shipping log.
+    void ScenarioDefaultThresholds()
+    {
+        Log("\n[default thresholds]\n");
+#if defined(NDEBUG)
+        const logging::LogLevel expected = logging::LogLevel::Info;
+#else
+        const logging::LogLevel expected = logging::LogLevel::Debug;
+#endif
+        std::string wrong;
+        for (std::size_t i = 0; i < logging::kLogCategoryCount; ++i)
+        {
+            const auto category = static_cast<logging::LogCategory>(i);
+            const logging::LogLevel level = logging::GetCategoryThreshold(category);
+            if (level != expected)
+            {
+                wrong += wrong.empty() ? "" : ", ";
+                wrong += logging::LogCategoryName(category);
+                wrong += '=';
+                wrong += logging::LogLevelName(level);
+            }
+        }
+        Log("%u categories, expected %s; wrong: %s\n", static_cast<unsigned>(logging::kLogCategoryCount),
+            std::string(logging::LogLevelName(expected)).c_str(), wrong.empty() ? "none" : wrong.c_str());
+        Check(wrong.empty(), "every category starts at the build's default threshold");
+    }
+
     void ScenarioSelfTests()
     {
         Log("\n[self-tests]\n");
@@ -783,6 +812,7 @@ int RunLogStress(const char* commandLine)
 #endif
     );
 
+    ScenarioDefaultThresholds();
     ScenarioSelfTests();
     ScenarioCommandLine();
     ScenarioAccounting();

@@ -21,6 +21,7 @@
 #include <new>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace logging
@@ -50,14 +51,20 @@ namespace logging
 
         // Everything at namespace scope is constant-initialised: a record submitted from another
         // TU's static initializer must find a working (fallback) logger, never a half-built one.
-        std::array<std::atomic<std::uint8_t>, kLogCategoryCount> g_thresholds =
+        //
+        // One threshold a category, made by the categories' count. Listed by hand, the list stayed
+        // 15 long while the categories grew to 18, and std::array zeroes what its list leaves out:
+        // physics, vfs and cook started at Trace in every build (the VFS's Debug lines in a
+        // Shipping log). --log-stress checks it first ("default thresholds").
+        template <std::size_t... Index>
+        constexpr std::array<std::atomic<std::uint8_t>, sizeof...(Index)> DefaultThresholds(
+            std::index_sequence<Index...>) noexcept
         {
-            kDefaultThresholdValue, kDefaultThresholdValue, kDefaultThresholdValue,
-            kDefaultThresholdValue, kDefaultThresholdValue, kDefaultThresholdValue,
-            kDefaultThresholdValue, kDefaultThresholdValue, kDefaultThresholdValue,
-            kDefaultThresholdValue, kDefaultThresholdValue, kDefaultThresholdValue,
-            kDefaultThresholdValue, kDefaultThresholdValue, kDefaultThresholdValue
-        };
+            return { (static_cast<void>(Index), kDefaultThresholdValue)... };
+        }
+
+        constinit std::array<std::atomic<std::uint8_t>, kLogCategoryCount> g_thresholds =
+            DefaultThresholds(std::make_index_sequence<kLogCategoryCount>{});
 
         std::atomic<std::uint64_t> g_sequence{ 0 };
         std::atomic<std::uint64_t> g_frame{ kInvalidLogFrame };

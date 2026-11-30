@@ -15,9 +15,9 @@ class IInstanceable
 {
 public:
     // Architecture plan R7.3: As<IInstanceable>() (RenderableObjectBase::QueryCapability) -- TC_RENDERABLE_CAPABILITY's
-    // two lines, spelled out: this header does not include the base's.
+    // two lines, spelled out: this header does not include the base's (not const, as there: the tag is its address).
     using CapabilityOwner = IInstanceable;
-    static inline const char kCapabilityTag = 0;
+    static inline char kCapabilityTag = 0;
 
     virtual ~IInstanceable() = default;
 
