@@ -3,6 +3,7 @@
 #include <d3d12.h>
 #include <wrl/client.h>
 
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <mutex>
@@ -12,6 +13,10 @@
 #include "rhi/Device.h"
 #include "rhi/FrameScheduler.h"
 #include "rhi/RhiQueue.h"
+#include "rhi/SubmitTimeline.h"
+
+class FrameResource;
+class SwapchainManager;
 
 namespace rhi
 {
@@ -19,7 +24,9 @@ namespace rhi
 // the frame fences and per-frame resources (FrameScheduler), the one road to the queues for a frame in flight
 // (RhiQueue, game thread plan G10), the tickets of the last two submissions, the game half's deferred queue work
 // (G7) and the waits for the GPU with their counters (R16.10). Was Renderer's; Renderer owns one (RhiFrame()) and
-// its old methods forward here. Recording and submission (SubmitTimeline, SubmitFrame_) stay with Renderer (R4.5e).
+// its old methods forward here. R4.5e: and the frame's RHI half -- the slot's beginning (WaitForSlot, BeginSlot), the
+// frame number, the submission timeline and the per-slot segments, the queues' half of a frame (Submit). Renderer
+// still records the lists and gathers them (its list statistics and default bindings are the renderer's).
 class Frame
 {
 public:
@@ -74,8 +81,46 @@ public:
     bool SignalOrDefer(ID3D12Fence* fence, UINT64 value);
     void FlushHandOverSubmits(); // Scene::Sync, and where the game half parks the render half
 
+    // Architecture plan R4.5e1: the RHI half of a frame's beginning, around the renderer's (Renderer::BeginFrame). WaitForSlot:
+    // frame.rhiThread switched (with everything handed over run first), the RHI thread at most one frame behind (UE's
+    // GTSyncType 0 -- game N + 2, render N + 1, RHI N), this slot's fence passed on both queues. BeginSlot: the frame number
+    // advanced, the slot's pools reset for reuse -- allocators, lists, the descriptor and sampler rings, the upload ring.
+    void WaitForSlot(UINT slot, bool deviceRemovalCheck);
+    void BeginSlot(UINT slot, FrameResource* resources, ID3D12Device* device);
+    // The frame number: advanced by BeginSlot, the one every "done by its frame NUMBER" question asks about.
+    std::uint64_t FrameNumber() const { return frameNumber_; }
+
+    // R4.5e2: the per-frame submission timeline the pass workers register their lists into, and a slot's segments -- one
+    // per contiguous same-queue run of batches (step 6). One set per frame slot (G10b): the RHI thread submits slot k's
+    // while the next frame gathers into the other, and BeginFrame waits for the RHI thread to have submitted a slot's
+    // before the slot records again.
+    SubmitTimeline& Timeline() { return timeline_; }
+    std::vector<SubmitTimeline::Submission>& Segments(UINT slot) { return segments_[slot]; }
+
+    // R4.5e3 (was Renderer::SubmitFrame_): the queues' half of a frame -- one operation of the RHI road (Queue). What it
+    // needs of the frame that recorded it travels with it (the RHI thread of G10b runs it while the next frame records).
+    struct FrameSubmit
+    {
+        UINT frameIndex = 0;       // the backbuffer this frame drew (and its slot's segments)
+        UINT predictedNext = 0;    // the one the next frame draws (FLIP_DISCARD goes round the kFrameCount buffers)
+        std::uint64_t totalFrame = 0;
+        bool vsync = false;
+        bool orderProbe = false;   // render::g_asyncOrderProbe as the frame recorded it
+        ID3D12CommandList* emptyCompute = nullptr; // --async-empty-submit's list, from the slot's pool
+    };
+    // The segments with their cross-queue edges, --async-empty-submit's list, Present, the frame fence. Present throws on
+    // a failure; the caller reports the device removal.
+    void Submit(const FrameSubmit& submit, SwapchainManager& swapchain);
+
 private:
     Device& device_;
+    std::uint64_t frameNumber_ = 0; // R4.5e1
+    SubmitTimeline timeline_;       // R4.5e2
+    std::array<std::vector<SubmitTimeline::Submission>, render::kFrameCount> segments_;
+    // Step 8: (producer batch -> cross-queue fence value) for this frame, in submission order. Carries the FENCE too, because
+    // there is one per producing queue (FrameScheduler: a fence with two writers is not monotonic).
+    std::vector<std::pair<size_t, FrameScheduler::CrossQueuePoint>> crossQueueSignals_;
+    FrameScheduler::CrossQueuePoint asyncOrderProbeValue_{}; // last frame's edge (--async-order-probe)
     FrameScheduler scheduler_;
     RhiQueue rhi_;
     RhiQueue::Ticket lastSubmit_ = 0;

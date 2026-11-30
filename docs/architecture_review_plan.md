@@ -4621,6 +4621,27 @@ Debug, реестр настроек и таблица графики, вкла�
   `SubmitFrame_` и Present). Делается после R8 (одна точка простоя): R8 перестраивает тот же `BeginFrame`
   (`ApplyPendingResize`, пересоздание целей), и разрезать его дважды — двойная работа.
 
+  **Сделано R4.5e (2026-11-30, после R8; e1-e3 одним коммитом).** RHI-половина кадра — `rhi::Frame`. e1: `BeginFrame`
+  разведён на шаги — рендерные (ресайз, пачка целей, статистика конвейера, превью инспектора, DLSS, службы) остались в
+  `Renderer`, RHI-шаги — `Frame::WaitForSlot` (переключение потока RHI, поток RHI не дальше кадра позади, наблюдение за
+  удалением устройства, забор слота на обеих очередях, проверка кольца загрузок) и `Frame::BeginSlot` (номер кадра,
+  проверка «слот прошёл забор» и сброс пулов слота); номер кадра — `Frame::FrameNumber()` (`Renderer::GetTotalFrameNumber`
+  пересылает, восемь мест `Renderer.cpp`). e2: таймлайн отправки и сегменты по слотам — `Frame::Timeline()` /
+  `Segments(slot)`; запись списков (`Begin/EndThreadCommandList`, пачки) и сборка сегментов остались в `Renderer`: им нужны
+  его статистика списков и привязки по умолчанию (`RecordBindDefaultsNoClear` для подменного драйвера). e3:
+  `Renderer::SubmitFrame_` — `Frame::Submit(submit, swapchain)`, тело дословно, кроме имён членов (`scheduler_`,
+  `segments_`, `device_.Queue()`); сигналы между очередями и пробный забор `--async-order-probe` — члены `Frame`;
+  отчёт об удалении устройства при сбое Present — у вызывающего (операция дороги RHI в `ExecuteTimelineAndPresent`
+  ловит и перебрасывает), не в RHI. Проверено: Debug, Release_Editor, Release; `check_*.py` и `settings_names.py` 0;
+  CRLF; обе регрессии PASS; `--renderer-submission-stress` `failures: 0`; порядок отправки (`--dump-submit-order`,
+  wind_test, первый кадр, 62 строки) — эталон (Release на R8.5) и после побайтно одинаковы, кроме адресов двух безымянных
+  списков (пролог профайлера, эпилог — печатаются указателем, шум между запусками одного exe; нормализуются); Release
+  `--scene-stress=150 --rt-audit` CLEAN, `rt audit: PASS` — с потоком RHI, без него (`frame.rhiThread:0`) и на одном
+  потоке (`frame.renderThread:0`); Debug `--scene-stress=12` CLEAN. По пути: Release_Editor дважды падал C1002 (нехватка
+  кучи в LTCG) — первый раз рядом с 27-гигабайтным GBV-стрессом, второй уже без него: испорчено инкрементальное
+  состояние LTCG (`.iobj` / `.ipdb`); удалены, собралось; Release-проверки тех двух заходов шли на старом exe и не
+  засчитаны.
+
   **Сделано R4 целиком, тип C (2026-11-26).** Шесть конфигураций (Debug, Release_Editor, Release, Shipping,
   Development, Cook) — 0 ошибок и предупреждений. Полный `--scene-stress-gbv` (Debug, отдельный стол; разрешение
   владельца 2026-11-26 на R4, R6, R8): CLEAN, 300 итераций за 905 с, ни одной строки `(ERROR|CORRUPTION|WARNING)

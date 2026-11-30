@@ -514,7 +514,7 @@ public:
     FrameResource* GetFrameResource() { return frame_.Scheduler().GetFrameResource(currentFrameIndex_); }
 
     UINT GetCurrentFrameIndex() const { return currentFrameIndex_; }
-    uint64_t GetTotalFrameNumber() const { return totalFrameNumber_; }
+    uint64_t GetTotalFrameNumber() const { return frame_.FrameNumber(); } // R4.5e1: the number is rhi::Frame's
     // Bumped by every CreateDeferredTargets (boot, resize, DLSS/render-scale/fog-grid changes).
     // Anything cached INSIDE a DeferredTargets resource must key on this rather than on the
     // resource's address: the recreation frees and reallocates same-sized objects, so a new
@@ -890,7 +890,7 @@ private:
     // Runs at the end of the first BeginFrame that has frame resources, then never again.
     void ProbeComputeLaneOnce();
     // Async-compute step 2: one empty COMPUTE list per frame (see render::g_asyncEmptySubmit), recorded with the frame
-    // and submitted by SubmitFrame_.
+    // and submitted by rhi::Frame::Submit.
     ID3D12CommandList* RecordEmptyComputeWork();
     // Async-compute step 5/6: the emission-side queue-legality backstop, called from BOTH places
     // that emit a compiled barrier point (Transition and EmitPoint).
@@ -923,27 +923,8 @@ private:
     std::array<bool, render::kFrameCount> listStatsArmed_{};     // the slot's queries were recorded
     std::vector<std::array<char, 48>> listStatsNames_; // [slot * kListStatsPerFrame + i]
 
-    SubmitTimeline submitTimeline_;
-    // Step 6: the frame's submissions, one per contiguous same-queue run of batches. One set per frame slot (G10b): the
-    // RHI thread submits slot k's while the next frame gathers into the other, and BeginFrame waits for the RHI thread
-    // to have submitted a slot's before the slot records again.
-    std::array<std::vector<SubmitTimeline::Submission>, render::kFrameCount> submitSegments_;
-    // Step 8: (producer batch -> cross-queue fence value) for this frame, in submission order.
-    // batch -> the edge that batch signalled. Carries the FENCE too, because there is one per
-    // producing queue now (FrameScheduler: a fence with two writers is not monotonic).
-    std::vector<std::pair<size_t, FrameScheduler::CrossQueuePoint>> crossQueueSignals_;
-    // G10a: the queue's half of ExecuteTimelineAndPresent -- one operation of the RHI road (rhi::Frame::Queue). What it needs of the frame that
-    // recorded it travels with it (the RHI thread of G10b runs it while the next frame records).
-    struct FrameSubmit
-    {
-        UINT frameIndex = 0;       // the backbuffer this frame drew (and its slot's submitSegments_)
-        UINT predictedNext = 0;    // the one the next frame draws (FLIP_DISCARD goes round the kFrameCount buffers)
-        std::uint64_t totalFrame = 0;
-        bool vsync = false;
-        bool orderProbe = false;   // render::g_asyncOrderProbe as the frame recorded it
-        ID3D12CommandList* emptyCompute = nullptr; // --async-empty-submit's list, from the slot's pool
-    };
-    void SubmitFrame_(const FrameSubmit& submit);
+    // R4.5e: the submission timeline, the per-slot segments, the cross-queue signals and the queues' half of a frame
+    // (FrameSubmit, Submit) are rhi::Frame's (frame_).
 
     // Per-frame deferred render targets + their CPU descriptor heaps
     RenderTargetManager rtManager_;
@@ -991,7 +972,6 @@ private:
     float fps_ = 0.0f;
     float fpsAlpha_ = 0.99f; // exponential smoothing: 0..1 (higher is smoother)
 
-    uint64_t totalFrameNumber_ = 0;
     bool     shaderHotReloadEnabled_ = true;
     float    shaderWatchIntervalSec_ = 1.0f; // once per second
     float    shaderWatchAccumSec_ = 0.0f;
@@ -1000,7 +980,6 @@ private:
 
     // D3D12 core (device/queue), presentation surface, frame pacing
     bool computeLaneProbed_ = false;  // async-compute step 1: the probe runs at most once
-    FrameScheduler::CrossQueuePoint asyncOrderProbeValue_{}; // last frame's edge (--async-order-probe)
 
     rhi::Device                       graphicsDevice_;
     SwapchainManager                  swapchain_;
