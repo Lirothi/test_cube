@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <cstring> // WriteViewData's memcpy
 #include <array>
 #include <cmath>
 #include <cstdint>
@@ -1476,3 +1477,29 @@ private:
                                                    const vfx::WindState* wind) const;
     void EnsureAllocResources(Renderer* renderer); // create the alloc buffers + descriptors
 };
+
+// The view-data ring's write. Architecture plan R8.4: defined here, not in VirtualShadowMap.cpp, since the request and
+// the render passes (VirtualShadowMap_Request.cpp, VirtualShadowMap_Render.cpp) each instantiate it with their own fill.
+template <typename Fill>
+D3D12_CPU_DESCRIPTOR_HANDLE VirtualShadowMap::WriteViewData(std::uint32_t slot, std::uint32_t count, Fill&& fill)
+{
+    if (!viewDataPtr_ || slot >= kViewDataSlots) { return {}; }
+    count = std::min(count, views_);
+    // Write-combined memory: each record is built on the stack and copied, never read back.
+    std::uint8_t* dst = viewDataPtr_ + static_cast<size_t>(slot) * views_ * sizeof(vsm::ViewGpuData);
+    for (std::uint32_t i = 0; i < count; ++i)
+    {
+        vsm::ViewGpuData r{};
+        r.bits.w = vsm::kRemapKeep;
+        fill(i, r);
+        std::memcpy(dst + static_cast<size_t>(i) * sizeof(r), &r, sizeof(r));
+    }
+    vsm::ViewGpuData def{};
+    def.bits.w = vsm::kRemapKeep;
+    for (std::uint32_t i = count; i < viewDataHigh_[slot]; ++i)
+    {
+        std::memcpy(dst + static_cast<size_t>(i) * sizeof(def), &def, sizeof(def));
+    }
+    viewDataHigh_[slot] = count;
+    return viewDataSrv_[slot];
+}

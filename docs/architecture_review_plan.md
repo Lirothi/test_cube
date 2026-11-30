@@ -5702,6 +5702,17 @@ Debug, реестр настроек и таблица графики, вкла�
   `settings_names.py` 0; CRLF; обе регрессии PASS; Release `--scene-stress=150 --rt-audit` CLEAN, `rt audit: PASS`; Debug
   `--scene-stress=12` CLEAN, ошибок 0. Файлы — в `test_cube.vcxproj` и `.filters`.
 
+  **Сделано R8.4 (2026-11-30).** Определение `VirtualShadowMap` разрезано так же (`r84.py` + `split_class.py`: 16 блоков
+  дословно). `VirtualShadowMap.cpp` (1151 строка из 3415) — пул и все его ресурсы (страницы, таблица, данные видов,
+  буферы выделения, отрисовки, HZB и Tessy: у создателей `Ensure*` общий помощник `CreateUavUintBuffer`, они остались
+  вместе); `VirtualShadowMap_Request.cpp` (397) — заявки страниц и их отладочное чтение; `VirtualShadowMap_PageTable.cpp`
+  (571) — таблица страниц: выделение, сдвиг клипмапа, переназначение видов, дальние лампы, динамическое разрешение;
+  `VirtualShadowMap_Render.cpp` (1399) — отрисовка страниц: решения кадра, кастеры в страницы, проход B по HZB страниц, его
+  статистика. Шаблон-член `WriteViewData` переехал в заголовок (после класса): его инстанцируют проходы заявок и отрисовки
+  каждый со своей лямбдой — определение в `.cpp` дало C5046 (тип с внутренним связыванием). Как и в R8.3, класс и поля
+  не разделены. Проверено: Debug, Release_Editor, Release; `check_*.py` и `settings_names.py` 0; CRLF; обе регрессии PASS;
+  Release `--scene-stress=150 --rt-audit` CLEAN, `rt audit: PASS`; Debug `--scene-stress=12` CLEAN, ошибок 0.
+
   **Подшаги R14 (2026-11-27, владелец: «продолжай что там из 3й волны важно здесь»).** Сверено по коду (номера
   сегодняшние): физика читает океан сама — `PhysicsWorld.cpp:33-34` включает `ocean/OceanReadback.h` и
   `OceanRenderable.h` (две строки храповика), `SampleWater` :1102, `SampleVesselWater` :1124, `TickPlayer` :1286; лодка,

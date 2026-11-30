@@ -1239,6 +1239,15 @@
     <ClCompile Include="sources/rendering/shadows/VirtualShadowMap.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
+    <ClCompile Include="sources/rendering/shadows/VirtualShadowMap_Request.cpp">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/rendering/shadows/VirtualShadowMap_PageTable.cpp">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/rendering/shadows/VirtualShadowMap_Render.cpp">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClCompile>
     <ClCompile Include="sources/rendering/shadows/SdsmShadows.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>

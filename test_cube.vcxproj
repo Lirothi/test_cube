@@ -699,6 +699,9 @@
     <ClCompile Include="sources/rendering/shadows/ShadowViewPlanner.cpp" />
     <ClCompile Include="sources/rendering/shadows/CascadeHzb.cpp" />
     <ClCompile Include="sources/rendering/shadows/VirtualShadowMap.cpp" />
+    <ClCompile Include="sources/rendering/shadows/VirtualShadowMap_Request.cpp" />
+    <ClCompile Include="sources/rendering/shadows/VirtualShadowMap_PageTable.cpp" />
+    <ClCompile Include="sources/rendering/shadows/VirtualShadowMap_Render.cpp" />
     <ClCompile Include="sources/rendering/shadows/SdsmShadows.cpp" />
     <ClCompile Include="sources/rendering/shadows/ShadowAtlasPacker.cpp" />
     <ClCompile Include="sources/rendering/shadows/LocalShadowCache.cpp" />
