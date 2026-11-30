@@ -1215,6 +1215,21 @@
     <ClCompile Include="sources/rendering/shadows/ShadowGpuData.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
+    <ClCompile Include="sources/rendering/shadows/ShadowGpuData_Cull.cpp">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/rendering/shadows/ShadowGpuData_Camera.cpp">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/rendering/shadows/ShadowGpuData_Draw.cpp">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/rendering/shadows/ShadowGpuData_Tessy.cpp">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/rendering/shadows/ShadowGpuData_Validation.cpp">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClCompile>
     <ClCompile Include="sources/rendering/shadows/ShadowViewPlanner.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>

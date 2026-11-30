@@ -691,6 +691,11 @@
     <ClCompile Include="sources/rendering/renderables/ObjectWorldLinks.cpp" />
     <ClCompile Include="sources/rendering/renderables/RenderableObjectBase.cpp" />
     <ClCompile Include="sources/rendering/shadows/ShadowGpuData.cpp" />
+    <ClCompile Include="sources/rendering/shadows/ShadowGpuData_Cull.cpp" />
+    <ClCompile Include="sources/rendering/shadows/ShadowGpuData_Camera.cpp" />
+    <ClCompile Include="sources/rendering/shadows/ShadowGpuData_Draw.cpp" />
+    <ClCompile Include="sources/rendering/shadows/ShadowGpuData_Tessy.cpp" />
+    <ClCompile Include="sources/rendering/shadows/ShadowGpuData_Validation.cpp" />
     <ClCompile Include="sources/rendering/shadows/ShadowViewPlanner.cpp" />
     <ClCompile Include="sources/rendering/shadows/CascadeHzb.cpp" />
     <ClCompile Include="sources/rendering/shadows/VirtualShadowMap.cpp" />

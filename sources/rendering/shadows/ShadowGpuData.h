@@ -687,6 +687,11 @@ public:
     std::uint64_t TessyBytes() const { return tessyBytes_; }
 
 private:
+    // The unified instance buffer's read (and resting) state: the shadow / G-buffer vertex shaders and the culls read it, and
+    // the indirect G-buffer's pixel shader its material values (gbuffer_indirect.hlsl, 2026-10-23). A member since R8.3: the
+    // cull (ShadowGpuData_Cull.cpp) and the rebuild (ShadowGpuData.cpp) both read it.
+    static constexpr D3D12_RESOURCE_STATES kInstancesReadState =
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     // One upload-heap structured buffer of kFrameCount regions x `capacity` elements of
     // `stride` bytes, persistently mapped, with one SRV per region. The shared boilerplate
     // behind all three logical buffers above.
