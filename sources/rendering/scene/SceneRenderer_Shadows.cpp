@@ -53,6 +53,19 @@
 // INTERNAL header, verbatim, so the bodies can be split across translation units. The
 // using-directive keeps every call site spelled exactly as it was.
 #include "rendering/scene/SceneRenderInternal.h"
+#include "rendering/streaming/TextureStreaming.h" // A2: Main_TextureStreaming builder
+#include <cmath>
+#include <string>
+#include <string_view>
+#include "rendering/lighting/Skybox.h"
+#include "rendering/lighting/DirectionalLight.h"
+#include <initializer_list>
+#include "rendering/scene/SkyOcclusionMap.h" // plan S's fallback without RT
+#include "rendering/visibility/OcclusionHistory.h" // occlusion plan S3a: the query plan the pass draws
+#include "rendering/visibility/HzbOcclusionTester.h" // occlusion plan S3b: the tester Main_VisTest runs
+#include "rendering/core/GpuIdlePoint.h" // R8.2: the features' Reconcile
+#include "core/logging/Log.h"
+#include <optional>
 using namespace scene_internal;
 
 // ---- Pass_ShadowCull + the two VSM passes ----
@@ -1148,4 +1161,584 @@ void SceneRenderer::Pass_PointShadows(Renderer* renderer, RenderGraphPassContext
     }
     renderer->EndThreadCommandList(t, ctx.batchIndex);
 #endif
+}
+
+// ---- architecture plan R8.2: this feature's steps of the frame (SceneRenderer_Graph.cpp kFrameSteps), its Decide and Reconcile ----
+
+// shadows.sun: the GPU cull, the cascades and their light-space HZB cull.
+void SceneRenderer::BuildSunShadows(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    // Rung 0 / Step 4: GPU cull -> indirect shadow args, before the shadow passes (its output
+    // is not consumed yet). Manages its own UAV states (declares none). Placed in the chain so
+    // Step 6's ExecuteIndirect can consume it.
+    // pass-flow S7a: PrepareCullPass RETURNS this frame's decisions (and the points it declared
+    // them under); RecordCull takes them as a parameter. The two `Will*` predicates that existed
+    // only to keep a Prepare and a Record from drifting are deleted.
+    auto pShadowCull = rg.AddPass2(RenderPass::Main_ShadowCull, { gb.pShoreDepth },
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            if (!frame_->shadowGpu) { return {}; }
+            ShadowGpuData::CullDecisions& dec = graphPass_.shadowCull; // read by the body (too big for its closure)
+            dec = frame_->shadowGpu->PrepareCullPass(ctx);
+            if (!dec.active) { return {}; }
+            // Tessy: the clusters' sway pad takes the wind the views' PerView carry -- the atlas views', the camera's (N5).
+            if ((dec.tessyAtlas || dec.tessyGBuffer || dec.tessyView) && frame_->wind)
+            {
+                const vfx::WindState& w = *frame_->wind;
+                const float w0[4] = { w.time, w.prevTime, w.windDirXZ.x, w.windDirXZ.y };
+                const float w1[4] = { w.swayAmplitude, w.swayFrequency, w.gustMul, w.prevGustMul };
+                for (int i = 0; i < 4; ++i) { dec.tessyWind0[i] = w0[i]; dec.tessyWind1[i] = w1[i]; }
+            }
+            return [this, renderer](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassShadowCull);
+                Pass_ShadowCull(renderer, c, graphPass_.shadowCull);
+            };
+        });
+
+    // Step 24f-2 (decided in DecideFrame): in VSM mode the CSM pass is omitted entirely and
+    // downstream passes chain off the cull instead.
+    // S15: SDSM omits it for a DIFFERENT reason -- the atlas is still the target, but its four
+    // tiles are drawn by Main_SdsmShadow after the G-buffer, from partitions this frame's depth
+    // produced. Leaving Main_CSM in would draw the Legacy cascades into the same tiles first, and
+    // every texel of it would then be cleared and overwritten.
+    if (decisions_.vsmActive || decisions_.sdsmActive)
+    {
+        gb.pShadow = pShadowCull;
+    }
+    else
+    {
+        // pass-flow S7c: the builder decides `indirect` ONCE and both the registration walk and
+        // the per-cascade draw workers get that same value. It selects which objects draw at all
+        // (GPU-instanced casters go through the cull when GI folding is active), so the two sides
+        // disagreeing means a caster transitioning its instance buffer with nothing declared.
+        gb.pShadow = rg.AddPass2(RenderPass::Main_CSM, { pShadowCull }, /*mtDeps=*/{},
+            { { D.shadow, D3D12_RESOURCE_STATE_DEPTH_WRITE } },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                // The sun under a closed deck casts nothing (FrameDecisions::sunShadowsOff): every
+                // pass of the sun's chain registers EMPTY rather than leaving the graph -- the same
+                // early-out a frame without cascades takes, so the barrier program keeps its shape.
+                if (!frame_->cascadeViews || decisions_.sunShadowsOff) { return {}; }
+                ctx.UseDeclared(); // the CSM atlas -> DEPTH_WRITE
+                const std::uint32_t atlasPoint = ctx.usePoint ? *ctx.usePoint : 0u;
+                const bool indirect = IndirectShadowDrawsActive();
+                ctx.NextPoint();
+                PrepareOpaqueDrawStates(ctx, frame_->cascadeViews->data(),
+                                        frame_->cascadeViews->size(), indirect);
+                return [this, renderer, atlasPoint, indirect](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassCSM);
+                    Pass_CSM(renderer, c, *frame_->cascadeViews, atlasPoint, indirect);
+                };
+            });
+
+        // Occlusion plan S5b: the cascades' light-space two-pass HZB cull, three passes chained
+        // off Main_CSM (pass A). Every one of them is empty on a frame the main cull did not test
+        // (PrepareCullPass's decision, read here), and gb.pShadow moves to the last one so the
+        // local-light passes and the lighting (which samples the atlas) order after pass B.
+        //   Main_CsmHzb        the four tile pyramids from the atlas after pass A (atlas readable,
+        //                      pyramids UAV -> readable);
+        //   Main_ShadowCullPost the deferred casters against them -> pass-B args + list;
+        //   Main_CSMPost       ExecuteIndirect of pass B into the same tiles, no clear.
+        auto pCsmHzb = rg.AddPass2(RenderPass::Main_CsmHzb, { gb.pShadow },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                ShadowGpuData* sg = frame_->shadowGpu;
+                if (!sg || !sg->CascadeHzbCullThisFrame() || decisions_.sunShadowsOff) { return {}; }
+                render::CascadeHzb& hzb = sg->CascadeHzbRef();
+                const auto& DF = ctx.renderer->GetDeferredForFrame();
+                if (!hzb.Ready() || DF.shadow == nullptr || DF.shadowSRV.ptr == 0) { return {}; }
+                const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+                ctx.Use(DF.shadow, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                for (unsigned c = 0; c < render::CascadeHzb::kCascades; ++c)
+                {
+                    ctx.Use(hzb.Pyramid(c), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                }
+                ctx.NextPoint();
+                for (unsigned c = 0; c < render::CascadeHzb::kCascades; ++c)
+                {
+                    ctx.Use(hzb.Pyramid(c), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                }
+                // Cross-frame state, committed with the decision: after this frame the pyramids
+                // hold this frame's tiles, which is what next frame's main cull tests against.
+                hzb.MarkBuilt(ctx.renderer->GetTotalFrameNumber());
+                return [this, renderer, point](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassCsmHzb);
+                    Pass_CsmHzb(renderer, c, point);
+                };
+            });
+        auto pCullPost = rg.AddPass2(RenderPass::Main_ShadowCullPost, { pCsmHzb },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                if (!frame_->shadowGpu || decisions_.sunShadowsOff) { return {}; }
+                const ShadowGpuData::CullPostDecisions dec = frame_->shadowGpu->PrepareCullPostPass(ctx);
+                if (!dec.active) { return {}; }
+                return [this, renderer, dec](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassShadowCullPost);
+                    Pass_ShadowCullPost(renderer, c, dec);
+                };
+            });
+        gb.pShadow = rg.AddPass2(RenderPass::Main_CSMPost, { pCullPost }, /*mtDeps=*/{},
+            { { D.shadow, D3D12_RESOURCE_STATE_DEPTH_WRITE } },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                if (!frame_->cascadeViews || !frame_->shadowGpu || !frame_->shadowGpu->CascadeHzbCullThisFrame() ||
+                    decisions_.sunShadowsOff) { return {}; }
+                ctx.UseDeclared(); // the CSM atlas -> DEPTH_WRITE, back from the pyramid build's read
+                const std::uint32_t atlasPoint = ctx.usePoint ? *ctx.usePoint : 0u;
+                ctx.NextPoint();
+                return [this, renderer, atlasPoint](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassCSMPost);
+                    Pass_CSMPost(renderer, c, *frame_->cascadeViews, atlasPoint);
+                };
+            });
+    }
+}
+
+// shadows.local: the local lights' cache, spot and point shadows.
+void SceneRenderer::BuildLocalShadows(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    // No declarations: the per-light command lists are recorded in parallel with
+    // no deterministic submit order inside the batch, so each list must register
+    // the atlas state itself (first-use in whichever list lands first).
+    // pass-flow S6: the VSM skip and the "only the ACTIVE views" clamp were computed here AND
+    // recomputed by the body; now the builder decides `n` once and it rides into the record as a
+    // capture. The clamp itself still matters for the same reason it always did: the view arrays
+    // are fixed-size and their tail entries keep queues from earlier frames, whose object
+    // pointers a level switch has already freed — reading past it crashed the stress harness
+    // inside the very first SwitchLevel.
+    // Local-light plan S7: the views whose cached static depth is missing render it into the cache pool (UE
+    // SDCM_StaticPrimitivesOnly), in ONE list before the spot / point lists copy it in. Only on a frame the cull split
+    // the static rows (LocalSplitFrame) with indirect shadow draws; any other frame commits no fill, so its misses stay
+    // misses and the lists draw every caster themselves. The decision is this builder's, read by the two below.
+    const size_t pLocalShadowCache = rg.AddPass2(RenderPass::Main_LocalShadowCache, { gb.pShadow },
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            render::LocalShadowCache* cache = frame_->localShadowCache;
+            if (!cache) { return {}; }
+            const size_t nSpot = frame_->spotShadowViews
+                ? std::min(frame_->spotShadowViews->size(), frame_->lightManager->GetShadowedSpotCount()) : 0u;
+            const size_t nFace = frame_->pointShadowViews
+                ? std::min(frame_->pointShadowViews->size(), frame_->lightManager->GetShadowedPointCount() * 6) : 0u;
+            const bool split = !render::VsmActive() && frame_->shadowGpu && frame_->shadowGpu->LocalSplitFrame() &&
+                               IndirectShadowDrawsActive() && cache->Pool() && cache->CopyMaterial(renderer);
+            size_t misses = 0;
+            for (size_t i = 0; i < nSpot; ++i) { misses += (*frame_->spotShadowViews)[i].cacheMode == 2 ? 1u : 0u; }
+            for (size_t i = 0; i < nFace; ++i) { misses += (*frame_->pointShadowViews)[i].cacheMode == 2 ? 1u : 0u; }
+            cache->CommitFills(split);
+            if (!split || misses == 0) { return {}; }
+            const std::uint32_t fillPoint = ctx.usePoint ? *ctx.usePoint : 0u;
+            ctx.Use(cache->Pool(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
+            ctx.NextPoint();
+            const std::uint32_t readPoint = ctx.usePoint ? *ctx.usePoint : 0u;
+            ctx.Use(cache->Pool(), render::LocalShadowCache::kRestState);
+            return [this, renderer, nSpot, nFace, fillPoint, readPoint](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassLocalShadowCache);
+                Pass_LocalShadowCache(renderer, c, nSpot, nFace, fillPoint, readPoint);
+            };
+        });
+
+    // S7: a pass copies cached statics in when the frame split the rows and the copy PSO is there; the pool rests in
+    // LocalShadowCache::kRestState (the cache pass hands it back there), declared at the atlas point as a no-op transition.
+    const auto localCacheUse = [this, renderer](RenderGraphPassContext& ctx, bool indirect) -> bool
+    {
+        render::LocalShadowCache* cache = frame_->localShadowCache;
+        const bool use = indirect && cache && cache->Pool() && frame_->shadowGpu && frame_->shadowGpu->LocalSplitFrame() &&
+                         cache->CopyMaterial(renderer);
+        if (use) { ctx.Use(cache->Pool(), render::LocalShadowCache::kRestState); }
+        return use;
+    };
+
+    gb.pSpotShadow = rg.AddPass2(RenderPass::Main_SpotShadows, { pLocalShadowCache },
+        [this, renderer, localCacheUse](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            if (render::VsmActive()) { return {}; } // the spot atlas is a 1x1 placeholder there
+            if (!frame_->spotShadowViews) { return {}; }
+            const size_t n = std::min(frame_->spotShadowViews->size(),
+                                      frame_->lightManager->GetShadowedSpotCount());
+            if (n == 0) { return {}; }
+            // One registration of the atlas state covers every per-light list: they all ask for
+            // the same state, and only the first light's list actually transitions it.
+            const std::uint32_t atlasPoint = ctx.usePoint ? *ctx.usePoint : 0u;
+            const bool indirect = IndirectShadowDrawsActive(); // S7c: one decision for both sides
+            ctx.Use(ctx.renderer->GetDeferredForFrame().spotShadow,
+                    D3D12_RESOURCE_STATE_DEPTH_WRITE);
+            const bool cached = localCacheUse(ctx, indirect); // S7
+            ctx.NextPoint();
+            PrepareOpaqueDrawStates(ctx, frame_->spotShadowViews->data(), n, indirect);
+            return [this, renderer, n, atlasPoint, indirect, cached](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassSpotShadow);
+                Pass_SpotShadows(renderer, c, *frame_->spotShadowViews, n, atlasPoint, indirect, cached);
+            };
+        });
+
+    // B2b: point cube shadows. Same per-CL atlas-state registration story as spot
+    // shadows (parallel per-face lists, no declared states). Runs before Pass_PointLights
+    // (which samples the cube atlas in B3).
+    gb.pPointShadow = rg.AddPass2(RenderPass::Main_PointShadows, { gb.pSpotShadow },
+        [this, renderer, localCacheUse](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            if (render::VsmActive()) { return {}; } // same skip as the spot pass
+            if (!frame_->pointShadowViews) { return {}; }
+            const size_t n = std::min(frame_->pointShadowViews->size(),
+                                      frame_->lightManager->GetShadowedPointCount() * 6);
+            if (n == 0) { return {}; }
+            const std::uint32_t atlasPoint = ctx.usePoint ? *ctx.usePoint : 0u;
+            const bool indirect = IndirectShadowDrawsActive(); // S7c: one decision for both sides
+            ctx.Use(ctx.renderer->GetDeferredForFrame().pointShadow,
+                    D3D12_RESOURCE_STATE_DEPTH_WRITE);
+            const bool cached = localCacheUse(ctx, indirect); // S7
+            ctx.NextPoint();
+            PrepareOpaqueDrawStates(ctx, frame_->pointShadowViews->data(), n, indirect);
+            return [this, renderer, n, atlasPoint, indirect, cached](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassPointShadow);
+                Pass_PointShadows(renderer, c, *frame_->pointShadowViews, n, atlasPoint, indirect, cached);
+            };
+        });
+}
+
+// shadows.vsmPages: the virtual shadow map's page request and page render.
+void SceneRenderer::BuildVsmPages(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    // Rung 2 / Step 19: VSM page-request pass — reads the camera depth (after GBuffer), marks the
+    // virtual pages the frame needs. Independent consumer of depth (its output is unused for now),
+    // so it doesn't gate lighting. Manages the request-buffer UAV state itself.
+    // pass-flow S3c: authored with AddPass2 — one gate decides declarations and record, and the
+    // barrier-point indices travel as a by-value capture. The depth read is registered by the
+    // builder itself (NOT via the declare list): this pass runs right after the G-buffer, which
+    // leaves depth in DEPTH_WRITE, and reading it without the graph transitioning it was GBV
+    // id=1358 on all three Deferred[N].Depth.
+    auto pVsmPageRequest = rg.AddPass2(RenderPass::Main_VsmPageRequest, { gb.pGbufDone },
+        [this, renderer](RenderGraphPassContext& ctx)
+            -> std::function<void(RenderGraphPassContext)> {
+            // `decisions_.vsmSkipUpdate` is decided before the graph is built and does not change during
+            // the frame, so this gate is exact.
+            if (!render::VsmActive() || decisions_.vsmSkipUpdate) { return {}; }
+            if (!frame_->vsm || !frame_->vsm->IsAllocated()) { return {}; }
+            // Async-compute step 8 (D7): NON_PIXEL, not kSrvAll. This pass reads depth from a
+            // COMPUTE shader, so the PIXEL bit was never anything but the "one combined state
+            // instead of a flip" optimisation — and that bit is illegal on a compute queue, so
+            // leaving it set here would hand Main_RTTrace a state it cannot legally take.
+            // The hand-over is the producer's job (D7), and this is the producer.
+            ctx.Use(ctx.renderer->GetDeferredForFrame().depth.Get(),
+                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            // The pixel's normal and shading model: one turned away from a light asks for no page of it.
+            ctx.Use(ctx.renderer->GetDeferredForFrame().gb1.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            ctx.Use(ctx.renderer->GetDeferredForFrame().gbAux.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            // VSM owns the buffers its Record* functions barrier, so it declares them itself.
+            // Plan S10c: first, which lights changed view since the pool's pages were made (their pages move along), and
+            // which left or came back (their pages park, return, or go).
+            frame_->vsm->PlanViewRemap(ctx.renderer->GetTotalFrameNumber());
+            frame_->vsm->PlanClipmapPan(frame_->clipmapSquares);
+            const VirtualShadowMap::PageRequestPoints pts =
+                frame_->vsm->PrepareRequestPass(ctx);
+            return [this, renderer, pts](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassVsmPageRequest);
+                Pass_VsmPageRequest(renderer, c, pts);
+            };
+        });
+    (void)pVsmPageRequest;
+
+    // Rung 2 / Step 22: render shadow casters into the resident physical pages (depth-only into the
+    // VSM pool). Only wired when the VSM path is on, so the default render is untouched. Consumes
+    // Step 20's page table + Rung 0's per-view cull; the light passes (Step 21) read the pool.
+    // The skip-when-still decision (and the cross-frame stillness counters behind it) is taken in
+    // DecideFrame; here it only selects whether the pass exists.
+    gb.pVsmPageRender = static_cast<size_t>(-1);
+    if (decisions_.vsmActive)
+    {
+        // No declared pool state: RecordPageRender transitions the pool DEPTH_WRITE itself (the
+        // light passes declare it back to SRV). Ordering to the light passes is via their prereq.
+        // pass-flow S3: authored with AddPass2 — ONE gate decides both the declarations and the
+        // record, and the PageRenderDecisions travel as a by-value lambda capture instead of a
+        // class-member bridge Prepare and Record could disagree over.
+        gb.pVsmPageRender = rg.AddPass2(RenderPass::Main_VsmPageRender, { pVsmPageRequest },
+            [this, renderer](RenderGraphPassContext& ctx)
+                -> std::function<void(RenderGraphPassContext)> {
+                if (decisions_.vsmSkipUpdate || !frame_->shadowGpu) { return {}; }
+                PlanVsmDistantLights(ctx.renderer); // plan S10d: before the decisions that carry its masks
+                const VirtualShadowMap::PageRenderDecisions dec =
+                    frame_->vsm->PrepareRenderPass(ctx, frame_->shadowGpu, frame_->wind);
+                return [this, renderer, dec](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassVsmPageRender);
+                    Pass_VsmPageRender(renderer, c, dec);
+                };
+            });
+    }
+}
+
+// shadows.sdsm: the sun's SDSM chain after the G-buffer.
+void SceneRenderer::BuildSdsmShadows(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    // ---- S15 (SDSM): analyze -> cull -> shadow, all AFTER the G-buffer -------------------------
+    // This is the mode's defining structural change. Legacy renders the sun's cascades at the head
+    // of the frame because their fit is CPU-side and depends on nothing this frame draws; SDSM
+    // fits its partitions to THIS frame's depth buffer, so the whole directional chain moves here.
+    // The cost of that is the same one VSM already pays -- the shadow work no longer overlaps the
+    // G-buffer -- which is why the acceptance criterion is GPU.Frame, not the pass.
+    //
+    // `frame_->sdsm` is the single gate (Scene::UpdateSdsmFrameParams): mode is Sdsm AND the
+    // resources built AND the atlas exists. A null there leaves all three passes unregistered, so
+    // a failure degrades to Legacy's own chain rather than to an empty atlas.
+    gb.pSdsmAnalyze = GraphBuild::kNone;
+    gb.pSdsmCull = GraphBuild::kNone;
+    gb.pSdsmShadow = GraphBuild::kNone;
+    if (decisions_.sdsmActive)
+    {
+        gb.pSdsmAnalyze = rg.AddPass2(RenderPass::Main_SdsmAnalyze, { gb.pGbufDone },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                // The sun under a closed deck (FrameDecisions::sunShadowsOff): the whole SDSM chain
+                // registers empty. The camera depth's hand-over to compute readers this pass would
+                // have made is Main_Hzb's too (as in Legacy, which has no analyze).
+                if (!frame_->sdsm || decisions_.sunShadowsOff) { return {}; }
+                const SdsmShadows::AnalyzeDecisions dec = frame_->sdsm->PrepareAnalyzePass(ctx);
+                if (!dec.active) { return {}; }
+                return [this, renderer, dec](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassSdsmAnalyze);
+                    Pass_SdsmAnalyze(renderer, c, dec);
+                };
+            });
+
+        gb.pSdsmCull = rg.AddPass2(RenderPass::Main_SdsmCull, { gb.pSdsmAnalyze },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                if (!frame_->sdsm || !frame_->shadowGpu || decisions_.sunShadowsOff) { return {}; }
+                ShadowGpuData::DirectionalCullDecisions& dec = graphPass_.sdsmCull; // read by the body
+                dec = frame_->shadowGpu->PrepareDirectionalCullPass(ctx, frame_->sdsm->FrustumSrv(),
+                                                                    frame_->sdsm->FrameParams().partitions,
+                                                                    frame_->sdsm->CullCbAddress(),
+                                                                    decisions_.sdsmHzb);
+                if (!dec.active) { return {}; }
+                if (dec.tessySun && frame_->wind) // tessy.sdsm: the clusters' sway pad, as the main cull's
+                {
+                    const vfx::WindState& w = *frame_->wind;
+                    const float w0[4] = { w.time, w.prevTime, w.windDirXZ.x, w.windDirXZ.y };
+                    const float w1[4] = { w.swayAmplitude, w.swayFrequency, w.gustMul, w.prevGustMul };
+                    for (int i = 0; i < 4; ++i) { dec.tessyWind0[i] = w0[i]; dec.tessyWind1[i] = w1[i]; }
+                }
+                if (dec.tessySun) // tessy.clusterCull: the partitions' matrices and the viewport they are drawn into
+                {
+                    dec.partitionSrv = frame_->sdsm->PartitionSrv();
+                    dec.tileTexels = renderer->ShadowTileContentTexels();
+                }
+                return [this, renderer](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassShadowCull);
+                    Pass_SdsmCull(renderer, c, graphPass_.sdsmCull);
+                };
+            });
+
+        gb.pSdsmShadow = rg.AddPass2(RenderPass::Main_SdsmShadow, { gb.pSdsmCull }, /*mtDeps=*/{},
+            { { D.shadow, D3D12_RESOURCE_STATE_DEPTH_WRITE } },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                if (!frame_->sdsm || !frame_->shadowGpu || !frame_->shadowGpu->SdsmDrawReady() || decisions_.sunShadowsOff) { return {}; }
+                ctx.UseDeclared(); // the CSM atlas -> DEPTH_WRITE
+                const std::uint32_t atlasPoint = ctx.usePoint ? *ctx.usePoint : 0u;
+                ctx.NextPoint();
+                return [this, renderer, atlasPoint](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassSdsmShadow);
+                    Pass_SdsmShadow(renderer, c, atlasPoint, /*passB=*/false);
+                };
+            });
+
+        // Occlusion S5b for SDSM -- the same three passes the Legacy chain has, and the same enum
+        // values: they build the same pyramids from the same atlas and draw into the same tiles.
+        // Only the MATRICES differ, and those the analyze wrote into a GPU constant block, so not
+        // one of the three shaders knows which mode it is serving.
+        if (decisions_.sdsmHzb)
+        {
+            auto pSdsmHzb = rg.AddPass2(RenderPass::Main_CsmHzb, { gb.pSdsmShadow },
+                [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                    ShadowGpuData* sg = frame_->shadowGpu;
+                    if (!sg || !sg->CascadeHzbCullThisFrame() || decisions_.sunShadowsOff) { return {}; }
+                    render::CascadeHzb& hzb = sg->CascadeHzbRef();
+                    const auto& DF = ctx.renderer->GetDeferredForFrame();
+                    if (!hzb.Ready() || DF.shadow == nullptr || DF.shadowSRV.ptr == 0) { return {}; }
+                    const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+                    ctx.Use(DF.shadow, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    for (unsigned c = 0; c < render::CascadeHzb::kCascades; ++c)
+                    {
+                        ctx.Use(hzb.Pyramid(c), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                    }
+                    ctx.NextPoint();
+                    for (unsigned c = 0; c < render::CascadeHzb::kCascades; ++c)
+                    {
+                        ctx.Use(hzb.Pyramid(c), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                    }
+                    hzb.MarkBuilt(ctx.renderer->GetTotalFrameNumber());
+                    return [this, renderer, point](RenderGraphPassContext c) {
+                        CPU_SCOPE(ProfilerScopes::kPassCsmHzb);
+                        Pass_CsmHzb(renderer, c, point);
+                    };
+                });
+            auto pSdsmCullPost = rg.AddPass2(RenderPass::Main_ShadowCullPost, { pSdsmHzb },
+                [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                    if (!frame_->shadowGpu || !frame_->sdsm || decisions_.sunShadowsOff) { return {}; }
+                    const ShadowGpuData::CullPostDecisions dec =
+                        frame_->shadowGpu->PrepareSdsmCullPostPass(ctx, frame_->sdsm->CullCbAddress());
+                    if (!dec.active) { return {}; }
+                    return [this, renderer, dec](RenderGraphPassContext c) {
+                        CPU_SCOPE(ProfilerScopes::kPassShadowCullPost);
+                        Pass_SdsmCullPost(renderer, c, dec);
+                    };
+                });
+            gb.pSdsmShadow = rg.AddPass2(RenderPass::Main_CSMPost, { pSdsmCullPost }, /*mtDeps=*/{},
+                { { D.shadow, D3D12_RESOURCE_STATE_DEPTH_WRITE } },
+                [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                    if (!frame_->sdsm || !frame_->shadowGpu || !frame_->shadowGpu->CascadeHzbCullThisFrame() ||
+                        decisions_.sunShadowsOff) { return {}; }
+                    ctx.UseDeclared(); // the atlas -> DEPTH_WRITE, back from the pyramid build's read
+                    const std::uint32_t atlasPoint = ctx.usePoint ? *ctx.usePoint : 0u;
+                    ctx.NextPoint();
+                    return [this, renderer, atlasPoint](RenderGraphPassContext c) {
+                        CPU_SCOPE(ProfilerScopes::kPassCSMPost);
+                        Pass_SdsmShadow(renderer, c, atlasPoint, /*passB=*/true);
+                    };
+                });
+        }
+        // S16: the finished depth tiles -> EVSM4 moments. AFTER pass B, because it converts the
+        // FINISHED tile: converting before it would bake the main cull's bad occlusion guesses in.
+        if (decisions_.sdsmEvsm)
+        {
+            gb.pSdsmShadow = rg.AddPass2(RenderPass::Main_SdsmMoments, { gb.pSdsmShadow },
+                [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                    if (!frame_->sdsm || decisions_.sunShadowsOff) { return {}; }
+                    const SdsmShadows::MomentsDecisions dec = frame_->sdsm->PrepareMomentsPass(ctx);
+                    if (!dec.active) { return {}; }
+                    return [this, renderer, dec](RenderGraphPassContext c) {
+                        CPU_SCOPE(ProfilerScopes::kPassSdsmMoments);
+                        Pass_SdsmMoments(renderer, c, dec);
+                    };
+                });
+        }
+        // The sun's consumers order after the LAST pass that writes the atlas, not after the (now
+        // stale) Main_CSM slot.
+        gb.pShadow = gb.pSdsmShadow;
+    }
+}
+
+// shadows: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideShadows(Renderer* renderer, const SceneFrameData& frame)
+{
+    // Step 24f-2: in VSM mode directional shadows come from the clipmap and the CSM cascade atlas is
+    // a 1x1 placeholder — the Main_CSM pass is OMITTED entirely. (Adding it but skipping its
+    // per-cascade command lists breaks the parallel-execution CL timeline the graph expects → GPU
+    // hang, and its declared D.shadow->DEPTH_WRITE transition would go unrecorded.) The light passes
+    // still declare the 1x1 D.shadow NON_PIXEL for their (unused) bind.
+    decisions_.vsmActive = render::VsmActive() && frame.vsm && frame.vsm->IsAllocated();
+
+    // S15: the same shape for SDSM. `frame.sdsm` already carries the mode + residency gate
+    // (Scene::UpdateSdsmFrameParams); what is added here is the DRAW readiness, which depends on
+    // EnsureFrameResources having built the permutation's PSO -- and Render() calls that before
+    // DecideFrame, which is the ordering this relies on. False means Main_CSM stays in the graph
+    // and the frame renders Legacy cascades, which is the right fallback: shadows, just not SDSM's.
+    decisions_.sdsmActive = render::SdsmActive() && frame.sdsm != nullptr &&
+                            frame.shadowGpu != nullptr && frame.shadowGpu->SdsmDrawReady();
+    // The mode's own occlusion cull. Gated on the SAME knob as Legacy's (CascadeShadowConfig::
+    // hzbCull) plus the indirect path, because it IS the same machinery -- the pyramids, the
+    // deferred list and the pass-B pair are one set of resources serving whichever mode runs.
+    decisions_.sdsmHzb = decisions_.sdsmActive && render::g_indirectShadowsEnabled &&
+                         frame.cascadeConfig != nullptr && frame.cascadeConfig->hzbCull &&
+                         frame.shadowGpu->CascadeHzbRef().Ready();
+    // S16: EVSM4. Scene allocated the moments atlas (or failed to); this is the last gate, and
+    // every consumer -- the conversion pass, the atlas SRV the light passes bind, the CB flag
+    // that makes csm_sample take the Chebyshev arm -- asks THIS ONE, so they cannot disagree
+    // about whether the slot holds depth or moments.
+    decisions_.sdsmEvsm = decisions_.sdsmActive && render::sdsm::g_evsm && frame.sdsm->MomentsReady();
+
+    // Rung 2 / Step 22 skip-when-still. Skip the VSM update (request + alloc + render) only when
+    // NOTHING changed — the camera view is unchanged AND no shadow caster moved. Then the pool +
+    // page table persist and last frame's content is still valid (saving the dominant cost, the
+    // page-render draw loop). Gating on movers is essential: a rotating caster must re-render its
+    // shadow every frame even with a still camera (otherwise its shadow freezes). The view matrix
+    // carries the camera transform with NO jitter (jitter lives in proj), so it is bit-stable when
+    // the camera is still.
+    if (render::VsmActive() && frame.mainView)
+    {
+        // THE LIGHT IS PART OF THE VIEW (time-of-day plan T0): the clipmap's light-space frame is built
+        // from the sun's direction, so a still camera under a moving sun is NOT still -- without this
+        // the update was skipped after kFrameCount + 1 frames and the shadows froze while the sun went
+        // on (any sun animation: the dev window, --scene-stress-sky, time of day).
+        const std::uint32_t lightVersion = frame.dirLight ? frame.dirLight->GetTransformVersion() : 0u;
+        const DirectX::XMFLOAT4 waterPlane = VsmWaterPlane(frame); // the water's pages are requested by its plane
+        vsm::g_clipmapFrameBias = vsm::ClipmapLodBias(frame.mainView->invProj.m, static_cast<float>(renderer->GetRenderWidth()));
+        const std::array<float, 15> requestKey = {
+            vsm::g_localMipFromPixel ? 1.0f : 0.0f, vsm::LocalMipBias(), vsm::LocalRefDist(),
+            static_cast<float>(vsm::g_requestDownscale), static_cast<float>(renderer->GetRenderWidth()),
+            static_cast<float>(renderer->GetRenderHeight()), vsm::g_requestLightCull ? 1.0f : 0.0f,
+            waterPlane.x, waterPlane.y, static_cast<float>(vsm::g_waterCasterMask),
+            vsm::g_clipmapFrameBias, static_cast<float>(vsm::g_clipmapFirstLevel), vsm::g_pageDilation,
+            vsm::g_cullBackfacingPixels ? 1.0f : 0.0f, static_cast<float>(vsm::g_markCoarsePages) + (vsm::g_coarseCacheDynamic ? 4.0f : 0.0f) };
+        const bool viewStill = vsmHasRendered_ && lightVersion == vsmLastLightVersion_ &&
+            std::memcmp(&frame.mainView->view, &vsmLastView_, sizeof(mat4)) == 0 &&
+            requestKey == vsmLastRequestKey_;
+        // W5: a wind-swayed caster animates in the VERTEX shader, so its transform never changes and
+        // MoverCount() stays 0 — without this the pool freezes after a few still frames and the palm
+        // shadow stops swaying while the tree keeps going (the shadow visibly detaches).
+        const bool windAnimating = frame.wind && frame.wind->swayAmplitude > 0.0f &&
+                                   frame.shadowGpu && frame.shadowGpu->HasWindCasters();
+        // Local-light plan S10e: nor while the page pool is settling (refused requests, a moving dynamic-resolution
+        // bias) -- frozen there, the pool keeps the pages the old bias asked for and the shadows stay missing.
+        // Plan S10c: nor when the shadowed set changed (a light came, left or moved slot): its pages are requested,
+        // allocated and moved only by an update.
+        // Plan S10e: nor while a light's moving bias fades back (UE's mobility): the pages it asked coarser while it moved
+        // must be asked again as it settles, or the stopped light keeps its coarse shadow.
+        const bool lightsSettling = frame.lightManager && frame.lightManager->GetMobileLightCount() > 0;
+        const bool poolSettling = frame.vsm && (frame.vsm->DynamicResSettling() || frame.vsm->ViewOwnersPending() ||
+                                                lightsSettling);
+        const bool contentStill = (!frame.shadowGpu || frame.shadowGpu->MoverCount() == 0) &&
+                                  !windAnimating && !poolSettling;
+        if (viewStill && contentStill)
+        {
+            // Keep rendering for a few frames after everything goes still so the resident set + the
+            // physOwner readback snapshot (kFrameCount-latent) catch up before we freeze the pool —
+            // otherwise a just-stopped camera freezes a still-incomplete render.
+            if (vsmStillFrames_ < 0xFFFFu) { ++vsmStillFrames_; }
+            decisions_.vsmSkipUpdate = vsmStillFrames_ > render::kFrameCount + 1u;
+        }
+        else
+        {
+            vsmStillFrames_ = 0;
+            vsmLastView_ = frame.mainView->view;
+            vsmLastLightVersion_ = lightVersion;
+            vsmLastRequestKey_ = requestKey;
+            vsmHasRendered_ = true;
+        }
+    }
+    else
+    {
+        vsmHasRendered_ = false;
+        vsmStillFrames_ = 0;
+    }
+
+    // THE LIGHT DOES NOT REACH THE GROUND (DirectionalLight::ReachesGround): the sun under a closed deck
+    // (VolumetricCloudSettings.h CloudSunGroundVisibility is exactly 0 at coverage 1), or the time of
+    // day's body wholly below the horizon at night -- nothing in the scene receives it, so its shadows
+    // are not rendered at all (UDS: "Disable Directional Light Shadows when Fully Shadowed by Clouds").
+    // Each sun-shadow builder returns empty on this flag; VSM goes through its own skip-when-still
+    // path -- but only with no shadowed spot or point light, since their pages share the pool and
+    // must keep updating. What is left in the atlas / pool is never read: the readers branch on
+    // lightRgb == 0. Coming back, the VSM pool is stale (casters moved unrecorded), so every page is
+    // dropped; the SDSM partition cache sees a frame it did not render and keeps nothing
+    // (Scene::UpdateSdsmFrameParams); the cascade pyramids were not built last frame, so the
+    // light-space cull tests nothing.
+    decisions_.sunShadowsOff = frame.dirLight != nullptr && !frame.dirLight->ReachesGround();
+    const bool localShadows = frame.lightManager != nullptr &&
+        (frame.lightManager->GetShadowedSpotCount() > 0 || frame.lightManager->GetShadowedPointCount() > 0);
+    const bool vsmSleeps = decisions_.sunShadowsOff && !localShadows;
+    if (vsmSleeps)
+    {
+        decisions_.vsmSkipUpdate = true;
+        vsmHasRendered_ = false;
+        vsmStillFrames_ = 0;
+    }
+    else if (vsmSlept_ && render::VsmActive() && frame.vsm && frame.vsm->IsAllocated())
+    {
+        frame.vsm->InvalidateAllPages();
+    }
+    vsmSlept_ = vsmSleeps;
+    if (decisions_.sunShadowsOff != sunShadowsWereOff_)
+    {
+        const Math::float3 t = frame.dirLight ? frame.dirLight->GetAtmosphereTransmittance() : Math::float3(1.0f, 1.0f, 1.0f);
+        LOG_INFO(logging::LogCategory::RenderShadow,
+                 "sun shadows: {} (cloud visibility {:.3f}, transmittance {:.4f} {:.4f} {:.4f}) (frame {})",
+                 decisions_.sunShadowsOff ? "off" : "on", frame.dirLight ? frame.dirLight->GetCloudVisibility() : 1.0f,
+                 t.x, t.y, t.z, renderer->GetTotalFrameNumber());
+    }
+    sunShadowsWereOff_ = decisions_.sunShadowsOff;
 }

@@ -590,7 +590,7 @@ bool IsTextureCompatible(D3D12_RESOURCE_STATES state)
 // (Source/Runtime/D3D12RHI/Private/D3D12Util.h:271) — four bits, tested with ANY, not ALL.
 //
 // ANY is the load-bearing half of that. The engine's default read state is
-// `kSrvAll = PIXEL_SHADER_RESOURCE | NON_PIXEL_SHADER_RESOURCE` (SceneRenderer_Graph.cpp:49, 32
+// `kSrvAll = PIXEL_SHADER_RESOURCE | NON_PIXEL_SHADER_RESOURCE` (scene_internal::kSrvAll, SceneRenderInternal.h; 32
 // sites), and it is illegal on a compute queue BECAUSE of the PIXEL bit — an ALL test, or an
 // allow-list that happened to contain NON_PIXEL, would wave it straight through.
 bool IsDirectQueueExclusiveState(D3D12_RESOURCE_STATES state)

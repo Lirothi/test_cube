@@ -54,6 +54,19 @@
 #include "rendering/scene/SceneRenderInternal.h"
 #include "rendering/visibility/OcclusionQueries.h" // occlusion plan S3a: Pass_OcclusionQueries
 #include "rendering/visibility/HzbOcclusionTester.h" // occlusion plan S3b: Pass_VisTest
+#include "rendering/streaming/TextureStreaming.h" // A2: Main_TextureStreaming builder
+#include <cmath>
+#include <string>
+#include <string_view>
+#include "rendering/lighting/Skybox.h"
+#include "rendering/lighting/DirectionalLight.h"
+#include <initializer_list>
+#include "rendering/shadows/LocalShadowCache.h" // local-light plan S7
+#include "rendering/shadows/ShadowSettings.h"
+#include "rendering/scene/SkyOcclusionMap.h" // plan S's fallback without RT
+#include "rendering/visibility/OcclusionHistory.h" // occlusion plan S3a: the query plan the pass draws
+#include "rendering/core/GpuIdlePoint.h" // R8.2: the features' Reconcile
+#include <optional>
 using namespace scene_internal;
 
 // ---- RenderObjectBatch ----
@@ -889,4 +902,656 @@ void SceneRenderer::Pass_GBufferB(Renderer* renderer, RenderGraphPassContext ctx
         }
     }
     ctx.EndCL(t);
+}
+
+// ---- architecture plan R8.2: this feature's steps of the frame (SceneRenderer_Graph.cpp kFrameSteps), its Decide and Reconcile ----
+
+// gbuffer.base: the G-buffer and its two-pass HZB occlusion.
+void SceneRenderer::BuildGBuffer(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    // pass-flow S7d: the G-buffer's target states used to be written TWICE — here, and again as
+    // the inner graph's driver `declares` — with a comment asking the two lists to stay in step.
+    // Now there is ONE list, and the inner driver emits the point this builder declared instead of
+    // applying a declaration of its own.
+    gb.pGbuf = rg.AddPass2(RenderPass::Main_GBuffer, { gb.pPointShadow },
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+        RenderGraphPassContext& p = ctx;
+        const std::uint32_t bindPoint = p.usePoint ? *p.usePoint : 0u;
+        const auto& DG = p.renderer->GetDeferredForFrame();
+        p.Use(DG.gb0.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+        p.Use(DG.gb1.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+        p.Use(DG.gb2.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+        p.Use(DG.gbVelocity.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+#if WITH_EDITOR
+        p.Use(DG.objectID.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+#endif
+        p.Use(DG.gbAux.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+        p.Use(DG.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
+
+        // Objects transition their own buffers inside Render, on the fan-out worker (GPU-
+        // instanced clouds flip the instance buffer back to SRV).
+        p.NextPoint();
+        // The G-buffer never draws through the indirect shadow path, so its walk registers every
+        // visible opaque object.
+        if (frame_->mainView) { PrepareOpaqueDrawStates(p, frame_->mainView, 1, /*indirect=*/false); }
+        return [this, renderer, bindPoint](RenderGraphPassContext c) {
+            CPU_SCOPE(ProfilerScopes::kPassGBuffer);
+            Pass_GBuffer(renderer, c, *frame_->camera, *frame_->mainView, bindPoint);
+        };
+    });
+
+    // Occlusion plan S5: the camera's two-pass HZB occlusion. The main cull (Main_ShadowCull)
+    // deferred every indirect G-buffer candidate LAST frame's pyramid hid; pass A (the indirect
+    // half of Main_GBuffer) drew the rest. Now: the pyramid of pass A's depth (Main_HzbA), the
+    // deferred candidates retested against it with this frame's matrices (Main_CamCullPost), and
+    // pass B into the same G-buffer (Main_GBufferB). Everything that used to chain off
+    // Main_GBuffer chains off `pGbufDone` -- pass B when it exists -- so no consumer reads a
+    // G-buffer still missing pass B's pixels. Registered only on frames DecideFrame turned the
+    // feature on; the registry can still decline in its own builder (CamHzbThisFrame), in which
+    // case the three are empty and the frame equals an off frame.
+    gb.pHzbA = GraphBuild::kNone;
+    gb.pCamCullPost = GraphBuild::kNone;
+    gb.pGbufB = GraphBuild::kNone;
+    if (decisions_.camHzb)
+    {
+        gb.pHzbA = rg.AddPass2(RenderPass::Main_HzbA, { gb.pGbuf },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                const auto& D = renderer->GetDeferredForFrame();
+                if (!frame_->shadowGpu || !frame_->shadowGpu->CamHzbThisFrame()) { return {}; }
+                if (!resources_.GetHzbMaterial() || resources_.GetHzbCBSizeBytes() == 0u ||
+                    D.depthSRV.ptr == 0 || D.hzb.Get() == nullptr || D.hzbClosest.Get() == nullptr ||
+                    D.hzbMips == 0)
+                {
+                    return {};
+                }
+                ctx.NextPoint();
+                const uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+                // The shape of Main_Hzb below, minus the gb1 hand-over: that belongs to the FINAL
+                // pyramid's pass, which is the one Main_RTTrace depends on.
+                ctx.Use(D.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                ctx.Use(D.hzb.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                ctx.Use(D.hzbClosest.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                ctx.NextPoint();
+                ctx.Use(D.hzb.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                ctx.Use(D.hzbClosest.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                return [this, renderer, point](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassHzbA);
+                    Pass_Hzb(renderer, c, point, /*passA=*/true);
+                };
+            });
+        gb.pCamCullPost = rg.AddPass2(RenderPass::Main_CamCullPost, { gb.pHzbA },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                if (!frame_->shadowGpu) { return {}; }
+                ShadowGpuData::CamCullPostDecisions dec = frame_->shadowGpu->PrepareCamCullPostPass(ctx);
+                if (!dec.active) { return {}; }
+                if (dec.tessy && frame_->wind) // Tessy N5: the deferred clusters' sway pad, as pass A padded them
+                {
+                    const vfx::WindState& w = *frame_->wind;
+                    const float w0[4] = { w.time, w.prevTime, w.windDirXZ.x, w.windDirXZ.y };
+                    const float w1[4] = { w.swayAmplitude, w.swayFrequency, w.gustMul, w.prevGustMul };
+                    for (int i = 0; i < 4; ++i) { dec.tessyWind0[i] = w0[i]; dec.tessyWind1[i] = w1[i]; }
+                }
+                return [this, renderer, dec](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassCamCullPost);
+                    Pass_CamCullPost(renderer, c, dec);
+                };
+            });
+        gb.pGbufB = rg.AddPass2(RenderPass::Main_GBufferB, { gb.pCamCullPost },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                if (!frame_->shadowGpu || !frame_->shadowGpu->CamHzbThisFrame()) { return {}; }
+                const std::uint32_t bindPoint = ctx.usePoint ? *ctx.usePoint : 0u;
+                // Main_GBuffer's target list, verbatim: pass B draws with the same PSOs into the
+                // same targets (Main_HzbA read depth in between).
+                const auto& DG = ctx.renderer->GetDeferredForFrame();
+                ctx.Use(DG.gb0.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+                ctx.Use(DG.gb1.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+                ctx.Use(DG.gb2.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+                ctx.Use(DG.gbVelocity.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+#if WITH_EDITOR
+                ctx.Use(DG.objectID.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+#endif
+                ctx.Use(DG.gbAux.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+                ctx.Use(DG.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
+                return [this, renderer, bindPoint](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassGBufferB);
+                    Pass_GBufferB(renderer, c, *frame_->camera, bindPoint);
+                };
+            });
+    }
+    gb.pGbufDone = (gb.pGbufB != GraphBuild::kNone) ? gb.pGbufB : gb.pGbuf;
+}
+
+// visibility.occlusionQueries: the camera's box queries against the depth.
+void SceneRenderer::BuildOcclusionQueries(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    // Occlusion plan S3a: the camera prepare's box queries, drawn against the G-buffer depth
+    // (read-only, no colour) right after the G-buffer -- UE's RenderOcclusion sits after the base
+    // pass, before translucency, so glass and water never occlude. The builder declares nothing
+    // on frames without a plan (method off, nothing to ask); Main_Hzb lists this pass as a
+    // prerequisite so the depth's DEPTH_READ use is ordered before its NON_PIXEL consumers.
+    gb.pOcclusion = rg.AddPass2(RenderPass::Main_OcclusionQueries, { gb.pGbufDone },
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            const vis::OcclusionQueryPlan* plan = frame_->occlusionPlan;
+            const auto& D = renderer->GetDeferredForFrame();
+            if (!plan || plan->method != vis::OcclusionMethod::Queries || plan->batches.empty() ||
+                !frame_->occlusionQueries || D.dsv.ptr == 0)
+            {
+                return {};
+            }
+            ctx.NextPoint();
+            const uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+            ctx.Use(D.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_READ);
+            return [this, renderer, point](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassOcclusionQueries);
+                Pass_OcclusionQueries(renderer, c, point);
+            };
+        });
+}
+
+// visibility.hzbTest: the camera's boxes against the pyramid.
+void SceneRenderer::BuildVisTest(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    // Occlusion plan S3b: the camera prepare's boxes tested against the pyramid just built --
+    // UE's FHZBOcclusionTester::Submit runs right after its HZB build, for the same reason. Two
+    // points: the dispatch (pyramid readable, results UAV) and the readback copy (results
+    // COPY_SOURCE, which is where the frame leaves them). Nothing downstream depends on this
+    // pass; its output is read by the CPU `vis.queryLatency` frames later. The gate repeats the
+    // pyramid's own: a plan with the Hzb method on a frame with no pyramid must not run a test
+    // against whatever the texture holds.
+    gb.pVisTest = rg.AddPass2(RenderPass::Main_VisTest, { gb.pHzb },
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            const vis::OcclusionQueryPlan* plan = frame_->occlusionPlan;
+            vis::HzbOcclusionTester* tester = frame_->hzbTester;
+            const auto& D = renderer->GetDeferredForFrame();
+            const bool hzbBuilt = resources_.GetHzbMaterial() && resources_.GetHzbCBSizeBytes() != 0u &&
+                                  D.depthSRV.ptr != 0 && D.hzb.Get() != nullptr && D.hzbClosest.Get() != nullptr &&
+                                  D.hzbMips != 0;
+            if (!plan || plan->method != vis::OcclusionMethod::Hzb || plan->boxes.empty() ||
+                !tester || !tester->Ready() || !hzbBuilt || D.hzbSRV.ptr == 0)
+            {
+                return {};
+            }
+            ctx.NextPoint();
+            const uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+            ctx.Use(D.hzb.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            ctx.Use(tester->ResultsBuffer(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            ctx.NextPoint();
+            ctx.Use(tester->ResultsBuffer(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+            return [this, renderer, point](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassVisTest);
+                Pass_VisTest(renderer, c, point);
+            };
+        });
+}
+
+// gbuffer: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideCameraOcclusion(Renderer* renderer, const SceneFrameData& frame)
+{
+    // Occlusion plan S5: the camera's two-pass HZB occlusion inside the indirect G-buffer. ONE
+    // decision, here, because three passes exist or not by it and every consumer of the G-buffer
+    // chains off whichever pass finishes it. The PREVIOUS pyramid may be tested against when the
+    // slot before this one built it LAST frame, at this render size, under the same camera
+    // history (an explicit cut makes last frame's matrices meaningless) -- otherwise the main
+    // cull defers nothing this frame and the three passes cost one pyramid build: the frame's
+    // SHAPE does not depend on history, only its work does. The registry gets the matrices and
+    // the two pyramids now, before any builder runs (its own builder applies the final gate).
+    decisions_.camHzb = false;
+    if (frame.shadowGpu)
+    {
+        ShadowGpuData::CameraHzbParams p{};
+        ID3D12Resource* prevHzb = nullptr;
+        ID3D12Resource* curHzb = nullptr;
+        D3D12_CPU_DESCRIPTOR_HANDLE prevSrv{};
+        D3D12_CPU_DESCRIPTOR_HANDLE curSrv{};
+        const auto& D = renderer->GetDeferredForFrame();
+        const auto& P = renderer->GetDeferredForPrevFrame();
+        // The same gates as the Main_Hzb builder's: a frame this passes is a frame Main_HzbA
+        // cannot decline, so the post cull never retests against a pyramid nobody rebuilt.
+        const bool hzbReady = resources_.GetHzbMaterial() && resources_.GetHzbCBSizeBytes() != 0u &&
+                              D.depthSRV.ptr != 0 && D.hzb.Get() != nullptr && D.hzbClosest.Get() != nullptr &&
+                              D.hzbMips != 0 && D.hzbSRV.ptr != 0 && P.hzb.Get() != nullptr && P.hzbSRV.ptr != 0;
+        if (render::g_gbufferHzbCullEnabled && frame.gbufferIndirect && frame.camera && hzbReady)
+        {
+            const Camera& cam = *frame.camera;
+            const UINT w = renderer->GetRenderWidth();
+            const UINT h = renderer->GetRenderHeight();
+            const UINT prevSlot = (renderer->GetCurrentFrameIndex() + render::kFrameCount - 1u) % render::kFrameCount;
+            const std::uint64_t frameNo = renderer->GetTotalFrameNumber();
+            const CamHzbBuilt& b = camHzbBuilt_[prevSlot];
+            const bool prevValid = frameNo > 0 && b.frame == frameNo - 1u && b.width == w && b.height == h &&
+                                   b.revision == cam.GetHistoryRevision() &&
+                                   P.hzbWidth == D.hzbWidth && P.hzbHeight == D.hzbHeight;
+            // The previous pyramid was reduced from last frame's JITTERED depth, so it is tested
+            // with last frame's jittered pair (the plan text says no-jitter; exact beats close).
+            p.gCamPrevViewProj = cam.GetPrevViewProjMatrix();
+            p.gCamPrevViewToClip = cam.GetPrevProjMatrix();
+            p.gCamViewProj = cam.GetViewProjMatrix();
+            p.gCamViewToClip = cam.GetProjMatrix();
+            p.gCamViewRect[0] = 0;
+            p.gCamViewRect[1] = 0;
+            p.gCamViewRect[2] = static_cast<std::int32_t>(w);
+            p.gCamViewRect[3] = static_cast<std::int32_t>(h);
+            p.gCamHzbSize.x = D.hzbWidth;
+            p.gCamHzbSize.y = D.hzbHeight;
+            p.gCamHzbPrevValid = prevValid ? 1u : 0u;
+            p.gCamHzbOn = 1u;
+            prevHzb = P.hzb.Get();
+            prevSrv = P.hzbSRV;
+            curHzb = D.hzb.Get();
+            curSrv = D.hzbSRV;
+            decisions_.camHzb = true;
+        }
+        if (p.gCamHzbOn == 0u && frame.camera)
+        {
+            // Without the pyramid the camera's matrix and target still go in: Tessy's cluster cull drops a cluster that
+            // holds no pixel centre of them (tessy.clusterCull) -- the G-buffer's jittered matrix, as above.
+            p.gCamViewProj = frame.camera->GetViewProjMatrix();
+            p.gCamViewRect[2] = static_cast<std::int32_t>(renderer->GetRenderWidth());
+            p.gCamViewRect[3] = static_cast<std::int32_t>(renderer->GetRenderHeight());
+        }
+        frame.shadowGpu->SetCameraHzb(p, prevHzb, prevSrv, curHzb, curSrv);
+        const int state = decisions_.camHzb ? (1 + static_cast<int>(p.gCamHzbPrevValid)) : 0;
+        if (state != camHzbLogged_)
+        {
+            LOG_INFO(logging::LogCategory::RenderShadow, "camera hzb cull: on={} prev-valid={} (frame {})",
+                     decisions_.camHzb ? 1 : 0, p.gCamHzbPrevValid, renderer->GetTotalFrameNumber());
+            camHzbLogged_ = state;
+        }
+    }
+}
+
+// forward.translucency: the transparents, the water's reflection, their fog, the translucents.
+void SceneRenderer::BuildForward(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    // No declarations: the driver sequences depth/scene copies (COPY_SOURCE/DEST flips mid-list)
+    // before rebinding the targets — inherently ordered work. When glass reflections are active,
+    // order the transparent pass after the glass-reflection compute (it samples glassReflection;
+    // gb.pCompose + the AS build are covered transitively through it).
+    //
+    // ASYNC COMPUTE: `gb.pObjectCompute` runs on the compute queue and this is its ONLY graphics
+    // consumer — the ocean surface samples the sim's maps here, and particle emitters are
+    // transparent objects drawn in this same pass. The graph derives a cross-queue fence from
+    // prereqs and mtDeps and NOT from resource declarations, so this entry is what makes the wait
+    // exist at all. Dropping it as "already covered by the barriers" would be a read of maps the
+    // compute queue is still writing.
+    RenderGraph<kMainRenderGraphPassCount>::DependencyList transpDeps;
+    transpDeps.push_back(gb.pCompose);
+    if (decisions_.glassRefl) { transpDeps.push_back(gb.pGlassReflect); }
+    transpDeps.push_back(gb.pObjectCompute);
+    transpDeps.push_back(gb.pWaterMask);
+    auto pTransp = rg.AddPass2(RenderPass::Main_Transparent, transpDeps, /*mtDeps=*/{}, /*declares=*/{},
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+        RenderGraphPassContext& p = ctx;
+        const auto& DT = p.renderer->GetDeferredForFrame();
+        TransparentPoints pts{};
+        pts.copyDepth = DT.depthCopy.Get() != nullptr;
+        pts.copyScene = DT.sceneOpaque.Get() != nullptr;
+        // 1. Snapshot depth + opaque colour for the refraction/reflection reads.
+        pts.copy = p.usePoint ? *p.usePoint : 0u;
+        if (pts.copyDepth)
+        {
+            p.Use(DT.depth.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+            p.Use(DT.depthCopy.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
+        }
+        if (pts.copyScene)
+        {
+            p.Use(DT.scene.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+            p.Use(DT.sceneOpaque.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
+        }
+        // 2. The copies become PS-readable for the water draw, on every path. (The reflection
+        // compute that used to sit between the copy and this point traces after the draw now, in
+        // Main_WaterReflection, from the water's G-buffer layer.)
+        p.NextPoint();
+        pts.pixel = p.usePoint ? *p.usePoint : 0u;
+        if (frame_->skybox) frame_->skybox->DeclareEnvironment(p, kSrvAll);
+        // Plan S7, the direct read: glass binds the shadow cache pool (t14), at its rest.
+        if (ID3D12Resource* pool = LocalShadowPoolResource()) { p.Use(pool, render::LocalShadowCache::kRestState); }
+        p.Use(DT.sceneOpaque.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        p.Use(DT.depthCopy.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        // The water masks' crossings (Main_WaterMask left them there; the surface reads them at t30).
+        if (frame_->ocean) { frame_->ocean->DeclareWaterMaskRead(p); }
+        // Volumetric fog (plan A5): the ocean, glass and particles bind the integrated volume EVERY
+        // frame (their tables must stay populated; the shaders gate on fogVolumeParams.x), so it is
+        // declared PS-readable every frame too -- a descriptor over a NON_PIXEL resource is what GBV
+        // flags on the ocean's fallback slots. On fog frames this is the UAV -> NPS -> PIXEL tail.
+        if (DT.fogIntegrated.Get())
+        {
+            p.Use(DT.fogIntegrated.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        }
+        // Plan C3 on the water: the cloud shadow map, PIXEL-readable for the ocean's forward draw
+        // (its rest is NON_PIXEL, the lighting's and the fog's state). "Built this frame" was
+        // committed by the cloud shadow builder earlier in this phase; the ocean gets the SRV and
+        // the projection together, or nothing (its gate is then 0 and the table holds a dummy).
+        if (frame_->ocean)
+        {
+            if (volumetricCloud_.ShadowBuilt())
+            {
+                p.Use(volumetricCloud_.ShadowResource(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+                frame_->ocean->SetCloudShadow(volumetricCloud_.ShadowViewProj(),
+                    float4(volumetricCloud_.ShadowSurfaceStrength(), volumetricCloud_.ShadowFarDepthKm(),
+                           std::clamp(frame_->settings.volumetricCloud.oceanBodyShadow, 0.0f, 1.0f), 0.0f),
+                    volumetricCloud_.ShadowSrv());
+            }
+            else
+            {
+                frame_->ocean->SetCloudShadow(mat4{}, float4(0.0f, 0.0f, 0.0f, 0.0f), {});
+            }
+        }
+        // 3. Rebind the forward targets. The fan-out chunks re-apply the velocity/objectID
+        // pair per chunk; same states, so one registration covers them.
+        p.NextPoint();
+        pts.rebind = p.usePoint ? *p.usePoint : 0u;
+        p.Use(DT.scene.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+        p.Use(DT.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        p.Use(DT.gbVelocity.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+#if WITH_EDITOR
+        p.Use(DT.objectID.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+#endif
+        // Plan S1 (docs/ocean_gbuffer_ssr_unification_plan.md): the water's G-buffer layer, UE's
+        // SingleLayerWater. Lighting and compose are done with these four, so the water overwrites
+        // them where it covers the opaque scene. Main_WaterReflection reads them and returns them
+        // to their resting state -- the out-of-graph peeks (texture inspector, debug preview)
+        // borrow from there.
+        pts.water = WaterDrawsThisFrame();
+        if (pts.water)
+        {
+            p.Use(DT.gb0.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+            p.Use(DT.gb1.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+            p.Use(DT.gb2.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+            p.Use(DT.gbAux.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+        }
+        p.Use(DT.glassReflection.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        // 4. Per-object reads (ocean displacement, particle sim buffers), on fan-out workers.
+        if (frame_->objects)
+        {
+            p.NextPoint();
+            for (const auto& obj : *frame_->objects)
+            {
+                // B6.1: only the depth-writing half draws here. The rest is Main_Translucent's.
+                if (!obj || !obj->IsTransparent() || !obj->IsDepthWritingTransparent()) { continue; }
+                obj->PrepareRender(p);
+            }
+        }
+        return [this, renderer, pts](RenderGraphPassContext c) {
+            CPU_SCOPE(ProfilerScopes::kPassTransparent);
+            Pass_Transparent(renderer, c, *frame_->camera, *frame_->mainView, pts);
+        };
+    });
+
+    // Ocean G-buffer plan S3/S4 (docs/ocean_gbuffer_ssr_unification_plan.md): the water's reflection,
+    // traced AFTER the water draw from its G-buffer layer, resolved and composited into scene colour
+    // before the fog. Its own OUTER pass and not points inside Main_Transparent: the trace reads the
+    // depth the water wrote, a DEPTH_WRITE -> shader-read flip that cannot sit between that pass's
+    // fan-out water chunks (the same reason Main_TransparentFog is a pass of its own, see below).
+    auto pWater = rg.AddPass2(RenderPass::Main_WaterReflection, { pTransp },
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+        RenderGraphPassContext& p = ctx;
+        const auto& DW = p.renderer->GetDeferredForFrame();
+        const auto& PW = p.renderer->GetDeferredForPrevFrame();
+        WaterReflectionPoints pts{};
+        const bool water = WaterDrawsThisFrame();
+        const auto ssr = resources_.GetSsrMaterial();
+        pts.trace = water && ssr && ssr->GetPipelineState() && resources_.GetSsrCBSizeBytes() != 0u &&
+                    DW.depthCopy.Get() != nullptr && DW.depthCopySRV.ptr != 0 &&
+                    DW.oceanReflection.Get() != nullptr && DW.oceanReflectionUAV.ptr != 0 &&
+                    PW.sceneSRV.ptr != 0;
+        // The resolve, with its own history at the water reflection's size (same rules as the opaque one).
+        {
+            const auto temporal = resources_.GetSsrTemporalMaterial();
+            const UINT ow = p.renderer->GetOceanReflectionTextureWidth();
+            const UINT oh = p.renderer->GetOceanReflectionTextureHeight();
+            // UE's rule (SceneFrameData waterReflectionTemporal): not while DLSS accumulates the frame itself.
+            pts.temporalRun = pts.trace && frame_->settings.waterReflectionTemporal &&
+                (!decisions_.willDlss || frame_->settings.waterReflectionTemporalUnderDlss) &&
+                temporal && temporal->GetPipelineState() && resources_.GetSsrTemporalCBSizeBytes() != 0u &&
+                DW.oceanReflectionHistory.Get() != nullptr && DW.oceanReflectionHistoryUAV.ptr != 0 &&
+                PW.oceanReflectionHistorySRV.ptr != 0 && DW.oceanReflectionSRV.ptr != 0;
+            const bool sameSize = oceanHistoryWidth_ == ow && oceanHistoryHeight_ == oh;
+            oceanHistoryValid_ = pts.temporalRun && oceanHistoryFrames_ > 0u && sameSize;
+            oceanHistoryFrames_ = pts.temporalRun ? (sameSize ? oceanHistoryFrames_ + 1u : 1u) : 0u;
+            oceanHistoryWidth_ = ow;
+            oceanHistoryHeight_ = oh;
+        }
+        const auto composite = resources_.GetWaterCompositeMaterial();
+        pts.compositeRun = pts.trace && composite && composite->GetPipelineState() &&
+                           resources_.GetWaterCompositeCBSizeBytes() != 0u && DW.sceneUAV.ptr != 0;
+
+        // 1. The layer back to rest (every frame the water drew -- also the frames nothing traces), and
+        // the trace's reads and target.
+        pts.entry = p.usePoint ? *p.usePoint : 0u;
+        if (water)
+        {
+            p.Use(DW.gb0.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            p.Use(DW.gb1.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            p.Use(DW.gb2.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            p.Use(DW.gbAux.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        }
+        if (pts.trace)
+        {
+            p.Use(DW.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            p.Use(DW.depthCopy.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            if (DW.hzb.Get()) { p.Use(DW.hzb.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE); }
+            p.Use(DW.light.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            p.Use(PW.scene.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            p.Use(DW.gbVelocity.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            p.Use(DW.oceanReflection.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        }
+        // 2. The resolve.
+        p.NextPoint();
+        pts.temporal = p.usePoint ? *p.usePoint : 0u;
+        if (pts.temporalRun)
+        {
+            p.Use(DW.oceanReflection.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            p.Use(DW.oceanReflectionHistory.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            p.Use(PW.oceanReflectionHistory.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        }
+        // 3. The composite -- and, whether or not it runs, both reflection targets back to rest.
+        p.NextPoint();
+        pts.composite = p.usePoint ? *p.usePoint : 0u;
+        if (pts.trace)
+        {
+            p.Use(DW.oceanReflection.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        }
+        if (pts.temporalRun)
+        {
+            p.Use(DW.oceanReflectionHistory.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        }
+        if (pts.compositeRun)
+        {
+            p.Use(DW.scene.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        }
+        return [this, renderer, pts](RenderGraphPassContext c) {
+            CPU_SCOPE(ProfilerScopes::kPassWaterReflection);
+            Pass_WaterReflection(renderer, c, *frame_->camera, pts);
+        };
+    });
+
+    // B6.1: the alpha-blended forward draws, split out of Main_Transparent so that a screen-space fog
+    // pass can sit between the two. Glass and particles neither write depth nor sit in the depth buffer,
+    // so that pass cannot reach them -- they carry fog in their own shaders, as UE's translucency does,
+    // and drawing them after it is what keeps the fog from reaching them twice. No copies and no ocean
+    // reflection here: those belong to the water half and already ran.
+    // B6.1: the fog, between the depth-writing transparents and the alpha-blended ones. Its own
+    // OUTER pass and not a sub-pass of either, because it flips `depth` from DEPTH_WRITE to a shader
+    // read and back -- a real state change, which the barrier compile expresses between passes but
+    // not between two groups of fan-out chunks inside one (those resolve against a single current
+    // point and can only ask for states already canonical there).
+    auto pFog = rg.AddPass2(RenderPass::Main_TransparentFog, { pWater }, /*mtDeps=*/{},
+        { { D.depth.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE },
+          { D.depthCopy.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE },
+          { D.scene.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET } },
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            ctx.UseDeclared();
+            if (frame_->skybox) { frame_->skybox->DeclareEnvironment(ctx, kSrvAll); }
+            // D7 HAND-BACK for `Main_CloudShadow`, which is on the ASYNC COMPUTE queue -- and the
+            // only declaration in this pass for a resource it does not use.
+            //
+            // The dependency it serves is CROSS-FRAME. The ocean samples the cloud shadow map in a
+            // pixel shader (Main_Transparent, :1785) and leaves it in PIXEL_SHADER_RESOURCE; NEXT
+            // frame the compute queue wants to write it, and an async acquire may not start from a
+            // direct-queue-only state. So the graphics side hands it back here -- the first pass
+            // after the ocean, registered unconditionally, riding a point it already emits.
+            //
+            // Guarded on ShadowBuilt() for the same reason the ocean's declaration is: with clouds
+            // off the map is never written and never read, and a transition for a resource nobody
+            // touched is noise in the barrier program.
+            if (volumetricCloud_.ShadowBuilt())
+            {
+                ctx.Use(volumetricCloud_.ShadowResource(),
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            }
+            const auto& DF = ctx.renderer->GetDeferredForFrame();
+            if (DF.fogIntegrated.Get())
+            {
+                ctx.Use(DF.fogIntegrated.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            }
+            // Part-B review: the water gets the aerial perspective the opaque scene got in compose.
+            // Declared only on the frames the volume was built (the shader gates on aerialParams.x).
+            if (skyAtmosphere_.AerialBuilt())
+            {
+                ctx.Use(skyAtmosphere_.AerialResource(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            }
+            const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+            return [this, renderer, point](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassTransparent);
+                Pass_TransparentFog(renderer, c, *frame_->camera, point);
+            };
+        });
+
+    gb.pTranslucent = rg.AddPass2(RenderPass::Main_Translucent, { pFog },
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+        RenderGraphPassContext& p = ctx;
+        const auto& DT = p.renderer->GetDeferredForFrame();
+        // 0. The depth with the water in it (Main_Transparent drew it), copied for the particles' soft fade
+        // (DirectPassInputs::particleDepthWater): a drop falling into the sea fades instead of being cut by the water's depth.
+        // The point is emitted every frame, the copy only when it is wanted.
+        const bool copyWater = g_particleSoftWater && WaterDrawsThisFrame() && DT.depthWater.Get() != nullptr &&
+                               DT.depthWaterSRV.ptr != 0;
+        p.renderer->DirectInputs().particleDepthWater = copyWater ? DT.depthWaterSRV : D3D12_CPU_DESCRIPTOR_HANDLE{};
+        const std::uint32_t copyWaterPoint = p.usePoint ? *p.usePoint : 0u;
+        if (copyWater)
+        {
+            p.Use(DT.depth.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+            p.Use(DT.depthWater.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
+        }
+        p.NextPoint();
+        // 1. Everything the alpha-blended draws read, plus the forward targets. Nothing flips state
+        // inside this pass, so it is one point; the fan-out chunks re-apply the same states per chunk.
+        const std::uint32_t rebind = p.usePoint ? *p.usePoint : 0u;
+        if (copyWater) { p.Use(DT.depthWater.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE); }
+        if (frame_->skybox) { frame_->skybox->DeclareEnvironment(p, kSrvAll); }
+        // Plan S7, the direct read: glass binds the shadow cache pool (t14), at its rest.
+        if (ID3D12Resource* pool = LocalShadowPoolResource()) { p.Use(pool, render::LocalShadowCache::kRestState); }
+        p.Use(DT.sceneOpaque.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        p.Use(DT.depthCopy.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        if (DT.fogIntegrated.Get())
+        {
+            p.Use(DT.fogIntegrated.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        }
+        p.Use(DT.glassReflection.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+        // Plan S on glass slots (t19): bound every frame, read when glassSkyVis.x says it was traced.
+        if (DT.skyVis.Get()) { p.Use(DT.skyVis.Get(), kSrvAll); }
+        p.Use(DT.scene.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+        p.Use(DT.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        p.Use(DT.gbVelocity.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+#if WITH_EDITOR
+        p.Use(DT.objectID.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+#endif
+        // 2. Per-object reads (particle sim buffers), on fan-out workers -- the same shape the
+        // undivided pass had, and the point the workers' own Transition calls resolve against.
+        if (frame_->objects)
+        {
+            p.NextPoint();
+            for (const auto& obj : *frame_->objects)
+            {
+                if (!obj || !obj->IsTransparent() || obj->IsDepthWritingTransparent()) { continue; }
+                obj->PrepareRender(p);
+            }
+        }
+        return [this, renderer, rebind, copyWaterPoint, copyWater](RenderGraphPassContext c) {
+            CPU_SCOPE(ProfilerScopes::kPassTransparent);
+            Pass_Translucent(renderer, c, *frame_->camera, *frame_->mainView, rebind, copyWaterPoint, copyWater);
+        };
+    });
+}
+
+// overlays.debugAndSelection: the object-id pick, the debug draw, the selection outline.
+void SceneRenderer::BuildOverlays(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+#if WITH_EDITOR
+    size_t pObjectIdReadback = gb.pLightShafts;
+    if (renderer->HasPendingObjectIdPick())
+    {
+        // pass-flow S5: with AddPass2 the builder is attached at Add time, so the old trap this
+        // `if` guarded against (a Prepare set on an index that ALIASES pTransp when there is no
+        // pending pick) cannot happen — there is no second call to misplace.
+        pObjectIdReadback = rg.AddPass2(RenderPass::Main_ObjectIdReadback, { gb.pLightShafts }, /*mtDeps=*/{},
+            { { D.objectID.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE } },
+            [renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                ctx.UseDeclared();
+                const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+                return [renderer, point](RenderGraphPassContext c) {
+                    auto t = c.BeginCL();
+                    SetCommandListName(t.cl, c.pass);
+                    renderer->EmitPoint(t.cl, point);
+                    renderer->RecordObjectIdPickReadback(t.cl);
+                    c.EndCL(t);
+                };
+            });
+    }
+#else
+    const size_t pObjectIdReadback = gb.pLightShafts;
+#endif
+
+    auto pDebugDraw = rg.AddPass2(RenderPass::Main_DebugDraw, { pObjectIdReadback }, /*mtDeps=*/{},
+        { { D.scene.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET },
+          { D.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE } },
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            DebugDrawSystem* const dd = renderer->GetDebugDrawSystem();
+            // Tessy's cluster view draws here too; Main_ShadowCull's builder (earlier in this build) decided it.
+            const bool tessyView = frame_->shadowGpu && frame_->shadowGpu->TessyViewThisFrame();
+            if ((!dd || !dd->HasCommands()) && !tessyView) { return {}; } // nothing submitted this frame
+            ctx.UseDeclared();
+            const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+            return [this, renderer, point](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassDebugDraw);
+                Pass_DebugDraw(renderer, c, *frame_->camera, point);
+            };
+        });
+
+    gb.pSelectionOutline = pDebugDraw;
+#if WITH_EDITOR
+    if (frame_->selectedEditorObjectCount != 0)
+    {
+        // pass-flow S5: the material / CB-size / handle checks the body used to make AFTER
+        // declaring depth -> NPS and scene -> UAV are the builder's now.
+        gb.pSelectionOutline = rg.AddPass2(RenderPass::Main_SelectionOutline, { pDebugDraw }, /*mtDeps=*/{},
+            { { D.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { D.scene.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS } },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                if (!resources_.GetSelectionOutlineMaterial() ||
+                    resources_.GetSelectionOutlineCBSizeBytes() == 0)
+                {
+                    return {};
+                }
+                const auto& DS = renderer->GetDeferredForFrame();
+                if (DS.stencilSRV.ptr == 0 || DS.sceneUAV.ptr == 0) { return {}; }
+                ctx.UseDeclared();
+                const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+                return [this, renderer, point](RenderGraphPassContext c) {
+                    Pass_SelectionOutline(renderer, c, point);
+                };
+            });
+    }
+#endif
 }

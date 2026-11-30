@@ -195,7 +195,7 @@ private:
     void DecideFrame(Renderer* renderer, const SceneFrameData& frame);
     FrameDecisions decisions_{};
 
-    // R5: what the seven phase builders (SceneRenderer_Graph.cpp) hand each other.
+    // R5, R8.2: what the frame's steps (kFrameSteps, SceneRenderer_Graph.cpp) hand each other.
     //
     // Render() no longer constructs the graph itself — it opens this, calls the phases in schedule
     // order and executes. The phases are pure REGISTRATION: every AddPass2 builder runs later, from
@@ -893,7 +893,7 @@ private:
     bool ssrHistoryValid_ = false;
     // The ocean reflection's own history bookkeeping (its buffer has its own size), same rules.
     // P3B: the metering builder's decision that the bilateral grid is built this frame, read by
-    // the tonemap builder later in the same serial phase (see SceneRenderer_Graph.cpp).
+    // the tonemap builder later in the same serial build (SceneRenderer_Post.cpp: BuildExposureMetering, BuildTonemap).
     bool exposureBilateralRan_ = false;
     bool oceanHistoryValid_ = false;
     uint32_t oceanHistoryFrames_ = 0u;

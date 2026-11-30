@@ -549,6 +549,9 @@
     <ClCompile Include="sources/rendering/scene/SceneRenderer_Reflections.cpp" />
     <ClCompile Include="sources/rendering/scene/SceneRenderer_Gi.cpp" />
     <ClCompile Include="sources/rendering/scene/SceneRenderer_SkyOcclusion.cpp" />
+    <ClCompile Include="sources/rendering/scene/SceneRenderer_Sky.cpp" />
+    <ClCompile Include="sources/rendering/scene/SceneRenderer_Clouds.cpp" />
+    <ClCompile Include="sources/rendering/scene/SceneRenderer_Ocean.cpp" />
     <ClCompile Include="sources/rendering/scene/SkyOcclusionMap.cpp" />
     <ClCompile Include="sources/rendering/scene/SceneRenderer_Post.cpp" />
     <ClCompile Include="sources/rendering/post/BloomRenderer.cpp" />

@@ -813,6 +813,15 @@
     <ClCompile Include="sources/rendering/scene/SceneRenderer_SkyOcclusion.cpp">
       <Filter>sources\rendering\scene</Filter>
     </ClCompile>
+    <ClCompile Include="sources/rendering/scene/SceneRenderer_Sky.cpp">
+      <Filter>sources\rendering\scene</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/rendering/scene/SceneRenderer_Clouds.cpp">
+      <Filter>sources\rendering\scene</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/rendering/scene/SceneRenderer_Ocean.cpp">
+      <Filter>sources\rendering\scene</Filter>
+    </ClCompile>
     <ClCompile Include="sources/rendering/scene/SkyOcclusionMap.cpp">
       <Filter>sources\rendering\scene</Filter>
     </ClCompile>

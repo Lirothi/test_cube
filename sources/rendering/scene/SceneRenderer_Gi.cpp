@@ -23,6 +23,45 @@
 #include "shaders/shared/shader_types.h"
 #include "shaders/shared/ddgi_constants.h" // DdgiConstants's fields, once (R5.3)
 #include "shaders/shared/ddgi_usage.h" // DdgiUsageConstants's fields, once (R5.3)
+#include "rendering/streaming/TextureStreaming.h" // A2: Main_TextureStreaming builder
+#include <cmath>
+#include <cstdio>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <cstdint>
+#include <initializer_list>
+#include "core/task/TaskSystem.h"
+#include "ocean/OceanRenderable.h"
+#include "ocean/OceanSimulation.h"
+#include "rendering/core/RenderConstants.h"
+#include "rendering/core/RenderPass.h"
+#include "rendering/renderables/RenderableObject.h"
+#include "rendering/shadows/ShadowGpuData.h"
+#include "rendering/shadows/LocalShadowCache.h" // local-light plan S7
+#include "rendering/shadows/VirtualShadowMap.h"
+#include "rendering/shadows/ShadowSettings.h"
+#include "rendering/wind/WindState.h"
+#include "rendering/scene/SkyOcclusionMap.h" // plan S's fallback without RT
+#include "rendering/visibility/OcclusionHistory.h" // occlusion plan S3a: the query plan the pass draws
+#include "rendering/visibility/HzbOcclusionTester.h" // occlusion plan S3b: the tester Main_VisTest runs
+#include "rendering/debug/DebugDraw.h"
+#include "rendering/core/GpuIdlePoint.h" // R8.2: the features' Reconcile
+#include <array>
+#include <cassert>
+#include <chrono>
+#include <fstream>
+#include <DirectXPackedVector.h> // P8C-2o: the kernel is FP16 on disk
+#include <memory>
+#include <utility>
+#include "core/Helpers.h" // GetTimeSeconds (P2 adaptation delta)
+#include "core/diagnostics/DiagPaths.h" // P8C-2o kernel survey verdict
+#include "rendering/renderables/GBufferRenderable.h" // per-slot RT materials (B3 follow-up)
+#include "rendering/core/PhotographicSettings.h" // P16.1 pre-exposure
+#include "rendering/core/UploadBatch.h" // the ghost sprite sheet is uploaded once, lazily
+#include "text/TextManager.h"
+#include <optional>
+#include "core/containers/inl_vector.h"
 
 namespace {
 // Mirrors `cbuffer DdgiConstants` in shaders/ddgi_constants.hlsli (row-major; a matrix, then rows of 4).
@@ -372,4 +411,27 @@ void SceneRenderer::Pass_GiUpdate(Renderer* renderer, RenderGraphPassContext ctx
     }
     renderer->EmitPoint(t.cl, chain.pointRestore); // back to rest for lighting (and next frame's trace)
     ctx.EndCL(t);
+}
+
+// ---- architecture plan R8.2: this feature's steps of the frame (SceneRenderer_Graph.cpp kFrameSteps), its Decide and Reconcile ----
+
+// gi's Reconcile, at the frame's GPU-idle point (R8.2: RenderScene::Render -> SceneRenderer::Reconcile): the GI probe
+// volumes a graphics level (or a knob) turned off give their memory back.
+void SceneRenderer::ReconcileGi(Renderer* renderer, GpuIdlePoint&, const SceneFrameData& frame)
+{
+    ReleaseUnwantedGi(renderer, frame.settings.giEnabled && renderer->IsRaytracingSupported(), frame.settings.giFarCascade);
+}
+
+bool SceneRenderer::ReleaseUnwantedGi(Renderer* renderer, bool giWanted, bool farWanted)
+{
+    const bool freeNear = ddgi_[0].Held() && !giWanted;
+    const bool freeFar = ddgi_[1].Held() && (!giWanted || !farWanted);
+    if (!renderer || (!freeNear && !freeFar)) { return false; }
+    // R16.10: to render::deferred, not a GPU idle -- the frames in flight still trace and read the probes.
+    if (freeFar) { ddgi_[1].Retire(); }
+    if (freeNear) { ddgi_[0].Retire(); }
+    LOG_INFO(logging::LogCategory::Render, "GI probe volumes: {} freed (the knob turned {} off)",
+             freeNear && freeFar ? "both cascades" : freeNear ? "the near cascade" : "the far cascade",
+             freeNear ? "gi.enabled" : "gi.far");
+    return true;
 }

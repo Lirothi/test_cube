@@ -60,6 +60,19 @@
 #include "shaders/shared/sky_visibility.h" // SkyVisConstants's fields, once (R5.3)
 #include "shaders/shared/rt_reflect.h" // RtReflectConstants's fields, once (R5.3)
 
+#include "rendering/streaming/TextureStreaming.h" // A2: Main_TextureStreaming builder
+#include <cmath>
+#include <string_view>
+#include "rendering/lighting/Skybox.h"
+#include "rendering/lighting/DirectionalLight.h"
+#include <initializer_list>
+#include "rendering/shadows/LocalShadowCache.h" // local-light plan S7
+#include "rendering/shadows/ShadowSettings.h"
+#include "rendering/scene/SkyOcclusionMap.h" // plan S's fallback without RT
+#include "rendering/visibility/OcclusionHistory.h" // occlusion plan S3a: the query plan the pass draws
+#include "rendering/visibility/HzbOcclusionTester.h" // occlusion plan S3b: the tester Main_VisTest runs
+#include "rendering/core/GpuIdlePoint.h" // R8.2: the features' Reconcile
+#include <optional>
 using namespace scene_internal;
 
 // ---- the SSR constant fills + Pass_ScreenSpaceReflections ----
@@ -1423,4 +1436,590 @@ void SceneRenderer::Pass_WaterReflection(Renderer* renderer, RenderGraphPassCont
         }
     }
     renderer->EndThreadCommandList(t, ctx.batchIndex);
+}
+
+// ---- architecture plan R8.2: this feature's steps of the frame (SceneRenderer_Graph.cpp kFrameSteps), its Decide and Reconcile ----
+
+// rayTracing: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideRayTracing(Renderer* renderer, const SceneFrameData& frame)
+{
+    // Reflection source (S8) + RT debug viz (S6), gated on hardware support. RT
+    // reflections fall back to SSR on non-RT hardware (rtReflect stays false, so
+    // the screen-space reflection source runs). The AS is built only when RT reflections or the debug
+    // viz need it; otherwise the frame is byte-identical to the SSR/None/SkyOnly path.
+    decisions_.rtSupported = renderer->IsRaytracingSupported();
+    // S13: once an AS/table allocation has failed (low VRAM / descriptor exhaustion), disable RT for
+    // the rest of this scene and fall back to SSR — cleanly, never a crash. Sticky
+    // until the next level (rtAs_.Manager().Reset clears it).
+    const bool rtFailed = rtAs_.Manager().BuildFailed() || rtAs_.Bindless().BuildFailed();
+    if (rtFailed && !rtFailureLogged_)
+    {
+        // Once per scene via the flag (it resets with the AS manager on a level change), which is
+        // narrower than LOG_WARNING_ONCE's once-per-process.
+        LOG_WARNING(logging::LogCategory::RenderRt,
+                    "acceleration-structure or bindless-table allocation failed; disabling RT, falling back to SSR");
+        rtFailureLogged_ = true;
+        // An allocation or Map that fails on a REMOVED device is the first symptom the frame sees -- the GPU hung a
+        // frame earlier and nothing else noticed for ~50 s (2026-10-27). Report the removal (and DRED) now.
+        renderer->ReportDeviceRemovalOnce();
+    }
+    decisions_.rtDebugView = decisions_.rtSupported && !rtFailed && frame.settings.rtDebugView;
+    decisions_.rtReflect = decisions_.rtSupported && !rtFailed &&
+                           frame.settings.reflectionSource == ReflectionSource::RT;
+    decisions_.clearReflections = frame.settings.reflectionSource == ReflectionSource::None ||
+                                  frame.settings.reflectionSource == ReflectionSource::SkyOnly;
+    // Interior lighting plan S: the RT sky visibility traces the same TLAS, so it is one more reason
+    // to build it. Without RT hardware (or after an AS failure) the sky stays open, as before.
+    decisions_.skyVis = decisions_.rtSupported && !rtFailed && frame.settings.skyVisEnabled;
+    // Plan D: the GI probe volume traces the same TLAS. Lighting reads it while some generation of
+    // it was traced (a frame whose passes skip keeps the last atlases).
+    decisions_.gi = decisions_.rtSupported && !rtFailed && frame.settings.giEnabled;
+    decisions_.giApplied = decisions_.gi && ddgi_[0].Ready() && ddgi_[0].AppliedGeneration() != 0u;
+    decisions_.giFar = decisions_.gi && frame.settings.giFarCascade && ddgi_[0].Ready() && ddgi_[1].Ready();
+    decisions_.giFarApplied = decisions_.giFar && ddgi_[1].AppliedGeneration() != 0u;
+    decisions_.rtBuildAS = decisions_.rtReflect || decisions_.rtDebugView || decisions_.skyVis || decisions_.gi;
+    // S15b: glass gets traced reflections in SSR/RT modes. SkyOnly and None skip
+    // the glass reflection prepass; the forward shader uses the cubemap only in
+    // SkyOnly and suppresses it in None via lightCounts.w.
+    decisions_.glassRefl = !decisions_.clearReflections;
+    // NOTHING READS THE CLOSEST PYRAMID ANY MORE, so it is not built. The stackless HiZ traversal
+    // was its only consumer and it is gone: Unreal's own SSR marches the FURTHEST chain (the one
+    // GTAO already builds) at a fixed mip, and a `max`-reduced chain answers a question no pass
+    // now asks. The target, its descriptors and the shader's `writeClosest` path all stay --
+    // P9's screen-space GI is the next consumer and wants exactly this chain.
+    decisions_.ssrHiz = false;
+    if (decisions_.rtBuildAS)
+    {
+        rtAs_.EnsureInit(renderer);
+    }
+    // S11's hand-rolled RT denoise (ReflectionHistory ping-pong + rt_reflection_denoise_cs) was
+    // retired in S12 and DELETED once the shared reflection temporal resolve took over the RT
+    // source too -- one resolve, both sources, gated by settings.ssrTemporal. Glossy still waits
+    // on DLSS-RR (S16).
+}
+
+// rayTracing.accelerationStructures: the TLAS / BLAS build (async).
+void SceneRenderer::BuildRtAccelerationStructures(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    // The two async passes with nothing to wait for -- the RT acceleration-structure build and the cloud shadow map --
+    // are ANCHORED to this frame's prologue clear (2026-10-23). With no prereq they floated onto the PREVIOUS frame's
+    // tail: the CPU runs ahead of a GPU-bound frame, so a compute segment that waits on nothing executes the moment
+    // the compute queue is free, and they landed beside Main_SpotLights / Main_PointLights -- compute against compute.
+    // Waiting on `pClear` puts them beside this frame's shadow cull, point shadows and G-buffer raster, where the SMs
+    // have room. Measured (wind_test, level camera, wind running, interleaved x3 in one binary, every anchored run
+    // faster): CPU.Frame 3.846 -> 3.812 ms, PointLights -0.022, SpotLights -0.010, PointShadows +0.019.
+    // `pClear` covers the cloud noise too: that is a graphics pass registered before it, and a cross-queue wait is
+    // signalled after the producer's batch, so everything earlier on the graphics queue has completed.
+    if (decisions_.rtBuildAS)
+    {
+        // pass-flow S5: AddPass2, though this pass declares NOTHING — measured: it performs no
+        // transitions (the AS build bypasses the barrier compile entirely, the AS buffers stay in
+        // RAYTRACING_ACCELERATION_STRUCTURE). The builder is the whole registration, so there is no
+        // second lambda that could start declaring behind the body's back.
+        // ASYNC COMPUTE (step 10). The cleanest mover in the frame, and the one that tests a
+        // different WORKLOAD character than RTTrace did:
+        //   - it declares NOTHING, so it has no D7 hand-over problem at all — the class of blocker
+        //     that stopped the ocean sim;
+        //   - it runs at the top of the frame and its only consumer is Main_RTTrace, after the
+        //     G-buffer, so the slack is ~1.5 ms;
+        //   - its cross-queue edge comes from Main_RTTrace's explicit mtDep on it, NOT from any
+        //     resource declaration. That mtDep is load-bearing (R14) and must not be tidied away.
+        // An acceleration-structure build is more fixed-function than the bandwidth-bound compute
+        // RTTrace runs, which is exactly why it is worth measuring separately.
+        gb.pBuildAS = rg.AddPass2(RenderPass::Main_BuildAS, RenderQueue::AsyncCompute, { gb.pClear },
+            [this, renderer](RenderGraphPassContext&) -> std::function<void(RenderGraphPassContext)> {
+                return [this, renderer](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassBuildAS);
+                    rtAs_.Build(renderer, c, *frame_, resources_.GetRtWindDeformMaterial().get());
+                };
+            });
+    }
+}
+
+// reflections.rtTrace: the RT reflection's gather (async).
+void SceneRenderer::BuildRtReflectionTrace(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    // Gather-then-shade split (async-compute prep): the RT reflection's GATHER phase, added HERE
+    // -- before the shadow/lighting passes -- because its inputs (TLAS, depth, gb1, the sky
+    // cubes, the CPU-filled spot/point light buffers) are complete once the G-buffer and
+    // Pass_BuildAS are done. On the direct queue this only moves the cost earlier in the frame;
+    // when the async plan lands, THIS pass moves to the compute queue and overlaps
+    // VsmPageRender + lighting. Two landmines for that move, both deliberate today:
+    //   - the TLAS/bindless reads BYPASS the barrier compile (AS buffers are undeclared), so the
+    //     cross-queue edge to Pass_BuildAS must become an EXPLICIT fence -- undeclared reads
+    //     generate no edge;
+    //   - depth/gb1 are declared kSrvAll here (their resting state at this point, no barrier);
+    //     kSrvAll contains PIXEL_SHADER_RESOURCE, which is ILLEGAL on a compute queue, so the
+    //     move must re-declare them NON_PIXEL_SHADER_RESOURCE.
+    if (decisions_.rtReflect && gb.pBuildAS != static_cast<size_t>(-1))
+    {
+        const auto& DT = gb.D;
+        // ASYNC COMPUTE (step 8) — the plan's first real user of the second queue.
+        //
+        // Both landmines above are now handled, not merely noted:
+        //   - the cross-queue edge to Pass_BuildAS comes from the explicit mtDep `{ gb.pBuildAS }`.
+        //     The AS buffers are undeclared, so no resource-derived edge exists; the graph turns a
+        //     graph DEPENDENCY into the fence instead (step 6), which is exactly why that mtDep is
+        //     load-bearing and must not be "cleaned up" as redundant with the prereq.
+        //   - depth and gb1 are declared NON_PIXEL here, and the producers (Main_VsmPageRequest,
+        //     Main_Hzb) hand them over in that state (D7). kSrvAll would be illegal on this queue
+        //     and the compile refuses it by name.
+        // The prereq on `pHzb` is NEW and load-bearing: it is the pass that hands depth and gb1
+        // over in a compute-legal state (D7). Before the move this pass acquired them itself and
+        // relied on being scheduled after the G-buffer's other readers — incidental ordering that
+        // the compile now rejects by name rather than tolerating.
+        gb.pRtTrace = rg.AddPass2(RenderPass::Main_RTTrace, RenderQueue::AsyncCompute,
+            { gb.pGbufDone, gb.pBuildAS, gb.pHzb }, { gb.pBuildAS },
+            { { DT.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { DT.gb1.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { DT.rtPayload.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS },
+              { DT.rtPayloadUv.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS },
+              { DT.rtPayloadSky.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS } },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                const auto& DP = renderer->GetDeferredForFrame();
+                if (!resources_.GetRtTraceMaterial() || DP.rtPayloadUAV.ptr == 0 ||
+                    DP.rtPayloadUvUAV.ptr == 0 || DP.rtPayloadSkyUAV.ptr == 0)
+                {
+                    return {};
+                }
+                ctx.UseDeclared();
+                if (frame_->skybox) frame_->skybox->DeclareEnvironment(ctx, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+                return [this, renderer, point](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassRTTrace);
+                    Pass_RTTrace(renderer, c, *frame_->camera, point);
+                };
+            });
+    }
+}
+
+// reflections: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideReflections(Renderer* renderer, const SceneFrameData& frame)
+{
+    // REFLECTION TEMPORAL RESOLVE. Born for SSR (a screen-space march is violently sensitive to
+    // its jittered start). RT was assumed immune -- true on the mirror-on-flat-floor scenes it was
+    // judged on, false the moment reflected FOLIAGE became subpixel at half reflection res: 1
+    // sharp ray/px of sub-texel fronds boils under DLSS jitter exactly like the raw SSR buffer
+    // did (user-visible on the ssr_bronze_palms mirror). One resolve, one toggle, both sources;
+    // None/SkyOnly dispatch nothing to filter. The history is per-frame-set
+    // like the GTAO one, so it is only valid once a previous frame at THIS reflection size has
+    // written it -- a resize or a level switch has to seed instead of reading garbage.
+    decisions_.reflectionTemporal = frame.settings.ssrTemporal && !decisions_.clearReflections;
+    {
+        const UINT rw = renderer->GetReflectionTextureWidth();
+        const UINT rh = renderer->GetReflectionTextureHeight();
+        ssrHistoryValid_ = decisions_.reflectionTemporal && ssrHistoryFrames_ > 0u &&
+                           ssrHistoryWidth_ == rw && ssrHistoryHeight_ == rh;
+        ssrHistoryFrames_ = decisions_.reflectionTemporal
+            ? ((ssrHistoryWidth_ == rw && ssrHistoryHeight_ == rh) ? ssrHistoryFrames_ + 1u : 1u)
+            : 0u;
+        ssrHistoryWidth_ = rw;
+        ssrHistoryHeight_ = rh;
+    }
+    // UE's SSRT color resolve is a separate temporal consumer: after finding a hit in CURRENT
+    // depth it reprojects that hit into the PREVIOUS temporal SceneColor. Our Deferred.scene is
+    // produced every frame, so validity must not depend on the optional reflection temporal pass.
+    // A cut revision is explicit; a resize and the first frame seed from current Light instead.
+    {
+        const UINT rw = renderer->GetRenderWidth();
+        const UINT rh = renderer->GetRenderHeight();
+        const uint64_t cameraRevision = frame.camera ? frame.camera->GetHistoryRevision() : 0u;
+        const bool sameHistory = frame.camera && ssrSceneColorHistoryFrames_ > 0u &&
+            ssrSceneColorHistoryWidth_ == rw && ssrSceneColorHistoryHeight_ == rh &&
+            ssrSceneColorCameraRevision_ == cameraRevision;
+        ssrSceneColorHistoryValid_ = sameHistory;
+        ssrSceneColorHistoryFrames_ = frame.camera ? (sameHistory ? ssrSceneColorHistoryFrames_ + 1u : 1u) : 0u;
+        ssrSceneColorHistoryWidth_ = rw;
+        ssrSceneColorHistoryHeight_ = rh;
+        ssrSceneColorCameraRevision_ = cameraRevision;
+    }
+}
+
+// reflections.toCompose: the reflection source, temporal, blur and compose (one CL group).
+void SceneRenderer::BuildReflectionChain(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    const auto& P = gb.P;
+    // CL group (step 5): reflection source -> reflection blur -> compose is a sequential single-dispatch
+    // chain with no mtDeps. Grouping collapses its 3 command lists into 1 — the
+    // per-CL prologue/acquire overhead dominates these passes' tiny record cost,
+    // and the inter-pass acquire barriers become correctly-placed intra-CL barriers.
+    rg.BeginCLGroup();
+    // Reflection source (S8): whichever variant runs writes the same premultiplied
+    // reflection buffer, so the blur + compose chain is identical. RT (S7) runs
+    // instead of the screen-space source (mt-dep on Main_BuildAS; its TLAS SRV
+    // bypasses the state tracker); None/SkyOnly clear the reflection buffer and
+    // compose decides whether the skybox fallback is enabled.
+    // Compose samples the shore-wetness texture that Main_ShoreWetness writes, but Compose is a
+    // NON-FIRST member of this CL group and BeginCLGroup's contract allows an outside prereq only
+    // on the FIRST member — a grouped list records as one unit, so nothing can wait in its middle.
+    // The dependency therefore rides the group's first member, which orders the whole list after
+    // the wetness update and keeps Compose's guarantee. Reflection waiting too costs nothing:
+    // wetness is the tail of the early compute group and has long since finished.
+    // The opaque RT reflection is the gather-then-shade split (Main_RTTrace upstream +
+    // Main_RTResolve here); the old monolithic dispatch was deleted after a pixel-parity A/B
+    // (only the HUD digits differed). rt_reflections_cs.hlsl survives for the GLASS dispatch.
+    gb.useRtReflections = decisions_.rtReflect && gb.pBuildAS != (size_t)-1 &&
+                                  gb.pRtTrace != (size_t)-1;
+    const std::initializer_list<ResourceStateDecl> reflectDecls = {
+        { D.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+        { D.gb0.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+        { D.gb1.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+        { D.gbVelocity.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+        { D.light.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+        { P.scene.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+        // P6C step 6: the HiZ tracer's pyramid. Already its resting state, so this compiles to no
+        // barrier -- declaring it is what makes that a fact the compile knows.
+        { D.hzb.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+        { D.reflection.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS } };
+    // Volumetric fog (plan A): compose samples the integrated volume, and compose is a NON-FIRST
+    // member of this group too -- so the fog edge rides the first member exactly like the wetness
+    // one above (RenderGraph.h:623 asserts on anything else). A run-time list: the pass exists
+    // only on the frames DecideFrame registered it.
+    const auto withFog = [&gb](std::initializer_list<size_t> base) {
+        RenderGraph<kMainRenderGraphPassCount>::DependencyList deps;
+        for (size_t d : base) { deps.push_back(d); }
+        if (gb.pFog != GraphBuild::kNone) { deps.push_back(gb.pFog); }
+        // Plan C2: compose reads the resolved clouds too, under the same group rule. This is compose's
+        // ONLY wait on the async trace: dropped (the list was full at 4), compose read the slot's pair
+        // from kFrameCount frames back whenever it got there first.
+        if (gb.pCloud != GraphBuild::kNone) { RenderGraph<kMainRenderGraphPassCount>::PushDependency(deps, gb.pCloud); }
+        return deps;
+    };
+    size_t pReflectionSource; // node the blur depends on (reflection chain end)
+    if (gb.useRtReflections)
+    {
+        // The SHADE phase of the split: payload + lit HDR -> reflection. The only RT dispatch
+        // that waits for the lighting output; the expensive trace ran long before, upstream.
+        pReflectionSource = rg.AddPass2(RenderPass::Main_RTResolve,
+            withFog({ gb.pSky, gb.pWetness, gb.pRtTrace }), { gb.pSky, gb.pBuildAS },
+            { { D.light.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { D.rtPayload.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { D.rtPayloadUv.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { D.rtPayloadSky.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              // An off-screen hit's sky is occluded by the reflector's sky visibility (rt_resolve_cs.hlsl).
+              { D.skyVis.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { D.reflection.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS } },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                ctx.UseDeclared();
+                const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+                return [this, renderer, point](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassRTResolve);
+                    Pass_RTResolve(renderer, c, point);
+                };
+            });
+    }
+    else if (decisions_.clearReflections)
+    {
+        pReflectionSource = rg.AddPass2(RenderPass::Main_ReflectionSource, withFog({ gb.pSky, gb.pWetness }), /*mtDeps=*/{},
+            { { D.reflection.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS } },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                ctx.UseDeclared();
+                const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+                return [this, renderer, point](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassReflectionSource);
+                    Pass_ClearReflections(renderer, c, point);
+                };
+            });
+    }
+    else
+    {
+        // P6C step 6: the HiZ technique marches the depth pyramid, so this orders after the build.
+        // The GLASS SSR pass needs the same guarantee and gets it transitively -- it hangs off
+        // Compose, which hangs off the blur, which hangs off this node.
+        pReflectionSource = rg.AddPass2(RenderPass::Main_ReflectionSource, withFog({ gb.pSky, gb.pWetness, gb.pHzb }), /*mtDeps=*/{},
+            reflectDecls,
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                ctx.UseDeclared();
+                const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+                return [this, renderer, point](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassReflectionSource);
+                    Pass_ScreenSpaceReflections(renderer, c, *frame_->camera, point);
+                };
+            });
+    }
+    // pass-flow S5: each of the three variants (RT / clear / SSR) is authored with its own
+    // AddPass2 — same builder shape, different pass name and first-use set. Which one exists is a
+    // GRAPH-SHAPE decision and stays out here; the builder only owns what happens inside the pass.
+
+    // SSR temporal resolve, between the trace and the glossy blur. Skipped entirely when it is not
+    // active -- an unregistered pass costs nothing, a registered one still pays its barriers.
+    size_t pReflectionFiltered = pReflectionSource;
+    if (decisions_.reflectionTemporal)
+    {
+        pReflectionFiltered = rg.AddPass2(RenderPass::Main_ReflectionTemporal, { pReflectionSource },
+            /*mtDeps=*/{},
+            { { D.reflection.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { D.gbVelocity.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              // The reflection hit's history (RT): the depth, GB0's roughness and the payload's hit distance, at rest.
+              { D.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { D.gb0.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { D.rtPayload.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { D.reflectionHistory.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS } },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                ctx.UseDeclared();
+                const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+                return [this, renderer, point](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassReflectionTemporal);
+                    Pass_SsrTemporal(renderer, c, point);
+                };
+            });
+    }
+
+    // First-use states only; the blur ping-pongs reflection<->scratch states between
+    // its two dispatches inside the pass body.
+    // Barrier plan step 3 chose this pass as the comparator's first test subject because it
+    // exercises the hard cases in one place — `reflection` and `reflectionScratch` each take TWO
+    // states inside the body, and the second pair is behind a predicate. That predicate was
+    // evaluated in the Prepare AND in the body, and the note left here said "that duplication is
+    // exactly what D1.1 forbids; step 5 hoists it into pass state". Step 5 never did.
+    // pass-flow S6 does: the builder decides `blur` once, declares the ping-pong point from it,
+    // and the body emits markers for both points and re-decides nothing.
+    // The RT reflection's glossy filter (reflection_glossy_cs.hlsl) needs the trace's hit distances (the payload), so it
+    // is the RT path's alone; SSR keeps the separable blur. Decided here, once, with the graph's shape.
+    const bool lobeBlur = gb.useRtReflections && frame_->settings.reflectionLobeBlur && D.reflectionPyramidMips > 0 &&
+                          resources_.GetReflectionPyramidMaterial() && resources_.GetReflectionGlossyMaterial();
+    auto pBlur = rg.AddPass2(RenderPass::Main_ReflectionBlur, { pReflectionFiltered }, /*mtDeps=*/{},
+        { { D.reflection.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+          // The resolve's output is the blur's first input; declared unconditionally so the
+          // compiled barrier set does not change with a UI toggle.
+          { D.reflectionHistory.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+          { D.reflectionScratch.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS },
+          { D.gb0.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE }, // S16: roughness drives glossy blur
+          // The glossy filter's, on the same rule: the two pyramids it builds (the reflection's, the geometry's from the
+          // normals and depth), the trace's hit distances.
+          { D.reflectionPyramid.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS },
+          { D.reflectionGeomPyramid.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS },
+          { D.gb1.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+          { D.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+          { D.rtPayload.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE } },
+        [this, renderer, lobeBlur](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            const auto& DB = renderer->GetDeferredForFrame();
+            BlurPoints pts{};
+            ctx.UseDeclared();
+            pts.apply = ctx.usePoint ? *ctx.usePoint : 0u;
+            pts.lobe = lobeBlur;
+            pts.blur = !lobeBlur && resources_.GetBlurMaterial() && resources_.GetBlurCBSizeBytes() != 0;
+            if (pts.lobe)
+            {
+                ctx.NextPoint(); // the gather reads the built pyramids and writes the reflection
+                pts.gather = ctx.usePoint ? *ctx.usePoint : 0u;
+                ctx.Use(DB.reflectionPyramid.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                ctx.Use(DB.reflectionGeomPyramid.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                ctx.Use(DB.reflection.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            }
+            else if (pts.blur)
+            {
+                ctx.NextPoint(); // the vertical dispatch ping-pongs the two targets
+                pts.pingPong = ctx.usePoint ? *ctx.usePoint : 0u;
+                ctx.Use(DB.reflectionScratch.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                ctx.Use(DB.reflection.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            }
+            return [this, renderer, pts](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassReflectionBlur);
+                Pass_ReflectionBlur(renderer, c, pts);
+            };
+        });
+
+    // First-use states only; Compose transitions scene back to RENDER_TARGET
+    // for the transparent pass at the end of its body.
+    // gb.pWetness is deliberately NOT listed here: see the CL-group note above the reflection source.
+    // It is carried by the group's first member, which orders this whole list after it.
+    // Volumetric fog: compose samples the integrated volume; the ordering edge rides the group's
+    // FIRST member (withFog above), because a non-first member cannot take an outside prereq.
+    gb.pCompose = rg.AddPass2(RenderPass::Main_Compose, { pBlur }, /*mtDeps=*/{},
+        { { D.gb0.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+          { D.gb1.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+          { D.gb2.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+          { D.gbAux.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+          { D.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+          { D.light.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+          { D.reflection.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+          // P6B item 7: compose samples the AO for specular occlusion. Ordering to the AO pass is
+          // transitive through lighting, which now depends on it directly.
+          { D.gtaoUpsampled.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+          // Plan S: the sky specular's occlusion, lighting's own texel (ordered through lighting).
+          { D.skyVis.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+          { D.scene.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS } },
+        // pass-flow S6: the wetness read is gated, the hand-back point is NOT — Compose gives
+        // `scene` back to the transparent pass as a render target on EVERY path, both early-outs
+        // and the success tail, so the POINT is unconditional and only its content is decided.
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            const auto& DC = renderer->GetDeferredForFrame();
+            ctx.UseDeclared();
+            const std::uint32_t apply = ctx.usePoint ? *ctx.usePoint : 0u;
+            if (frame_->skybox) frame_->skybox->DeclareEnvironment(ctx, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            if (frame_->ocean && frame_->ocean->IsWetnessReady())
+            {
+                ctx.Use(frame_->ocean->GetWetnessResource(),
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            }
+            // Volumetric fog: the integrated volume (its resting state; declared so the read is
+            // named on the frames it happens).
+            if (skyAtmosphere_.AerialBuilt()) ctx.Use(skyAtmosphere_.AerialResource(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            // B6.2: compose reads the SkyView LUT for the fog's sky colour. Declared on every frame
+            // the resource exists, not only when the shader reads it -- GBV flags a descriptor over
+            // a NON_PIXEL resource even unread, the same rule the volume's binding follows (A5).
+            if (skyAtmosphere_.ViewResource() != nullptr)
+            {
+                ctx.Use(skyAtmosphere_.ViewResource(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            }
+            if (decisions_.volumetricFog && DC.fogIntegrated.Get())
+            {
+                ctx.Use(DC.fogIntegrated.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            }
+            // Plan C2: the resolved cloud pair (its rest; named on the frames it is read).
+            if (decisions_.volumetricCloud && DC.cloudResolved.Get() && DC.cloudResolvedDepth.Get())
+            {
+                ctx.Use(DC.cloudResolved.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                ctx.Use(DC.cloudResolvedDepth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            }
+            // The furthest HZB (t18, trace mode 0's bilateral upsampling): bound on every frame, so
+            // declared on every frame -- at its rest, which Main_Hzb left it in.
+            if (DC.hzb.Get())
+            {
+                ctx.Use(DC.hzb.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            }
+            // The sky's transmittance LUT (t19, the sun's disc): bound whenever it exists, so declared then
+            // -- in the state the skybox leaves it, so no barrier between them.
+            if (skyAtmosphere_.TransmittanceResource() != nullptr)
+            {
+                ctx.Use(skyAtmosphere_.TransmittanceResource(), kSrvAll);
+            }
+            ctx.NextPoint();
+            const std::uint32_t handBack = ctx.usePoint ? *ctx.usePoint : 0u;
+            ctx.Use(DC.scene.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
+            return [this, renderer, apply, handBack](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassCompose);
+                Pass_Compose(renderer, c, *frame_->camera, apply, handBack);
+            };
+        });
+    rg.EndCLGroup();
+}
+
+// rayTracing.debugView: the RT debug visualization.
+void SceneRenderer::BuildRtDebugView(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    // RT debug visualization (S6): runs AFTER the reflection group so it can overwrite
+    // the already-consumed reflection target with ray-hit data for inspection via
+    // TextureDebugViewer -> Reflection, without disturbing the composited scene. Needs
+    // the TLAS (mtDep on Main_BuildAS) and reflection free (prereq/mtDep on Compose).
+    // The TLAS SRV bypasses the state tracker (staged as a plain descriptor).
+    if (decisions_.rtDebugView && gb.pBuildAS != (size_t)-1)
+    {
+        // pass-flow S5: the TLAS SRV is staged as a plain descriptor and never transitioned, so
+        // the declared trio is the whole ENTRY list — but the body also hands `reflection` back to
+        // its resting read state on the frames it traces, and that transition was never registered
+        // at all (silently dropped: a request may only match the current point, and there was no
+        // second point). The builder decides `trace` once and declares the restore point with it.
+        rg.AddPass2(RenderPass::Main_RTDebug, { gb.pCompose }, { gb.pCompose, gb.pBuildAS },
+            { { D.reflection.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS },
+              { D.gb1.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { D.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE } },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                RtDebugPoints pts{};
+                ctx.UseDeclared();
+                pts.apply = ctx.usePoint ? *ctx.usePoint : 0u;
+                const UINT frameIndex = renderer->GetCurrentFrameIndex();
+                pts.trace = resources_.GetRtDebugMaterial() && rtAs_.Bindless().FrameReady(frameIndex) &&
+                            rtAs_.Manager().TlasSrvCpu(frameIndex).ptr != 0 &&
+                            rtAs_.Manager().TlasInstanceCount(frameIndex) != 0;
+                if (pts.trace)
+                {
+                    ctx.NextPoint();
+                    pts.restore = ctx.usePoint ? *ctx.usePoint : 0u;
+                    ctx.Use(renderer->GetDeferredForFrame().reflection.Get(),
+                            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                }
+                return [this, renderer, pts](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassRTDebug);
+                    Pass_RTDebug(renderer, c, *frame_->camera, pts);
+                };
+            });
+    }
+}
+
+// glass.reflections: the glass front faces and their reflections.
+void SceneRenderer::BuildGlassReflections(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    const auto& P = gb.P;
+    // Off-screen glass reflections (S15b): render a glass front-face G-buffer (normal+depth)
+    // then compute reflections over it into glassReflection (sampled by the forward glass pass).
+    // Active in RT mode (rt_reflections_cs, incl. off-screen recompute) AND SSR mode (ssr_cs).
+    // Runs after Compose so the lit opaque `light` buffer is the on-screen color source.
+    // None/SkyOnly skip these passes; glass.hlsl independently suppresses or samples
+    // its skybox fallback through the second b1 flag.
+    gb.pGlassReflect = (size_t)-1;
+    if (decisions_.glassRefl)
+    {
+        // pass-flow S5: the prepass-material readiness is the builder's — the body used to break
+        // out of the pass AFTER declaring both targets, emitting neither barrier.
+        size_t pGlassGbuf = rg.AddPass2(RenderPass::Main_GlassReflGbuffer, { gb.pCompose }, /*mtDeps=*/{},
+            { { D.glassReflNormal.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET },
+              { D.glassReflDepth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE } },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                if (!resources_.GetGlassReflPrepassMaterial()) { return {}; }
+                ctx.UseDeclared();
+                const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+                return [this, renderer, point](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassGlassReflGbuffer);
+                    Pass_GlassReflGbuffer(renderer, c, *frame_->camera, *frame_->mainView, point);
+                };
+            });
+        const std::initializer_list<ResourceStateDecl> glassReflDecls = {
+            { D.glassReflNormal.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+            { D.glassReflDepth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+            { D.light.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+            { D.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+            // P6C step 6: only the SSR variant reads it, but the RT variant declaring a resource
+            // already in that state costs nothing and keeps ONE decl list for both branches.
+            { D.hzb.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+            // The RT variant occludes an off-screen hit's sky by it (rt_reflect_common.hlsli
+            // RtReflectorSkyVisibility); already in that state, as the HZB.
+            { D.skyVis.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+            { D.glassReflection.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS } };
+        if (gb.useRtReflections && gb.pBuildAS != (size_t)-1)
+        {
+            // RT mode: dispatch rt_reflections_cs (needs the TLAS, so mt-dep on gb.pBuildAS).
+            gb.pGlassReflect = rg.AddPass2(RenderPass::Main_GlassReflections, { pGlassGbuf }, { pGlassGbuf, gb.pBuildAS },
+                glassReflDecls,
+                [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                    ctx.UseDeclared();
+                    const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+                    return [this, renderer, point](RenderGraphPassContext c) {
+                        CPU_SCOPE(ProfilerScopes::kPassGlassReflections);
+                        Pass_GlassReflections(renderer, c, *frame_->camera, point);
+                    };
+                });
+        }
+        else
+        {
+            // SSR mode: dispatch ssr_cs over the glass G-buffer (no TLAS, works on all HW).
+            gb.pGlassReflect = rg.AddPass2(RenderPass::Main_GlassReflections, { pGlassGbuf }, /*mtDeps=*/{},
+                { { D.glassReflNormal.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+                  { D.glassReflDepth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+                  { D.light.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+                  { D.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+                  { D.hzb.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+                  { D.gb0.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+                  { D.gbVelocity.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+                  { P.scene.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+                  { D.glassReflection.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS } },
+                [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                    ctx.UseDeclared();
+                    const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+                    return [this, renderer, point](RenderGraphPassContext c) {
+                        CPU_SCOPE(ProfilerScopes::kPassGlassReflections);
+                        Pass_GlassReflectionsSSR(renderer, c, *frame_->camera, point);
+                    };
+                });
+        }
+    }
 }

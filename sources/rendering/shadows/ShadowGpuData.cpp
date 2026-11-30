@@ -913,7 +913,7 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
         dec.tessyStaticViews = localStaticDrawn_;
         // Tessy N4: the atlas views' clusters. The mesh shader draws them (no VS path here), so it needs one; never on
         // the validation-readback frame (the kernel zeroes the records it takes, and the readback compares the rows
-        // with a CPU count). The views' wind is filled in by the pass builder (SceneRenderer_Graph).
+        // with a CPU count). The views' wind is filled in by the pass builder (SceneRenderer_Shadows.cpp BuildSunShadows).
         Material* atlasMat = MaskedShadowsActive() ? tessyAtlasMeshMaskedMat_.get() : tessyAtlasMeshMat_.get();
         dec.tessyAtlas = tessy::g_enabled && tessy::g_atlas && dec.localCompact && !readbackWanted && TessyReady() &&
                          tessyAtlasCullMat_ && atlasMat && atlasMat->GetPipelineState() && tessyAtlasHeap_ &&

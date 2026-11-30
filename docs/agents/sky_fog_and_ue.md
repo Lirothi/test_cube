@@ -159,7 +159,7 @@ twilight tints; `daySkyBrightness` 1):
   DistantHeightFog; ReflectionEnvironmentShaders.usf:1041-1073; the fog's bVisibleInRealTimeSkyCaptures, default true;
   volumetric fog not in it), so its probes -- the water's sky reflection, the sky light -- see the haze. Ours now too:
   `sky_ibl_capture_cs.hlsl` per tap `sky x T + HeightFogColor` (compose's sky branch, UE's colour, the probe at world
-  height 0; `SkyAtmosphere::SetEnvironmentFog` from SceneRenderer_Graph, the cube rebuilt when the fog moves past
+  height 0; `SkyAtmosphere::SetEnvironmentFog` from SceneRenderer_Sky.cpp (BuildSkyEnvironment), the cube rebuilt when the fog moves past
   kKeyLightShare); off under the HDRI and the sky-along-view A/B; `--set fog.inSkyCapture:0` = before (transient). At
   the owner's viewport (UE (-141, -3603, 5376), yaw -36.5, 3.8 up; clouds hidden in both; linear): the water -1 .. -8
   degrees was 1.5-2.4x UE's -- most of the "our water is brighter" above -- and is 1.04-1.27x now, toward the sun and

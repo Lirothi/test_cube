@@ -52,6 +52,20 @@
 // using-directive keeps every call site spelled exactly as it was.
 #include "rendering/scene/SceneRenderInternal.h"
 #include "ui/ImGuiRenderer.h" // R4.3: renderer.ImGui()
+#include "rendering/streaming/TextureStreaming.h" // A2: Main_TextureStreaming builder
+#include <cmath>
+#include <string>
+#include <string_view>
+#include "rendering/lighting/Skybox.h"
+#include "rendering/lighting/DirectionalLight.h"
+#include <initializer_list>
+#include "rendering/shadows/LocalShadowCache.h" // local-light plan S7
+#include "rendering/shadows/ShadowSettings.h"
+#include "rendering/scene/SkyOcclusionMap.h" // plan S's fallback without RT
+#include "rendering/visibility/OcclusionHistory.h" // occlusion plan S3a: the query plan the pass draws
+#include "rendering/visibility/HzbOcclusionTester.h" // occlusion plan S3b: the tester Main_VisTest runs
+#include "rendering/core/GpuIdlePoint.h" // R8.2: the features' Reconcile
+#include <optional>
 using namespace scene_internal;
 
 // ---- Pass_DebugPreview ----
@@ -454,7 +468,7 @@ void SceneRenderer::Pass_Tonemap(Renderer* renderer, RenderGraphPassContext ctx,
             CPU_SCOPE(ProfilerScopes::kTonemapBloomRecord);
             bloom_.SetLocalExposureGrid(pts.bilateral);
             // The convolution reads the scene before DLSS when asked (BloomSettings::convBeforeUpscale);
-            // the graph declares that read (SceneRenderer_Graph.cpp, the tonemap's source).
+            // the graph declares that read (BuildTonemap below, the tonemap's source).
             bloom_.SetConvolutionInput((pts.ranDlss && frame_->settings.bloom.convBeforeUpscale)
                                            ? D.sceneSRV : tonemapSrc);
             bloom_.Record(renderer, t.cl, tonemapSrc, pts.bloom_);
@@ -697,4 +711,388 @@ void SceneRenderer::Pass_Overlay(Renderer* renderer, RenderGraphPassContext ctx,
     }
 
     renderer->EndThreadCommandList(t, ctx.batchIndex);
+}
+
+// ---- architecture plan R8.2: this feature's steps of the frame (SceneRenderer_Graph.cpp kFrameSteps), its Decide and Reconcile ----
+
+// exposure: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideExposure(Renderer* renderer, const SceneFrameData& frame)
+{
+    // P16.1 -- PRE-EXPOSURE, decided here, once, for the same reason the bloom's method is:
+    // several passes have to agree on it and a disagreement is a uniform brightness error that
+    // reads as a tuning problem. It is the multiplier the tonemap applies just before the tone
+    // curve, taken from the PREVIOUS frame's adapted exposure -- this frame's value is derived
+    // FROM scene colour, and scene colour is what is about to be scaled by it.
+    {
+        prevPreExposure_ = preExposure_; // what last frame's scene colour was stored with
+        preExposure_ = 1.0f;
+        ExposureMetering& metering = renderer->Exposure();
+        if (render::g_preExposureEnabled && frame.cameraExposure.enabled && metering.IsReady())
+        {
+            const float ev = metering.LatestReadback().adaptedEv100;
+            if (std::isfinite(ev))
+            {
+                const float m = render::ExposureMultiplierFromEv100(ev);
+                if (std::isfinite(m) && m > 0.0f) { preExposure_ = m; }
+            }
+        }
+        render::g_preExposure = preExposure_;
+    }
+}
+
+// bloom: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideBloom(Renderer* renderer, const SceneFrameData& frame)
+{
+    // P8 bloom. Gated on everything the body needs, not just the setting: the material and its CB
+    // have to exist, the pyramid has to have been created, and a zero intensity is the plan's
+    // "schedules no unnecessary active work" -- with it off nothing is dispatched and the tonemap
+    // reads a literal 0 for the term.
+    // R3: the whole bloom decision — the kernel asset, the bokeh bake and the three flags —
+    // belongs to the subsystem that reads it. It is still taken HERE, once, before the graph
+    // is built, for the reason it always was: the tonemap builder declares a different set of
+    // resources per method, and a body that disagreed would emit a barrier the compile never
+    // registered.
+    bloom_.Decide(renderer, frame);
+}
+
+// bloom's Reconcile (R8.2): the convolution grids (3 x 32 MB at 1440p, 3 x 64 MB at 4K) while the pyramid bloom runs or none
+// give their memory back (docs/scalability_plan.md §4.3).
+void SceneRenderer::ReconcileBloom(Renderer* renderer, GpuIdlePoint&, const SceneFrameData& frame)
+{
+    renderer->SetBloomFftResidency(frame.settings.bloom.enabled && frame.settings.bloom.method == 1u);
+}
+
+// exposure.metering: the histogram metering of the HDR image.
+void SceneRenderer::BuildExposureMetering(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    // Ensure tonemapping runs after the debug draw pass so the resolved backbuffer
+    // always includes any debug geometry submitted during rendering.
+    // Only the unconditional outputs are declared; the tonemap source (scene or
+    // DLSS output) and the backbuffer copy are handled inside the pass body.
+    // CL group (step 5): the optional debug-texture draw follows tonemap on the
+    // same target with no mtDeps; share one command list (Debug usually early-outs).
+    // P2: metering runs on the finished scene-referred HDR image, before the tone curve consumes
+    // it. Deliberately OUTSIDE the tonemap CL group: it is the group's external prereq, and the
+    // group contract only allows that on the first member (see the reflection group above).
+    // Scheduled unconditionally but early-outs in the body when the camera is dormant, so a
+    // disabled camera costs one empty command list rather than a graph-shape change per frame.
+    gb.pExposure = rg.AddPass2(RenderPass::Main_ExposureMetering, { gb.pSelectionOutline },
+        /*mtDeps=*/{},
+        { { D.scene.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+          // The histogram's open-sky share (t1, read when traced); already in that state, its rest.
+          { D.skyVis.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE } },
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            ExposurePoints pts{};
+            // UNCONDITIONAL, and it has to be: the body hands `scene` to the metering read BEFORE
+            // it checks whether the camera is dormant, so this happens on every frame including
+            // the ones with no dispatches. Returning above it left the body performing a
+            // transition the compile had never registered -- the comparator's FATAL direction,
+            // "MISSING (performed, never registered) res=Deferred[N].Scene". It only reproduced on
+            // a level with NO cameraExposure block at all (d_emissive_test).
+            ctx.UseDeclared();
+            pts.apply = ctx.usePoint ? *ctx.usePoint : 0u;
+
+            ExposureMetering& metering = renderer->Exposure();
+            // The body needs all three materials too — checking only `enabled` + IsReady() here
+            // left the two remaining points declared on a frame whose body broke out before them.
+            pts.meter = frame_->cameraExposure.enabled && metering.IsReady() &&
+                        resources_.GetExposureClearMaterial() &&
+                        resources_.GetExposureBuildMaterial() &&
+                        resources_.GetExposureSolveMaterial();
+            // A dormant camera builds no grid: the tonemap must not blend last frame's (or a
+            // never-written) grid in. Set again below once the real decision is made.
+            exposureBilateralRan_ = false;
+            if (!pts.meter)
+            {
+                return [this, renderer, pts](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassExposureMetering);
+                    Pass_ExposureMetering(renderer, c, pts);
+                };
+            }
+            // The histogram and exposure buffers rest at UNORDERED_ACCESS and are used at
+            // UNORDERED_ACCESS, so declaring them emits no barrier -- but declaring them is what
+            // makes them legal to touch at all, since an undeclared resource is an invariant
+            // failure.
+            ctx.Use(metering.HistogramResource(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            ctx.Use(metering.ExposureResource(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            pts.baseLum = resources_.GetExposureBaseLumMaterial() != nullptr;
+            // The bilateral grid rides the base layer's two points: written right after it, back
+            // to its read state with it. Without the base layer there is no blend to feed.
+            pts.bilateral = pts.baseLum && resources_.GetExposureBilateralMaterial() != nullptr;
+            if (pts.baseLum)
+            {
+                // P3B: the base layer leaves its resting read state only for this pass...
+                ctx.Use(metering.BaseLumResource(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                // ...beside the blur's intermediate, which rests in UNORDERED_ACCESS: declared so it
+                // is legal to touch, no barrier.
+                ctx.Use(metering.BaseLumBlurResource(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                if (pts.bilateral)
+                {
+                    ctx.Use(metering.BilateralGridResource(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                }
+                ctx.NextPoint();
+                pts.baseLumRead = ctx.usePoint ? *ctx.usePoint : 0u;
+                // ...and is back in it before the solve runs, which is why this is its OWN point.
+                ctx.Use(metering.BaseLumResource(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                if (pts.bilateral)
+                {
+                    ctx.Use(metering.BilateralGridResource(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                }
+            }
+            // The tonemap's builder runs after this one in the same serial phase and reads this
+            // to decide whether the grid may be blended in (pass-flow S8: one conjunction, decided
+            // where it is declared from, not re-derived in the consumer).
+            exposureBilateralRan_ = pts.bilateral;
+            // The dev-UI readback copies AFTER the solve, then straight back to canonical so the
+            // tonemap's UAV binding needs no barrier of its own.
+            ctx.NextPoint();
+            pts.copySrc = ctx.usePoint ? *ctx.usePoint : 0u;
+            ctx.Use(metering.ExposureResource(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+            ctx.Use(metering.HistogramResource(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+            ctx.NextPoint();
+            pts.restore = ctx.usePoint ? *ctx.usePoint : 0u;
+            ctx.Use(metering.ExposureResource(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            ctx.Use(metering.HistogramResource(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            return [this, renderer, pts](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassExposureMetering);
+                Pass_ExposureMetering(renderer, c, pts);
+            };
+        });
+}
+
+// dlss.upscale: the DLSS upscale.
+void SceneRenderer::BuildDlss(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    // DLSS-split: the upscale is its own pass, recorded CONCURRENTLY with the tonemap's bloom and
+    // tone curve rather than in front of them in one command list. Three things make that legal:
+    //   * GPU order comes from SUBMISSION order, and `pDlss` is in the tonemap's PREREQS (batch
+    //     order) while its mtDeps stay empty (no record-time wait) — so the two tasks run on
+    //     different workers and the lists still reach the queue in the right order.
+    //   * The barrier compile walks the schedule, so this pass's points compile before the
+    //     tonemap's, exactly as when they shared a body.
+    //   * `ranDlss` is PREDICTED (Renderer::WillEvaluateDlss) instead of being discovered inside
+    //     the record — the one thing the split really costs. See DlssHandler::WillEvaluate.
+    // Its prereq is the selection outline, NOT the exposure metering: the upscale does not read
+    // the metered exposure, so it can start recording while metering is still being recorded.
+    // The prediction itself is DecideFrame's; this only selects whether the pass exists.
+    const bool willDlss = decisions_.willDlss;
+    gb.pDlss = static_cast<size_t>(-1);
+    if (willDlss)
+    {
+        gb.pDlss = rg.AddPass2(RenderPass::Main_DLSS, { gb.pSelectionOutline },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                const auto& DD = renderer->GetDeferredForFrame();
+                DlssPoints pts{};
+                pts.apply = ctx.usePoint ? *ctx.usePoint : 0u;
+                // Inside EvaluateDLSS (DlssHandler): the three inputs plus the upscaled output.
+                ctx.Use(DD.scene.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                ctx.Use(DD.gbVelocity.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                ctx.Use(DD.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                ctx.Use(DD.dlssOutput.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+                ctx.NextPoint();
+                pts.output = ctx.usePoint ? *ctx.usePoint : 0u;
+                ctx.Use(DD.dlssOutput.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                return [this, renderer, pts](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassDlss);
+                    Pass_Dlss(renderer, c, pts);
+                };
+            });
+    }
+}
+
+// post.tonemap: the tonemap, the inspector's preview, the debug texture (one CL group).
+void SceneRenderer::BuildTonemap(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    // The upscale's prediction, as BuildDlss read it (DecideFrame's).
+    const bool willDlss = decisions_.willDlss;
+    rg.BeginCLGroup();
+    // The tonemap's prereqs carry BOTH the metering (its exposure input) and the upscale (its
+    // colour input); neither is an mtDep, so neither makes this task wait to be recorded.
+    const std::initializer_list<size_t> tonemapPrereqs = willDlss
+        ? std::initializer_list<size_t>{ gb.pExposure, gb.pDlss }
+        : std::initializer_list<size_t>{ gb.pExposure };
+    // pass-flow S8: the last pass on the old API, and the one the plan called a counterexample.
+    // It is not one any more — the DLSS split took the only mid-record discovery out of it, so
+    // every remaining gate (bloom method, flares, FXAA readiness, the tonemap material, the
+    // backbuffer) is frame state the builder can decide once and the body just walks.
+    auto pTone = rg.AddPass2(RenderPass::Main_Tonemap, tonemapPrereqs, /*mtDeps=*/{},
+        { { D.tonemap.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS },
+          { D.fxaa.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS } },
+        [this, renderer, willDlss](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+        RenderGraphPassContext& p = ctx;
+        constexpr D3D12_RESOURCE_STATES kNps = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+        TonemapPoints& pts = graphPass_.tonemap; // read by the body (too big for its closure)
+        pts = TonemapPoints{};
+        pts.ranDlss = willDlss;
+        // The body records the bloom, the FXAA and the resolve only AFTER it has a tone-curve
+        // material, so every one of those points has to be gated on it too — declaring them
+        // without it left five points behind a `break`.
+        const bool haveTonemap = resources_.GetTonemapMaterial() != nullptr;
+        pts.bloom = haveTonemap && bloom_.Active();
+        // The METHOD comes from the same flag the readiness check produced. The body used to read
+        // `settings.bloom.method` directly, so a frame with method=convolution but an unready
+        // convolution (no baked kernel, missing FFT material) recorded the convolution against
+        // declarations made for the PYRAMID — its FFT grids then went to UAV with no barrier at all.
+        pts.convolution = bloom_.Convolution();
+        pts.flares = bloom_.Flares();
+        pts.fxaa = haveTonemap && frame_->settings.doFxaa && resources_.GetFxaaMaterial() &&
+                   resources_.GetFxaaCBSizeBytes() > 0 &&
+                   renderer->GetWidth() > 0 && renderer->GetHeight() > 0;
+        pts.resolve = haveTonemap && renderer->GetCurrentBackbuffer() != nullptr;
+        // P3B: decided by the metering builder, which ran earlier in this same serial phase.
+        pts.bilateral = exposureBilateralRan_;
+
+        p.UseDeclared(); // tonemap + fxaa -> UAV
+        pts.apply = p.usePoint ? *p.usePoint : 0u;
+        // P2: the exposure record is bound to the tonemap dispatch on every path. It rests at
+        // UNORDERED_ACCESS and is used at UNORDERED_ACCESS, so this declares intent without
+        // emitting a barrier — but an undeclared resource would be an invariant failure.
+        if (ExposureMetering& metering = p.renderer->Exposure(); metering.IsReady())
+        {
+            p.Use(metering.ExposureResource(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        }
+        const auto& DTM = p.renderer->GetDeferredForFrame();
+        p.NextPoint();
+        pts.source = p.usePoint ? *p.usePoint : 0u;
+        if (!willDlss)
+        {
+            // Hand the forward targets back. The transparent pass ends with depth as DEPTH_WRITE
+            // and velocity as RENDER_TARGET because that is what it drew into, and with DLSS on
+            // the upscale pass returns both to a read state as a side effect of consuming them.
+            // With DLSS off nothing did, so the frame ended off-canonical on all three frame sets
+            // -- an invariant that must not depend on which upscaler path is selected.
+            p.Use(DTM.gbVelocity.Get(), kNps);
+            p.Use(DTM.depth.Get(), kNps);
+        }
+        // The tonemap source. With the upscale split out, this is `scene` only when DLSS is not
+        // running; the DLSS pass leaves `dlssOutput` shader-readable for the other case, and
+        // declaring it here as well costs nothing and keeps the read legal for the compile.
+        p.Use(willDlss ? DTM.dlssOutput.Get() : DTM.scene.Get(), kNps);
+        // The scene BEFORE the upscaler is read here too: by the bloom's light when
+        // BloomSettings::convBeforeUpscale -- the convolution's setup (DLSS flattens small glints) and
+        // the ghosts and the streak of either method (DLSS rings on the sun disc's edge differently
+        // every frame, and the ghosts flickered with it) -- by the sun probe (where the disc shows, its
+        // visible share) and by the debug pixel probe (debugProbeSource 1).
+        const BloomSettings& bloomSettings = frame_->settings.bloom;
+        const bool sunProbe = bloomSettings.sunGlareIntensity > 0.0f || bloomSettings.sunRaysIntensity > 0.0f;
+        if (willDlss && ((pts.bloom && bloomSettings.convBeforeUpscale) || sunProbe ||
+                         (frame_->settings.debugProbeRadiusPx > 0.0f && frame_->settings.debugProbeSource == 1u)))
+        {
+            p.Use(DTM.scene.Get(), kNps);
+        }
+        // P8: the bloom pyramid, built between the upscale above and the tone curve below. Both
+        // chains go to UNORDERED_ACCESS for the build and come back shader-readable -- the same
+        // shape as the HZB pyramid, and for the same reason: a level reads the level above it
+        // through its own UAV because this barrier layer transitions whole resources.
+        if (pts.bloom)
+        {
+            // R3: the four bloom points are declared by the subsystem that records them, from
+            // the decision it took in Decide(). It advances the cursor four times whatever those
+            // decisions are — a point is a POSITION in this pass's program, so only its CONTENT
+            // is gated.
+            bloom_.Declare(p, pts.bloom_);
+        }
+        p.NextPoint();
+        pts.fxaaRead = p.usePoint ? *p.usePoint : 0u;
+        // `pts.fxaa` needed ALL of the material, the CB size, a non-zero output size AND the
+        // setting — gating on the setting alone registered the FXAA resolve source on frames the
+        // FXAA pass could not run.
+        if (pts.fxaa) { p.Use(DTM.tonemap.Get(), kNps); } // FXAA input
+        if (pts.resolve)
+        {
+            p.NextPoint();
+            pts.resolveCopy = p.usePoint ? *p.usePoint : 0u;
+            // The resolve reads whichever of the two actually produced this frame.
+            // The backbuffer is NOT registered: it is driven from outside the graph (present
+            // epilogue + RecordBindAndClear both write it with hand-rolled barriers), so the body
+            // resolves it with Renderer::TransitionExplicit and the compile models only the source.
+            p.Use(pts.fxaa ? DTM.fxaa.Get() : DTM.tonemap.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+            p.NextPoint();
+            pts.resolveBack = p.usePoint ? *p.usePoint : 0u;
+            p.Use(pts.fxaa ? DTM.fxaa.Get() : DTM.tonemap.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            // ...and `tonemap` with it on the FXAA path. The body has always asked for this (a
+            // trailing `Transition(tonemap, UAV)`), but no point ever named it, so the request was
+            // dropped and the pass left `tonemap` shader-readable instead of at its canonical UAV.
+            if (pts.fxaa) { p.Use(DTM.tonemap.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
+        }
+        return [this, renderer](RenderGraphPassContext c) {
+            CPU_SCOPE(ProfilerScopes::kPassTonemap);
+            Pass_Tonemap(renderer, c, graphPass_.tonemap);
+        };
+    });
+
+    // The inspector's preview. Must complete before the overlay draws ImGui, which is what will
+    // sample it. The request was left during UI building, which happens before Scene::Render.
+    const size_t pDebugPreview = rg.AddPass2(RenderPass::Main_DebugPreview, { pTone },
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            const auto& DD = renderer->GetDeferredForFrame();
+            const Renderer::DebugPreviewRequest& req = renderer->DebugPreviewRequestRef();
+            if (req.resource == nullptr || !resources_.GetDebugPreviewMaterial() ||
+                resources_.GetDebugPreviewCBSizeBytes() == 0u || DD.debugPreviewUAV.ptr == 0)
+            {
+                return {};
+            }
+            ctx.NextPoint();
+            const uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+            // The SOURCE is whatever the user picked and is deliberately NOT declared: it can be
+            // any target, in any of several resting states, and the graph would have to model all
+            // of them. It is transitioned explicitly from its canonical and back, the same way the
+            // overlay borrows a texture for display.
+            ctx.Use(DD.debugPreview.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            ctx.NextPoint();
+            ctx.Use(DD.debugPreview.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
+                                           D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+            return [this, renderer, point](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassDebug);
+                Pass_DebugPreview(renderer, c, point);
+            };
+        });
+    (void)pDebugPreview;
+
+    const DebugTexPick debugPick = PickDebugTexTarget(D, frame_->settings.debugTexTarget);
+    const bool debugTexOn = frame_->settings.debugTexMode && debugPick.resource != nullptr &&
+                            debugPick.srv.ptr != 0;
+    // The state this target rests in, which is where the blit has to put it back. Read from the
+    // registry rather than assumed, because the list spans targets with different resting states.
+    const D3D12_RESOURCE_STATES debugCanon =
+        debugPick.resource ? renderer->GetCanonicalState(debugPick.resource)
+                           : D3D12_RESOURCE_STATE_COMMON;
+    // The blit binds the backbuffer RTV/DSV and draws a triangle, so the only state it needs is the
+    // one texture it samples — in a PIXEL shader, which is why it must be declared rather than
+    // assumed (it used to be assumed, and got away with it because the shadow atlas happened to be
+    // readable). It then puts the target BACK: the overlay's texture inspector transitions out of a
+    // resource's CANONICAL state without transitioning back, so every graph pass has to leave its
+    // resources where the registry says they rest.
+    // pass-flow S6: the pick was already decided once above and captured into BOTH lambdas; now
+    // the builder is its single home, and the two points ride with it.
+    rg.AddPass2(RenderPass::Main_Debug, { pTone },
+        [this, renderer, debugTexOn, debugPick, debugCanon](RenderGraphPassContext& ctx)
+            -> std::function<void(RenderGraphPassContext)> {
+            if (!debugTexOn) { return {}; }
+            DebugBlitPoints pts{};
+            pts.read = ctx.usePoint ? *ctx.usePoint : 0u;
+            ctx.Use(debugPick.resource, kSrvAll);
+            ctx.NextPoint();
+            pts.restore = ctx.usePoint ? *ctx.usePoint : 0u;
+            ctx.Use(debugPick.resource, debugCanon);
+            return [this, renderer, debugPick, pts](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassDebug);
+                Pass_Debug(renderer, c, debugPick, pts);
+            };
+        });
+    rg.EndCLGroup();
+}
+
+// dlss: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideDlss(Renderer* renderer, const SceneFrameData& frame)
+{
+    // DLSS-split: the PREDICTION, not the outcome. The evaluate itself can still decline in the
+    // record (and tells the handler so, which backs the prediction off for the next frames); what
+    // this decides is which image the tonemap is built to read.
+    decisions_.willDlss = renderer->WillEvaluateDlss();
 }

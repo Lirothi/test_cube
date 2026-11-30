@@ -35,6 +35,13 @@
 
 namespace scene_internal
 {
+    // Architecture plan R8.2: the steps that use it live in several files now; was file-local to SceneRenderer_Graph.cpp.
+    // Every pass that binds a texture for reading asks for BOTH shader-visible states:
+    // the same target is read from pixel shaders and from compute in the same frame, and
+    // one combined state is one barrier instead of a flip between them.
+    inline constexpr D3D12_RESOURCE_STATES kSrvAll =
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+
     // ---- Volumetric fog (docs/volumetric_fog_sky_clouds_ssgi_plan.md, part A) ----
     // UE RenderUtils.h CalculateGridZParams, verbatim: slice = log2(z * B + O) * S with the first
     // slice at `near` and the last at `far`; NearOffset is their 0.095 m (they write it in cm).

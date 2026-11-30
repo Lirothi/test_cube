@@ -53,6 +53,19 @@
 // INTERNAL header, verbatim, so the bodies can be split across translation units. The
 // using-directive keeps every call site spelled exactly as it was.
 #include "rendering/scene/SceneRenderInternal.h"
+#include "rendering/streaming/TextureStreaming.h" // A2: Main_TextureStreaming builder
+#include <string>
+#include <string_view>
+#include "rendering/lighting/Skybox.h"
+#include "rendering/lighting/DirectionalLight.h"
+#include <initializer_list>
+#include "rendering/shadows/LocalShadowCache.h" // local-light plan S7
+#include "rendering/scene/SkyOcclusionMap.h" // plan S's fallback without RT
+#include "rendering/visibility/OcclusionHistory.h" // occlusion plan S3a: the query plan the pass draws
+#include "rendering/visibility/HzbOcclusionTester.h" // occlusion plan S3b: the tester Main_VisTest runs
+#include "rendering/core/GpuIdlePoint.h" // R8.2: the features' Reconcile
+#include "core/logging/Log.h"
+#include <optional>
 using namespace scene_internal;
 
 // ---- Pass_Hzb + Pass_Gtao ----
@@ -1270,3 +1283,789 @@ void SceneRenderer::Pass_Compose(Renderer* renderer, RenderGraphPassContext ctx,
 }
 
 // Matches the `Probe` cbuffer in rt_debug_cs.hlsl (row-major; 2x mat4 then indices).
+
+// ---- architecture plan R8.2: this feature's steps of the frame (SceneRenderer_Graph.cpp kFrameSteps), its Decide and Reconcile ----
+
+// visibility.hzb: the depth pyramid.
+void SceneRenderer::BuildHzb(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    // P6C: the depth pyramid. Ordered after the G-buffer (it reduces the depth buffer) and before
+    // anything that would consume it -- GTAO's horizon search (step 5) and SSR's HiZ march (step 6).
+    gb.pHzb = rg.AddPass2(RenderPass::Main_Hzb, { gb.pGbufDone, gb.pOcclusion },
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            const auto& D = renderer->GetDeferredForFrame();
+            if (!resources_.GetHzbMaterial() || resources_.GetHzbCBSizeBytes() == 0u ||
+                D.depthSRV.ptr == 0 || D.hzb.Get() == nullptr || D.hzbClosest.Get() == nullptr ||
+                D.hzbMips == 0)
+            {
+                return {};
+            }
+            // Occlusion plan S5: the stamp next frame's DecideFrame reads to trust this pyramid
+            // as "last frame's" -- cross-frame state, committed in the (serial) builder.
+            camHzbBuilt_[renderer->GetCurrentFrameIndex()] = CamHzbBuilt{
+                renderer->GetTotalFrameNumber(), renderer->GetRenderWidth(), renderer->GetRenderHeight(),
+                frame_->camera ? frame_->camera->GetHistoryRevision() : 0ull };
+            ctx.NextPoint();
+            const uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+            // Async-compute step 8 (D7): NON_PIXEL for the same reason as Main_VsmPageRequest —
+            // the pyramid build is a compute shader, and the PIXEL bit would make the state
+            // illegal for Main_RTTrace to take on the compute queue.
+            ctx.Use(D.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            // D7 HAND-OVER, and the only declaration in this pass for a resource it does not use.
+            //
+            // `Main_RTTrace` runs on the compute queue and reads gb1, but the G-buffer leaves gb1 in
+            // RENDER_TARGET — a DIRECT-queue-only state. A consumer normally acquires for itself,
+            // and that is exactly what breaks here: the acquire's BEFORE state would be
+            // RENDER_TARGET on a compute list. So the graphics side has to hand it over, in a pass
+            // RTTrace explicitly depends on — this one. It costs one transition and rides the point
+            // this pass already emits, so no body changed.
+            //
+            // Before the move RTTrace declared kSrvAll and acquired gb1 itself, which worked only
+            // because it happened to be scheduled after the G-buffer's other consumers. That was
+            // incidental ordering, not a dependency; the async move turned it into a hard error and
+            // this declaration plus RTTrace's new prereq on this pass is the fix.
+            ctx.Use(D.gb1.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            // The whole chain in ONE state for the whole build; the mips are separated by UAV
+            // barriers, not transitions. See the shader header for why.
+            ctx.Use(D.hzb.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            // The closest chain is declared UNCONDITIONALLY, even on frames the shader does not
+            // write it. Its descriptors sit in the same VOLATILE table either way, and a barrier
+            // set that changes with a UI setting is exactly the kind of thing that compiles fine
+            // and then breaks the one configuration nobody screenshots.
+            ctx.Use(D.hzbClosest.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            // ...and back to their resting state, which is what GTAO, SSR and the inspector read.
+            ctx.NextPoint();
+            ctx.Use(D.hzb.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            ctx.Use(D.hzbClosest.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            return [this, renderer, point](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassHzb);
+                Pass_Hzb(renderer, c, point);
+            };
+        });
+}
+
+// ao.gtao: ground-truth ambient occlusion.
+void SceneRenderer::BuildGtao(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    const auto& P = gb.P;
+    // P6B: AO reads the G-buffer normal and depth and writes its own half-res target, so it only
+    // has to order after the G-buffer. Lighting and compose consume it, so they order after this.
+    // Skipped entirely when disabled -- an unregistered pass costs nothing, whereas a registered
+    // one still pays its barriers.
+    // AddPass2: the builder makes the decision ONCE and declares from it, so a disabled frame
+    // declares nothing and the body is empty -- no separate Prepare to keep in sync, which is the
+    // whole point of the form.
+    // P6C: the horizon search reads the pyramid, so GTAO orders after the build.
+    //
+    // ASYNC COMPUTE: TRIED AND REJECTED (2026-09-14), and the numbers are the reason to leave it
+    // here. Every stage is a compute dispatch and the move is cheap to express -- one D7 hand-over
+    // (`gbVelocity`, in Main_Hzb) on a pass that runs anyway, the shape that made CloudShadow pay.
+    // It scheduled exactly as intended: the compute queue waited on Main_Hzb and ran alongside
+    // Main_VsmPageRender + Main_VolumetricFog. Measured on the owner's camera, 3 interleaved runs
+    // per arm, GPU.Frame 4.097 -> 4.100 ms -- a WASH. The per-pass rows say why: Pass_Gtao itself
+    // went 0.090 -> 0.169 ms and VsmPageRender 1.33 -> 1.64 ms. The overlap is real; the silicon it
+    // would need is not. The window this pass can hide in is owned by VsmPageRender, which already
+    // saturates the SMs, so the second queue interleaves the two instead of filling a gap.
+    // Don't retry until that window contains something that LEAVES the GPU idle.
+    gb.pGtao = rg.AddPass2(RenderPass::Main_Gtao, { gb.pGbufDone, gb.pHzb },
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            const GtaoSettings& s = frame_->settings.gtao;
+            const auto& D = renderer->GetDeferredForFrame();
+            const auto& P = renderer->GetDeferredForPrevFrame();
+            // Every material and every handle the chain needs, checked HERE rather than in the
+            // body: a body that early-outs after the declarations have been made loses the pass's
+            // barriers silently. Deciding once is the whole reason this is an AddPass2.
+            const bool ready = s.enabled && resources_.GetGtaoMaterial() &&
+                resources_.GetGtaoFilterMaterial() && resources_.GetGtaoTemporalMaterial() &&
+                resources_.GetGtaoUpsampleMaterial() && resources_.GetGtaoCBSizeBytes() != 0u &&
+                resources_.GetGtaoFilterCBSizeBytes() != 0u &&
+                resources_.GetGtaoTemporalCBSizeBytes() != 0u &&
+                resources_.GetGtaoUpsampleCBSizeBytes() != 0u &&
+                D.depthSRV.ptr != 0 && D.gbSRV[1].ptr != 0 && D.gbSRV[3].ptr != 0 &&
+                D.gtaoUAV.ptr != 0 && D.gtaoFilteredUAV.ptr != 0 &&
+                D.gtaoHistoryUAV.ptr != 0 && D.gtaoUpsampledUAV.ptr != 0 &&
+                P.gtaoHistorySRV.ptr != 0;
+            if (!ready)
+            {
+                // Nothing declared, nothing recorded — and the history counter resets, so the
+                // temporal stage re-seeds instead of reading a frame that was never written.
+                gtaoHistoryFrames_ = 0u;
+                return {};
+            }
+
+            constexpr D3D12_RESOURCE_STATES kAoRead = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+            GtaoChain chain{};
+            chain.denoise = s.denoise;
+            chain.temporal = s.temporal;
+            chain.frameIndex = gtaoFrameCounter_++;
+
+            // Cross-frame state is committed HERE, in the serial Prepare, not in the body.
+            const uint32_t aoW = std::max(1u, (renderer->GetRenderWidth() + 1u) / 2u);
+            const uint32_t aoH = std::max(1u, (renderer->GetRenderHeight() + 1u) / 2u);
+            if (aoW != gtaoHistoryWidth_ || aoH != gtaoHistoryHeight_)
+            {
+                gtaoHistoryWidth_ = aoW;
+                gtaoHistoryHeight_ = aoH;
+                gtaoHistoryFrames_ = 0u; // the whole Deferred set was recreated: no valid history
+            }
+            chain.historyValid = chain.temporal && gtaoHistoryFrames_ > 0u;
+            gtaoHistoryFrames_ = chain.temporal ? std::min(gtaoHistoryFrames_ + 1u, 4u) : 0u;
+
+            // --- declarations, from the same decision ---
+            // The chain's own targets are declared NON_PIXEL only: every reader of them is a
+            // compute shader, here and in the consumers P6B item 7 will add. Declaring kSrvAll
+            // instead would leave them one state away from their canonical at frame end for no
+            // reader's benefit — which --canonical-check duly reported. The G-buffer inputs keep
+            // kSrvAll because the later forward passes really do sample them from a pixel shader.
+            ctx.NextPoint();
+            chain.pointRaw = ctx.usePoint ? *ctx.usePoint : 0u;
+            // Async-compute step 8 (D7): NON_PIXEL, not kSrvAll — a deliberate reversal of the
+            // note above, and it costs one flip.
+            //
+            // GTAO reads both from a compute shader; kSrvAll was here only so the later FORWARD
+            // passes would not have to raise them again. But `Main_RTTrace` now runs on the compute
+            // queue and reads the same two, and GTAO shares its dependencies (both hang off
+            // pGbuf/pHzb) — so whichever of the two the topological order happens to put first,
+            // this pass must not leave them in a state the other cannot legally take. Declaring
+            // NON_PIXEL here makes the result INDEPENDENT of that order, which is worth more than
+            // the flip it costs: the alternative is a correctness property that holds by accident.
+            //
+            // Ordering GTAO after RTTrace instead would be worse — it would make the graphics queue
+            // wait on the async pass, which is precisely the overlap this move exists to create.
+            ctx.Use(D.gb1.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            ctx.Use(D.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            // The pyramid rests in this state, so this normally compiles to no barrier -- declaring
+            // it is what makes that a fact the compile knows rather than an assumption.
+            ctx.Use(D.hzb.Get(), kAoRead);
+            ctx.Use(D.gtao.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+            // Each stage reads what the previous one wrote, so every stage boundary is a
+            // UAV -> SRV flip on one target and a fresh UAV on the next. The source chain below
+            // has to match the record body's exactly; both read it off `chain`.
+            if (chain.denoise)
+            {
+                ctx.NextPoint();
+                chain.pointDenoise = ctx.usePoint ? *ctx.usePoint : 0u;
+                ctx.Use(D.gtao.Get(), kAoRead);
+                ctx.Use(D.gtaoFiltered.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            }
+            if (chain.temporal)
+            {
+                ctx.NextPoint();
+                chain.pointTemporal = ctx.usePoint ? *ctx.usePoint : 0u;
+                ctx.Use(chain.denoise ? D.gtaoFiltered.Get() : D.gtao.Get(), kAoRead);
+                // The previous frame's accumulation. It rests shader-readable (the upsample read
+                // it last frame), so this usually compiles to no barrier at all — but declaring it
+                // is what makes that a fact the compile knows rather than an assumption.
+                ctx.Use(P.gtaoHistory.Get(), kAoRead);
+                ctx.Use(D.gbVelocity.Get(), kSrvAll);
+                ctx.Use(D.gtaoHistory.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            }
+            ctx.NextPoint();
+            chain.pointUpsample = ctx.usePoint ? *ctx.usePoint : 0u;
+            ID3D12Resource* const upsampleSrc = chain.temporal ? D.gtaoHistory.Get()
+                : (chain.denoise ? D.gtaoFiltered.Get() : D.gtao.Get());
+            ctx.Use(upsampleSrc, kAoRead);
+            ctx.Use(D.gtaoUpsampled.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+
+            // ...and back to its resting state. Every other target in this chain ends the frame
+            // shader-readable because the next stage reads it; the last one has no next stage, so
+            // it says so explicitly instead of resting as a UAV.
+            ctx.NextPoint();
+            chain.pointRestore = ctx.usePoint ? *ctx.usePoint : 0u;
+            ctx.Use(D.gtaoUpsampled.Get(), kAoRead);
+
+            return [this, renderer, chain](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassGtao);
+                Pass_Gtao(renderer, c, *frame_->camera, chain);
+            };
+        });
+}
+
+// fog.volume: the froxel volume.
+void SceneRenderer::BuildVolumetricFog(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    // Volumetric fog (plan part A): the froxel volume, after the shadows it samples (the CSM
+    // atlas or the VSM pool + table -- the mtDep on pShadow and the prereq on the page render
+    // order it) and before compose reads it. Registered only on frames DecideFrame said so;
+    // the shadow source is declared here the way Main_Lighting declares its own.
+    gb.pFog = GraphBuild::kNone;
+    if (decisions_.volumetricFog)
+    {
+        const bool vsmShadows = decisions_.vsmActive && gb.pVsmPageRender != GraphBuild::kNone;
+        auto fogBuilder = [this, renderer, vsmShadows](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            const auto& DF = renderer->GetDeferredForFrame();
+            const auto& PF = renderer->GetDeferredForPrevFrame();
+            // The MAJOR revision: a sun moving a little each frame rebuilds the distant light each frame,
+            // and the history must survive that (SkyAtmosphere::DistantMajorRevision).
+            const unsigned distantRevision = skyAtmosphere_.DistantActive() ? skyAtmosphere_.DistantMajorRevision() : 0u;
+            if (fogDistantRevision_ != distantRevision) decisions_.fogHistoryValid = false;
+            fogDistantRevision_ = distantRevision;
+            if (skyAtmosphere_.DistantActive()) ctx.Use(skyAtmosphere_.DistantResource(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            // Plan C3: the cloud shadow map, multiplied into the sun in the air (its rest; named).
+            if (volumetricCloud_.ShadowBuilt()) ctx.Use(volumetricCloud_.ShadowResource(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            FogPoints pts{};
+            pts.scatter = ctx.usePoint ? *ctx.usePoint : 0u;
+            if (frame_->skybox) frame_->skybox->DeclareEnvironment(ctx, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            if (vsmShadows && frame_->vsm && frame_->vsm->IsAllocated())
+            {
+                ctx.Use(frame_->vsm->PagePool(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                ctx.Use(frame_->vsm->PageTable(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            }
+            else
+            {
+                ctx.Use(DF.shadow, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            }
+            ctx.Use(DF.fogScatter.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            ctx.Use(PF.fogScatter.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE); // the history (its rest)
+            if (decisions_.fogLocalLights && !vsmShadows)
+            {
+                // A4: the Legacy local atlases, the state Main_SpotLights / Main_PointLights declare.
+                if (DF.spotShadow) { ctx.Use(DF.spotShadow, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE); }
+                if (DF.pointShadow) { ctx.Use(DF.pointShadow, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE); }
+                // Plan S7, the direct read: the shadow cache pool (t14), at its rest.
+                if (ID3D12Resource* pool = LocalShadowPoolResource()) { ctx.Use(pool, render::LocalShadowCache::kRestState); }
+            }
+            if (decisions_.fogConservativeDepth || decisions_.fogDepthConstraint)
+            {
+                // A3: this frame's furthest pyramid (and the depth constraint's mip 0), already at rest; declared so
+                // the reads are named. The conservative depth's history test reads last frame's too.
+                ctx.Use(DF.hzb.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                if (decisions_.fogConservativeDepth) { ctx.Use(PF.hzb.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE); }
+            }
+            ctx.NextPoint();
+            pts.integrate = ctx.usePoint ? *ctx.usePoint : 0u;
+            ctx.Use(DF.fogScatter.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            ctx.Use(DF.fogIntegrated.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            ctx.NextPoint();
+            pts.restore = ctx.usePoint ? *ctx.usePoint : 0u;
+            ctx.Use(DF.fogIntegrated.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+            return [this, renderer, pts](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassVolumetricFog);
+                Pass_VolumetricFog(renderer, c, *frame_->camera, pts);
+            };
+        };
+        // The VSM edge exists only in VSM mode: a run-time list, not a conditional braced one (a
+        // temporary initializer_list's array dies with the full expression).
+        RenderGraph<kMainRenderGraphPassCount>::DependencyList fogPrereqs;
+        fogPrereqs.push_back(gb.pGbufDone);
+        if (vsmShadows) { fogPrereqs.push_back(gb.pVsmPageRender); }
+        // S15: same reason as lighting -- the fog's scatter samples the sun's shadow map, and in
+        // SDSM that map is not finished until after the G-buffer.
+        if (gb.pSdsmShadow != GraphBuild::kNone) { fogPrereqs.push_back(gb.pSdsmShadow); }
+        // A3: the conservative depth (and the depth constraint) reads this frame's FINAL furthest pyramid.
+        if ((decisions_.fogConservativeDepth || decisions_.fogDepthConstraint) && gb.pHzb != GraphBuild::kNone)
+        {
+            fogPrereqs.push_back(gb.pHzb);
+        }
+        // C3: the cloud shadow map, on the frames it was built.
+        if (gb.pCloudShadow != GraphBuild::kNone) { RenderGraph<kMainRenderGraphPassCount>::PushDependency(fogPrereqs, gb.pCloudShadow); }
+        // A4: the local lights' shadows -- the point cube pass is a prereq (as Main_PointLights
+        // takes it), the spot atlas an mtDep (as Main_SpotLights takes it).
+        if (decisions_.fogLocalLights && gb.pPointShadow != GraphBuild::kNone)
+        {
+            RenderGraph<kMainRenderGraphPassCount>::PushDependency(fogPrereqs, gb.pPointShadow);
+        }
+        // The air's sky visibility traces the TLAS, an undeclared read like Main_SkyVis's: the prereq orders it, the
+        // mtDep makes the cross-queue edge to the async build an explicit fence (the body checks the TLAS is there).
+        const bool fogTracesSky = decisions_.fogSkyVis && gb.pBuildAS != static_cast<size_t>(-1);
+        if (fogTracesSky) { RenderGraph<kMainRenderGraphPassCount>::PushDependency(fogPrereqs, gb.pBuildAS); }
+        // A run-time list too: the AS edge only when the air traces the sky. It was `fogTracesSky ? pBuildAS : -1` in a
+        // braced list, and the -1 is past the graph -- Release dropped it silently, Debug asserted on every frame with
+        // the RT sky visibility off (2026-11-09, the owner's settings: skyVis and GI off).
+        RenderGraph<kMainRenderGraphPassCount>::DependencyList fogMtDeps;
+        if (gb.pShadow != GraphBuild::kNone) { fogMtDeps.push_back(gb.pShadow); }
+        if (gb.pSpotShadow != GraphBuild::kNone) { fogMtDeps.push_back(gb.pSpotShadow); }
+        if (fogTracesSky) { RenderGraph<kMainRenderGraphPassCount>::PushDependency(fogMtDeps, gb.pBuildAS); }
+        gb.pFog = rg.AddPass2(RenderPass::Main_VolumetricFog, fogPrereqs, fogMtDeps, {}, fogBuilder);
+    }
+}
+
+// fog: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideVolumetricFog(Renderer* renderer, const SceneFrameData& frame)
+{
+    // Volumetric fog (docs/volumetric_fog_sky_clouds_ssgi_plan.md, part A). ONE decision: the
+    // pass exists and compose reads the volume, or neither -- a compose that read a volume nobody
+    // wrote would be the silent failure this rule exists for. History validity is the GTAO shape:
+    // frames written in a row at this grid size under this camera history (a cut voids it).
+    {
+        const auto& D = renderer->GetDeferredForFrame();
+        const auto& P = renderer->GetDeferredForPrevFrame();
+        const HeightFogSettings& a = frame.settings.heightFog;
+        decisions_.volumetricFog = a.enabled && a.volumetric && a.density > 0.0f && frame.dirLight && frame.camera &&
+            resources_.GetFogScatterMaterial() && resources_.GetFogIntegrateMaterial() &&
+            resources_.GetFogScatterCBSizeBytes() != 0u && resources_.GetFogIntegrateCBSizeBytes() != 0u &&
+            resources_.GetLightingCBSizeBytes() != 0u &&
+            D.fogScatter.Get() != nullptr && D.fogIntegrated.Get() != nullptr && P.fogScatter.Get() != nullptr &&
+            D.fogScatterUAV.ptr != 0 && D.fogIntegratedUAV.ptr != 0 && D.fogScatterSRV.ptr != 0 &&
+            D.fogIntegratedSRV.ptr != 0 && P.fogScatterSRV.ptr != 0 && D.shadowSRV.ptr != 0;
+        const UINT w = D.fogGridWidth;
+        const UINT h = D.fogGridHeight;
+        // A3 conservative depth: the furthest pyramid's base is half the render size, so the mip whose
+        // texel covers one 16-pixel cell is log2(16) - 1 = 3; both slots must hold it (the history
+        // check reads last frame's).
+        {
+            UINT hzbMip = 0u;
+            for (UINT px = std::max(renderer->GetFogGridPixels(), 2u) / 2u; px > 1u; px >>= 1u) { ++hzbMip; }
+            decisions_.fogHzbMip = hzbMip;
+            decisions_.fogConservativeDepth = decisions_.volumetricFog && a.conservativeDepth &&
+                D.hzb.Get() != nullptr && D.hzbSRV.ptr != 0 && D.hzbMips > hzbMip &&
+                P.hzb.Get() != nullptr && P.hzbSRV.ptr != 0 && P.hzbMips > hzbMip;
+        }
+        // UE's depth constraint on the cells' samples: this frame's furthest pyramid at mip 0.
+        decisions_.fogDepthConstraint = decisions_.volumetricFog && frame.settings.fogDepthOffset >= 0.0f &&
+                                        D.hzb.Get() != nullptr && D.hzbSRV.ptr != 0 && D.hzbMips > 0u;
+        // The air's sky visibility rides plan S: the same switch, the same TLAS (decisions_.skyVis builds it).
+        decisions_.fogSkyVis = decisions_.volumetricFog && decisions_.skyVis && frame.settings.skyVisFogRays > 0u &&
+                               resources_.FogScatterTracesSky();
+        // A4: local lights, when the level has any (their buffers are filled in EnsureFrameResources).
+        decisions_.fogLocalLights = decisions_.volumetricFog && a.localLights && a.localLightScatter > 0.0f &&
+            frame.lightManager != nullptr &&
+            (frame.lightManager->GetSpotLightCount() > 0 || !frame.lightManager->PointLights().empty());
+        // The lookup parameters every consumer shares (A5). Off = x 0: the shaders take the identity.
+        // zParams.w = the volume's start in view depth: a surface nearer than it takes no volume at all
+        // (fog_common.hlsli FogVolumeSampleAt, compose), UE HeightFogCommon.ush:568-570.
+        {
+            const float volumeNear = frame.camera ? FogVolumeNear(a, *frame.camera) : 0.0f;
+            const float3 zp = frame.camera
+                ? FogGridZParams(volumeNear, a.volumetricDistance, render::kFogDepthDistributionScale, D.fogGridDepth)
+                : float3(1.0f, 0.0f, 1.0f);
+            decisions_.fogVolumeZParams = Math::float4(zp.x, zp.y, zp.z, volumeNear);
+            decisions_.fogVolumeParams = Math::float4(decisions_.volumetricFog ? 1.0f : 0.0f, a.volumetricDistance,
+                                                      preExposure_ > 0.0f ? 1.0f / preExposure_ : 1.0f,
+                                                      static_cast<float>(D.fogGridDepth));
+            if (frame.ocean)
+            {
+                frame.ocean->SetFogVolumeParams(decisions_.fogVolumeParams, decisions_.fogVolumeZParams);
+            }
+        }
+        const std::uint64_t rev = frame.camera ? frame.camera->GetHistoryRevision() : 0ull;
+        // The slices' depths are part of the history's layout: a cell read at another start or far plane is other air.
+        const Math::float4& zp = decisions_.fogVolumeZParams;
+        const bool sameSlices = fogHistoryZParams_.x == zp.x && fogHistoryZParams_.y == zp.y && fogHistoryZParams_.w == zp.w;
+        const bool sameHistory = fogHistoryWidth_ == w && fogHistoryHeight_ == h && fogHistoryDepth_ == D.fogGridDepth &&
+                                 fogHistoryRevision_ == rev && sameSlices;
+        decisions_.fogHistoryValid = decisions_.volumetricFog && a.temporal && fogHistoryFrames_ > 0u && sameHistory;
+        fogHistoryFrames_ = decisions_.volumetricFog ? (sameHistory ? fogHistoryFrames_ + 1u : 1u) : 0u;
+        fogHistoryWidth_ = w;
+        fogHistoryHeight_ = h;
+        fogHistoryDepth_ = D.fogGridDepth;
+        fogHistoryRevision_ = rev;
+        fogHistoryZParams_ = zp;
+        const int state = decisions_.volumetricFog
+            ? (1 + (decisions_.fogHistoryValid ? 1 : 0) + (decisions_.fogConservativeDepth ? 2 : 0) + (decisions_.fogLocalLights ? 4 : 0))
+            : 0;
+        if (state != fogLogged_)
+        {
+            LOG_INFO(logging::LogCategory::Render, "volumetric fog: on={} history={} conservative={} local={} grid={}x{}x{} (frame {})",
+                     decisions_.volumetricFog ? 1 : 0, decisions_.fogHistoryValid ? 1 : 0, decisions_.fogConservativeDepth ? 1 : 0,
+                     decisions_.fogLocalLights ? 1 : 0, w, h, D.fogGridDepth, renderer->GetTotalFrameNumber());
+            fogLogged_ = state;
+        }
+    }
+}
+
+// lighting.lights: the directional, spot and point lighting.
+void SceneRenderer::BuildLights(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    // pass-flow S5: ONE builder shared by both variants below (VSM vs Legacy declare different
+    // first-use sets, but the readiness decision and the record are identical). It owns the
+    // gate Pass_Lighting used to repeat AFTER declaring — a missing material, a zero CB size or a
+    // null staged SRV made the body return without emitting a single one of the eleven barriers
+    // it had already declared, which under compiled barriers leaves every later reader of the
+    // G-buffer with a wrong before-state.
+    auto lightBuilder = [this, renderer](RenderGraphPassContext& ctx)
+        -> std::function<void(RenderGraphPassContext)> {
+        if (!resources_.GetLightingMaterial() || resources_.GetLightingCBSizeBytes() == 0)
+        {
+            return {};
+        }
+        const auto& DL = renderer->GetDeferredForFrame();
+        if (DL.gbSRV[0].ptr == 0 || DL.gbSRV[1].ptr == 0 || DL.gbSRV[2].ptr == 0 ||
+            DL.gbSRV[3].ptr == 0 || DL.gbAuxSRV.ptr == 0 || DL.depthSRV.ptr == 0 ||
+            DL.shadowSRV.ptr == 0)
+        {
+            return {};
+        }
+        ctx.UseDeclared();
+        if (frame_->skybox) frame_->skybox->DeclareEnvironment(ctx, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        // Plan C3: the cloud shadow map, at its rest; declared so the read is named (GBV flags a
+        // descriptor over an undeclared resource even unread).
+        if (volumetricCloud_.ShadowBuilt()) ctx.Use(volumetricCloud_.ShadowResource(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        // Plan D: the GI probe volumes, each bound whenever it exists (near t18-t20, far t21-t23), at rest.
+        for (const DdgiVolume& volume : ddgi_)
+        {
+            if (!volume.Ready()) { continue; }
+            ctx.Use(volume.Irradiance(), DdgiVolume::kRestState);
+            ctx.Use(volume.Depth(), DdgiVolume::kRestState);
+            ctx.Use(volume.State(), DdgiVolume::kRestState);
+        }
+        const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+        return [this, renderer, point](RenderGraphPassContext c) {
+            CPU_SCOPE(ProfilerScopes::kPassLighting);
+            Pass_Lighting(renderer, c, *frame_->camera, point);
+        };
+    };
+    size_t pLight;
+    // Step 24f: in VSM mode the directional shader samples the clipmap (VSM page pool + table), so it
+    // must order AFTER the page render and declare those SRV-readable. Legacy = the CSM-only decls.
+    // P6B item 7: lighting now SAMPLES the AO target, so it must order after the chain that writes
+    // it. Until this step the AO pass was a leaf nobody depended on, and the two were free to run
+    // concurrently -- correct only while nothing read the result.
+    // Plan C3: the cloud shadow map is one more input, on the frames it was built (a run-time list:
+    // a temporary initializer_list's array dies with the full expression).
+    RenderGraph<kMainRenderGraphPassCount>::DependencyList lightPrereqs;
+    lightPrereqs.push_back(gb.pGbufDone);
+    if (decisions_.vsmActive && gb.pVsmPageRender != static_cast<size_t>(-1)) { lightPrereqs.push_back(gb.pVsmPageRender); }
+    // S15: in SDSM the sun's atlas is finished AFTER the G-buffer, so lighting has to order after
+    // the depth pass the same way it orders after the VSM page render. A REAL prerequisite, not
+    // just the mtDep `gb.pShadow` already carries: the atlas content is what this pass samples.
+    if (gb.pSdsmShadow != GraphBuild::kNone) { lightPrereqs.push_back(gb.pSdsmShadow); }
+    lightPrereqs.push_back(gb.pGtao);
+    if (gb.pCloudShadow != GraphBuild::kNone) { RenderGraph<kMainRenderGraphPassCount>::PushDependency(lightPrereqs, gb.pCloudShadow); }
+    // Plan S: the RT sky visibility, read by lighting (and by compose, transitively after it).
+    if (gb.pSkyVis != GraphBuild::kNone) { RenderGraph<kMainRenderGraphPassCount>::PushDependency(lightPrereqs, gb.pSkyVis); }
+    // Plan D: the GI probe volume's update, read by lighting.
+    if (gb.pGiUpdate != GraphBuild::kNone) { RenderGraph<kMainRenderGraphPassCount>::PushDependency(lightPrereqs, gb.pGiUpdate); }
+    if (decisions_.vsmActive && gb.pVsmPageRender != static_cast<size_t>(-1))
+    {
+        ID3D12Resource* vpool = frame_->vsm->PagePool();
+        ID3D12Resource* vpt = frame_->vsm->PageTable();
+        pLight = rg.AddPass2(RenderPass::Main_Lighting, lightPrereqs, { gb.pShadow },
+            { { D.gb0.Get(), kSrvAll }, { D.gb1.Get(), kSrvAll }, { D.gb2.Get(), kSrvAll },
+              { D.gbVelocity.Get(), kSrvAll }, { D.gbAux.Get(), kSrvAll }, { D.depth.Get(), kSrvAll },
+              { D.shadow, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { vpool, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { vpt, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { D.gtaoUpsampled.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { D.skyVis.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE }, // plan S (its rest; bound every frame)
+              { D.light.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS } },
+            lightBuilder);
+    }
+    else
+    {
+        pLight = rg.AddPass2(RenderPass::Main_Lighting, lightPrereqs, { gb.pShadow },
+            { { D.gb0.Get(), kSrvAll },
+              { D.gb1.Get(), kSrvAll },
+              { D.gb2.Get(), kSrvAll },
+              { D.gbVelocity.Get(), kSrvAll },
+              { D.gbAux.Get(), kSrvAll },
+              { D.depth.Get(), kSrvAll },
+              { D.shadow, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { D.gtaoUpsampled.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { D.skyVis.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE }, // plan S (its rest; bound every frame)
+              { D.light.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS } },
+            lightBuilder);
+    }
+
+    // Step 21: the spot lighting shader always binds the VSM page-table (t7) + pool (t8) SRVs, so
+    // when the VSM is allocated they must be in a readable state on entry (declared here). When VSM
+    // sampling is active, also order after the page render (fresh page content this frame).
+    // pass-flow S6: ONE builder for every variant. The old Prepare gated on the light COUNT only
+    // ("body early-outs"), but the body had four more early-outs after it — the light buffer, its
+    // CPU pointer and SRV, the staged G-buffer handles, and VSM readiness in VSM mode — each of
+    // which returned with ten states already declared. All of them are frame state, knowable
+    // here, so they decide once and the pass declares nothing on a frame it will not record.
+    auto spotBuilder = [this, renderer](RenderGraphPassContext& ctx)
+        -> std::function<void(RenderGraphPassContext)> {
+        LightManager& lm = *frame_->lightManager;
+        const size_t spotCount = lm.GetSpotLightCount();
+        if (spotCount == 0 || !lm.HasSpotLightBuffer(spotCount)) { return {}; }
+        const UINT frameIdx = renderer->GetCurrentFrameIndex();
+        if (!lm.GetSpotLightBufferCPU(frameIdx) || lm.GetSpotLightSrv(frameIdx).ptr == 0)
+        {
+            return {};
+        }
+        const auto& DS = renderer->GetDeferredForFrame();
+        if (DS.gbSRV[0].ptr == 0 || DS.gbSRV[1].ptr == 0 || DS.gbSRV[2].ptr == 0 ||
+            DS.gbSRV[3].ptr == 0 || DS.gbAuxSRV.ptr == 0 || DS.depthSRV.ptr == 0 ||
+            DS.spotShadowSRV.ptr == 0)
+        {
+            return {};
+        }
+        // Only when VSM SAMPLING is requested but the pool is not ready (startup / OOM) — never
+        // in Legacy mode, which must still light through the atlas.
+        const bool vsmReady = frame_->vsm && frame_->vsm->IsAllocated() &&
+                              frame_->vsm->PageTableSrv().ptr != 0 &&
+                              frame_->vsm->PagePoolSrv().ptr != 0;
+        if (render::VsmActive() && !vsmReady) { return {}; }
+        ctx.UseDeclared();
+        // Plan S7, the direct read: the shadow cache pool, read at its rest (t10).
+        if (ID3D12Resource* pool = LocalShadowPoolResource()) { ctx.Use(pool, render::LocalShadowCache::kRestState); }
+        const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+        return [this, renderer, point](RenderGraphPassContext c) {
+            CPU_SCOPE(ProfilerScopes::kPassSpotLights);
+            Pass_SpotLights(renderer, c, *frame_->camera, point);
+        };
+    };
+    const bool vsmAlloc = frame_->vsm && frame_->vsm->IsAllocated();
+    size_t pSpotLights;
+    if (vsmAlloc)
+    {
+        ID3D12Resource* vpool = frame_->vsm->PagePool();
+        ID3D12Resource* vpt = frame_->vsm->PageTable();
+        const std::initializer_list<ResourceStateDecl> spotDecls = {
+            { D.light.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS },
+            { D.gb0.Get(), kSrvAll }, { D.gb1.Get(), kSrvAll }, { D.gb2.Get(), kSrvAll },
+            { D.gbVelocity.Get(), kSrvAll }, { D.gbAux.Get(), kSrvAll }, { D.depth.Get(), kSrvAll },
+            { D.spotShadow, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+            { vpool, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+            { vpt, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE } };
+        if (decisions_.vsmActive && gb.pVsmPageRender != static_cast<size_t>(-1))
+        {
+            pSpotLights = rg.AddPass2(RenderPass::Main_SpotLights, { pLight, gb.pVsmPageRender }, { gb.pSpotShadow }, spotDecls, spotBuilder);
+        }
+        else
+        {
+            pSpotLights = rg.AddPass2(RenderPass::Main_SpotLights, { pLight }, { gb.pSpotShadow }, spotDecls, spotBuilder);
+        }
+    }
+    else
+    {
+        pSpotLights = rg.AddPass2(RenderPass::Main_SpotLights, { pLight }, { gb.pSpotShadow },
+            { { D.light.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS },
+              { D.gb0.Get(), kSrvAll }, { D.gb1.Get(), kSrvAll }, { D.gb2.Get(), kSrvAll },
+              { D.gbVelocity.Get(), kSrvAll }, { D.gbAux.Get(), kSrvAll }, { D.depth.Get(), kSrvAll },
+              { D.spotShadow, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE } },
+            spotBuilder);
+    }
+
+    // Depends on gb.pPointShadow too: the cube must be rendered + transitioned to a
+    // shader-readable state before this pass samples it (B3). kSrvAll keeps it readable
+    // by both this compute pass and the later transparent (glass) pixel pass. Step 21: the point
+    // shader also binds the VSM page-table (t7) + pool (t8) SRVs; ordering after the page render is
+    // transitive (this pass depends on pSpotLights, which depends on gb.pVsmPageRender when active).
+    auto pointBuilder = [this, renderer](RenderGraphPassContext& ctx)
+        -> std::function<void(RenderGraphPassContext)> {
+        LightManager& lm = *frame_->lightManager;
+        const size_t pointCount = lm.PointLights().size();
+        if (pointCount == 0 || !lm.HasPointLightBuffer(pointCount)) { return {}; }
+        const UINT frameIdx = renderer->GetCurrentFrameIndex();
+        if (!lm.GetPointLightBufferCPU(frameIdx) || lm.GetPointLightSrv(frameIdx).ptr == 0)
+        {
+            return {};
+        }
+        const auto& DP = renderer->GetDeferredForFrame();
+        if (DP.gbSRV[0].ptr == 0 || DP.gbSRV[1].ptr == 0 || DP.gbSRV[2].ptr == 0 ||
+            DP.gbSRV[3].ptr == 0 || DP.gbAuxSRV.ptr == 0 || DP.depthSRV.ptr == 0)
+        {
+            return {};
+        }
+        const bool vsmReady = frame_->vsm && frame_->vsm->IsAllocated() &&
+                              frame_->vsm->PageTableSrv().ptr != 0 &&
+                              frame_->vsm->PagePoolSrv().ptr != 0;
+        if (render::VsmActive() && !vsmReady) { return {}; }
+        ctx.UseDeclared();
+        // Plan S7, the direct read: the shadow cache pool, read at its rest (t10).
+        if (ID3D12Resource* pool = LocalShadowPoolResource()) { ctx.Use(pool, render::LocalShadowCache::kRestState); }
+        const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+        return [this, renderer, point](RenderGraphPassContext c) {
+            CPU_SCOPE(ProfilerScopes::kPassPointLights);
+            Pass_PointLights(renderer, c, *frame_->camera, point);
+        };
+    };
+    if (vsmAlloc)
+    {
+        gb.pPointLights = rg.AddPass2(RenderPass::Main_PointLights, { pSpotLights, gb.pPointShadow }, /*mtDeps=*/{},
+            { { D.light.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS },
+              { D.gb0.Get(), kSrvAll }, { D.gb1.Get(), kSrvAll }, { D.gb2.Get(), kSrvAll },
+              { D.gbVelocity.Get(), kSrvAll }, { D.gbAux.Get(), kSrvAll }, { D.depth.Get(), kSrvAll },
+              { D.pointShadow, kSrvAll },
+              { frame_->vsm->PagePool(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+              { frame_->vsm->PageTable(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE } },
+            pointBuilder);
+    }
+    else
+    {
+        gb.pPointLights = rg.AddPass2(RenderPass::Main_PointLights, { pSpotLights, gb.pPointShadow }, /*mtDeps=*/{},
+            { { D.light.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS },
+              { D.gb0.Get(), kSrvAll }, { D.gb1.Get(), kSrvAll }, { D.gb2.Get(), kSrvAll },
+              { D.gbVelocity.Get(), kSrvAll }, { D.gbAux.Get(), kSrvAll }, { D.depth.Get(), kSrvAll },
+              { D.pointShadow, kSrvAll } },
+            pointBuilder);
+    }
+
+    // pass-flow S5/S6: all three lighting passes have several variants (VSM vs Legacy, with or
+    // without spot/point shadows), but each variant declares its own first-use set, so ONE builder
+    // per pass covers all of them — and every variant always creates a real pass, so no builder
+    // can land on a pass index that aliases somebody else's.
+}
+
+// lightShafts.bloom: UE's light shaft bloom into scene colour.
+void SceneRenderer::BuildLightShafts(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    // Plan A7: UE's LightShaftBloom, added into scene colour right after the transparents (UE: after
+    // translucency, before post-processing -- RenderLightShaftBloom with RenderAfterDOF 0) and BEFORE the
+    // debug draw, so debug geometry never blooms. DecideFrame registers it only with the sun in front of
+    // the camera and everything it needs ready; five points, five dispatches, no gates in the body.
+    gb.pLightShafts = gb.pTranslucent;
+    if (decisions_.lightShafts)
+    {
+        gb.pLightShafts = rg.AddPass2(RenderPass::Main_LightShafts, { gb.pTranslucent },
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                constexpr D3D12_RESOURCE_STATES kNps = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+                constexpr D3D12_RESOURCE_STATES kUav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
+                constexpr D3D12_RESOURCE_STATES kSrvAllLs =
+                    D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+                const auto& DL = renderer->GetDeferredForFrame();
+                const auto& PL = renderer->GetDeferredForPrevFrame();
+                LightShaftPoints pts{};
+                // 1. Downsample + mask: scene colour and depth read, A written.
+                pts.downsample = ctx.usePoint ? *ctx.usePoint : 0u;
+                ctx.Use(DL.scene.Get(), kNps);
+                ctx.Use(DL.depth.Get(), kNps);
+                ctx.Use(DL.lightShaftA.Get(), kUav);
+                // 2. Temporal: A and last frame's history (the previous slot's, at rest) read with the
+                // G-buffer velocity, this slot's history written -- next frame's history.
+                ctx.NextPoint();
+                pts.temporal = ctx.usePoint ? *ctx.usePoint : 0u;
+                ctx.Use(DL.lightShaftA.Get(), kNps);
+                ctx.Use(PL.lightShaftHistory.Get(), kNps);
+                ctx.Use(DL.gbVelocity.Get(), kSrvAllLs);
+                ctx.Use(DL.lightShaftHistory.Get(), kUav);
+                // 3-5. Three radial blurs, history -> B -> A -> B (r.LightShaftBlurPasses 3).
+                for (uint32_t pass = 0u; pass < 3u; ++pass)
+                {
+                    ctx.NextPoint();
+                    pts.blur[pass] = ctx.usePoint ? *ctx.usePoint : 0u;
+                    ID3D12Resource* src = pass == 0u ? DL.lightShaftHistory.Get()
+                                        : (pass == 1u ? DL.lightShaftB.Get() : DL.lightShaftA.Get());
+                    ID3D12Resource* dst = pass == 1u ? DL.lightShaftA.Get() : DL.lightShaftB.Get();
+                    ctx.Use(src, kNps);
+                    ctx.Use(dst, kUav);
+                }
+                // 6. Additive apply: B read, scene colour read-modify-written in place. Both targets end at
+                // their rest (NPS); the scene's next consumer declares its own state, as after the outline.
+                ctx.NextPoint();
+                pts.apply = ctx.usePoint ? *ctx.usePoint : 0u;
+                ctx.Use(DL.lightShaftB.Get(), kNps);
+                ctx.Use(DL.scene.Get(), kUav);
+                return [this, renderer, pts](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassLightShafts);
+                    Pass_LightShafts(renderer, c, *frame_->camera, pts);
+                };
+            });
+    }
+}
+
+// lightShafts: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideLightShafts(Renderer* renderer, const SceneFrameData& frame)
+{
+    // Plan A7 light shafts (UE LightShaftBloom). Registered only when the sun is in FRONT of the camera
+    // (ShouldRenderLightShaftsForLight: the light's screen position has W > 0 -- LightShaftRendering.cpp:107-116)
+    // and the bloom would be non-zero; off-screen but in front is fine, the shafts enter from the edge.
+    {
+        decisions_.lightShafts = false;
+        decisions_.lightShaftHistoryValid = false;
+        decisions_.lightShaftBlend = 1.0f;
+        decisions_.lightShaftFade = 1.0f;
+        decisions_.lightShaftFromMoon = false;
+        // The SKY's sun (T2): the shafts are seeded by its disc and glow, whoever lights the ground.
+        const DirectionalLight* sun = frame.skyLight;
+        const auto& D = renderer->GetDeferredForFrame();
+        const auto& P = renderer->GetDeferredForPrevFrame();
+        const bool ready = sun != nullptr && frame.camera != nullptr && g_fogDebugView == 0u &&
+            sun->GetLightShaftsEnabled() && // each light's bloom scale is checked with its fade below
+            (sun->GetColor().x > 0.0f || sun->GetColor().y > 0.0f || sun->GetColor().z > 0.0f) &&
+            resources_.GetLightShaftMaterial(0u) && resources_.GetLightShaftMaterial(1u) && resources_.GetLightShaftMaterial(2u) &&
+            resources_.GetLightShaftCBSizeBytes(0u) != 0u && resources_.GetLightShaftCBSizeBytes(1u) != 0u &&
+            resources_.GetLightShaftCBSizeBytes(2u) != 0u &&
+            resources_.GetLightShaftMaterial(3u) && resources_.GetLightShaftCBSizeBytes(3u) != 0u &&
+            D.lightShaftA.Get() != nullptr && D.lightShaftB.Get() != nullptr &&
+            D.lightShaftASRV.ptr != 0 && D.lightShaftAUAV.ptr != 0 && D.lightShaftBSRV.ptr != 0 && D.lightShaftBUAV.ptr != 0 &&
+            D.lightShaftHistory.Get() != nullptr && D.lightShaftHistoryUAV.ptr != 0 &&
+            P.lightShaftHistory.Get() != nullptr && P.lightShaftHistorySRV.ptr != 0 &&
+            D.gbVelocity.Get() != nullptr && D.gbSRV[3].ptr != 0 &&
+            D.sceneSRV.ptr != 0 && D.sceneUAV.ptr != 0 && D.depthSRV.ptr != 0;
+        if (ready)
+        {
+            // UE GetLightPositionForLightShafts for a directional light = ViewOrigin - Direction * WORLD_MAX
+            // (DirectionalLightComponent.cpp:449-453): the point at infinity towards the sun, i.e. a homogeneous
+            // DIRECTION (w = 0) through the unjittered view-projection. Row-vector convention, like the shaders.
+            // NOT THE MOON (time-of-day N1, tried and measured 2026-10-13): radiating the shafts from the moon
+            // at night turned its disc into a big BLOCKY glow. The shafts are a half-res radial blur of the
+            // pixels over the threshold; for the sun those are the disc AND the bright sky around it, so the
+            // blur's discrete steps vanish in a wide seed. At night the only seed is a 15-pixel disc on a
+            // black sky, and every step of the blur shows as its own copy -- the "pixelated halo" the owner
+            // asked about. With the shafts off it was gone and the bloom's own glow remained.
+            // ...UNTIL N4 (owner, 2026-10-13: "make the moon's shafts light ones"): once the sun's are gone and
+            // the moon lights the ground, the shafts radiate from the moon with the MOON'S OWN bloom properties at
+            // Ultra Dynamic Sky's values (TimeOfDaySettings::moonLightShaftBloom*): the cap of 0.15 makes the disc
+            // no brighter in the seed than its glow, and the halo smooth -- the copies were a disc seeded at 100.
+            float3 toSun = (-sun->GetDirection()).Normalized();
+            // BY THE SUN'S HEIGHT (time-of-day N3, ours): crepuscular rays are the shadows of clouds on air the
+            // sun still lights directly, and a few degrees down nothing overhead is. UE gate on the screen
+            // position alone, so the blur kept seeding on the twilight band -- lifted over the threshold by
+            // the auto exposure -- and drew rays out of a sun 10 degrees under the sea (wind_test, 18:40-18:50,
+            // 2026-10-13). Full while any of the disc is up, gone by -6 degrees, the end of civil twilight.
+            const float elevationDeg = std::asin(std::clamp(toSun.y, -1.0f, 1.0f)) * 57.2957795f;
+            const float fadeT = std::clamp((elevationDeg + 6.0f) / (6.0f - 0.27f), 0.0f, 1.0f);
+            const float sunFade = fadeT * fadeT * (3.0f - 2.0f * fadeT);
+            decisions_.lightShaftFade = sun->GetLightShaftBloomScale() > 0.0f ? sunFade : 0.0f;
+            const SkyMoonFrame& moon = frame.skyMoon;
+            if (sunFade <= 0.0f && moon.present && moon.lightsGround && moon.lightShaftBloomScale > 0.0f)
+            {
+                toSun = float3(moon.toward[0], moon.toward[1], moon.toward[2]).Normalized();
+                // From the moon's disc on the horizon up to a few degrees, as the sun's from its own.
+                const float moonElevationDeg = std::asin(std::clamp(toSun.y, -1.0f, 1.0f)) * 57.2957795f;
+                const float moonT = std::clamp((moonElevationDeg + 0.27f) / 3.0f, 0.0f, 1.0f);
+                // ...AND IN FROM ZERO after the sun's are out, over the next 3 degrees of the SUN's descent (full
+                // at -9, where the twilight takes the sun out of the sky), out the same way before the sun's come
+                // back at dawn. One source at a time, cross-faded: the moon's shafts used to start at full the
+                // frame the sun's reached 0 -- a moon already 3 degrees up popped the frame +16..32 % on the
+                // ground of a moonward view (owner, 2026-10-20: "a flicker on the water near the bodies when
+                // dusk turns into night"; measured on wind_test, the pop gone with the moon's shafts off).
+                const float inT = std::clamp((-6.0f - elevationDeg) / 3.0f, 0.0f, 1.0f);
+                decisions_.lightShaftFade = moonT * moonT * (3.0f - 2.0f * moonT) * inT * inT * (3.0f - 2.0f * inT);
+                decisions_.lightShaftFromMoon = true;
+            }
+            const float4 clip = frame.camera->GetViewProjMatrixNoJitter().Transform(float4(toSun.x, toSun.y, toSun.z, 0.0f));
+            if (clip.w > 1e-6f && decisions_.lightShaftFade > 0.0f)
+            {
+                // LightShaftRendering.cpp:166-176: screen position -> uv -> aspect-corrected (v * H/W), so the blur
+                // is the same pixel distance in x and y.
+                const float invW = 1.0f / clip.w;
+                const float u = 0.5f + 0.5f * clip.x * invW;
+                const float v = 0.5f - 0.5f * clip.y * invW;
+                const float invAspect = static_cast<float>(renderer->GetRenderHeight()) /
+                                        static_cast<float>(std::max(renderer->GetRenderWidth(), 1u));
+                decisions_.lightShaftOrigin = Math::float2(u, v * invAspect);
+                decisions_.lightShafts = true;
+            }
+        }
+        // The temporal step's history -- last frame's output, the previous slot's copy -- holds only
+        // if the pass ran last frame at this size and camera history (the cloud's rule). Its blend
+        // weight is a frame-rate-independent exponential of the sun's smoothing time constant, on a
+        // delta capped like the exposure's so a pause does not resolve into one jump.
+        const std::uint64_t rev = frame.camera ? frame.camera->GetHistoryRevision() : 0ull;
+        const bool sameHistory = lightShaftHistoryWidth_ == D.lightShaftWidth &&
+            lightShaftHistoryHeight_ == D.lightShaftHeight && lightShaftHistoryRevision_ == rev;
+        decisions_.lightShaftHistoryValid = decisions_.lightShafts && lightShaftHistoryFrames_ > 0u && sameHistory;
+        lightShaftHistoryFrames_ = decisions_.lightShafts ? (sameHistory ? lightShaftHistoryFrames_ + 1u : 1u) : 0u;
+        lightShaftHistoryWidth_ = D.lightShaftWidth;
+        lightShaftHistoryHeight_ = D.lightShaftHeight;
+        lightShaftHistoryRevision_ = rev;
+        const double now = GetTimeSeconds();
+        const double dt = lightShaftLastSeconds_ >= 0.0 ? std::clamp(now - lightShaftLastSeconds_, 0.0, 0.1) : 0.0;
+        lightShaftLastSeconds_ = now;
+        const float smoothing = sun ? sun->GetLightShaftSmoothingSec() : 0.0f;
+        decisions_.lightShaftBlend = smoothing > 0.0f
+            ? std::max(1.0f - std::exp(-static_cast<float>(dt) / smoothing), 1.0e-3f) : 1.0f;
+        const int state = decisions_.lightShafts ? 1 : 0;
+        if (state != lightShaftsLogged_)
+        {
+            LOG_INFO(logging::LogCategory::Render, "light shafts: on={} origin=({:.3f}, {:.3f}) half-res {}x{} (frame {})",
+                     state, decisions_.lightShaftOrigin.x, decisions_.lightShaftOrigin.y,
+                     D.lightShaftWidth, D.lightShaftHeight, renderer->GetTotalFrameNumber());
+            lightShaftsLogged_ = state;
+        }
+    }
+}
