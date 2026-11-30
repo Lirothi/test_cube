@@ -151,7 +151,7 @@ UE как образец поведения, не кода: `Use Complex Collisi
 
 ### 1.8 Сборка
 
-- `third_party/third_party_tasks.vcxproj` + `third_party_common.props`: статическая библиотека, предупреждения выключены,
+- `third_party/third_party_tasks.vcxproj` (удалён в R11 архитектурного плана, 2026-11-30, вместе с enkiTS) + `third_party_common.props`: статическая библиотека, предупреждения выключены,
   C++20, LTCG вне Debug. У `third_party` нет `.filters`.
 - `test_cube.sln:12`, `test_cube.vcxproj:937-943` (ProjectReference).
 - **`tools/intent_regression.vcxproj:37,47` и `tools/inspector_regression.vcxproj` линкуют объекты движка из tlog**: им нужен
@@ -314,7 +314,7 @@ motion vector, и DLSS размажет предмет. **Keep:** см. PH3.
 
 1. Архив тега `v5.6.0` скачать в отдельную пустую папку вне дерева. В `third_party/JoltPhysics/` положить `Jolt/` и `LICENSE`;
    Samples, TestFramework, UnitTests, Assets не брать.
-2. `third_party/third_party_physics.vcxproj` по образцу `third_party_tasks.vcxproj`. Список `.cpp` сгенерировать скриптом из
+2. `third_party/third_party_physics.vcxproj` по образцу `third_party_tasks.vcxproj` (тогдашнего; удалён в R11). Список `.cpp` сгенерировать скриптом из
    `Jolt.cmake`, не глобом: в 5.6 там есть compute-бэкенды, которые мы не собираем.
 3. `third_party/jolt_defines.props` — **один набор дефайнов на библиотеку и приложение**, импортируют
    `third_party_physics.vcxproj` и `test_cube.vcxproj`:

@@ -85,7 +85,7 @@
 * **Очереди.** `GraphicsDevice`: `queue_` + `computeQueue_` (`GraphicsDevice.h:102-103`), COPY
   аллокатор-слот предусмотрен (`FrameResource.h:57`); кросс-очередные точки —
   `Renderer::SetSubmitBatchCrossQueueWait` (`Renderer.h:371`), `FrameScheduler::CrossQueuePoint`.
-  `TaskSystem::Get().SubmitDetach` (`sources/core/task/TaskSystemEnki.h:47`).
+  `TaskSystem::Get().SubmitDetach` (`sources/core/task/TaskSystemEnki.h:47`; бэкенд удалён в R11 архитектурного плана, 2026-11-30).
 * **Учёт памяти.** `RegisterMemoryProvider(name, fn, self)` (`MemoryReport.h:35`), провайдеры
   `sky.luts`, `cloud.textures`, `rt.as*`; **текстурного нет, `TickMemoryReport` закомментирован**
   (`App.cpp:1537`). Имя ресурса = путь (`Texture2D.h:178-181`).
