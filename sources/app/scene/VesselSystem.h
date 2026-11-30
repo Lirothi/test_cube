@@ -19,7 +19,7 @@ class RenderableObject;
 // Stop. Owned by the scene's world (app/scene/World), beside its physics; a gate makes its own over its own world.
 //
 // Threads: everything here is the game thread's but the step (Push), which reads what TakeOrders copied, the water and the
-// boats' step state; whatever changes those waits for a step in flight first (World::FinishStep), as the physics' own did.
+// boats' step state; whatever changes those waits for a step in flight first (World::WaitStep, which starts none), as the physics' own did.
 class VesselSystem
 {
 public:

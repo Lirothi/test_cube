@@ -672,6 +672,7 @@ void ViewportGizmo::Update(EditorContext& ctx,
             ctx.selection.Clear();
         }
         pendingPickToggle_ = false;
+        pendingPickSingle_ = false; // a pick nobody clicked (MCP pick) takes no Alt of an earlier click
     }
 
     // Right mouse = camera look (LookToggle). While flying, keep drawing active

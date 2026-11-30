@@ -1651,6 +1651,7 @@ void Renderer::ExecuteTimelineAndPresent() {
     if (render::g_uploadRingCheck) {
         GetFrameResource()->SealUpload(frame_.FrameNumber()); // the frame's recording has ended: what it wrote is final
     }
+    frame_.NoteWork(); // R8.1: the frame's lists are on their way to the queues -- counted before the RHI thread can run them
     frame_.NoteSubmission(frame_.Queue().Run([this, submit]() {
         // R4.5e3: the queues' half is rhi::Frame's; a device removal that surfaces in its Present is reported here, before
         // the rethrow (it was a bare throw once: the process died leaving nothing on disk).

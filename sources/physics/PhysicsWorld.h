@@ -306,8 +306,12 @@ namespace physics
         void ForgetRemoved();
         // Once a frame from Scene::Sync, before the objects' transforms cross: the poses of the step KickStep started, if it is done. Never waits.
         void SyncPoses();
-        // Waits for the step in flight. What reaches the world through this class does so by itself; a test wants it to compare a frame.
+        // Starts the steps owed (KickStep) and waits for them. What reaches the world through this class waits by itself; a test
+        // wants it to compare a frame.
         void FinishStep();
+        // Waits for the step in flight and starts none: game code that changes what a step reads (VesselSystem). A step owed
+        // starts where the frame starts it, with the water measured for it.
+        void WaitStep();
         // The end of a level load: the bodies of everything it built, in the load's profile instead of the first frame.
         void LoadFinished();
         // The eye for physics.debug and for the character.
@@ -359,6 +363,10 @@ namespace physics
             std::function<void(float alpha)> shown;
             // Game thread, after Stop put every body back where the level has it.
             std::function<void()> stopped;
+            // A world with no body awake still steps for this hook's `fixed` (true): a FixedTick that holds a body may hold
+            // one that sleeps. The boats' system says false -- a boat's body never sleeps (buoyant) -- so a world with
+            // nothing awake starts no step, as before the hooks.
+            bool stepsWhileIdle = true;
         };
         // Waits for a step in flight. The id is RemoveStepHooks'.
         int AddStepHooks(StepHooks hooks);
@@ -377,7 +385,7 @@ namespace physics
         // A point in the body's own space, in the world's. Waits for a step in flight.
         bool BodyToWorld(BodyKey key, const Math::float3& local, Math::float3& out) const;
         // Where the frame shows a body between the last two steps (`alpha`), its `localForward` in the world, and the last
-        // step's motion -- the physics' own sums. Game thread with no step in flight (a hook, or after FinishStep).
+        // step's motion -- the physics' own sums. Game thread with no step in flight (a hook, or after WaitStep).
         bool ShowBody(BodyKey key, float alpha, const Math::float3& localForward, ShownBody& out) const;
         // Puts a body somewhere at rest, woken: no speed, both last poses there (a race's grid). Waits for a step in flight.
         // The session's: Stop puts it back where the level has it.

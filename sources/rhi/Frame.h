@@ -53,11 +53,11 @@ public:
     // G10b: the newest frame's submission op and the one before it. BeginFrame waits for the one before: the RHI
     // thread at most one frame behind the recording (UE's GTSyncType 0), and that frame's slot (kFrameCount - 1 back,
     // or less) long submitted.
+    // The caller counts the frame's work (NoteWork) before it hands it to the RHI thread, which may run it at once.
     void NoteSubmission(RhiQueue::Ticket ticket)
     {
         prevSubmit_ = lastSubmit_;
         lastSubmit_ = ticket;
-        NoteWork(); // R8.1: a frame's lists are on their way to the queues
     }
     // Architecture plan R8.1: the GPU work handed out so far (a count: the frame's submission, every ExecuteOrDefer),
     // taken where it is handed out -- before the RHI thread runs it. A GPU-idle point that waited (GpuIdlePoint) finds the

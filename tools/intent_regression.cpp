@@ -45,6 +45,7 @@
 #include "editor/assets/MaterialFileGen.h"
 #include "editor/assets/MeshRestPose.h"
 #include "editor/commands/EditorCommandStack.h"
+#include "editor/commands/CompositeCommand.h" // TestACompositeThatThrowsTakesBackWhatItDid
 #include "editor/commands/SetEnabledCommand.h"
 #include "editor/commands/SetMaterialCommand.h"
 #include "editor/scene/EditorZone.h"
@@ -4009,6 +4010,49 @@ void TestTheEditorAppliesFieldsOfAnotherType(Renderer& renderer, Scene& scene, L
     Check(thrown.empty(), "the editor applies and reads a field of another type without throwing -- " + thrown);
 }
 
+// Wave 3 review: a child of a CompositeCommand that throws (a field of another type), which RunEditorAction and
+// DrawPanelGuarded catch since R9.6d / R10.2, leaves no half an edit: the children before it are undone, the document's
+// dirty flag is what it was, and the exception goes on to the caller's catch. A child that refuses does the same.
+void TestACompositeThatThrowsTakesBackWhatItDid(const EditorActionContext& actionCtx)
+{
+    struct Step final : EditorCommand
+    {
+        Step(int& value, int mode) : value_(value), mode_(mode) {}
+        bool Execute(EditorContext& ctx) override
+        {
+            if (mode_ == 1) { throw std::runtime_error("a field of another type"); }
+            if (mode_ == 2) { return false; }
+            ++value_;
+            ctx.document.SetDirty(true);
+            return true;
+        }
+        void Undo(EditorContext&) override { --value_; }
+
+    private:
+        int& value_;
+        int mode_ = 0;
+    };
+    EditorSceneDocument document;
+    EditorSelection selection;
+    EditorContext ctx{ actionCtx.editor.renderer, actionCtx.editor.scene, actionCtx.editor.levelManager, document, selection };
+    for (const int mode : { 1, 2 })
+    {
+        document.SetDirty(false);
+        int value = 0;
+        CompositeCommand composite("composite");
+        composite.Add(std::make_unique<Step>(value, 0));
+        composite.Add(std::make_unique<Step>(value, 0));
+        composite.Add(std::make_unique<Step>(value, mode));
+        bool threw = false;
+        bool ran = true;
+        try { ran = composite.Execute(ctx); }
+        catch (const std::runtime_error&) { threw = true; }
+        Check(value == 0, "a composite whose child " + std::string(mode == 1 ? "throws" : "refuses") + " should undo the children before it (" + std::to_string(value) + " left done)");
+        Check(!document.IsDirty(), "a composite that did nothing should leave the document as clean as it was");
+        Check(mode == 1 ? threw : (!threw && !ran), "a child's throw should reach the caller's catch, a refusal be the composite's false");
+    }
+}
+
 // Architecture plan R9.6d: the model's and MCP's parameters reach readers that take them with value(), and the command
 // bar runs actions, previews them and asks questions in the frame with no catch of its own (MCP has one). A parameter
 // of another type is an answer -- the action's status (RunEditorAction's catch), the preview's problem (the parameter
@@ -7283,6 +7327,7 @@ int main(int argc, char** argv)
         TestOnlyOrganisingActionsMayTakeTheWholeLevel();
         TestAnUnwantedArgumentIsRefusedNotDropped(actionCtx);
         TestAParameterOfAnotherTypeIsAnAnswerNotACrash(actionCtx); // R9.6d
+        TestACompositeThatThrowsTakesBackWhatItDid(actionCtx);     // wave 3 review
         TestAPartialReadSaysHowMuchIsLeft();
         TestAnUnrunLookupIsNeverShown();
         TestGrammarIsWellFormed(document, assets);

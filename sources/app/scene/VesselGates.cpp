@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <functional>
 #include <string>
 #include <tuple>
 #include <memory>
 #include <utility>
+#include <vector>
 
 #include "physics/PhysicsBody.h"
 #include "physics/VesselBench.h"
@@ -394,6 +396,14 @@ namespace
         std::string path_ = "gate"; // a custom shape reads no file; the world only wants a name
     };
 
+    struct FlatWater final : WaterSurface
+    {
+        bool Present() const override { return true; }
+        bool HasWaves() const override { return false; }
+        float Level() const override { return 0.0f; }
+        float SampleHeight(float, float, float) const override { return 0.0f; }
+    };
+
     int GateHelm(std::string& detail)
     {
         const Settings saved = GameSettings();
@@ -449,13 +459,6 @@ namespace
 
         // The boat's step through the system's hooks (the water measured, the step pushed, the pose shown): on a flat sea at
         // y 0 a boat let go at y 0 settles at its draft; the arm, no water -- nothing holds it up, it falls.
-        struct FlatWater final : WaterSurface
-        {
-            bool Present() const override { return true; }
-            bool HasWaves() const override { return false; }
-            float Level() const override { return 0.0f; }
-            float SampleHeight(float, float, float) const override { return 0.0f; }
-        };
         const auto settle = [&](bool sea)
         {
             FlatWater water;
@@ -482,9 +485,125 @@ namespace
         if (std::fabs(floated + draft) > 0.05f) { return finish(1); }
         return finish(sank < floated - 1.0f ? 0 : 1); // the arm
     }
+
+    // ---------------------------------------------------------------------------------------------------------- steps
+    // When the boats' system lets the world step (wave 3 review). A boat that appears is taken in where the steps are counted
+    // (Tick) and starts none there: the batch waits for KickStep, every boat's water measured for it (it started inside
+    // the Tick, beside nothing, before the water was read). A world with nothing awake starts no step for the boats' hooks,
+    // in line or beside; the arm -- a FixedTick, which may hold a body that sleeps -- steps it. physics.enabled:0 takes the
+    // boats with the world, and back on each is one boat again (the list was left behind: a boat twice, entries freed).
+    int GateSteps(std::string& detail)
+    {
+        const Settings saved = GameSettings();
+        const bool savedRenderThread = threading::g_renderThreadEnabled;
+        threading::g_renderThreadEnabled = true;
+        threading::RoleScope role(threading::ThreadRole::Game);
+        TaskSystem::Get().Start();
+        const auto finish = [&](int verdict)
+        {
+            GameSettings() = saved;
+            threading::g_renderThreadEnabled = savedRenderThread;
+            return verdict;
+        };
+        Settings& settings = GameSettings();
+        settings.async = true;
+        settings.kickInTick = false;
+        settings.threads = 2;
+        settings.simulate = true;
+        settings.stepDelayMs = 0.0f;
+        settings.enabled = true;
+        constexpr float kFrame = 1.0f / 60.0f;
+        const auto frame = [](physics::World& world, float dt)
+        {
+            world.Tick(dt);
+            world.KickStep();
+            world.FinishStep();
+            world.SyncPoses();
+        };
+        CollisionSettings hullShape;
+        hullShape.shape = ShapeKind::Custom;
+        CollisionPrimitive box;
+        box.kind = PrimitiveKind::Box;
+        box.halfExtents = Math::float3(5.0f, 1.35f, 1.17f);
+        hullShape.primitives.push_back(box);
+        const auto makeBoat = [&](const Math::float3& at)
+        {
+            auto boat = std::make_unique<GateObject>();
+            boat->SetPosition(at);
+            physics::SetCollision(*boat, hullShape);
+            physics::SetVessel(*boat, std::make_shared<VesselSettings>());
+            physics::SetBuoyant(*boat, true);
+            physics::SetMotion(*boat, Motion::Dynamic);
+            return boat;
+        };
+        FlatWater water;
+        std::vector<VesselHull> hulls;
+
+        // A boat appears between two frames.
+        physics::World world;
+        VesselSystem vessels(world);
+        world.SetWater(&water);
+        const auto first = makeBoat(Math::float3(0.0f, 0.0f, 0.0f));
+        for (int i = 0; i < 10; ++i) { frame(world, kFrame); }
+        const auto second = makeBoat(Math::float3(0.0f, 0.0f, 20.0f));
+        const std::uint64_t before = world.GetStats().stepsTotal;
+        world.Tick(2.0f * kFrame); // two steps owed
+        const std::uint64_t inTick = world.GetStats().stepsTotal - before;
+        vessels.CollectHulls(hulls);
+        const size_t seen = hulls.size();
+        world.KickStep();
+        world.FinishStep();
+        world.SyncPoses();
+        const std::uint64_t kicked = world.GetStats().stepsTotal - before;
+
+        // physics.enabled:0, and back.
+        settings.enabled = false;
+        frame(world, kFrame);
+        vessels.CollectHulls(hulls);
+        const size_t whileOff = hulls.size();
+        settings.enabled = true;
+        for (int i = 0; i < 3; ++i) { frame(world, kFrame); }
+        vessels.CollectHulls(hulls);
+        const size_t backOn = hulls.size();
+        const std::uint32_t floatingBack = world.GetStats().floatingBodies;
+
+        // Nothing awake: a floor, the boats' hooks with no boat, 30 frames.
+        const auto idleSteps = [&](bool async, bool fixedTick) -> long long
+        {
+            settings.async = async;
+            GateObject floor;
+            CollisionSettings ground;
+            ground.shape = ShapeKind::Custom;
+            CollisionPrimitive slab;
+            slab.kind = PrimitiveKind::Box;
+            slab.halfExtents = Math::float3(20.0f, 0.5f, 20.0f);
+            ground.primitives.push_back(slab);
+            physics::SetCollision(floor, ground);
+            physics::SetMotion(floor, Motion::Static);
+            physics::World idle;
+            VesselSystem none(idle);
+            const int tick = fixedTick ? idle.AddFixedTick([](const FixedStep&) {}) : -1;
+            for (int i = 0; i < 30; ++i) { frame(idle, kFrame); }
+            const Stats stats = idle.GetStats();
+            if (tick >= 0) { idle.RemoveFixedTick(tick); }
+            settings.async = true;
+            return stats.worldExists ? static_cast<long long>(stats.stepsTotal) : -1; // no world: the arm would prove nothing
+        };
+        const long long idleBeside = idleSteps(true, false);
+        const long long idleInLine = idleSteps(false, false);
+        const long long idleTicked = idleSteps(true, true);
+
+        detail = "steps: a boat appearing, " + std::to_string(inTick) + " steps in its Tick, " + std::to_string(kicked) + " after KickStep, " +
+            std::to_string(seen) + " boats seen; physics.enabled:0 " + std::to_string(whileOff) + " boats, back on " + std::to_string(backOn) +
+            " (" + std::to_string(floatingBack) + " floating); nothing awake: " + std::to_string(idleBeside) + " steps beside, " +
+            std::to_string(idleInLine) + " in line, with a FixedTick " + std::to_string(idleTicked) + " (the arm)";
+        const bool ok = inTick == 0 && kicked >= 1 && seen == 2 && whileOff == 0 && backOn == 2 && floatingBack == 2 &&
+            idleBeside == 0 && idleInLine == 0 && idleTicked > 0;
+        return finish(ok ? 0 : 1);
+    }
 } // namespace
 
 std::vector<physics::ExtraGate> VesselGates()
 {
-    return { { "vessel", &GateVessel }, { "helm", &GateHelm } };
+    return { { "vessel", &GateVessel }, { "helm", &GateHelm }, { "steps", &GateSteps } };
 }

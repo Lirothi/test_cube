@@ -450,10 +450,16 @@ namespace physics
             lines.reset();
             characters.clear(); // their keys name nothing now: the player comes back with the world (PlayerSystem)
             floaters.clear();
+            // The boats go with their bodies: a list left behind would name entries a removal frees (Forget passes over an
+            // entry without a body) and take each boat twice once the world is back. VesselSystem sees the revision.
+            vessels.clear();
+            ++vesselsRevision;
             for (auto& [key, entry] : entries)
             {
                 entry.body = JPH::BodyID();
                 entry.inMotion = false;
+                entry.floats = false;
+                entry.vessel.reset();
             }
             awake.clear();
             kinematics.clear();
@@ -1058,6 +1064,12 @@ namespace physics
             }
         }
 
+        // A hook that steps a world with no body awake (StepHooks::stepsWhileIdle, with a `fixed`).
+        bool HooksStepIdle() const
+        {
+            return std::any_of(hooks.begin(), hooks.end(), [](const auto& hook) { return hook.second.fixed && hook.second.stepsWhileIdle; });
+        }
+
         void RunFixedTicks(float step)
         {
             if (hooks.empty()) { return; }
@@ -1301,7 +1313,7 @@ namespace physics
             StartSteps();
             PushWater(step);
             RunFixedTicks(step);
-            if (!kinematicMoved && hooks.empty() && system->GetNumActiveBodies(JPH::EBodyType::RigidBody) == 0) { return; }
+            if (!kinematicMoved && !HooksStepIdle() && system->GetNumActiveBodies(JPH::EBodyType::RigidBody) == 0) { return; }
             PrepareBatch(steps, step);
             stepInFlight = true;
             stepThread.Kick([this]() { RunBatch(); });
@@ -1356,7 +1368,7 @@ namespace physics
                     StartSteps();
                     PushWater(step);
                     RunFixedTicks(step);
-                    if (!kinematicMoved && hooks.empty() && system->GetNumActiveBodies(JPH::EBodyType::RigidBody) == 0) { continue; }
+                    if (!kinematicMoved && !HooksStepIdle() && system->GetNumActiveBodies(JPH::EBodyType::RigidBody) == 0) { continue; }
                     PrepareBatch(1, step);
                     RunBatch();
                     MergeOutcome();
@@ -1441,6 +1453,8 @@ namespace physics
         impl_->KickOwed();
         impl_->Join();
     }
+
+    void World::WaitStep() { impl_->Join(); }
 
     void World::LoadFinished()
     {

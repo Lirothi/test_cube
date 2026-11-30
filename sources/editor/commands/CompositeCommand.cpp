@@ -26,17 +26,33 @@ bool CompositeCommand::Execute(EditorContext& ctx)
     }
 
     const bool dirtyBefore = ctx.document.IsDirty();
-    std::size_t executed = 0;
-    for (; executed < commands_.size(); ++executed)
+    const auto takeBack = [&](std::size_t executed)
     {
-        if (!commands_[executed]->Execute(ctx))
+        while (executed > 0)
         {
-            while (executed > 0)
-            {
-                --executed;
-                commands_[executed]->Undo(ctx);
-            }
-            ctx.document.SetDirty(dirtyBefore);
+            --executed;
+            commands_[executed]->Undo(ctx);
+        }
+        ctx.document.SetDirty(dirtyBefore);
+    };
+    for (std::size_t executed = 0; executed < commands_.size(); ++executed)
+    {
+        bool done = false;
+        try
+        {
+            done = commands_[executed]->Execute(ctx);
+        }
+        catch (...)
+        {
+            // A child that throws (a field of another type) is caught by the caller since R9.6d / R10.2 (RunEditorAction,
+            // DrawPanelGuarded): what the children before it did goes back first, or half the edit would stay with no
+            // undo entry for it.
+            takeBack(executed);
+            throw;
+        }
+        if (!done)
+        {
+            takeBack(executed);
             return false;
         }
     }

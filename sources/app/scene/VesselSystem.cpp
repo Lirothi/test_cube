@@ -44,7 +44,7 @@ struct VesselSystem::Boat
     float shownWaterHeight = 0.0f; // the surface under it: where its spray leaves and falls back to
     Math::float3 shownVelocity;    // the last step's motion of the origin and its turn: the spray's root moves
     Math::float3 shownAngular;     // with them, and a drop the side pushes leaves at least as fast
-    // The anchor (ToggleAnchor, after a FinishStep; the step reads them): its rode on the bow.
+    // The anchor (ToggleAnchor, after a WaitStep; the step reads them): its rode on the bow.
     bool anchored = false;
     Math::float3 anchorPoint;
     // A pilot other than the helm (SetPilot): pilotInput is the game's, stepPilotInput taken for the steps where they
@@ -67,6 +67,7 @@ VesselSystem::VesselSystem(physics::World& world) : world_(world)
     hooks.fixed = [this](const physics::FixedStep& step) { Push(step); };
     hooks.shown = [this](float alpha) { Show(alpha); };
     hooks.stopped = [this]() { Stopped(); };
+    hooks.stepsWhileIdle = false; // a boat's body never sleeps: with nothing awake there is no boat to push
     hooks_ = world_.AddStepHooks(std::move(hooks));
 }
 
@@ -76,7 +77,7 @@ void VesselSystem::EnsureCurrent()
 {
     const std::uint64_t now = world_.VesselsRevision();
     if (now == revision_) { return; }
-    world_.FinishStep(); // the step reads the boats
+    world_.WaitStep(); // the step reads the boats
     revision_ = now;
     world_.CollectVesselBodies(scratch_);
     std::vector<std::unique_ptr<Boat>> next;
@@ -289,7 +290,7 @@ RenderableObject* VesselSystem::FindVessel(const Math::float3& point, float reac
 
 bool VesselSystem::SetHelm(RenderableObject* vessel)
 {
-    world_.FinishStep();
+    world_.WaitStep();
     EnsureCurrent();
     helm_ = nullptr;
     helmInput_ = physics::VesselInput{};
@@ -307,7 +308,7 @@ void VesselSystem::SetHelmInput(const physics::VesselInput& input) { helmInput_ 
 
 bool VesselSystem::SetPilot(RenderableObject* vessel, const physics::VesselInput* input)
 {
-    // The game's own fields: no step reads them (TakeOrders copies them where a step starts), so no FinishStep.
+    // The game's own fields: no step reads them (TakeOrders copies them where a step starts), so no WaitStep.
     EnsureCurrent();
     Boat* boat = Find(vessel);
     if (!boat) { return false; }
@@ -318,7 +319,7 @@ bool VesselSystem::SetPilot(RenderableObject* vessel, const physics::VesselInput
 
 bool VesselSystem::PlaceVessel(RenderableObject* vessel, const Math::float3& position, float heading)
 {
-    world_.FinishStep(); // the step owns the bodies and the boats' step state
+    world_.WaitStep(); // the step owns the bodies and the boats' step state
     EnsureCurrent();
     Boat* boat = Find(vessel);
     if (!boat) { return false; }
@@ -337,7 +338,7 @@ bool VesselSystem::PlaceVessel(RenderableObject* vessel, const Math::float3& pos
 
 bool VesselSystem::ToggleAnchor(RenderableObject* vessel)
 {
-    world_.FinishStep(); // the step reads the anchor
+    world_.WaitStep(); // the step reads the anchor
     EnsureCurrent();
     Boat* boat = Find(vessel);
     if (!boat) { return false; }
@@ -401,7 +402,7 @@ bool VesselSystem::TuneVessels(const std::string& key, float value)
     for (const physics::VesselKey& entry : physics::VesselKeys())
     {
         if (key != entry.key) { continue; }
-        world_.FinishStep();
+        world_.WaitStep();
         EnsureCurrent();
         for (const std::unique_ptr<Boat>& boat : boats_) { boat->settings.*(entry.member) = std::clamp(value, entry.lo, entry.hi); }
         return true;
