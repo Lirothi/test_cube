@@ -1,4 +1,5 @@
 #include "rendering/lighting/VolumetricCloud.h"
+#include "rendering/core/GpuIdlePoint.h" // R8.2d: the uploads wait through the frame's GPU-idle point
 
 #include <algorithm>
 #include <cmath>
@@ -95,7 +96,7 @@ bool CreateStorageTexture(Renderer* renderer, GpuResource& target, D3D12_CPU_DES
 // where the async compute queue the shadow map runs on can read it (Texture2D's uploads end in
 // PIXEL|NON_PIXEL). Load-time only.
 bool UploadToRest(Renderer* renderer, const D3D12_RESOURCE_DESC& desc, const std::uint8_t* texels,
-                  const wchar_t* name, Microsoft::WRL::ComPtr<ID3D12Resource>& out)
+                  const wchar_t* name, Microsoft::WRL::ComPtr<ID3D12Resource>& out, GpuIdlePoint& idle)
 {
     auto* device = renderer->GetDevice();
     D3D12_HEAP_PROPERTIES hp{}; hp.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -131,7 +132,9 @@ bool UploadToRest(Renderer* renderer, const D3D12_RESOURCE_DESC& desc, const std
     }
     upload->Unmap(0, nullptr);
 
-    renderer->WaitForPreviousFrame();
+    // Architecture plan R8.2d: through the frame's GPU-idle point (SceneRenderer::ReconcileClouds) -- the first upload of
+    // a Prepare waits there, the next ones find the GPU idle (their SubmitAndWait left it so).
+    idle.Ensure();
     UploadBatch batch;
     if (!batch.Begin(renderer)) { return false; }
     D3D12_TEXTURE_COPY_LOCATION dst{}; dst.pResource = resource.Get(); dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
@@ -147,6 +150,7 @@ bool UploadToRest(Renderer* renderer, const D3D12_RESOURCE_DESC& desc, const std
     barriers::EmitOne(batch.CommandList(), b);
     batch.KeepAlive()->push_back(upload);
     batch.SubmitAndWait(renderer);
+    idle.NoteIdle();
     out = resource;
     return true;
 }
@@ -267,10 +271,10 @@ void VolumetricCloud::Retire()
 }
 
 // Fixed-size resources, allocated once the level asks for clouds and kept until Reset.
-void VolumetricCloud::Prepare(Renderer* renderer, const VolumetricCloudSettings& settings)
+void VolumetricCloud::Prepare(Renderer* renderer, const VolumetricCloudSettings& settings, GpuIdlePoint& idle)
 {
     if (!settings.enabled || failed_) { return; }
-    if (!heap_) { CreateResources(renderer); }
+    if (!heap_) { CreateResources(renderer, idle); }
     if (dumpArmed_ && !dumpDone_ && renderer->GetTotalFrameNumber() > dumpArmedFrame_) { DumpGenerated(renderer); }
 }
 
@@ -293,7 +297,7 @@ void VolumetricCloud::DumpGenerated(Renderer* renderer)
     dumpDone_ = true;
 }
 
-void VolumetricCloud::CreateResources(Renderer* renderer)
+void VolumetricCloud::CreateResources(Renderer* renderer, GpuIdlePoint& idle)
 {
     auto* device = renderer->GetDevice();
     const auto fail = [this](const char* what) {
@@ -314,14 +318,14 @@ void VolumetricCloud::CreateResources(Renderer* renderer)
     // and cells only as a pair, and a file that does not load leaves the generated texture in its
     // place. A pair that loaded makes the generated volumes unnecessary (33 MB not allocated).
     profileSrv_ = handle(); formationSrv_ = handle(); cellsSrv_ = handle();
-    CreateProfile(renderer, profileSrv_);
-    LoadVolumeDds(renderer, render::g_cloudFormationPath, formation_, formationSrv_, L"VolumetricCloud.FormationFile");
-    LoadVolumeDds(renderer, render::g_cloudCellsPath, cells_, cellsSrv_, L"VolumetricCloud.CellsFile");
+    CreateProfile(renderer, profileSrv_, idle);
+    LoadVolumeDds(renderer, render::g_cloudFormationPath, formation_, formationSrv_, L"VolumetricCloud.FormationFile", idle);
+    LoadVolumeDds(renderer, render::g_cloudCellsPath, cells_, cellsSrv_, L"VolumetricCloud.CellsFile", idle);
     const bool generateVolumes = !FormationFromFiles();
     // UE's view-march start offset: a spatiotemporal blue-noise mask (tools/gen_stbn.py; cloud_trace_cs.hlsl
     // CloudStartNoise). Missing, the trace keeps its own interleaved-gradient + golden-ratio noise.
     blueNoiseSrv_ = handle();
-    if (!LoadVolumeDds(renderer, kBlueNoisePath, blueNoise_, blueNoiseSrv_, L"VolumetricCloud.BlueNoise"))
+    if (!LoadVolumeDds(renderer, kBlueNoisePath, blueNoise_, blueNoiseSrv_, L"VolumetricCloud.BlueNoise", idle))
     {
         LOG_WARNING(logging::LogCategory::Render, "volumetric clouds: no blue-noise mask; the march start offset falls back to "
                     "interleaved gradient noise (python tools/gen_stbn.py writes it)");
@@ -396,7 +400,7 @@ void VolumetricCloud::CreateResources(Renderer* renderer)
 // wait (Prepare runs when a level first asks for clouds) and left at rest in NON_PIXEL: Texture2D's
 // own upload ends in PIXEL|NON_PIXEL, which the async compute queue the shadow map runs on may not
 // read from.
-bool VolumetricCloud::CreateProfile(Renderer* renderer, D3D12_CPU_DESCRIPTOR_HANDLE srv)
+bool VolumetricCloud::CreateProfile(Renderer* renderer, D3D12_CPU_DESCRIPTOR_HANDLE srv, GpuIdlePoint& idle)
 {
     if (render::g_cloudProfilePath.empty()) { return false; }
     std::vector<std::uint8_t> pixels;
@@ -415,7 +419,7 @@ bool VolumetricCloud::CreateProfile(Renderer* renderer, D3D12_CPU_DESCRIPTOR_HAN
     desc.Width = width; desc.Height = height; desc.DepthOrArraySize = 1; desc.MipLevels = 1;
     desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM; desc.SampleDesc.Count = 1;
     Microsoft::WRL::ComPtr<ID3D12Resource> resource;
-    if (!UploadToRest(renderer, desc, pixels.data(), L"VolumetricCloud.ProfileFile", resource)) { return false; }
+    if (!UploadToRest(renderer, desc, pixels.data(), L"VolumetricCloud.ProfileFile", resource, idle)) { return false; }
     profile_.Attach(renderer->Declarations(), resource, kRest, L"VolumetricCloud.ProfileFile");
     profileSrv_ = srv;
     D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
@@ -433,7 +437,7 @@ bool VolumetricCloud::CreateProfile(Renderer* renderer, D3D12_CPU_DESCRIPTOR_HAN
 // texture's source -- read whole and uploaded once. Anything else is refused with one warning and the
 // clouds keep their own model.
 bool VolumetricCloud::LoadVolumeDds(Renderer* renderer, const std::wstring& path, GpuResource& target,
-                                    D3D12_CPU_DESCRIPTOR_HANDLE srv, const wchar_t* name)
+                                    D3D12_CPU_DESCRIPTOR_HANDLE srv, const wchar_t* name, GpuIdlePoint& idle)
 {
     if (path.empty()) { return false; }
     const auto refuse = [&path](const char* why) {
@@ -466,7 +470,7 @@ bool VolumetricCloud::LoadVolumeDds(Renderer* renderer, const std::wstring& path
     desc.Width = width; desc.Height = height; desc.DepthOrArraySize = static_cast<UINT16>(depth); desc.MipLevels = 1;
     desc.Format = dxgi; desc.SampleDesc.Count = 1;
     Microsoft::WRL::ComPtr<ID3D12Resource> resource;
-    if (!UploadToRest(renderer, desc, bytes.data() + 148, name, resource)) { return refuse("upload failed"); }
+    if (!UploadToRest(renderer, desc, bytes.data() + 148, name, resource, idle)) { return refuse("upload failed"); }
     auto* device = renderer->GetDevice();
     target.Attach(renderer->Declarations(), resource, kRest, name);
     D3D12_SHADER_RESOURCE_VIEW_DESC sd{};

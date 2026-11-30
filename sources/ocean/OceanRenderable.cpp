@@ -26,6 +26,7 @@
 #include "rendering/core/RenderStats.h"
 #include "rendering/core/Renderer.h"
 #include "rendering/core/UploadBatch.h"
+#include "rendering/core/GpuIdlePoint.h" // R8.2d: the caustics atlas waits through the frame's point
 #include "rhi/DeferredRelease.h" // R16.10: the water mask's old crossings
 #include "core/logging/Log.h"
 #include "rendering/descriptors/SamplerManager.h"
@@ -1269,14 +1270,15 @@ void OceanRenderable::ConfigureGraphicsPipeline(Renderer* renderer, Material::Gr
 #endif
 }
 
-void OceanRenderable::EnsureSimulationResources(Renderer* renderer)
+void OceanRenderable::EnsureSimulationResources(Renderer* renderer, GpuIdlePoint& idle)
 {
     const auto& desiredPath = GetRenderConfig().causticsTexture;
     if (desiredPath != causticsLoadedPath_)
     {
         // Edits are rare: use the established synchronous upload path before graph recording.
-        // Both GPU queues must finish before the old atlas and its descriptor are released.
-        renderer->WaitForPreviousFrame();
+        // Both GPU queues must finish before the old atlas and its descriptor are released: the frame's GPU-idle point
+        // (architecture plan R8.2d; was a wait of its own).
+        idle.Ensure();
         causticsTextureReady_ = false;
         causticsLoadedPath_ = desiredPath;
         causticsTexture_.reset();
@@ -1293,6 +1295,7 @@ void OceanRenderable::EnsureSimulationResources(Renderer* renderer)
                 causticsTextureReady_ = texture->CreateFromFile(
                     renderer, upload.CommandList(), desc, upload.KeepAlive());
                 upload.SubmitAndWait(renderer);
+                idle.NoteIdle();
                 causticsTexture_ = std::move(texture);
             }
             if (!causticsTextureReady_)

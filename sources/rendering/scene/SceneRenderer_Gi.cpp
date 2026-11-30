@@ -420,6 +420,13 @@ void SceneRenderer::Pass_GiUpdate(Renderer* renderer, RenderGraphPassContext ctx
 void SceneRenderer::ReconcileGi(Renderer* renderer, GpuIdlePoint&, const SceneFrameData& frame)
 {
     ReleaseUnwantedGi(renderer, frame.settings.giEnabled && renderer->IsRaytracingSupported(), frame.settings.giFarCascade);
+    // Plan D: the GI probe volumes' fixed resources, once GI (and its far cascade) is wanted on RT hardware.
+    // R8.2d: made here, where they are freed (was EnsureFrameResources).
+    if (frame.settings.giEnabled && renderer->IsRaytracingSupported())
+    {
+        ddgi_[0].Prepare(renderer);
+        if (frame.settings.giFarCascade) { ddgi_[1].Prepare(renderer); }
+    }
 }
 
 bool SceneRenderer::ReleaseUnwantedGi(Renderer* renderer, bool giWanted, bool farWanted)

@@ -142,6 +142,7 @@ inline const bool g_vsDepthProbe_knob = ::knob::Register(g_vsDepthProbe_game, g_
 
 struct SceneFrameData;
 
+class GpuIdlePoint; // rendering/core/GpuIdlePoint.h (R8.1)
 class OceanRenderable : public RenderableObject
 {
 public:
@@ -207,7 +208,8 @@ public:
     bool IsDynamicCaster() const override { return true; }
 
     // Runs before the render graph — see OceanSimulation::EnsureFrameResources.
-    void EnsureSimulationResources(Renderer* renderer);
+    // `idle`: the frame's GPU-idle point (R8.2d) -- a new caustics atlas replaces the old one through it.
+    void EnsureSimulationResources(Renderer* renderer, GpuIdlePoint& idle);
     void OnMaterialHotReload(Renderer* renderer) override;
     TC_RENDERABLE_CAPABILITY(OceanRenderable); // R7.3: As<OceanRenderable>()
     void* QueryCapability(const void* tag) override

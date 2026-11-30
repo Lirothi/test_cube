@@ -11,6 +11,7 @@
 #include "rendering/lighting/VolumetricCloudSettings.h"
 
 class Renderer;
+class GpuIdlePoint; // rendering/core/GpuIdlePoint.h (R8.1)
 class Material;
 template <size_t MaxPasses> class RenderGraph;
 struct RenderGraphPassContext;
@@ -98,7 +99,8 @@ public:
 
     VolumetricCloud();
     ~VolumetricCloud();
-    void Prepare(Renderer* renderer, const VolumetricCloudSettings& settings);
+    // At the frame's GPU-idle point (SceneRenderer::ReconcileClouds, R8.2d): the file loads wait through it.
+    void Prepare(Renderer* renderer, const VolumetricCloudSettings& settings, GpuIdlePoint& idle);
     bool Ready() const { return initialized_ && !failed_; }
     // The fixed resources are allocated (Prepare made them; Reset frees them).
     bool Held() const { return heap_ != nullptr; }
@@ -167,10 +169,10 @@ private:
     float profileGenKey_[10] = {};
     std::uint32_t formationGenSeed_ = 0;
     float formationGenRoughness_ = 0.0f;
-    bool CreateProfile(Renderer* renderer, D3D12_CPU_DESCRIPTOR_HANDLE srv); // the --cloud-profile file, if any
+    bool CreateProfile(Renderer* renderer, D3D12_CPU_DESCRIPTOR_HANDLE srv, GpuIdlePoint& idle); // the --cloud-profile file, if any
     // An 8-bit RGBA/BGRA or R volume DDS (DX10 header) into `target`; false (one warning) when it is not.
     bool LoadVolumeDds(Renderer* renderer, const std::wstring& path, GpuResource& target,
-                       D3D12_CPU_DESCRIPTOR_HANDLE srv, const wchar_t* name);
+                       D3D12_CPU_DESCRIPTOR_HANDLE srv, const wchar_t* name, GpuIdlePoint& idle);
     bool FormationFromFiles() const { return formation_.Get() != nullptr && cells_.Get() != nullptr; }
     bool ProfileFromFile() const { return profile_.Get() != nullptr; }
     // What the density code's three slots hold (every cloud pass binds them the same way): the
@@ -188,7 +190,7 @@ private:
                 files ? formationSrv_ : formationGenSrv_, files ? cellsSrv_ : cellsGenSrv_,
                 profileFile ? profileSrv_ : profileGenSrv_};
     }
-    void CreateResources(Renderer* renderer);
+    void CreateResources(Renderer* renderer, GpuIdlePoint& idle);
     // render::g_cloudDumpDir: armed by the rebuild that generated the set, done in a LATER frame's
     // Prepare (that rebuild has then been submitted; the dump waits for the GPU).
     unsigned long long dumpArmedFrame_ = 0;

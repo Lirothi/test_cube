@@ -1760,5 +1760,5 @@ void RenderScene::Render(Renderer* renderer) {
         }
     }
 
-    sceneRenderer_.Render(renderer, frameData_);
+    sceneRenderer_.Render(renderer, frameData_, idle); // R8.2d: the frame's GPU-idle point, for what it frees
 }

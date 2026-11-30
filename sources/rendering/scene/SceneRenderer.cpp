@@ -121,22 +121,11 @@ void SceneRenderer::InvalidateRaytracing()
 // rather than working around it per resource.
 //
 // Everything called here is idempotent and cheap when nothing changed.
-void SceneRenderer::EnsureFrameResources(Renderer* renderer)
+void SceneRenderer::EnsureFrameResources(Renderer* renderer, GpuIdlePoint& idle)
 {
     if (!renderer || !frame_) { return; }
     skyAtmosphere_.Prepare(renderer, frame_->settings.skyAtmosphere);
-    // Plan part C: the clouds' fixed resources, once the level asks for them AND the sky is
-    // procedural (their light and haze come from its LUTs; on a cubemap sky nothing is allocated).
-    if (frame_->settings.skyAtmosphere.mode != 0u)
-    {
-        volumetricCloud_.Prepare(renderer, frame_->settings.volumetricCloud);
-    }
-    // Plan D: the GI probe volumes' fixed resources, once GI (and its far cascade) is wanted on RT hardware.
-    if (frame_->settings.giEnabled && renderer->IsRaytracingSupported())
-    {
-        ddgi_[0].Prepare(renderer);
-        if (frame_->settings.giFarCascade) { ddgi_[1].Prepare(renderer); }
-    }
+    // The clouds' and the GI probe volumes' fixed resources: their Reconcile, at the frame's GPU-idle point (R8.2d).
 
     if (frame_->shadowGpu)
     {
@@ -154,7 +143,7 @@ void SceneRenderer::EnsureFrameResources(Renderer* renderer)
     if (frame_->ocean)
     {
         // Was lazy inside OceanSimulation::Update, i.e. inside Main_ObjectCompute's RECORD body.
-        frame_->ocean->EnsureSimulationResources(renderer);
+        frame_->ocean->EnsureSimulationResources(renderer, idle); // R8.2d: the caustics atlas waits through the point
     }
 
     if (frame_->lightManager)
@@ -325,7 +314,7 @@ void SceneRenderer::EnsureFrameResources(Renderer* renderer)
     }
 }
 
-void SceneRenderer::Render(Renderer* renderer, const SceneFrameData& frame)
+void SceneRenderer::Render(Renderer* renderer, const SceneFrameData& frame, GpuIdlePoint& idle)
 {
     if (!renderer)
     {
@@ -335,7 +324,7 @@ void SceneRenderer::Render(Renderer* renderer, const SceneFrameData& frame)
     frame_ = &frame;
     {
         CPU_SCOPE(ProfilerScopes::kSceneRendererEnsureResources);
-        EnsureFrameResources(renderer);
+        EnsureFrameResources(renderer, idle);
     }
     {
         CPU_SCOPE(ProfilerScopes::kSceneRendererDecideFrame);

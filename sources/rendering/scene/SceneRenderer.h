@@ -63,11 +63,11 @@ public:
         Skybox* skybox);
     void Reset();
     // The GI probe volumes' memory when a knob turns them off (gi.enabled, gi.far; docs/scalability_plan.md §4.3, S3):
-    // freed here with the GPU drained -- the caller's idle point, Scene::Render's reconciles --, made again by
-    // EnsureFrameResources when wanted. ~51 MB a cascade. True when something was freed.
+    // freed here through render::deferred -- ReconcileGi, at the frame's GPU-idle point --, made again there when
+    // wanted (R8.2d). ~51 MB a cascade. True when something was freed.
     bool ReleaseUnwantedGi(Renderer* renderer, bool giWanted, bool farWanted);
     // The clouds' fixed resources (weather, shadow, the noise volumes, ~40 MB) while cloud.enabled is off, the same way;
-    // VolumetricCloud::Prepare makes them again.
+    // ReconcileClouds makes them again (VolumetricCloud::Prepare).
     bool ReleaseUnwantedClouds(Renderer* renderer, bool wanted);
 
     // I2: drop the cached RT acceleration structures + bindless geometry-info so the next RT frame
@@ -85,7 +85,9 @@ public:
 
     // Renders one frame (main graph, overlay epilogue, EndFrame).
     // `frame` must stay valid for the duration of the call.
-    void Render(Renderer* renderer, const SceneFrameData& frame);
+    // `idle`: the frame's GPU-idle point (RenderScene::Render's, R8.1) -- what EnsureFrameResources frees or re-makes
+    // waits through it (R8.2d).
+    void Render(Renderer* renderer, const SceneFrameData& frame, GpuIdlePoint& idle);
     // R8.2: the features' Reconcile (kFeatures), at the frame's GPU-idle point -- RenderScene::Render's.
     void Reconcile(Renderer* renderer, GpuIdlePoint& idle, const SceneFrameData& frame);
     // R8.2: what is wrong with the frame's tables (a step naming no feature, a name twice, a feature with nothing);
@@ -797,7 +799,7 @@ private:
 
     // Barrier plan step 4: create/grow everything the pass bodies used to create lazily,
     // once per frame before the graph is built. See the definition for why.
-    void EnsureFrameResources(Renderer* renderer);
+    void EnsureFrameResources(Renderer* renderer, GpuIdlePoint& idle);
 
     // ================================================================================
     // R7 — the state, in three blocks, sorted by LIFETIME.

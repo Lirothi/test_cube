@@ -226,9 +226,16 @@ void SceneRenderer::DecideClouds(Renderer* renderer, const SceneFrameData& frame
 }
 
 // clouds' Reconcile (R8.2): the clouds' volumes give their memory back while the clouds are off.
-void SceneRenderer::ReconcileClouds(Renderer* renderer, GpuIdlePoint&, const SceneFrameData& frame)
+void SceneRenderer::ReconcileClouds(Renderer* renderer, GpuIdlePoint& idle, const SceneFrameData& frame)
 {
     ReleaseUnwantedClouds(renderer, frame.settings.volumetricCloud.enabled);
+    // Plan part C: the clouds' fixed resources, once the level asks for them AND the sky is
+    // procedural (their light and haze come from its LUTs; on a cubemap sky nothing is allocated).
+    // R8.2d: made here, at the point (was EnsureFrameResources) -- their file uploads wait through it.
+    if (frame.settings.skyAtmosphere.mode != 0u)
+    {
+        volumetricCloud_.Prepare(renderer, frame.settings.volumetricCloud, idle);
+    }
 }
 
 bool SceneRenderer::ReleaseUnwantedClouds(Renderer* renderer, bool wanted)
