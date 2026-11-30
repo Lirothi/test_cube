@@ -479,6 +479,21 @@ private:
     // for frame `f` (operates on deferred_[f]). Extracted from Create()'s lambdas so the residency
     // toggle can rebuild them at 1x1 / full res.
     // S3.5: creates the ONE atlas and every frame's views onto it (hence no frame index).
+    // Architecture plan R8.5: Create's groups of targets, one per feature (RenderTargetManager.cpp); `Factory` is Create's
+    // local bundle of the factories and the locals they share.
+    template <class Factory> void CreateGBufferTargets(Factory& fx, UINT f);
+    template <class Factory> void CreateColorTargets(Factory& fx, UINT f);
+    template <class Factory> void CreateGlassReflectionTargets(Factory& fx, UINT f);
+    template <class Factory> void CreateAoTargets(Factory& fx, UINT f);
+    template <class Factory> void CreateHzbTargets(Factory& fx, UINT f);
+    template <class Factory> void CreateReflectionPyramidTargets(Factory& fx, UINT f);
+    template <class Factory> void CreateFogTargets(Factory& fx, UINT f);
+    template <class Factory> void CreateLightShaftTargets(Factory& fx, UINT f);
+    template <class Factory> void CreateCloudTargets(Factory& fx, UINT f);
+    template <class Factory> void CreateBloomTargets(Factory& fx, UINT f);
+    template <class Factory> void CreateDebugPreviewTargets(Factory& fx, UINT f);
+    template <class Factory> void CreateOutputTargets(Factory& fx, UINT f);
+    template <class Factory> void NameTargets(Factory& fx, UINT f);
     void CreateShadowResource(ID3D12Device* dev, ResourceDeclarations decls, UINT resolution); // Step 24f-2: CSM atlas
     // Local-light shadow plan S5: ONE resource each for every frame in flight (as CreateShadowResource), the
     // per-frame SRV / DSVs built against it.

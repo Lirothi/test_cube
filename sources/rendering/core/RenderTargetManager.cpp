@@ -413,575 +413,54 @@ void RenderTargetManager::Create(ID3D12Device* dev, const Formats& formats, cons
     // CreatePointShadowResource (below) so the shadow-mode residency toggle can rebuild them at
     // 1x1 / full res. The per-frame loop calls them like the other CreateXxx helpers.
 
+    // Architecture plan R8.5: what every group of targets below is made with -- the factories above and the locals they
+    // share -- handed to the groups (CreateGBufferTargets ... NameTargets, after this function), one per feature.
+    struct Factory
+    {
+        decltype(CreateRT)& CreateRT;
+#if WITH_EDITOR
+        decltype(CreateObjectIdTarget)& CreateObjectIdTarget;
+#endif
+        decltype(CreateSrvTexture)& CreateSrvTexture;
+        decltype(CreateSrvUavTexture)& CreateSrvUavTexture;
+        decltype(CreateDepth)& CreateDepth;
+        decltype(MakeTex2DDesc)& MakeTex2DDesc;
+        decltype(DeferredName)& DeferredName;
+        UINT& currentTargetWidth;
+        UINT& currentTargetHeight;
+        const Formats& formats;
+        const Sizes& sizes;
+        const UINT rtWidth;
+        const UINT rtHeight;
+        const UINT displayWidthClamped;
+        const UINT displayHeightClamped;
+        ID3D12Device* dev;
+        ResourceDeclarations decls;
+        D3D12_HEAP_PROPERTIES& heapProps;
+    };
+    Factory fx{ CreateRT,
+#if WITH_EDITOR
+                CreateObjectIdTarget,
+#endif
+                CreateSrvTexture, CreateSrvUavTexture, CreateDepth, MakeTex2DDesc, DeferredName,
+                currentTargetWidth, currentTargetHeight, formats, sizes, rtWidth, rtHeight, displayWidthClamped,
+                displayHeightClamped, dev, decls, heapProps };
+
     for (UINT f = 0; f < render::kFrameCount; ++f)
     {
-        auto& D = deferred_[f];
-
-        currentTargetWidth = rtWidth;
-        currentTargetHeight = rtHeight;
-        CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gb0, DeferredRtvSlot::GB0, DeferredSrvSlot::GB0, DeferredSrvSlot::Count, f, D.gb0, D.gbRTV[0], D.gbSRV[0], MemTag::FrameGbuffer, L"GB0");
-        CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gb1, DeferredRtvSlot::GB1, DeferredSrvSlot::GB1, DeferredSrvSlot::Count, f, D.gb1, D.gbRTV[1], D.gbSRV[1], MemTag::FrameGbuffer, L"GB1");
-        CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gb2, DeferredRtvSlot::GB2, DeferredSrvSlot::GB2, DeferredSrvSlot::Count, f, D.gb2, D.gbRTV[2], D.gbSRV[2], MemTag::FrameGbuffer, L"GB2");
-        CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.velocity, DeferredRtvSlot::GBVelocity, DeferredSrvSlot::GBVelocity, DeferredSrvSlot::Count, f, D.gbVelocity, D.gbRTV[3], D.gbSRV[3], MemTag::FrameGbuffer, L"GBVelocity");
-        CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gbAux, DeferredRtvSlot::GBAux, DeferredSrvSlot::GBAux, DeferredSrvSlot::Count,
-            f, D.gbAux, D.gbAuxRTV, D.gbAuxSRV, MemTag::FrameGbuffer, L"GBAux", float4(1, 1, 0, 0));
-#if WITH_EDITOR
-        CreateObjectIdTarget(f);
-#endif
-
-        CreateDepth(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.depth, DeferredDsvSlot::Depth, DeferredSrvSlot::Depth, f, D.depth, D.dsv, /*outDepthSRV*/ D.depthSRV,
-            MemTag::FrameGbuffer, L"Depth",
-            0.0f, DXGI_FORMAT_UNKNOWN, DeferredSrvSlot::Stencil, &D.stencilSRV, render::kDeferredStencilSrvFormat);
-        CreateSrvTexture(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, formats.depth, DeferredSrvSlot::DepthCopy, f, D.depthCopy, D.depthCopySRV, MemTag::FrameGbuffer, L"DepthCopy", formats.depthSrv);
-        CreateSrvTexture(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, formats.depth, DeferredSrvSlot::DepthWater, f, D.depthWater, D.depthWaterSRV, MemTag::FrameGbuffer, L"DepthWater", formats.depthSrv);
-
-        // S3.5: ONE atlas for all frames — created after this loop. The per-frame field is kept
-        // because readers (lighting CB, Renderer::BindShadowTarget) index it through Deferred(f).
-        // The knob, not a literal: render::g_csmAtlasRes (ShadowSettings.h). Clamped here so a
-        // settings file or a --set cannot ask for a size the device will refuse.
-        D.shadowRes = std::clamp(render::g_csmAtlasRes, render::kCsmAtlasResMin, render::kCsmAtlasResMax);
-
-        // Local-light shadow plan S5: the atlases themselves are created once, after this loop. S4: their slices are
-        // the knob's largest shadow (a spot's), the point faces half of it (UE's largest cube).
-        D.spotShadowRes = LocalShadowSliceRes(render::g_localShadowMaxRes);
-        D.pointShadowRes = D.spotShadowRes / 2u;
-
-        CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.light, DeferredRtvSlot::Light, DeferredSrvSlot::Light, DeferredSrvSlot::LightUAV, f, D.light, D.lightRTV, D.lightSRV, MemTag::FrameColor, L"Light");
-        CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.sceneColor, DeferredRtvSlot::Scene, DeferredSrvSlot::Scene, DeferredSrvSlot::SceneUAV, f, D.scene, D.sceneRTV, D.sceneSRV, MemTag::FrameColor, L"Scene");
-        CreateSrvTexture(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, formats.sceneColor, DeferredSrvSlot::SceneOpaque, f, D.sceneOpaque, D.sceneOpaqueSRV, MemTag::FrameColor, L"SceneOpaque");
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.reflection, DeferredSrvSlot::Reflection, DeferredSrvSlot::ReflectionUAV, f, D.reflection, D.reflectionSRV, D.reflectionUAV, sizes.reflectionWidth, sizes.reflectionHeight, MemTag::Reflect, L"Reflection");
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.reflectionScratch, DeferredSrvSlot::ReflectionScratch, DeferredSrvSlot::ReflectionScratchUAV, f, D.reflectionScratch, D.reflectionScratchSRV, D.reflectionScratchUAV, sizes.reflectionWidth, sizes.reflectionHeight, MemTag::Reflect, L"ReflectionScratch");
-        // SSR temporal history. Same format and size as the reflection buffer it accumulates.
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.reflection, DeferredSrvSlot::ReflectionHistory, DeferredSrvSlot::ReflectionHistoryUAV, f, D.reflectionHistory, D.reflectionHistorySRV, D.reflectionHistoryUAV, sizes.reflectionWidth, sizes.reflectionHeight, MemTag::Reflect, L"ReflectionHistory");
-        // RT gather-then-shade payload (async prep): radiancePart + mode in the reflection's own
-        // HDR format, the lit-HDR reuse uv in RG16_UNORM (see RenderTargetManager.h note).
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.reflection, DeferredSrvSlot::RtPayload, DeferredSrvSlot::RtPayloadUAV, f, D.rtPayload, D.rtPayloadSRV, D.rtPayloadUAV, sizes.reflectionWidth, sizes.reflectionHeight, MemTag::Reflect, L"RtPayload");
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, DXGI_FORMAT_R16G16_UNORM, DeferredSrvSlot::RtPayloadUv, DeferredSrvSlot::RtPayloadUvUAV, f, D.rtPayloadUv, D.rtPayloadUvSRV, D.rtPayloadUvUAV, sizes.reflectionWidth, sizes.reflectionHeight, MemTag::Reflect, L"RtPayloadUv");
-        // ...and an off-screen hit's sky lighting, apart, for the resolve to occlude.
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.reflection, DeferredSrvSlot::RtPayloadSky, DeferredSrvSlot::RtPayloadSkyUAV, f, D.rtPayloadSky, D.rtPayloadSkySRV, D.rtPayloadSkyUAV, sizes.reflectionWidth, sizes.reflectionHeight, MemTag::Reflect, L"RtPayloadSky");
-        // The water's screen-space reflection (ocean G-buffer plan S3): written, resolved and read by
-        // compute only (Main_WaterReflection), so both it and its history rest NON_PIXEL.
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.oceanReflection, DeferredSrvSlot::OceanReflection, DeferredSrvSlot::OceanReflectionUAV, f, D.oceanReflection, D.oceanReflectionSRV, D.oceanReflectionUAV, sizes.oceanReflectionWidth, sizes.oceanReflectionHeight, MemTag::Reflect, L"OceanReflection");
-        // Its temporal history: same size and format.
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.oceanReflection, DeferredSrvSlot::OceanReflectionHistory, DeferredSrvSlot::OceanReflectionHistoryUAV, f, D.oceanReflectionHistory, D.oceanReflectionHistorySRV, D.oceanReflectionHistoryUAV, sizes.oceanReflectionWidth, sizes.oceanReflectionHeight, MemTag::Reflect, L"OceanReflectionHistory");
-
-        // S15 off-screen glass reflections (reflection res): a glass G-buffer (front-face
-        // normal RTV + depth DSV) feeding a second rt_reflections_cs dispatch into glassReflection.
-        currentTargetWidth = std::max(1u, sizes.reflectionWidth);
-        currentTargetHeight = std::max(1u, sizes.reflectionHeight);
-        CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gb1, DeferredRtvSlot::GlassReflNormal, DeferredSrvSlot::GlassReflNormal, DeferredSrvSlot::Count, f, D.glassReflNormal, D.glassReflNormalRTV, D.glassReflNormalSRV, MemTag::Reflect, L"GlassReflNormal");
-        CreateDepth(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.depth, DeferredDsvSlot::GlassReflDepth, DeferredSrvSlot::GlassReflDepth, f, D.glassReflDepth, D.glassReflDepthDSV, D.glassReflDepthSRV, MemTag::Reflect, L"GlassReflDepth");
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, formats.reflection, DeferredSrvSlot::GlassReflection, DeferredSrvSlot::GlassReflectionUAV, f, D.glassReflection, D.glassReflectionSRV, D.glassReflectionUAV, sizes.reflectionWidth, sizes.reflectionHeight, MemTag::Reflect, L"GlassReflection");
-
-        // P6B: half-resolution AO, sized off the RENDER resolution (not the display one) because it
-        // is consumed by lighting/compose, which run before the upscaler.
-        currentTargetWidth = std::max(1u, sizes.gtaoWidth);
-        currentTargetHeight = std::max(1u, sizes.gtaoHeight);
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gtao,
-            DeferredSrvSlot::Gtao, DeferredSrvSlot::GtaoUAV, f, D.gtao, D.gtaoSRV, D.gtaoUAV,
-            sizes.gtaoWidth, sizes.gtaoHeight, MemTag::Ao, L"Gtao");
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gtao,
-            DeferredSrvSlot::GtaoFiltered, DeferredSrvSlot::GtaoFilteredUAV, f,
-            D.gtaoFiltered, D.gtaoFilteredSRV, D.gtaoFilteredUAV,
-            sizes.gtaoWidth, sizes.gtaoHeight, MemTag::Ao, L"GtaoFiltered");
-        // The temporal history is the one deferred target read ACROSS frames (frame N samples the
-        // copy frame N-1 wrote, from the previous Deferred set). Nothing else about it is special:
-        // it rests shader-readable like its siblings, so the compile sees UAV -> SRV inside the
-        // pass and SRV -> UAV two frames later, both from ordinary declarations.
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gtao,
-            DeferredSrvSlot::GtaoHistory, DeferredSrvSlot::GtaoHistoryUAV, f,
-            D.gtaoHistory, D.gtaoHistorySRV, D.gtaoHistoryUAV,
-            sizes.gtaoWidth, sizes.gtaoHeight, MemTag::Ao, L"GtaoHistory");
-        // Plan S: the RT sky visibility, on the same half-resolution grid (and read across frames
-        // the same way: frame N blends in the copy frame N-1 wrote).
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, render::kSkyVisFormat,
-            DeferredSrvSlot::SkyVis, DeferredSrvSlot::SkyVisUAV, f,
-            D.skyVis, D.skyVisSRV, D.skyVisUAV,
-            sizes.gtaoWidth, sizes.gtaoHeight, MemTag::Ao, L"SkyVisibility");
-        // ...its temporal accumulation of spatially filtered frames (the history the next frame reads).
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, render::kSkyVisFormat,
-            DeferredSrvSlot::SkyVisAccum, DeferredSrvSlot::SkyVisAccumUAV, f,
-            D.skyVisAccum, D.skyVisAccumSRV, D.skyVisAccumUAV,
-            sizes.gtaoWidth, sizes.gtaoHeight, MemTag::Ao, L"SkyVisibilityAccum");
-        // ...and each texel's count of accumulated frames (Lumen's NumFramesAccumulated), read across frames the same way.
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, DXGI_FORMAT_R8_UNORM,
-            DeferredSrvSlot::SkyVisCount, DeferredSrvSlot::SkyVisCountUAV, f,
-            D.skyVisCount, D.skyVisCountSRV, D.skyVisCountUAV,
-            sizes.gtaoWidth, sizes.gtaoHeight, MemTag::Ao, L"SkyVisibilityCount");
-        // ...and this frame's rays alone, before the spatial step and the history (CSTrace -> CSAccumulate).
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, render::kSkyVisFormat,
-            DeferredSrvSlot::SkyVisRaw, DeferredSrvSlot::SkyVisRawUAV, f,
-            D.skyVisRaw, D.skyVisRawSRV, D.skyVisRawUAV,
-            sizes.gtaoWidth, sizes.gtaoHeight, MemTag::Ao, L"SkyVisibilityRaw");
-
-        // The upsampled result is at RENDER resolution: it is consumed by lighting and compose,
-        // which run before the upscaler.
-        //
-        // Rests SHADER-READABLE, and that is not a free choice. `ui::ImGuiRenderer::Render` shows a
-        // target in the texture inspector with
-        // `TransitionExplicit(cl, res, GetCanonicalState(res), PIXEL_SHADER_RESOURCE)` — it takes
-        // the CANONICAL as the before-state and does not transition back. That is only sound while
-        // the canonical shares a barrier LAYOUT with PIXEL_SHADER_RESOURCE, which
-        // NON_PIXEL_SHADER_RESOURCE does (both are D3D12_BARRIER_LAYOUT_SHADER_RESOURCE) and
-        // UNORDERED_ACCESS does not. Resting this target as a UAV made the inspector leave it in
-        // the SHADER_RESOURCE layout while the next frame's compiled barrier still claimed
-        // UNORDERED_ACCESS — INCOMPATIBLE_BARRIER_LAYOUT, and a debug-layer break. Pass_Gtao
-        // therefore transitions it back here at the end of its chain.
-        currentTargetWidth = std::max(1u, sizes.renderWidth);
-        currentTargetHeight = std::max(1u, sizes.renderHeight);
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gtao,
-            DeferredSrvSlot::GtaoUpsampled, DeferredSrvSlot::GtaoUpsampledUAV, f,
-            D.gtaoUpsampled, D.gtaoUpsampledSRV, D.gtaoUpsampledUAV,
-            sizes.renderWidth, sizes.renderHeight, MemTag::Ao, L"GtaoUpsampled");
-
-        // P6C: the hierarchical depth pyramid. The BUILD holds the whole chain in UNORDERED_ACCESS
-        // (this engine's barrier layer transitions whole resources, so writing mip N while reading
-        // mip N-1 needs one state that permits both), but it RESTS shader-readable because GTAO
-        // samples it as an ordinary mipped SRV -- and because the texture inspector transitions out
-        // of a resource's canonical without transitioning back, which is only sound for a canonical
-        // whose barrier layout is SHADER_RESOURCE.
-        {
-            UINT w = std::max(1u, sizes.hzbWidth);
-            UINT h = std::max(1u, sizes.hzbHeight);
-            UINT mips = 1;
-            while (((w >> mips) > 0 || (h >> mips) > 0) && mips < kHzbMaxMips)
-            {
-                ++mips;
-            }
-
-            D3D12_RESOURCE_DESC rd{};
-            rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-            rd.Width = w;
-            rd.Height = h;
-            rd.DepthOrArraySize = 1;
-            rd.MipLevels = static_cast<UINT16>(mips);
-            rd.Format = formats.hzb;
-            rd.SampleDesc.Count = 1;
-            rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-            rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-
-            // The two pyramids differ only in the reduction operator the shader applies, so they
-            // are created by one helper -- a second copy of this block would be a second place for
-            // a format or a mip count to drift.
-            auto createPyramid = [&](GpuResource& res,
-                                     D3D12_CPU_DESCRIPTOR_HANDLE& srv,
-                                     std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kHzbMaxMips>& mipUavs,
-                                     DeferredSrvSlot srvSlot,
-                                     DeferredSrvSlot firstUavSlot,
-                                     const wchar_t* name)
-            {
-                ThrowIfFailed(gpu::CreateCommittedTexture(dev,
-                    heapProps, D3D12_HEAP_FLAG_NONE, rd,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr,
-                    MemTag::FrameGbuffer, DeferredName(f, name).data(),
-                    res.GetAddressOfForCreate()));
-                res.DeclareCreated(decls, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr);
-
-                D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
-                sd.Format = formats.hzb;
-                sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-                sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-                sd.Texture2D.MipLevels = mips;
-                srv = DeferredSrvCPU(f, srvSlot);
-                dev->CreateShaderResourceView(res.Get(), &sd, srv);
-
-                for (UINT m = 0; m < kHzbMaxMips; ++m)
-                {
-                    // Slots past the real mip count still get a descriptor, pointed at the last
-                    // valid mip. A VOLATILE descriptor table may not contain a hole, and a stale
-                    // handle is exactly the kind of thing that reads as "works until the
-                    // resolution changes".
-                    D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-                    ud.Format = formats.hzb;
-                    ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-                    ud.Texture2D.MipSlice = (m < mips) ? m : (mips - 1);
-                    mipUavs[m] = DeferredSrvCPU(f, static_cast<DeferredSrvSlot>(
-                        static_cast<UINT>(firstUavSlot) + m));
-                    dev->CreateUnorderedAccessView(res.Get(), nullptr, &ud, mipUavs[m]);
-                }
-            };
-
-            createPyramid(D.hzb, D.hzbSRV, D.hzbMipUAV,
-                DeferredSrvSlot::Hzb, DeferredSrvSlot::HzbMipUav0, L"Hzb");
-            createPyramid(D.hzbClosest, D.hzbClosestSRV, D.hzbClosestMipUAV,
-                DeferredSrvSlot::HzbClosest, DeferredSrvSlot::HzbClosestMipUav0, L"HzbClosest");
-
-            D.hzbMips = mips;
-            D.hzbWidth = w;
-            D.hzbHeight = h;
-        }
-
-        // The glossy filter's two pyramids (reflection_pyramid_cs.hlsl / reflection_glossy_cs.hlsl): the reflection's
-        // and, on the same grid, the geometry under it (world normal, device depth -- fp16 holds a reverse-Z depth to
-        // 0.05 %). The HZB's shape and rule: built in UNORDERED_ACCESS (mip N reads mip N-1 through its UAV), rest --
-        // and are read -- as mipped SRVs.
-        {
-            const UINT w = std::max(1u, sizes.reflectionWidth);
-            const UINT h = std::max(1u, sizes.reflectionHeight);
-            UINT mips = 1;
-            while (((w >> mips) > 0 || (h >> mips) > 0) && mips < kReflectionPyramidMaxMips)
-            {
-                ++mips;
-            }
-            D3D12_RESOURCE_DESC rd{};
-            rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-            rd.Width = w;
-            rd.Height = h;
-            rd.DepthOrArraySize = 1;
-            rd.MipLevels = static_cast<UINT16>(mips);
-            rd.Format = formats.reflection;
-            rd.SampleDesc.Count = 1;
-            rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-            rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-
-            auto createReflectionPyramid = [&](GpuResource& res,
-                                               D3D12_CPU_DESCRIPTOR_HANDLE& srv,
-                                               std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kReflectionPyramidMaxMips>& mipUavs,
-                                               DeferredSrvSlot srvSlot,
-                                               DeferredSrvSlot firstUavSlot,
-                                               const wchar_t* name)
-            {
-                ThrowIfFailed(gpu::CreateCommittedTexture(dev,
-                    heapProps, D3D12_HEAP_FLAG_NONE, rd,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr,
-                    MemTag::Reflect, DeferredName(f, name).data(),
-                    res.GetAddressOfForCreate()));
-                res.DeclareCreated(decls, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr);
-
-                D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
-                sd.Format = formats.reflection;
-                sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-                sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-                sd.Texture2D.MipLevels = mips;
-                srv = DeferredSrvCPU(f, srvSlot);
-                dev->CreateShaderResourceView(res.Get(), &sd, srv);
-                for (UINT m = 0; m < kReflectionPyramidMaxMips; ++m)
-                {
-                    // The HZB's rule: slots past the real mip count still get a descriptor, at the last real mip.
-                    D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-                    ud.Format = formats.reflection;
-                    ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-                    ud.Texture2D.MipSlice = (m < mips) ? m : (mips - 1);
-                    mipUavs[m] = DeferredSrvCPU(f, static_cast<DeferredSrvSlot>(static_cast<UINT>(firstUavSlot) + m));
-                    dev->CreateUnorderedAccessView(res.Get(), nullptr, &ud, mipUavs[m]);
-                }
-            };
-            createReflectionPyramid(D.reflectionPyramid, D.reflectionPyramidSRV, D.reflectionPyramidMipUAV,
-                DeferredSrvSlot::ReflectionPyramid, DeferredSrvSlot::ReflectionPyramidMipUav0, L"ReflectionPyramid");
-            createReflectionPyramid(D.reflectionGeomPyramid, D.reflectionGeomPyramidSRV, D.reflectionGeomPyramidMipUAV,
-                DeferredSrvSlot::ReflectionGeomPyramid, DeferredSrvSlot::ReflectionGeomPyramidMipUav0,
-                L"ReflectionGeomPyramid");
-            D.reflectionPyramidMips = mips;
-        }
-
-        // Volumetric fog (plan part A): the two froxel volumes, RGBA16F 3D, one SRV + one UAV each,
-        // resting NON_PIXEL (both are written and read by compute; compose reads the integrated one).
-        // Sized from the render resolution over kFogGridPixels, like everything else in this set.
-        {
-            const UINT w = std::max(1u, sizes.fogGridWidth);
-            const UINT h = std::max(1u, sizes.fogGridHeight);
-            const UINT d = std::max(1u, sizes.fogGridDepth);
-            D3D12_RESOURCE_DESC rd{};
-            rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
-            rd.Width = w;
-            rd.Height = h;
-            rd.DepthOrArraySize = static_cast<UINT16>(d);
-            rd.MipLevels = 1;
-            rd.Format = formats.fog;
-            rd.SampleDesc.Count = 1;
-            rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-            rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-            auto createVolume = [&](GpuResource& res, D3D12_CPU_DESCRIPTOR_HANDLE& srv, D3D12_CPU_DESCRIPTOR_HANDLE& uav,
-                                    DeferredSrvSlot srvSlot, DeferredSrvSlot uavSlot, const wchar_t* name)
-            {
-                ThrowIfFailed(gpu::CreateCommittedTexture(dev,
-                    heapProps, D3D12_HEAP_FLAG_NONE, rd,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr,
-                    MemTag::Fog, DeferredName(f, name).data(),
-                    res.GetAddressOfForCreate()));
-                res.DeclareCreated(decls, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr);
-                D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
-                sd.Format = formats.fog;
-                sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
-                sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-                sd.Texture3D.MipLevels = 1;
-                srv = DeferredSrvCPU(f, srvSlot);
-                dev->CreateShaderResourceView(res.Get(), &sd, srv);
-                D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-                ud.Format = formats.fog;
-                ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
-                ud.Texture3D.MipSlice = 0;
-                ud.Texture3D.FirstWSlice = 0;
-                ud.Texture3D.WSize = d;
-                uav = DeferredSrvCPU(f, uavSlot);
-                dev->CreateUnorderedAccessView(res.Get(), nullptr, &ud, uav);
-            };
-            createVolume(D.fogScatter, D.fogScatterSRV, D.fogScatterUAV,
-                         DeferredSrvSlot::FogScatter, DeferredSrvSlot::FogScatterUAV, L"FogScatter");
-            createVolume(D.fogIntegrated, D.fogIntegratedSRV, D.fogIntegratedUAV,
-                         DeferredSrvSlot::FogIntegrated, DeferredSrvSlot::FogIntegratedUAV, L"FogIntegrated");
-            D.fogGridWidth = w;
-            D.fogGridHeight = h;
-            D.fogGridDepth = d;
-        }
-
-        // Plan A7 light shafts: UE CreateLightShaftTexture x2 (LightShaftRendering.cpp), half the
-        // render resolution, compute-written and compute-read, resting NON_PIXEL like the AO chain.
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.lightShaft,
-            DeferredSrvSlot::LightShaftA, DeferredSrvSlot::LightShaftAUAV, f,
-            D.lightShaftA, D.lightShaftASRV, D.lightShaftAUAV, sizes.lightShaftWidth, sizes.lightShaftHeight, MemTag::Shafts, L"LightShaftA");
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.lightShaft,
-            DeferredSrvSlot::LightShaftB, DeferredSrvSlot::LightShaftBUAV, f,
-            D.lightShaftB, D.lightShaftBSRV, D.lightShaftBUAV, sizes.lightShaftWidth, sizes.lightShaftHeight, MemTag::Shafts, L"LightShaftB");
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.lightShaft,
-            DeferredSrvSlot::LightShaftHistory, DeferredSrvSlot::LightShaftHistoryUAV, f,
-            D.lightShaftHistory, D.lightShaftHistorySRV, D.lightShaftHistoryUAV, sizes.lightShaftWidth, sizes.lightShaftHeight, MemTag::Shafts, L"LightShaftHistory");
-        D.lightShaftWidth = std::max(1u, sizes.lightShaftWidth);
-        D.lightShaftHeight = std::max(1u, sizes.lightShaftHeight);
-
-        // Plan C2 volumetric clouds: the half-res march (colour + front depth) and its full-res
-        // reconstruction (the same pair at the render size; the previous slot's is the history).
-        // Compute-written and compute-read, resting NON_PIXEL like the fog volumes.
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.cloud,
-            DeferredSrvSlot::CloudTrace, DeferredSrvSlot::CloudTraceUAV, f,
-            D.cloudTrace, D.cloudTraceSRV, D.cloudTraceUAV, sizes.cloudWidth, sizes.cloudHeight, MemTag::Cloud, L"CloudTrace");
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.cloudDepth,
-            DeferredSrvSlot::CloudTraceDepth, DeferredSrvSlot::CloudTraceDepthUAV, f,
-            D.cloudTraceDepth, D.cloudTraceDepthSRV, D.cloudTraceDepthUAV, sizes.cloudWidth, sizes.cloudHeight, MemTag::Cloud, L"CloudTraceDepth");
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.cloud,
-            DeferredSrvSlot::CloudResolved, DeferredSrvSlot::CloudResolvedUAV, f,
-            D.cloudResolved, D.cloudResolvedSRV, D.cloudResolvedUAV, sizes.cloudResolvedWidth, sizes.cloudResolvedHeight, MemTag::Cloud, L"CloudResolved");
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.cloudDepth,
-            DeferredSrvSlot::CloudResolvedDepth, DeferredSrvSlot::CloudResolvedDepthUAV, f,
-            D.cloudResolvedDepth, D.cloudResolvedDepthSRV, D.cloudResolvedDepthUAV, sizes.cloudResolvedWidth, sizes.cloudResolvedHeight, MemTag::Cloud, L"CloudResolvedDepth");
-        D.cloudWidth = std::max(1u, sizes.cloudWidth);
-        D.cloudHeight = std::max(1u, sizes.cloudHeight);
-        D.cloudResolvedWidth = std::max(1u, sizes.cloudResolvedWidth);
-        D.cloudResolvedHeight = std::max(1u, sizes.cloudResolvedHeight);
-
-        // P8: the bloom pyramid. Same construction as the HZB chain above -- one SRV over the whole
-        // thing, one UAV per mip, built entirely in UNORDERED_ACCESS -- but sized off the DISPLAY
-        // resolution, because bloom runs after the upscaler on the image the tonemap reads.
-        {
-            UINT w = std::max(1u, sizes.bloomWidth);
-            UINT h = std::max(1u, sizes.bloomHeight);
-            UINT mips = 1;
-            while (((w >> mips) > 0 && (h >> mips) > 0) && mips < kBloomMaxMips)
-            {
-                ++mips;
-            }
-
-            D3D12_RESOURCE_DESC rd{};
-            rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-            rd.Width = w;
-            rd.Height = h;
-            rd.DepthOrArraySize = 1;
-            rd.MipLevels = static_cast<UINT16>(mips);
-            rd.Format = formats.bloom;
-            rd.SampleDesc.Count = 1;
-            rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-            rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-
-            auto createBloomChain = [&](GpuResource& res,
-                                        D3D12_CPU_DESCRIPTOR_HANDLE& srv,
-                                        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kBloomMaxMips>& mipUavs,
-                                        DeferredSrvSlot srvSlot,
-                                        DeferredSrvSlot firstUavSlot,
-                                        const wchar_t* name)
-            {
-                ThrowIfFailed(gpu::CreateCommittedTexture(dev,
-                    heapProps, D3D12_HEAP_FLAG_NONE, rd,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr,
-                    MemTag::Bloom, DeferredName(f, name).data(),
-                    res.GetAddressOfForCreate()));
-                res.DeclareCreated(decls, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
-                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr);
-
-                D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
-                sd.Format = formats.bloom;
-                sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-                sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-                sd.Texture2D.MipLevels = mips;
-                srv = DeferredSrvCPU(f, srvSlot);
-                dev->CreateShaderResourceView(res.Get(), &sd, srv);
-
-                for (UINT m = 0; m < kBloomMaxMips; ++m)
-                {
-                    // Same rule as the HZB chain: slots past the real mip count still get a valid
-                    // descriptor, aimed at the last real mip. A VOLATILE table may not have a hole.
-                    D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-                    ud.Format = formats.bloom;
-                    ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-                    ud.Texture2D.MipSlice = (m < mips) ? m : (mips - 1);
-                    mipUavs[m] = DeferredSrvCPU(f, static_cast<DeferredSrvSlot>(
-                        static_cast<UINT>(firstUavSlot) + m));
-                    dev->CreateUnorderedAccessView(res.Get(), nullptr, &ud, mipUavs[m]);
-                }
-            };
-
-            currentTargetWidth = w;
-            currentTargetHeight = h;
-            createBloomChain(D.bloomDown, D.bloomDownSRV, D.bloomDownMipUAV,
-                DeferredSrvSlot::BloomDown, DeferredSrvSlot::BloomDownMipUav0, L"BloomDown");
-            createBloomChain(D.bloomUp, D.bloomUpSRV, D.bloomUpMipUAV,
-                DeferredSrvSlot::BloomUp, DeferredSrvSlot::BloomUpMipUav0, L"BloomUp");
-
-            D.bloomMips = mips;
-            D.bloomWidth = w;
-            D.bloomHeight = h;
-        }
-
-        // P8C: the convolution grids are ONE set for every frame in flight, created after this loop.
-
-        // P8C-2: the lens-flare accumulation target. A RENDER target on purpose -- the scatter is
-        // an instanced additive raster pass (that is UE's mechanism and the whole point), while
-        // everything else in the bloom chain is compute.
-        {
-            const UINT lw = std::max(1u, sizes.lensFlareWidth);
-            const UINT lh = std::max(1u, sizes.lensFlareHeight);
-            currentTargetWidth = lw;
-            currentTargetHeight = lh;
-            CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.bloom,
-                DeferredRtvSlot::LensFlare, DeferredSrvSlot::LensFlareAccum, DeferredSrvSlot::Count,
-                f, D.lensFlare, D.lensFlareRTV, D.lensFlareSRV, MemTag::Bloom, L"LensFlareAccum");
-            D.lensFlareWidth = lw;
-            D.lensFlareHeight = lh;
-        }
-
-        // P8C-2l: the streak pyramid's own two halves, so it no longer borrows mip 1 of the bloom
-        // chains -- those belong to the pyramid bloom method whenever it runs.
-        {
-            const UINT sw = std::max(1u, sizes.streakWidth);
-            const UINT sh = std::max(1u, sizes.streakHeight);
-            currentTargetWidth = sw;
-            currentTargetHeight = sh;
-            CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.bloom,
-                DeferredSrvSlot::StreakA, DeferredSrvSlot::StreakAUAV, f,
-                D.streakA, D.streakASRV, D.streakAUAV, sw, sh, MemTag::Bloom, L"StreakPyramidA");
-            CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.bloom,
-                DeferredSrvSlot::StreakB, DeferredSrvSlot::StreakBUAV, f,
-                D.streakB, D.streakBSRV, D.streakBUAV, sw, sh, MemTag::Bloom, L"StreakPyramidB");
-            D.streakWidth = sw;
-            D.streakHeight = sh;
-        }
-
-        // The bloom's light accumulated over frames (bloom_conv_cs.hlsl stage 12), half the render
-        // resolution, compute-written and -read, resting NON_PIXEL like the light shafts' history.
-        {
-            const UINT hw = std::max(1u, sizes.bloomHistoryWidth);
-            const UINT hh = std::max(1u, sizes.bloomHistoryHeight);
-            currentTargetWidth = hw;
-            currentTargetHeight = hh;
-            CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.bloom,
-                DeferredSrvSlot::BloomHistory, DeferredSrvSlot::BloomHistoryUAV, f,
-                D.bloomHistory, D.bloomHistorySRV, D.bloomHistoryUAV, hw, hh, MemTag::Bloom, L"BloomHistory");
-            D.bloomHistoryWidth = hw;
-            D.bloomHistoryHeight = hh;
-        }
-
-        // Inspector preview. Rests SHADER-READABLE: the overlay transitions FROM a resource's
-        // canonical into PIXEL_SHADER_RESOURCE without transitioning back, which is only sound when
-        // the canonical already shares that barrier layout.
-        currentTargetWidth = kDebugPreviewSize;
-        currentTargetHeight = kDebugPreviewSize;
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.debugPreview,
-            DeferredSrvSlot::DebugPreview, DeferredSrvSlot::DebugPreviewUAV, f,
-            D.debugPreview, D.debugPreviewSRV, D.debugPreviewUAV,
-            kDebugPreviewSize, kDebugPreviewSize, MemTag::FrameColor, L"DebugPreview");
-        // Address only; the view itself is written per frame by the preview pass.
-        D.debugPreviewSrcSRV = DeferredSrvCPU(f, DeferredSrvSlot::DebugPreviewSrc);
-
-        currentTargetWidth = displayWidthClamped;
-        currentTargetHeight = displayHeightClamped;
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.sceneColor, DeferredSrvSlot::DLSSOutput, DeferredSrvSlot::DLSSOutputUAV, f, D.dlssOutput, D.dlssOutputSRV, D.dlssOutputUAV, displayWidthClamped, displayHeightClamped, MemTag::FrameColor, L"DlssOutput");
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_UNORDERED_ACCESS, formats.backbufferResource, DeferredSrvSlot::Tonemap, DeferredSrvSlot::TonemapUAV, f, D.tonemap, D.tonemapSRV, D.tonemapUAV, displayWidthClamped, displayHeightClamped, MemTag::FrameColor, L"Tonemap");
-        CreateSrvUavTexture(D3D12_RESOURCE_STATE_UNORDERED_ACCESS, formats.backbufferResource, DeferredSrvSlot::Fxaa, DeferredSrvSlot::FxaaUAV, f, D.fxaa, D.fxaaSRV, D.fxaaUAV, displayWidthClamped, displayHeightClamped, MemTag::FrameColor, L"Fxaa");
-
-        // Debug names so DRED / the debug layer print readable resource names in
-        // page-fault reports (these are the prime use-after-free suspects during
-        // the deferred-target recreate races the --scene-stress harness hunts).
-        // Step 6b: name AND declare the resting state in one list. The four generic creators
-        // above seeded the tracker with each target's CREATION state, which is where it actually
-        // is; `resting` is where the frame LEAVES it, measured with --canonical-check. The two
-        // differ for most targets — a G-buffer is created RENDER_TARGET and ends the frame
-        // shader-readable — and it is the resting state that Step 7's compile seeds from.
-        constexpr D3D12_RESOURCE_STATES kNps = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-        constexpr D3D12_RESOURCE_STATES kPs = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-        auto nameRes = [f, decls](ID3D12Resource* res, const wchar_t* base,
-                                  D3D12_RESOURCE_STATES resting) {
-            if (res) {
-                wchar_t nm[96];
-                swprintf_s(nm, L"Deferred[%u].%s", f, base);
-                res->SetName(nm);
-                // The registry captured a name at declaration time, which is BEFORE this block,
-                // so every deferred target was logged as a raw pointer. Safe to re-read here —
-                // they were all just created.
-                decls.RefreshName(res);
-                (void)resting; // creation state IS the canonical now — kept as documentation
-            }
-        };
-        nameRes(D.gb0.Get(), L"GB0", kNps);
-        nameRes(D.gb1.Get(), L"GB1", kNps);
-        nameRes(D.gb2.Get(), L"GB2", kNps);
-        nameRes(D.gbVelocity.Get(), L"GBVelocity", kNps);
-        nameRes(D.gbAux.Get(), L"GBAux", kNps);
-#if WITH_EDITOR
-        // Never read as an SRV in a normal frame; the pick readback copies from it and puts it
-        // back, so it rests where it was created.
-        nameRes(D.objectID.Get(), L"ObjectID", D3D12_RESOURCE_STATE_RENDER_TARGET);
-#endif
-        nameRes(D.depth.Get(), L"Depth", kNps);
-        nameRes(D.depthCopy.Get(), L"DepthCopy", kPs);
-        nameRes(D.depthWater.Get(), L"DepthWater", kPs);
-        // Legacy shadow atlases: ONE each since local-light shadow plan S5, named where they are created.
-        nameRes(D.light.Get(), L"Light", kNps);
-        nameRes(D.scene.Get(), L"Scene", kNps);
-        nameRes(D.sceneOpaque.Get(), L"SceneOpaque", kPs);
-        nameRes(D.dlssOutput.Get(), L"DlssOutput", kNps);
-        nameRes(D.reflection.Get(), L"Reflection", kNps);
-        nameRes(D.reflectionScratch.Get(), L"ReflectionScratch", kNps);
-        nameRes(D.reflectionHistory.Get(), L"ReflectionHistory", kNps);
-        nameRes(D.reflectionPyramid.Get(), L"ReflectionPyramid", kNps);
-        nameRes(D.reflectionGeomPyramid.Get(), L"ReflectionGeomPyramid", kNps);
-        // Sampled by the forward ocean/glass draws, so they rest PIXEL-readable, not NPS.
-        nameRes(D.oceanReflection.Get(), L"OceanReflection", kNps);
-        nameRes(D.oceanReflectionHistory.Get(), L"OceanReflectionHistory", kNps);
-        nameRes(D.glassReflNormal.Get(), L"GlassReflNormal", kNps);
-        nameRes(D.glassReflDepth.Get(), L"GlassReflDepth", kNps);
-        nameRes(D.glassReflection.Get(), L"GlassReflection", kPs);
-        nameRes(D.gtao.Get(), L"Gtao", kNps);
-        nameRes(D.gtaoFiltered.Get(), L"GtaoFiltered", kNps);
-        nameRes(D.gtaoHistory.Get(), L"GtaoHistory", kNps);
-        nameRes(D.gtaoUpsampled.Get(), L"GtaoUpsampled", kNps);
-        nameRes(D.skyVis.Get(), L"SkyVisibility", kNps);
-        nameRes(D.skyVisAccum.Get(), L"SkyVisibilityAccum", kNps);
-        nameRes(D.skyVisCount.Get(), L"SkyVisibilityCount", kNps);
-        nameRes(D.skyVisRaw.Get(), L"SkyVisibilityRaw", kNps);
-        // The bloom's convolution grids: ONE set since the 2026-10-22 census, named where they are created.
-        nameRes(D.lensFlare.Get(), L"LensFlareAccum", kNps);
-        nameRes(D.streakA.Get(), L"StreakPyramidA", kNps);
-        nameRes(D.streakB.Get(), L"StreakPyramidB", kNps);
-        nameRes(D.bloomHistory.Get(), L"BloomHistory", kNps);
-        nameRes(D.bloomDown.Get(), L"BloomDown", kNps);
-        nameRes(D.bloomUp.Get(), L"BloomUp", kNps);
-        nameRes(D.hzb.Get(), L"Hzb", kNps);
-        nameRes(D.hzbClosest.Get(), L"HzbClosest", kNps);
-        nameRes(D.fogScatter.Get(), L"FogScatter", kNps);
-        nameRes(D.fogIntegrated.Get(), L"FogIntegrated", kNps);
-        nameRes(D.lightShaftA.Get(), L"LightShaftA", kNps);
-        nameRes(D.lightShaftB.Get(), L"LightShaftB", kNps);
-        nameRes(D.lightShaftHistory.Get(), L"LightShaftHistory", kNps);
-        nameRes(D.cloudTrace.Get(), L"CloudTrace", kNps);
-        nameRes(D.cloudTraceDepth.Get(), L"CloudTraceDepth", kNps);
-        nameRes(D.cloudResolved.Get(), L"CloudResolved", kNps);
-        nameRes(D.cloudResolvedDepth.Get(), L"CloudResolvedDepth", kNps);
-        nameRes(D.debugPreview.Get(), L"DebugPreview", kNps);
-        // Tonemap/FXAA end as the compute outputs they are — the resolve flips them back.
-        nameRes(D.tonemap.Get(), L"Tonemap", D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        nameRes(D.fxaa.Get(), L"Fxaa", D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        CreateGBufferTargets(fx, f);
+        CreateColorTargets(fx, f);
+        CreateGlassReflectionTargets(fx, f);
+        CreateAoTargets(fx, f);
+        CreateHzbTargets(fx, f);
+        CreateReflectionPyramidTargets(fx, f);
+        CreateFogTargets(fx, f);
+        CreateLightShaftTargets(fx, f);
+        CreateCloudTargets(fx, f);
+        CreateBloomTargets(fx, f);
+        CreateDebugPreviewTargets(fx, f);
+        CreateOutputTargets(fx, f);
+        NameTargets(fx, f);
     }
 
     // P8C: the convolution grids. Three of them -- two ping-ponged through the transform, one
@@ -1007,6 +486,737 @@ void RenderTargetManager::Create(ID3D12Device* dev, const Formats& formats, cons
     CreateSpotShadowResource(dev, decls, deferred_[0].spotShadowRes, localSpotPages_);
     CreatePointShadowResource(dev, decls, deferred_[0].pointShadowRes, localPointPages_);
 }
+
+// R8.5: the G-buffer, the depth and its two copies; the shadow atlases' per-frame sizes.
+template <class Factory>
+void RenderTargetManager::CreateGBufferTargets(Factory& fx, UINT f)
+{
+    auto& CreateRT = fx.CreateRT;
+#if WITH_EDITOR
+    auto& CreateObjectIdTarget = fx.CreateObjectIdTarget;
+#endif
+    auto& CreateSrvTexture = fx.CreateSrvTexture;
+    auto& CreateDepth = fx.CreateDepth;
+    auto& currentTargetWidth = fx.currentTargetWidth;
+    auto& currentTargetHeight = fx.currentTargetHeight;
+    auto& formats = fx.formats;
+    auto& rtWidth = fx.rtWidth;
+    auto& rtHeight = fx.rtHeight;
+    auto& D = deferred_[f];
+
+    currentTargetWidth = rtWidth;
+    currentTargetHeight = rtHeight;
+    CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gb0, DeferredRtvSlot::GB0, DeferredSrvSlot::GB0, DeferredSrvSlot::Count, f, D.gb0, D.gbRTV[0], D.gbSRV[0], MemTag::FrameGbuffer, L"GB0");
+    CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gb1, DeferredRtvSlot::GB1, DeferredSrvSlot::GB1, DeferredSrvSlot::Count, f, D.gb1, D.gbRTV[1], D.gbSRV[1], MemTag::FrameGbuffer, L"GB1");
+    CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gb2, DeferredRtvSlot::GB2, DeferredSrvSlot::GB2, DeferredSrvSlot::Count, f, D.gb2, D.gbRTV[2], D.gbSRV[2], MemTag::FrameGbuffer, L"GB2");
+    CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.velocity, DeferredRtvSlot::GBVelocity, DeferredSrvSlot::GBVelocity, DeferredSrvSlot::Count, f, D.gbVelocity, D.gbRTV[3], D.gbSRV[3], MemTag::FrameGbuffer, L"GBVelocity");
+    CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gbAux, DeferredRtvSlot::GBAux, DeferredSrvSlot::GBAux, DeferredSrvSlot::Count,
+        f, D.gbAux, D.gbAuxRTV, D.gbAuxSRV, MemTag::FrameGbuffer, L"GBAux", float4(1, 1, 0, 0));
+#if WITH_EDITOR
+    CreateObjectIdTarget(f);
+#endif
+
+    CreateDepth(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.depth, DeferredDsvSlot::Depth, DeferredSrvSlot::Depth, f, D.depth, D.dsv, /*outDepthSRV*/ D.depthSRV,
+        MemTag::FrameGbuffer, L"Depth",
+        0.0f, DXGI_FORMAT_UNKNOWN, DeferredSrvSlot::Stencil, &D.stencilSRV, render::kDeferredStencilSrvFormat);
+    CreateSrvTexture(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, formats.depth, DeferredSrvSlot::DepthCopy, f, D.depthCopy, D.depthCopySRV, MemTag::FrameGbuffer, L"DepthCopy", formats.depthSrv);
+    CreateSrvTexture(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, formats.depth, DeferredSrvSlot::DepthWater, f, D.depthWater, D.depthWaterSRV, MemTag::FrameGbuffer, L"DepthWater", formats.depthSrv);
+
+    // S3.5: ONE atlas for all frames — created after this loop. The per-frame field is kept
+    // because readers (lighting CB, Renderer::BindShadowTarget) index it through Deferred(f).
+    // The knob, not a literal: render::g_csmAtlasRes (ShadowSettings.h). Clamped here so a
+    // settings file or a --set cannot ask for a size the device will refuse.
+    D.shadowRes = std::clamp(render::g_csmAtlasRes, render::kCsmAtlasResMin, render::kCsmAtlasResMax);
+
+    // Local-light shadow plan S5: the atlases themselves are created once, after this loop. S4: their slices are
+    // the knob's largest shadow (a spot's), the point faces half of it (UE's largest cube).
+    D.spotShadowRes = LocalShadowSliceRes(render::g_localShadowMaxRes);
+    D.pointShadowRes = D.spotShadowRes / 2u;
+}
+
+// R8.5: the light and scene colour, the reflections (SSR, RT payload, the water's) and their histories.
+template <class Factory>
+void RenderTargetManager::CreateColorTargets(Factory& fx, UINT f)
+{
+    auto& CreateRT = fx.CreateRT;
+    auto& CreateSrvTexture = fx.CreateSrvTexture;
+    auto& CreateSrvUavTexture = fx.CreateSrvUavTexture;
+    auto& formats = fx.formats;
+    auto& sizes = fx.sizes;
+    auto& D = deferred_[f];
+
+    CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.light, DeferredRtvSlot::Light, DeferredSrvSlot::Light, DeferredSrvSlot::LightUAV, f, D.light, D.lightRTV, D.lightSRV, MemTag::FrameColor, L"Light");
+    CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.sceneColor, DeferredRtvSlot::Scene, DeferredSrvSlot::Scene, DeferredSrvSlot::SceneUAV, f, D.scene, D.sceneRTV, D.sceneSRV, MemTag::FrameColor, L"Scene");
+    CreateSrvTexture(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, formats.sceneColor, DeferredSrvSlot::SceneOpaque, f, D.sceneOpaque, D.sceneOpaqueSRV, MemTag::FrameColor, L"SceneOpaque");
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.reflection, DeferredSrvSlot::Reflection, DeferredSrvSlot::ReflectionUAV, f, D.reflection, D.reflectionSRV, D.reflectionUAV, sizes.reflectionWidth, sizes.reflectionHeight, MemTag::Reflect, L"Reflection");
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.reflectionScratch, DeferredSrvSlot::ReflectionScratch, DeferredSrvSlot::ReflectionScratchUAV, f, D.reflectionScratch, D.reflectionScratchSRV, D.reflectionScratchUAV, sizes.reflectionWidth, sizes.reflectionHeight, MemTag::Reflect, L"ReflectionScratch");
+    // SSR temporal history. Same format and size as the reflection buffer it accumulates.
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.reflection, DeferredSrvSlot::ReflectionHistory, DeferredSrvSlot::ReflectionHistoryUAV, f, D.reflectionHistory, D.reflectionHistorySRV, D.reflectionHistoryUAV, sizes.reflectionWidth, sizes.reflectionHeight, MemTag::Reflect, L"ReflectionHistory");
+    // RT gather-then-shade payload (async prep): radiancePart + mode in the reflection's own
+    // HDR format, the lit-HDR reuse uv in RG16_UNORM (see RenderTargetManager.h note).
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.reflection, DeferredSrvSlot::RtPayload, DeferredSrvSlot::RtPayloadUAV, f, D.rtPayload, D.rtPayloadSRV, D.rtPayloadUAV, sizes.reflectionWidth, sizes.reflectionHeight, MemTag::Reflect, L"RtPayload");
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, DXGI_FORMAT_R16G16_UNORM, DeferredSrvSlot::RtPayloadUv, DeferredSrvSlot::RtPayloadUvUAV, f, D.rtPayloadUv, D.rtPayloadUvSRV, D.rtPayloadUvUAV, sizes.reflectionWidth, sizes.reflectionHeight, MemTag::Reflect, L"RtPayloadUv");
+    // ...and an off-screen hit's sky lighting, apart, for the resolve to occlude.
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.reflection, DeferredSrvSlot::RtPayloadSky, DeferredSrvSlot::RtPayloadSkyUAV, f, D.rtPayloadSky, D.rtPayloadSkySRV, D.rtPayloadSkyUAV, sizes.reflectionWidth, sizes.reflectionHeight, MemTag::Reflect, L"RtPayloadSky");
+    // The water's screen-space reflection (ocean G-buffer plan S3): written, resolved and read by
+    // compute only (Main_WaterReflection), so both it and its history rest NON_PIXEL.
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.oceanReflection, DeferredSrvSlot::OceanReflection, DeferredSrvSlot::OceanReflectionUAV, f, D.oceanReflection, D.oceanReflectionSRV, D.oceanReflectionUAV, sizes.oceanReflectionWidth, sizes.oceanReflectionHeight, MemTag::Reflect, L"OceanReflection");
+    // Its temporal history: same size and format.
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.oceanReflection, DeferredSrvSlot::OceanReflectionHistory, DeferredSrvSlot::OceanReflectionHistoryUAV, f, D.oceanReflectionHistory, D.oceanReflectionHistorySRV, D.oceanReflectionHistoryUAV, sizes.oceanReflectionWidth, sizes.oceanReflectionHeight, MemTag::Reflect, L"OceanReflectionHistory");
+}
+
+// R8.5: the off-screen glass reflections' G-buffer and result.
+template <class Factory>
+void RenderTargetManager::CreateGlassReflectionTargets(Factory& fx, UINT f)
+{
+    auto& CreateRT = fx.CreateRT;
+    auto& CreateSrvUavTexture = fx.CreateSrvUavTexture;
+    auto& CreateDepth = fx.CreateDepth;
+    auto& currentTargetWidth = fx.currentTargetWidth;
+    auto& currentTargetHeight = fx.currentTargetHeight;
+    auto& formats = fx.formats;
+    auto& sizes = fx.sizes;
+    auto& D = deferred_[f];
+
+    // S15 off-screen glass reflections (reflection res): a glass G-buffer (front-face
+    // normal RTV + depth DSV) feeding a second rt_reflections_cs dispatch into glassReflection.
+    currentTargetWidth = std::max(1u, sizes.reflectionWidth);
+    currentTargetHeight = std::max(1u, sizes.reflectionHeight);
+    CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gb1, DeferredRtvSlot::GlassReflNormal, DeferredSrvSlot::GlassReflNormal, DeferredSrvSlot::Count, f, D.glassReflNormal, D.glassReflNormalRTV, D.glassReflNormalSRV, MemTag::Reflect, L"GlassReflNormal");
+    CreateDepth(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.depth, DeferredDsvSlot::GlassReflDepth, DeferredSrvSlot::GlassReflDepth, f, D.glassReflDepth, D.glassReflDepthDSV, D.glassReflDepthSRV, MemTag::Reflect, L"GlassReflDepth");
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, formats.reflection, DeferredSrvSlot::GlassReflection, DeferredSrvSlot::GlassReflectionUAV, f, D.glassReflection, D.glassReflectionSRV, D.glassReflectionUAV, sizes.reflectionWidth, sizes.reflectionHeight, MemTag::Reflect, L"GlassReflection");
+}
+
+// R8.5: GTAO's chain and the sky visibility, at half resolution, and the upsampled AO.
+template <class Factory>
+void RenderTargetManager::CreateAoTargets(Factory& fx, UINT f)
+{
+    auto& CreateSrvUavTexture = fx.CreateSrvUavTexture;
+    auto& currentTargetWidth = fx.currentTargetWidth;
+    auto& currentTargetHeight = fx.currentTargetHeight;
+    auto& formats = fx.formats;
+    auto& sizes = fx.sizes;
+    auto& D = deferred_[f];
+
+    // P6B: half-resolution AO, sized off the RENDER resolution (not the display one) because it
+    // is consumed by lighting/compose, which run before the upscaler.
+    currentTargetWidth = std::max(1u, sizes.gtaoWidth);
+    currentTargetHeight = std::max(1u, sizes.gtaoHeight);
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gtao,
+        DeferredSrvSlot::Gtao, DeferredSrvSlot::GtaoUAV, f, D.gtao, D.gtaoSRV, D.gtaoUAV,
+        sizes.gtaoWidth, sizes.gtaoHeight, MemTag::Ao, L"Gtao");
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gtao,
+        DeferredSrvSlot::GtaoFiltered, DeferredSrvSlot::GtaoFilteredUAV, f,
+        D.gtaoFiltered, D.gtaoFilteredSRV, D.gtaoFilteredUAV,
+        sizes.gtaoWidth, sizes.gtaoHeight, MemTag::Ao, L"GtaoFiltered");
+    // The temporal history is the one deferred target read ACROSS frames (frame N samples the
+    // copy frame N-1 wrote, from the previous Deferred set). Nothing else about it is special:
+    // it rests shader-readable like its siblings, so the compile sees UAV -> SRV inside the
+    // pass and SRV -> UAV two frames later, both from ordinary declarations.
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gtao,
+        DeferredSrvSlot::GtaoHistory, DeferredSrvSlot::GtaoHistoryUAV, f,
+        D.gtaoHistory, D.gtaoHistorySRV, D.gtaoHistoryUAV,
+        sizes.gtaoWidth, sizes.gtaoHeight, MemTag::Ao, L"GtaoHistory");
+    // Plan S: the RT sky visibility, on the same half-resolution grid (and read across frames
+    // the same way: frame N blends in the copy frame N-1 wrote).
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, render::kSkyVisFormat,
+        DeferredSrvSlot::SkyVis, DeferredSrvSlot::SkyVisUAV, f,
+        D.skyVis, D.skyVisSRV, D.skyVisUAV,
+        sizes.gtaoWidth, sizes.gtaoHeight, MemTag::Ao, L"SkyVisibility");
+    // ...its temporal accumulation of spatially filtered frames (the history the next frame reads).
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, render::kSkyVisFormat,
+        DeferredSrvSlot::SkyVisAccum, DeferredSrvSlot::SkyVisAccumUAV, f,
+        D.skyVisAccum, D.skyVisAccumSRV, D.skyVisAccumUAV,
+        sizes.gtaoWidth, sizes.gtaoHeight, MemTag::Ao, L"SkyVisibilityAccum");
+    // ...and each texel's count of accumulated frames (Lumen's NumFramesAccumulated), read across frames the same way.
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, DXGI_FORMAT_R8_UNORM,
+        DeferredSrvSlot::SkyVisCount, DeferredSrvSlot::SkyVisCountUAV, f,
+        D.skyVisCount, D.skyVisCountSRV, D.skyVisCountUAV,
+        sizes.gtaoWidth, sizes.gtaoHeight, MemTag::Ao, L"SkyVisibilityCount");
+    // ...and this frame's rays alone, before the spatial step and the history (CSTrace -> CSAccumulate).
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, render::kSkyVisFormat,
+        DeferredSrvSlot::SkyVisRaw, DeferredSrvSlot::SkyVisRawUAV, f,
+        D.skyVisRaw, D.skyVisRawSRV, D.skyVisRawUAV,
+        sizes.gtaoWidth, sizes.gtaoHeight, MemTag::Ao, L"SkyVisibilityRaw");
+
+    // The upsampled result is at RENDER resolution: it is consumed by lighting and compose,
+    // which run before the upscaler.
+    //
+    // Rests SHADER-READABLE, and that is not a free choice. `ui::ImGuiRenderer::Render` shows a
+    // target in the texture inspector with
+    // `TransitionExplicit(cl, res, GetCanonicalState(res), PIXEL_SHADER_RESOURCE)` — it takes
+    // the CANONICAL as the before-state and does not transition back. That is only sound while
+    // the canonical shares a barrier LAYOUT with PIXEL_SHADER_RESOURCE, which
+    // NON_PIXEL_SHADER_RESOURCE does (both are D3D12_BARRIER_LAYOUT_SHADER_RESOURCE) and
+    // UNORDERED_ACCESS does not. Resting this target as a UAV made the inspector leave it in
+    // the SHADER_RESOURCE layout while the next frame's compiled barrier still claimed
+    // UNORDERED_ACCESS — INCOMPATIBLE_BARRIER_LAYOUT, and a debug-layer break. Pass_Gtao
+    // therefore transitions it back here at the end of its chain.
+    currentTargetWidth = std::max(1u, sizes.renderWidth);
+    currentTargetHeight = std::max(1u, sizes.renderHeight);
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.gtao,
+        DeferredSrvSlot::GtaoUpsampled, DeferredSrvSlot::GtaoUpsampledUAV, f,
+        D.gtaoUpsampled, D.gtaoUpsampledSRV, D.gtaoUpsampledUAV,
+        sizes.renderWidth, sizes.renderHeight, MemTag::Ao, L"GtaoUpsampled");
+}
+
+// R8.5: the hierarchical depth pyramids.
+template <class Factory>
+void RenderTargetManager::CreateHzbTargets(Factory& fx, UINT f)
+{
+    auto& DeferredName = fx.DeferredName;
+    auto& formats = fx.formats;
+    auto& sizes = fx.sizes;
+    auto& dev = fx.dev;
+    auto& decls = fx.decls;
+    auto& heapProps = fx.heapProps;
+    auto& D = deferred_[f];
+
+    // P6C: the hierarchical depth pyramid. The BUILD holds the whole chain in UNORDERED_ACCESS
+    // (this engine's barrier layer transitions whole resources, so writing mip N while reading
+    // mip N-1 needs one state that permits both), but it RESTS shader-readable because GTAO
+    // samples it as an ordinary mipped SRV -- and because the texture inspector transitions out
+    // of a resource's canonical without transitioning back, which is only sound for a canonical
+    // whose barrier layout is SHADER_RESOURCE.
+    {
+        UINT w = std::max(1u, sizes.hzbWidth);
+        UINT h = std::max(1u, sizes.hzbHeight);
+        UINT mips = 1;
+        while (((w >> mips) > 0 || (h >> mips) > 0) && mips < kHzbMaxMips)
+        {
+            ++mips;
+        }
+
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        rd.Width = w;
+        rd.Height = h;
+        rd.DepthOrArraySize = 1;
+        rd.MipLevels = static_cast<UINT16>(mips);
+        rd.Format = formats.hzb;
+        rd.SampleDesc.Count = 1;
+        rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+
+        // The two pyramids differ only in the reduction operator the shader applies, so they
+        // are created by one helper -- a second copy of this block would be a second place for
+        // a format or a mip count to drift.
+        auto createPyramid = [&](GpuResource& res,
+                                 D3D12_CPU_DESCRIPTOR_HANDLE& srv,
+                                 std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kHzbMaxMips>& mipUavs,
+                                 DeferredSrvSlot srvSlot,
+                                 DeferredSrvSlot firstUavSlot,
+                                 const wchar_t* name)
+        {
+            ThrowIfFailed(gpu::CreateCommittedTexture(dev,
+                heapProps, D3D12_HEAP_FLAG_NONE, rd,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr,
+                MemTag::FrameGbuffer, DeferredName(f, name).data(),
+                res.GetAddressOfForCreate()));
+            res.DeclareCreated(decls, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr);
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+            sd.Format = formats.hzb;
+            sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            sd.Texture2D.MipLevels = mips;
+            srv = DeferredSrvCPU(f, srvSlot);
+            dev->CreateShaderResourceView(res.Get(), &sd, srv);
+
+            for (UINT m = 0; m < kHzbMaxMips; ++m)
+            {
+                // Slots past the real mip count still get a descriptor, pointed at the last
+                // valid mip. A VOLATILE descriptor table may not contain a hole, and a stale
+                // handle is exactly the kind of thing that reads as "works until the
+                // resolution changes".
+                D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
+                ud.Format = formats.hzb;
+                ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+                ud.Texture2D.MipSlice = (m < mips) ? m : (mips - 1);
+                mipUavs[m] = DeferredSrvCPU(f, static_cast<DeferredSrvSlot>(
+                    static_cast<UINT>(firstUavSlot) + m));
+                dev->CreateUnorderedAccessView(res.Get(), nullptr, &ud, mipUavs[m]);
+            }
+        };
+
+        createPyramid(D.hzb, D.hzbSRV, D.hzbMipUAV,
+            DeferredSrvSlot::Hzb, DeferredSrvSlot::HzbMipUav0, L"Hzb");
+        createPyramid(D.hzbClosest, D.hzbClosestSRV, D.hzbClosestMipUAV,
+            DeferredSrvSlot::HzbClosest, DeferredSrvSlot::HzbClosestMipUav0, L"HzbClosest");
+
+        D.hzbMips = mips;
+        D.hzbWidth = w;
+        D.hzbHeight = h;
+    }
+}
+
+// R8.5: the glossy filter's two pyramids.
+template <class Factory>
+void RenderTargetManager::CreateReflectionPyramidTargets(Factory& fx, UINT f)
+{
+    auto& DeferredName = fx.DeferredName;
+    auto& formats = fx.formats;
+    auto& sizes = fx.sizes;
+    auto& dev = fx.dev;
+    auto& decls = fx.decls;
+    auto& heapProps = fx.heapProps;
+    auto& D = deferred_[f];
+
+    // The glossy filter's two pyramids (reflection_pyramid_cs.hlsl / reflection_glossy_cs.hlsl): the reflection's
+    // and, on the same grid, the geometry under it (world normal, device depth -- fp16 holds a reverse-Z depth to
+    // 0.05 %). The HZB's shape and rule: built in UNORDERED_ACCESS (mip N reads mip N-1 through its UAV), rest --
+    // and are read -- as mipped SRVs.
+    {
+        const UINT w = std::max(1u, sizes.reflectionWidth);
+        const UINT h = std::max(1u, sizes.reflectionHeight);
+        UINT mips = 1;
+        while (((w >> mips) > 0 || (h >> mips) > 0) && mips < kReflectionPyramidMaxMips)
+        {
+            ++mips;
+        }
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        rd.Width = w;
+        rd.Height = h;
+        rd.DepthOrArraySize = 1;
+        rd.MipLevels = static_cast<UINT16>(mips);
+        rd.Format = formats.reflection;
+        rd.SampleDesc.Count = 1;
+        rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+
+        auto createReflectionPyramid = [&](GpuResource& res,
+                                           D3D12_CPU_DESCRIPTOR_HANDLE& srv,
+                                           std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kReflectionPyramidMaxMips>& mipUavs,
+                                           DeferredSrvSlot srvSlot,
+                                           DeferredSrvSlot firstUavSlot,
+                                           const wchar_t* name)
+        {
+            ThrowIfFailed(gpu::CreateCommittedTexture(dev,
+                heapProps, D3D12_HEAP_FLAG_NONE, rd,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr,
+                MemTag::Reflect, DeferredName(f, name).data(),
+                res.GetAddressOfForCreate()));
+            res.DeclareCreated(decls, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr);
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+            sd.Format = formats.reflection;
+            sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            sd.Texture2D.MipLevels = mips;
+            srv = DeferredSrvCPU(f, srvSlot);
+            dev->CreateShaderResourceView(res.Get(), &sd, srv);
+            for (UINT m = 0; m < kReflectionPyramidMaxMips; ++m)
+            {
+                // The HZB's rule: slots past the real mip count still get a descriptor, at the last real mip.
+                D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
+                ud.Format = formats.reflection;
+                ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+                ud.Texture2D.MipSlice = (m < mips) ? m : (mips - 1);
+                mipUavs[m] = DeferredSrvCPU(f, static_cast<DeferredSrvSlot>(static_cast<UINT>(firstUavSlot) + m));
+                dev->CreateUnorderedAccessView(res.Get(), nullptr, &ud, mipUavs[m]);
+            }
+        };
+        createReflectionPyramid(D.reflectionPyramid, D.reflectionPyramidSRV, D.reflectionPyramidMipUAV,
+            DeferredSrvSlot::ReflectionPyramid, DeferredSrvSlot::ReflectionPyramidMipUav0, L"ReflectionPyramid");
+        createReflectionPyramid(D.reflectionGeomPyramid, D.reflectionGeomPyramidSRV, D.reflectionGeomPyramidMipUAV,
+            DeferredSrvSlot::ReflectionGeomPyramid, DeferredSrvSlot::ReflectionGeomPyramidMipUav0,
+            L"ReflectionGeomPyramid");
+        D.reflectionPyramidMips = mips;
+    }
+}
+
+// R8.5: the volumetric fog's froxel volumes.
+template <class Factory>
+void RenderTargetManager::CreateFogTargets(Factory& fx, UINT f)
+{
+    auto& DeferredName = fx.DeferredName;
+    auto& formats = fx.formats;
+    auto& sizes = fx.sizes;
+    auto& dev = fx.dev;
+    auto& decls = fx.decls;
+    auto& heapProps = fx.heapProps;
+    auto& D = deferred_[f];
+
+    // Volumetric fog (plan part A): the two froxel volumes, RGBA16F 3D, one SRV + one UAV each,
+    // resting NON_PIXEL (both are written and read by compute; compose reads the integrated one).
+    // Sized from the render resolution over kFogGridPixels, like everything else in this set.
+    {
+        const UINT w = std::max(1u, sizes.fogGridWidth);
+        const UINT h = std::max(1u, sizes.fogGridHeight);
+        const UINT d = std::max(1u, sizes.fogGridDepth);
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE3D;
+        rd.Width = w;
+        rd.Height = h;
+        rd.DepthOrArraySize = static_cast<UINT16>(d);
+        rd.MipLevels = 1;
+        rd.Format = formats.fog;
+        rd.SampleDesc.Count = 1;
+        rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+        auto createVolume = [&](GpuResource& res, D3D12_CPU_DESCRIPTOR_HANDLE& srv, D3D12_CPU_DESCRIPTOR_HANDLE& uav,
+                                DeferredSrvSlot srvSlot, DeferredSrvSlot uavSlot, const wchar_t* name)
+        {
+            ThrowIfFailed(gpu::CreateCommittedTexture(dev,
+                heapProps, D3D12_HEAP_FLAG_NONE, rd,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr,
+                MemTag::Fog, DeferredName(f, name).data(),
+                res.GetAddressOfForCreate()));
+            res.DeclareCreated(decls, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr);
+            D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+            sd.Format = formats.fog;
+            sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE3D;
+            sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            sd.Texture3D.MipLevels = 1;
+            srv = DeferredSrvCPU(f, srvSlot);
+            dev->CreateShaderResourceView(res.Get(), &sd, srv);
+            D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
+            ud.Format = formats.fog;
+            ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE3D;
+            ud.Texture3D.MipSlice = 0;
+            ud.Texture3D.FirstWSlice = 0;
+            ud.Texture3D.WSize = d;
+            uav = DeferredSrvCPU(f, uavSlot);
+            dev->CreateUnorderedAccessView(res.Get(), nullptr, &ud, uav);
+        };
+        createVolume(D.fogScatter, D.fogScatterSRV, D.fogScatterUAV,
+                     DeferredSrvSlot::FogScatter, DeferredSrvSlot::FogScatterUAV, L"FogScatter");
+        createVolume(D.fogIntegrated, D.fogIntegratedSRV, D.fogIntegratedUAV,
+                     DeferredSrvSlot::FogIntegrated, DeferredSrvSlot::FogIntegratedUAV, L"FogIntegrated");
+        D.fogGridWidth = w;
+        D.fogGridHeight = h;
+        D.fogGridDepth = d;
+    }
+}
+
+// R8.5: the light shafts' half-resolution pair and history.
+template <class Factory>
+void RenderTargetManager::CreateLightShaftTargets(Factory& fx, UINT f)
+{
+    auto& CreateSrvUavTexture = fx.CreateSrvUavTexture;
+    auto& formats = fx.formats;
+    auto& sizes = fx.sizes;
+    auto& D = deferred_[f];
+
+    // Plan A7 light shafts: UE CreateLightShaftTexture x2 (LightShaftRendering.cpp), half the
+    // render resolution, compute-written and compute-read, resting NON_PIXEL like the AO chain.
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.lightShaft,
+        DeferredSrvSlot::LightShaftA, DeferredSrvSlot::LightShaftAUAV, f,
+        D.lightShaftA, D.lightShaftASRV, D.lightShaftAUAV, sizes.lightShaftWidth, sizes.lightShaftHeight, MemTag::Shafts, L"LightShaftA");
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.lightShaft,
+        DeferredSrvSlot::LightShaftB, DeferredSrvSlot::LightShaftBUAV, f,
+        D.lightShaftB, D.lightShaftBSRV, D.lightShaftBUAV, sizes.lightShaftWidth, sizes.lightShaftHeight, MemTag::Shafts, L"LightShaftB");
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.lightShaft,
+        DeferredSrvSlot::LightShaftHistory, DeferredSrvSlot::LightShaftHistoryUAV, f,
+        D.lightShaftHistory, D.lightShaftHistorySRV, D.lightShaftHistoryUAV, sizes.lightShaftWidth, sizes.lightShaftHeight, MemTag::Shafts, L"LightShaftHistory");
+    D.lightShaftWidth = std::max(1u, sizes.lightShaftWidth);
+    D.lightShaftHeight = std::max(1u, sizes.lightShaftHeight);
+}
+
+// R8.5: the volumetric clouds' march and resolve.
+template <class Factory>
+void RenderTargetManager::CreateCloudTargets(Factory& fx, UINT f)
+{
+    auto& CreateSrvUavTexture = fx.CreateSrvUavTexture;
+    auto& formats = fx.formats;
+    auto& sizes = fx.sizes;
+    auto& D = deferred_[f];
+
+    // Plan C2 volumetric clouds: the half-res march (colour + front depth) and its full-res
+    // reconstruction (the same pair at the render size; the previous slot's is the history).
+    // Compute-written and compute-read, resting NON_PIXEL like the fog volumes.
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.cloud,
+        DeferredSrvSlot::CloudTrace, DeferredSrvSlot::CloudTraceUAV, f,
+        D.cloudTrace, D.cloudTraceSRV, D.cloudTraceUAV, sizes.cloudWidth, sizes.cloudHeight, MemTag::Cloud, L"CloudTrace");
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.cloudDepth,
+        DeferredSrvSlot::CloudTraceDepth, DeferredSrvSlot::CloudTraceDepthUAV, f,
+        D.cloudTraceDepth, D.cloudTraceDepthSRV, D.cloudTraceDepthUAV, sizes.cloudWidth, sizes.cloudHeight, MemTag::Cloud, L"CloudTraceDepth");
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.cloud,
+        DeferredSrvSlot::CloudResolved, DeferredSrvSlot::CloudResolvedUAV, f,
+        D.cloudResolved, D.cloudResolvedSRV, D.cloudResolvedUAV, sizes.cloudResolvedWidth, sizes.cloudResolvedHeight, MemTag::Cloud, L"CloudResolved");
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.cloudDepth,
+        DeferredSrvSlot::CloudResolvedDepth, DeferredSrvSlot::CloudResolvedDepthUAV, f,
+        D.cloudResolvedDepth, D.cloudResolvedDepthSRV, D.cloudResolvedDepthUAV, sizes.cloudResolvedWidth, sizes.cloudResolvedHeight, MemTag::Cloud, L"CloudResolvedDepth");
+    D.cloudWidth = std::max(1u, sizes.cloudWidth);
+    D.cloudHeight = std::max(1u, sizes.cloudHeight);
+    D.cloudResolvedWidth = std::max(1u, sizes.cloudResolvedWidth);
+    D.cloudResolvedHeight = std::max(1u, sizes.cloudResolvedHeight);
+}
+
+// R8.5: the bloom pyramid, the flare and streak targets, the accumulated bloom.
+template <class Factory>
+void RenderTargetManager::CreateBloomTargets(Factory& fx, UINT f)
+{
+    auto& CreateRT = fx.CreateRT;
+    auto& CreateSrvUavTexture = fx.CreateSrvUavTexture;
+    auto& DeferredName = fx.DeferredName;
+    auto& currentTargetWidth = fx.currentTargetWidth;
+    auto& currentTargetHeight = fx.currentTargetHeight;
+    auto& formats = fx.formats;
+    auto& sizes = fx.sizes;
+    auto& dev = fx.dev;
+    auto& decls = fx.decls;
+    auto& heapProps = fx.heapProps;
+    auto& D = deferred_[f];
+
+    // P8: the bloom pyramid. Same construction as the HZB chain above -- one SRV over the whole
+    // thing, one UAV per mip, built entirely in UNORDERED_ACCESS -- but sized off the DISPLAY
+    // resolution, because bloom runs after the upscaler on the image the tonemap reads.
+    {
+        UINT w = std::max(1u, sizes.bloomWidth);
+        UINT h = std::max(1u, sizes.bloomHeight);
+        UINT mips = 1;
+        while (((w >> mips) > 0 && (h >> mips) > 0) && mips < kBloomMaxMips)
+        {
+            ++mips;
+        }
+
+        D3D12_RESOURCE_DESC rd{};
+        rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        rd.Width = w;
+        rd.Height = h;
+        rd.DepthOrArraySize = 1;
+        rd.MipLevels = static_cast<UINT16>(mips);
+        rd.Format = formats.bloom;
+        rd.SampleDesc.Count = 1;
+        rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
+        rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
+
+        auto createBloomChain = [&](GpuResource& res,
+                                    D3D12_CPU_DESCRIPTOR_HANDLE& srv,
+                                    std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kBloomMaxMips>& mipUavs,
+                                    DeferredSrvSlot srvSlot,
+                                    DeferredSrvSlot firstUavSlot,
+                                    const wchar_t* name)
+        {
+            ThrowIfFailed(gpu::CreateCommittedTexture(dev,
+                heapProps, D3D12_HEAP_FLAG_NONE, rd,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr,
+                MemTag::Bloom, DeferredName(f, name).data(),
+                res.GetAddressOfForCreate()));
+            res.DeclareCreated(decls, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr);
+
+            D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
+            sd.Format = formats.bloom;
+            sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+            sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+            sd.Texture2D.MipLevels = mips;
+            srv = DeferredSrvCPU(f, srvSlot);
+            dev->CreateShaderResourceView(res.Get(), &sd, srv);
+
+            for (UINT m = 0; m < kBloomMaxMips; ++m)
+            {
+                // Same rule as the HZB chain: slots past the real mip count still get a valid
+                // descriptor, aimed at the last real mip. A VOLATILE table may not have a hole.
+                D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
+                ud.Format = formats.bloom;
+                ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
+                ud.Texture2D.MipSlice = (m < mips) ? m : (mips - 1);
+                mipUavs[m] = DeferredSrvCPU(f, static_cast<DeferredSrvSlot>(
+                    static_cast<UINT>(firstUavSlot) + m));
+                dev->CreateUnorderedAccessView(res.Get(), nullptr, &ud, mipUavs[m]);
+            }
+        };
+
+        currentTargetWidth = w;
+        currentTargetHeight = h;
+        createBloomChain(D.bloomDown, D.bloomDownSRV, D.bloomDownMipUAV,
+            DeferredSrvSlot::BloomDown, DeferredSrvSlot::BloomDownMipUav0, L"BloomDown");
+        createBloomChain(D.bloomUp, D.bloomUpSRV, D.bloomUpMipUAV,
+            DeferredSrvSlot::BloomUp, DeferredSrvSlot::BloomUpMipUav0, L"BloomUp");
+
+        D.bloomMips = mips;
+        D.bloomWidth = w;
+        D.bloomHeight = h;
+    }
+
+    // P8C: the convolution grids are ONE set for every frame in flight, created after this loop.
+
+    // P8C-2: the lens-flare accumulation target. A RENDER target on purpose -- the scatter is
+    // an instanced additive raster pass (that is UE's mechanism and the whole point), while
+    // everything else in the bloom chain is compute.
+    {
+        const UINT lw = std::max(1u, sizes.lensFlareWidth);
+        const UINT lh = std::max(1u, sizes.lensFlareHeight);
+        currentTargetWidth = lw;
+        currentTargetHeight = lh;
+        CreateRT(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.bloom,
+            DeferredRtvSlot::LensFlare, DeferredSrvSlot::LensFlareAccum, DeferredSrvSlot::Count,
+            f, D.lensFlare, D.lensFlareRTV, D.lensFlareSRV, MemTag::Bloom, L"LensFlareAccum");
+        D.lensFlareWidth = lw;
+        D.lensFlareHeight = lh;
+    }
+
+    // P8C-2l: the streak pyramid's own two halves, so it no longer borrows mip 1 of the bloom
+    // chains -- those belong to the pyramid bloom method whenever it runs.
+    {
+        const UINT sw = std::max(1u, sizes.streakWidth);
+        const UINT sh = std::max(1u, sizes.streakHeight);
+        currentTargetWidth = sw;
+        currentTargetHeight = sh;
+        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.bloom,
+            DeferredSrvSlot::StreakA, DeferredSrvSlot::StreakAUAV, f,
+            D.streakA, D.streakASRV, D.streakAUAV, sw, sh, MemTag::Bloom, L"StreakPyramidA");
+        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.bloom,
+            DeferredSrvSlot::StreakB, DeferredSrvSlot::StreakBUAV, f,
+            D.streakB, D.streakBSRV, D.streakBUAV, sw, sh, MemTag::Bloom, L"StreakPyramidB");
+        D.streakWidth = sw;
+        D.streakHeight = sh;
+    }
+
+    // The bloom's light accumulated over frames (bloom_conv_cs.hlsl stage 12), half the render
+    // resolution, compute-written and -read, resting NON_PIXEL like the light shafts' history.
+    {
+        const UINT hw = std::max(1u, sizes.bloomHistoryWidth);
+        const UINT hh = std::max(1u, sizes.bloomHistoryHeight);
+        currentTargetWidth = hw;
+        currentTargetHeight = hh;
+        CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.bloom,
+            DeferredSrvSlot::BloomHistory, DeferredSrvSlot::BloomHistoryUAV, f,
+            D.bloomHistory, D.bloomHistorySRV, D.bloomHistoryUAV, hw, hh, MemTag::Bloom, L"BloomHistory");
+        D.bloomHistoryWidth = hw;
+        D.bloomHistoryHeight = hh;
+    }
+}
+
+// R8.5: the inspector's preview.
+template <class Factory>
+void RenderTargetManager::CreateDebugPreviewTargets(Factory& fx, UINT f)
+{
+    auto& CreateSrvUavTexture = fx.CreateSrvUavTexture;
+    auto& currentTargetWidth = fx.currentTargetWidth;
+    auto& currentTargetHeight = fx.currentTargetHeight;
+    auto& formats = fx.formats;
+    auto& D = deferred_[f];
+
+    // Inspector preview. Rests SHADER-READABLE: the overlay transitions FROM a resource's
+    // canonical into PIXEL_SHADER_RESOURCE without transitioning back, which is only sound when
+    // the canonical already shares that barrier layout.
+    currentTargetWidth = kDebugPreviewSize;
+    currentTargetHeight = kDebugPreviewSize;
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.debugPreview,
+        DeferredSrvSlot::DebugPreview, DeferredSrvSlot::DebugPreviewUAV, f,
+        D.debugPreview, D.debugPreviewSRV, D.debugPreviewUAV,
+        kDebugPreviewSize, kDebugPreviewSize, MemTag::FrameColor, L"DebugPreview");
+    // Address only; the view itself is written per frame by the preview pass.
+    D.debugPreviewSrcSRV = DeferredSrvCPU(f, DeferredSrvSlot::DebugPreviewSrc);
+}
+
+// R8.5: the display-size outputs: DLSS, tonemap, FXAA.
+template <class Factory>
+void RenderTargetManager::CreateOutputTargets(Factory& fx, UINT f)
+{
+    auto& CreateSrvUavTexture = fx.CreateSrvUavTexture;
+    auto& currentTargetWidth = fx.currentTargetWidth;
+    auto& currentTargetHeight = fx.currentTargetHeight;
+    auto& formats = fx.formats;
+    auto& displayWidthClamped = fx.displayWidthClamped;
+    auto& displayHeightClamped = fx.displayHeightClamped;
+    auto& D = deferred_[f];
+
+    currentTargetWidth = displayWidthClamped;
+    currentTargetHeight = displayHeightClamped;
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, formats.sceneColor, DeferredSrvSlot::DLSSOutput, DeferredSrvSlot::DLSSOutputUAV, f, D.dlssOutput, D.dlssOutputSRV, D.dlssOutputUAV, displayWidthClamped, displayHeightClamped, MemTag::FrameColor, L"DlssOutput");
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_UNORDERED_ACCESS, formats.backbufferResource, DeferredSrvSlot::Tonemap, DeferredSrvSlot::TonemapUAV, f, D.tonemap, D.tonemapSRV, D.tonemapUAV, displayWidthClamped, displayHeightClamped, MemTag::FrameColor, L"Tonemap");
+    CreateSrvUavTexture(D3D12_RESOURCE_STATE_UNORDERED_ACCESS, formats.backbufferResource, DeferredSrvSlot::Fxaa, DeferredSrvSlot::FxaaUAV, f, D.fxaa, D.fxaaSRV, D.fxaaUAV, displayWidthClamped, displayHeightClamped, MemTag::FrameColor, L"Fxaa");
+}
+
+// R8.5: every target's name and resting state.
+template <class Factory>
+void RenderTargetManager::NameTargets(Factory& fx, UINT f)
+{
+    auto& decls = fx.decls;
+    auto& D = deferred_[f];
+
+    // Debug names so DRED / the debug layer print readable resource names in
+    // page-fault reports (these are the prime use-after-free suspects during
+    // the deferred-target recreate races the --scene-stress harness hunts).
+    // Step 6b: name AND declare the resting state in one list. The four generic creators
+    // above seeded the tracker with each target's CREATION state, which is where it actually
+    // is; `resting` is where the frame LEAVES it, measured with --canonical-check. The two
+    // differ for most targets — a G-buffer is created RENDER_TARGET and ends the frame
+    // shader-readable — and it is the resting state that Step 7's compile seeds from.
+    constexpr D3D12_RESOURCE_STATES kNps = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    constexpr D3D12_RESOURCE_STATES kPs = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    auto nameRes = [f, decls](ID3D12Resource* res, const wchar_t* base,
+                              D3D12_RESOURCE_STATES resting) {
+        if (res) {
+            wchar_t nm[96];
+            swprintf_s(nm, L"Deferred[%u].%s", f, base);
+            res->SetName(nm);
+            // The registry captured a name at declaration time, which is BEFORE this block,
+            // so every deferred target was logged as a raw pointer. Safe to re-read here —
+            // they were all just created.
+            decls.RefreshName(res);
+            (void)resting; // creation state IS the canonical now — kept as documentation
+        }
+    };
+    nameRes(D.gb0.Get(), L"GB0", kNps);
+    nameRes(D.gb1.Get(), L"GB1", kNps);
+    nameRes(D.gb2.Get(), L"GB2", kNps);
+    nameRes(D.gbVelocity.Get(), L"GBVelocity", kNps);
+    nameRes(D.gbAux.Get(), L"GBAux", kNps);
+#if WITH_EDITOR
+    // Never read as an SRV in a normal frame; the pick readback copies from it and puts it
+    // back, so it rests where it was created.
+    nameRes(D.objectID.Get(), L"ObjectID", D3D12_RESOURCE_STATE_RENDER_TARGET);
+#endif
+    nameRes(D.depth.Get(), L"Depth", kNps);
+    nameRes(D.depthCopy.Get(), L"DepthCopy", kPs);
+    nameRes(D.depthWater.Get(), L"DepthWater", kPs);
+    // Legacy shadow atlases: ONE each since local-light shadow plan S5, named where they are created.
+    nameRes(D.light.Get(), L"Light", kNps);
+    nameRes(D.scene.Get(), L"Scene", kNps);
+    nameRes(D.sceneOpaque.Get(), L"SceneOpaque", kPs);
+    nameRes(D.dlssOutput.Get(), L"DlssOutput", kNps);
+    nameRes(D.reflection.Get(), L"Reflection", kNps);
+    nameRes(D.reflectionScratch.Get(), L"ReflectionScratch", kNps);
+    nameRes(D.reflectionHistory.Get(), L"ReflectionHistory", kNps);
+    nameRes(D.reflectionPyramid.Get(), L"ReflectionPyramid", kNps);
+    nameRes(D.reflectionGeomPyramid.Get(), L"ReflectionGeomPyramid", kNps);
+    // Sampled by the forward ocean/glass draws, so they rest PIXEL-readable, not NPS.
+    nameRes(D.oceanReflection.Get(), L"OceanReflection", kNps);
+    nameRes(D.oceanReflectionHistory.Get(), L"OceanReflectionHistory", kNps);
+    nameRes(D.glassReflNormal.Get(), L"GlassReflNormal", kNps);
+    nameRes(D.glassReflDepth.Get(), L"GlassReflDepth", kNps);
+    nameRes(D.glassReflection.Get(), L"GlassReflection", kPs);
+    nameRes(D.gtao.Get(), L"Gtao", kNps);
+    nameRes(D.gtaoFiltered.Get(), L"GtaoFiltered", kNps);
+    nameRes(D.gtaoHistory.Get(), L"GtaoHistory", kNps);
+    nameRes(D.gtaoUpsampled.Get(), L"GtaoUpsampled", kNps);
+    nameRes(D.skyVis.Get(), L"SkyVisibility", kNps);
+    nameRes(D.skyVisAccum.Get(), L"SkyVisibilityAccum", kNps);
+    nameRes(D.skyVisCount.Get(), L"SkyVisibilityCount", kNps);
+    nameRes(D.skyVisRaw.Get(), L"SkyVisibilityRaw", kNps);
+    // The bloom's convolution grids: ONE set since the 2026-10-22 census, named where they are created.
+    nameRes(D.lensFlare.Get(), L"LensFlareAccum", kNps);
+    nameRes(D.streakA.Get(), L"StreakPyramidA", kNps);
+    nameRes(D.streakB.Get(), L"StreakPyramidB", kNps);
+    nameRes(D.bloomHistory.Get(), L"BloomHistory", kNps);
+    nameRes(D.bloomDown.Get(), L"BloomDown", kNps);
+    nameRes(D.bloomUp.Get(), L"BloomUp", kNps);
+    nameRes(D.hzb.Get(), L"Hzb", kNps);
+    nameRes(D.hzbClosest.Get(), L"HzbClosest", kNps);
+    nameRes(D.fogScatter.Get(), L"FogScatter", kNps);
+    nameRes(D.fogIntegrated.Get(), L"FogIntegrated", kNps);
+    nameRes(D.lightShaftA.Get(), L"LightShaftA", kNps);
+    nameRes(D.lightShaftB.Get(), L"LightShaftB", kNps);
+    nameRes(D.lightShaftHistory.Get(), L"LightShaftHistory", kNps);
+    nameRes(D.cloudTrace.Get(), L"CloudTrace", kNps);
+    nameRes(D.cloudTraceDepth.Get(), L"CloudTraceDepth", kNps);
+    nameRes(D.cloudResolved.Get(), L"CloudResolved", kNps);
+    nameRes(D.cloudResolvedDepth.Get(), L"CloudResolvedDepth", kNps);
+    nameRes(D.debugPreview.Get(), L"DebugPreview", kNps);
+    // Tonemap/FXAA end as the compute outputs they are — the resolve flips them back.
+    nameRes(D.tonemap.Get(), L"Tonemap", D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    nameRes(D.fxaa.Get(), L"Fxaa", D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+}
+
 
 // Step 24f-2: CSM cascade atlas (R16_TYPELESS 2D, DSV=D16, SRV=R16). Writes deferred_[f].shadow + its
 // views. `resolution` = full-res (Legacy) or 1 (VSM: tiny, directional comes from the clipmap).

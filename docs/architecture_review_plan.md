@@ -5713,6 +5713,19 @@ Debug, реестр настроек и таблица графики, вкла�
   не разделены. Проверено: Debug, Release_Editor, Release; `check_*.py` и `settings_names.py` 0; CRLF; обе регрессии PASS;
   Release `--scene-stress=150 --rt-audit` CLEAN, `rt audit: PASS`; Debug `--scene-stress=12` CLEAN, ошибок 0.
 
+  **Сделано R8.5 (2026-11-30).** `RenderTargetManager::Create` (961 строка) — подготовка (кучи дескрипторов, размеры,
+  фабрики-лямбды `CreateRT` / `CreateSrvTexture` / `CreateSrvUavTexture` / `CreateDepth` / `CreateObjectIdTarget`) и цикл
+  по слотам кадра из 13 вызовов, по группе целей на фичу: G-буфер и глубина, цвет и отражения, стекло, AO и видимость неба,
+  HZB, пирамиды отражений, туман, лучи, облака, блум, превью инспектора, выходы (DLSS, тонмап, FXAA), имена и состояния
+  покоя. Группа — шаблон-член `template <class Factory> void CreateXxxTargets(Factory& fx, UINT f)`: `Factory` —
+  локальная связка `Create` (ссылки на лямбды и общие локальные), тело — строки цикла дословно, на уровень левее, после
+  псевдонимов того, что группа зовёт (`r85.py`: каждая строка тела цикла — ровно в одной группе). Гейт (`live_mem85.py`:
+  свой редактор, MCP `get_memory`, теги целей — МБ и число ресурсов — после загрузки, после пересоздания целей
+  `dlss.mode:0` и после возврата): эталон дважды — побайтно одинаково, после разреза — так же, как у эталона. Контроль
+  (`ctl85.py`: цикл без группы лучей) — строка `shafts` из ответа пропала; файл возвращён побайтно, пересобрано. Проверено:
+  Debug, Release_Editor, Release; `check_*.py` и `settings_names.py` 0; CRLF; обе регрессии PASS; Release
+  `--scene-stress=150 --rt-audit` CLEAN, `rt audit: PASS`; Debug `--scene-stress=12` CLEAN, ошибок 0.
+
   **Подшаги R14 (2026-11-27, владелец: «продолжай что там из 3й волны важно здесь»).** Сверено по коду (номера
   сегодняшние): физика читает океан сама — `PhysicsWorld.cpp:33-34` включает `ocean/OceanReadback.h` и
   `OceanRenderable.h` (две строки храповика), `SampleWater` :1102, `SampleVesselWater` :1124, `TickPlayer` :1286; лодка,
