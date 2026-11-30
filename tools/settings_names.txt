@@ -217,6 +217,7 @@ csm.scissorOptim r
 csm.scissorPad r
 csm.sharpen r
 csm.slopeScale r
+debug.graphDump r
 debug.hud r
 debug.probeRadius r
 debug.probeSource r

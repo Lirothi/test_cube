@@ -1471,13 +1471,9 @@ void RenderScene::Render(Renderer* renderer) {
     ReconcileShadowMode(renderer, idle); // Step 24b: apply a pending Legacy<->VSM switch (GPU-idle free/alloc)
     ReconcileShadowLodCurve(renderer, idle); // apply pending shadow-LOD curve changes (GPU-idle caster rebuild)
     ReconcileSkyOcclusion(renderer);   // the sky-from-above map's size, or freeing it (render::deferred)
-    // The GI probe volumes a graphics level (or a knob) turned off give their memory back (GPU idle).
-    sceneRenderer_.ReleaseUnwantedGi(renderer, frameData_.settings.giEnabled && renderer->IsRaytracingSupported(),
-                                     frameData_.settings.giFarCascade);
-    // Likewise the bloom's convolution grids (3 x 32 MB at 1440p, 3 x 64 MB at 4K) while the pyramid bloom runs or none,
-    // and the clouds' volumes while the clouds are off (docs/scalability_plan.md §4.3).
-    renderer->SetBloomFftResidency(frameData_.settings.bloom.enabled && frameData_.settings.bloom.method == 1u);
-    sceneRenderer_.ReleaseUnwantedClouds(renderer, frameData_.settings.volumetricCloud.enabled);
+    // R8.2: the scene renderer's features at the same point (SceneRenderer kFeatures' Reconcile: the GI probe volumes, the
+    // bloom's FFT grids, the clouds' volumes a level or a knob turned off).
+    sceneRenderer_.Reconcile(renderer, idle, frameData_);
 
     if (renderer->ConsumeMaterialHotReloadFlag())
     {

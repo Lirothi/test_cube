@@ -947,7 +947,7 @@ size_t VolumetricCloud::BuildTrace(Renderer* renderer, RenderGraph<static_cast<s
     // ON THE ASYNC COMPUTE QUEUE (`--async-pass` name CloudTrace). The march is latency-bound -- a
     // long serial loop per ray, and in trace mode 0 too few rays to fill the GPU -- which is the
     // character that overlaps (docs/async_compute_plan.md: BuildAS won, GTAO lost to a saturating
-    // partner). SceneRenderer::BuildLighting registers it before the fog and the lights, so it runs
+    // partner). SceneRenderer::BuildCloudTrace (the step clouds.trace) registers it before the fog and the lights, so it runs
     // beside them; compose's wait is the one fence back. Everything it reads is left compute-legal by
     // its last graphics user: the depth NON_PIXEL by Main_Hzb, the transmittance LUT at rest by
     // Main_SkyView (Main_Skybox adds the PIXEL bit for the sun's disc after this pass). Measured

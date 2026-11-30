@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <string>
 #include <vector>
 #include <wrl/client.h>
 
@@ -35,6 +36,8 @@ struct SceneView;
 // pass bodies, plus the pass materials (SceneResourceBootstrapper). World state
 // (objects, lights, camera, views) stays in Scene; per-frame inputs arrive
 // through SceneFrameData.
+class GpuIdlePoint; // rendering/core/GpuIdlePoint.h (R8.1)
+
 class SceneRenderer
 {
 public:
@@ -83,6 +86,11 @@ public:
     // Renders one frame (main graph, overlay epilogue, EndFrame).
     // `frame` must stay valid for the duration of the call.
     void Render(Renderer* renderer, const SceneFrameData& frame);
+    // R8.2: the features' Reconcile (kFeatures), at the frame's GPU-idle point -- RenderScene::Render's.
+    void Reconcile(Renderer* renderer, GpuIdlePoint& idle, const SceneFrameData& frame);
+    // R8.2: what is wrong with the frame's tables (a step naming no feature, a name twice, a feature with nothing);
+    // empty when they are whole (intent_regression TestTheFrameTableIsWhole).
+    static std::vector<std::string> CheckFrameTables();
 
 private:
     static constexpr int kCascades = SceneFrameData::kCascades;
@@ -165,7 +173,7 @@ private:
         bool fogLocalLights = false;
         // Volumetric clouds (plan part C): the level has them, the sky is procedural and the ring
         // targets exist; `cloudHistoryValid` = the previous slot's resolve was written last frame
-        // at this size under this camera history. Cleared again in BuildLighting if no pass registered.
+        // at this size under this camera history. Cleared again in BuildCloudTrace if no pass registered.
         bool volumetricCloud = false;
         bool cloudHistoryValid = false;
         // The volume's lookup parameters, decided ONCE for every consumer (fog pass, compose,
@@ -257,14 +265,93 @@ private:
         size_t pCompose = kNone;   // reflections -> transparent
         size_t pGlassReflect = kNone;
         size_t pSelectionOutline = kNone; // forward -> metering, DLSS
+        // R8.2: the locals of R5's phases that now cross a step.
+        SkyEnvironmentOverlay cloudOverlay{}; // clouds.environment -> sky.environment (the capture composites them)
+        RenderGraph<kMainRenderGraphPassCount>::DependencyList environmentDeps; // sky.environment -> the prologue clear
+        size_t pClear = kNone;      // prologue -> the async passes anchored to it (AS build, cloud shadow)
+        size_t pGiCompute = kNone;  // prologue -> ocean surface, sky occlusion map
+        SkyViewFrameData skyView{}; // sky.view -> sky.skybox
+        size_t pAerial = kNone;     // sky.view -> clouds.trace, sky.skybox
+        size_t pPointLights = kNone;// lighting -> sky.skybox
+        size_t pWaterMask = kNone;  // ocean.waterMask -> forward (the transparent pass)
+        size_t pTranslucent = kNone;// forward -> light shafts
+        size_t pLightShafts = kNone;// light shafts -> overlays
+        size_t pExposure = kNone;   // exposure -> tonemap
+        size_t pDlss = kNone;       // dlss -> tonemap
+        bool useRtReflections = false; // reflections.toCompose -> glass (the RT source ran)
     };
-    void BuildPrologue(Renderer* renderer, GraphBuild& gb);
-    void BuildShadows(Renderer* renderer, GraphBuild& gb);
-    void BuildGBufferAndAo(Renderer* renderer, GraphBuild& gb);
-    void BuildLighting(Renderer* renderer, GraphBuild& gb);
-    void BuildReflections(Renderer* renderer, GraphBuild& gb);
-    void BuildForwardAndEditor(Renderer* renderer, GraphBuild& gb);
-    void BuildPost(Renderer* renderer, GraphBuild& gb);
+    // R8.2: the frame's steps (kFrameSteps, SceneRenderer_Graph.cpp), each a feature's passes at one point of the
+    // schedule, and the loop that runs them.
+    using BuildStep = void (SceneRenderer::*)(Renderer* renderer, GraphBuild& gb);
+    struct Step
+    {
+        const char* feature;
+        const char* name;
+        BuildStep build;
+    };
+    static const Step kFrameSteps[];
+    void BuildFrameGraph(Renderer* renderer, GraphBuild& gb);
+    void BuildSkyLuts(Renderer* renderer, GraphBuild& gb);
+    void BuildCloudEnvironment(Renderer* renderer, GraphBuild& gb);
+    void BuildSkyEnvironment(Renderer* renderer, GraphBuild& gb);
+    void BuildFramePrologue(Renderer* renderer, GraphBuild& gb);
+    void BuildRtAccelerationStructures(Renderer* renderer, GraphBuild& gb);
+    void BuildCloudShadow(Renderer* renderer, GraphBuild& gb);
+    void BuildOceanSurface(Renderer* renderer, GraphBuild& gb);
+    void BuildSkyOcclusionMap(Renderer* renderer, GraphBuild& gb);
+    void BuildSunShadows(Renderer* renderer, GraphBuild& gb);
+    void BuildLocalShadows(Renderer* renderer, GraphBuild& gb);
+    void BuildGBuffer(Renderer* renderer, GraphBuild& gb);
+    void BuildOcclusionQueries(Renderer* renderer, GraphBuild& gb);
+    void BuildVsmPages(Renderer* renderer, GraphBuild& gb);
+    void BuildSdsmShadows(Renderer* renderer, GraphBuild& gb);
+    void BuildHzb(Renderer* renderer, GraphBuild& gb);
+    void BuildVisTest(Renderer* renderer, GraphBuild& gb);
+    void BuildGtao(Renderer* renderer, GraphBuild& gb);
+    void BuildRtReflectionTrace(Renderer* renderer, GraphBuild& gb);
+    void BuildSkyVisibility(Renderer* renderer, GraphBuild& gb);
+    void BuildSkyView(Renderer* renderer, GraphBuild& gb);
+    void BuildCloudTrace(Renderer* renderer, GraphBuild& gb);
+    void BuildVolumetricFog(Renderer* renderer, GraphBuild& gb);
+    void BuildLights(Renderer* renderer, GraphBuild& gb);
+    void BuildSkybox(Renderer* renderer, GraphBuild& gb);
+    void BuildReflectionChain(Renderer* renderer, GraphBuild& gb);
+    void BuildRtDebugView(Renderer* renderer, GraphBuild& gb);
+    void BuildGlassReflections(Renderer* renderer, GraphBuild& gb);
+    void BuildWaterMask(Renderer* renderer, GraphBuild& gb);
+    void BuildOceanReadback(Renderer* renderer, GraphBuild& gb);
+    void BuildForward(Renderer* renderer, GraphBuild& gb);
+    void BuildLightShafts(Renderer* renderer, GraphBuild& gb);
+    void BuildOverlays(Renderer* renderer, GraphBuild& gb);
+    void BuildExposureMetering(Renderer* renderer, GraphBuild& gb);
+    void BuildDlss(Renderer* renderer, GraphBuild& gb);
+    void BuildTonemap(Renderer* renderer, GraphBuild& gb);
+    void BuildSkyDebug(Renderer* renderer, GraphBuild& gb);
+
+    // R8.2: a feature's hooks besides its steps -- Reconcile at the frame's GPU-idle point, Decide in DecideFrame.
+    using ReconcileHook = void (SceneRenderer::*)(Renderer* renderer, GpuIdlePoint& idle, const SceneFrameData& frame);
+    using DecideHook = void (SceneRenderer::*)(Renderer* renderer, const SceneFrameData& frame);
+    struct Feature
+    {
+        const char* name;
+        ReconcileHook reconcile;
+        DecideHook decide;
+    };
+    static const Feature kFeatures[];
+    void DecideRayTracing(Renderer* renderer, const SceneFrameData& frame);
+    void DecideExposure(Renderer* renderer, const SceneFrameData& frame);
+    void DecideBloom(Renderer* renderer, const SceneFrameData& frame);
+    void DecideReflections(Renderer* renderer, const SceneFrameData& frame);
+    void DecideOcean(Renderer* renderer, const SceneFrameData& frame);
+    void DecideShadows(Renderer* renderer, const SceneFrameData& frame);
+    void DecideVolumetricFog(Renderer* renderer, const SceneFrameData& frame);
+    void DecideClouds(Renderer* renderer, const SceneFrameData& frame);
+    void DecideLightShafts(Renderer* renderer, const SceneFrameData& frame);
+    void DecideDlss(Renderer* renderer, const SceneFrameData& frame);
+    void DecideCameraOcclusion(Renderer* renderer, const SceneFrameData& frame);
+    void ReconcileGi(Renderer* renderer, GpuIdlePoint& idle, const SceneFrameData& frame);
+    void ReconcileBloom(Renderer* renderer, GpuIdlePoint& idle, const SceneFrameData& frame);
+    void ReconcileClouds(Renderer* renderer, GpuIdlePoint& idle, const SceneFrameData& frame);
 
     // Which targets a fan-out chunk binds before it draws (each chunk records its own list).
     enum class BatchTargets : uint8_t

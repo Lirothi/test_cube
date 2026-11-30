@@ -206,7 +206,7 @@ inline float CloudSunGroundVisibility(const VolumetricCloudSettings& s)
 // the aerial perspective there is what comes through the deck, not the sun. The floor is the deck's
 // diffuse transmission, two-stream, for this model's deck at coverage 1 (tau ~110 straight up):
 // ~7.5 % of the beam (cloud_march.hlsli). One scale for both of the aerial perspective's integrals --
-// the camera's volume (SceneRenderer::BuildLighting) and the environment capture's own segment
+// the camera's volume (SceneRenderer::BuildCloudTrace) and the environment capture's own segment
 // (cloud_capture_cs.hlsl, cloudShadowMap2.z); without the second, the cube's horizon kept a bright
 // clear-sky haze and the far sea reflected it as a glowing line under a closed deck.
 constexpr float kOvercastDeckTransmission = 0.075f;

@@ -1,26 +1,28 @@
-// R5 (docs/scene_renderer_refactor_plan.md): the render graph's construction, one function per
-// phase, in schedule order.
+// The frame's render graph: its features and its steps (architecture plan R8.2; before it, R5's seven phases).
 //
-// These were ~1400 lines inside Render(), which made the frame's SHAPE -- what depends on what,
-// where the CL groups start and end, which passes a setting removes entirely -- readable only by
-// scrolling. Nothing here decides anything: DecideFrame settled the frame before the first pass was
-// registered, and every AddPass2 builder runs later still, from ExecuteParallel. A phase is pure
-// registration, so the only thing it must preserve is ORDER.
+// kFeatures names every feature of the frame and the two hooks it may have besides its passes: Reconcile, at the frame's
+// GPU-idle point (R8.1: RenderScene::Render; what frames in flight read is made, freed or resized only there), and Decide,
+// once a frame before the first pass is registered (DecideFrame runs them in this order, which the decisions rely on: the
+// fog reads the sky visibility the ray tracing decided). kFrameSteps is the frame's SHAPE: each row one feature's passes at
+// one point of the schedule, in registration order -- a feature stands at several (the sky at five, the clouds at three).
+// Nothing in a step decides anything: DecideFrame settled the frame before the first one ran, and every AddPass2 builder
+// runs later still, from ExecuteParallel. A step is pure registration, so the only thing the table must keep is ORDER.
 //
-// GraphBuild carries the indices that cross a phase boundary; an index used inside one phase stays
-// a local. Each phase opens the aliases the moved code already spelled (`rg`, `D`, `P`) so the
-// bodies are unchanged to the character.
+// GraphBuild carries the indices (and the two values) that cross a step; one used inside a step stays a local. Each step
+// opens the aliases its code spells (`rg`, `D`, `P`), so the bodies moved from the phases unchanged to the character.
 //
-// THE CL GROUPS DO NOT STRADDLE A PHASE. The compute group opens and closes inside BuildPrologue,
-// the reflection group inside BuildReflections, the tonemap group inside BuildPost. That is a
-// correctness constraint, not tidiness: BeginCLGroup/EndCLGroup bracket a shared command list, and
-// a phase boundary in the middle of one would put its members' recording in two different places.
+// A CL GROUP DOES NOT STRADDLE A STEP. BeginCLGroup/EndCLGroup bracket a shared command list, and a step boundary in the
+// middle of one would put its members' recording in two places: BuildFrameGraph checks it after every step.
 
 #include "rendering/scene/SceneRenderer.h"
 #include "rendering/streaming/TextureStreaming.h" // A2: Main_TextureStreaming builder
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <string>
+#include <string_view>
+#include <vector>
 #include "rendering/lighting/Skybox.h"
 #include "rendering/lighting/DirectionalLight.h"
 #include <cstdint>
@@ -212,15 +214,161 @@ VolumetricCloud::FrameInputs SceneRenderer::MakeCloudInputs(Renderer* renderer) 
     return in;
 }
 
-// AS build, prologue clear, object compute, surf sim, shore wetness, terrain depth.
-void SceneRenderer::BuildPrologue(Renderer* renderer, GraphBuild& gb)
+// ------------------------------------------------------------------------------------------------ the frame's table
+// The features, in the order their Decide runs (and their Reconcile). Hooks live with the feature's steps.
+const SceneRenderer::Feature SceneRenderer::kFeatures[] = {
+    { "rayTracing", nullptr, &SceneRenderer::DecideRayTracing },
+    { "gi", &SceneRenderer::ReconcileGi, nullptr },
+    { "exposure", nullptr, &SceneRenderer::DecideExposure },
+    { "bloom", &SceneRenderer::ReconcileBloom, &SceneRenderer::DecideBloom },
+    { "reflections", nullptr, &SceneRenderer::DecideReflections },
+    { "ocean", nullptr, &SceneRenderer::DecideOcean },
+    { "shadows", nullptr, &SceneRenderer::DecideShadows },
+    { "fog", nullptr, &SceneRenderer::DecideVolumetricFog },
+    { "clouds", &SceneRenderer::ReconcileClouds, &SceneRenderer::DecideClouds },
+    { "lightShafts", nullptr, &SceneRenderer::DecideLightShafts },
+    { "dlss", nullptr, &SceneRenderer::DecideDlss },
+    { "gbuffer", nullptr, &SceneRenderer::DecideCameraOcclusion },
+    { "sky", nullptr, nullptr },
+    { "prologue", nullptr, nullptr },
+    { "skyOcclusion", nullptr, nullptr },
+    { "visibility", nullptr, nullptr },
+    { "ao", nullptr, nullptr },
+    { "skyVis", nullptr, nullptr },
+    { "lighting", nullptr, nullptr },
+    { "glass", nullptr, nullptr },
+    { "forward", nullptr, nullptr },
+    { "overlays", nullptr, nullptr },
+    { "post", nullptr, nullptr },
+};
+
+// The frame, in schedule order.
+const SceneRenderer::Step SceneRenderer::kFrameSteps[] = {
+    { "sky", "luts", &SceneRenderer::BuildSkyLuts },
+    { "clouds", "environment", &SceneRenderer::BuildCloudEnvironment },
+    { "sky", "environment", &SceneRenderer::BuildSkyEnvironment },
+    { "prologue", "clearAndCompute", &SceneRenderer::BuildFramePrologue },
+    { "rayTracing", "accelerationStructures", &SceneRenderer::BuildRtAccelerationStructures },
+    { "clouds", "shadow", &SceneRenderer::BuildCloudShadow },
+    { "ocean", "surface", &SceneRenderer::BuildOceanSurface },
+    { "skyOcclusion", "map", &SceneRenderer::BuildSkyOcclusionMap },
+    { "shadows", "sun", &SceneRenderer::BuildSunShadows },
+    { "shadows", "local", &SceneRenderer::BuildLocalShadows },
+    { "gbuffer", "base", &SceneRenderer::BuildGBuffer },
+    { "visibility", "occlusionQueries", &SceneRenderer::BuildOcclusionQueries },
+    { "shadows", "vsmPages", &SceneRenderer::BuildVsmPages },
+    { "shadows", "sdsm", &SceneRenderer::BuildSdsmShadows },
+    { "visibility", "hzb", &SceneRenderer::BuildHzb },
+    { "visibility", "hzbTest", &SceneRenderer::BuildVisTest },
+    { "ao", "gtao", &SceneRenderer::BuildGtao },
+    { "reflections", "rtTrace", &SceneRenderer::BuildRtReflectionTrace },
+    { "skyVis", "trace", &SceneRenderer::BuildSkyVisibility },
+    { "gi", "probes", &SceneRenderer::BuildGi }, // SceneRenderer_Gi.cpp
+    { "sky", "view", &SceneRenderer::BuildSkyView },
+    { "clouds", "trace", &SceneRenderer::BuildCloudTrace },
+    { "fog", "volume", &SceneRenderer::BuildVolumetricFog },
+    { "lighting", "lights", &SceneRenderer::BuildLights },
+    { "sky", "skybox", &SceneRenderer::BuildSkybox },
+    { "reflections", "toCompose", &SceneRenderer::BuildReflectionChain },
+    { "rayTracing", "debugView", &SceneRenderer::BuildRtDebugView },
+    { "glass", "reflections", &SceneRenderer::BuildGlassReflections },
+    { "ocean", "waterMask", &SceneRenderer::BuildWaterMask },
+    { "ocean", "readback", &SceneRenderer::BuildOceanReadback },
+    { "forward", "translucency", &SceneRenderer::BuildForward },
+    { "lightShafts", "bloom", &SceneRenderer::BuildLightShafts },
+    { "overlays", "debugAndSelection", &SceneRenderer::BuildOverlays },
+    { "sky", "debug", &SceneRenderer::BuildSkyDebug },
+    { "exposure", "metering", &SceneRenderer::BuildExposureMetering },
+    { "dlss", "upscale", &SceneRenderer::BuildDlss },
+    { "post", "tonemap", &SceneRenderer::BuildTonemap },
+};
+
+void SceneRenderer::BuildFrameGraph(Renderer* renderer, GraphBuild& gb)
+{
+    for (const Step& step : kFrameSteps)
+    {
+        (this->*step.build)(renderer, gb);
+        if (gb.rg.InCLGroup())
+        {
+            char msg[192];
+            std::snprintf(msg, sizeof(msg), "frame step %s.%s left a CL group open: a group brackets one command list and "
+                          "must not straddle a step (SceneRenderer_Graph.cpp)", step.feature, step.name);
+            RendererInvariantFailure(msg);
+        }
+    }
+}
+
+void SceneRenderer::Reconcile(Renderer* renderer, GpuIdlePoint& idle, const SceneFrameData& frame)
+{
+    for (const Feature& feature : kFeatures)
+    {
+        if (feature.reconcile) { (this->*feature.reconcile)(renderer, idle, frame); }
+    }
+}
+
+// R6: every decision this frame takes, taken ONCE, here, before a single pass is registered.
+//
+// What used to be here was a mix: five members, eight locals, and three blocks of cross-frame
+// history bookkeeping, interleaved with the graph construction that reads them. The split is by
+// LIFETIME, not by topic — `decisions_` dies with the frame, the members it reads and updates
+// (the SSR and VSM histories, the pre-exposure pair) are exactly the things that do not.
+//
+// Runs after EnsureFrameResources, so the deferred targets it queries are this frame's, and before
+// the graph is built, so no builder can observe a half-decided frame.
+void SceneRenderer::DecideFrame(Renderer* renderer, const SceneFrameData& frame)
+{
+    decisions_ = FrameDecisions{};
+    // R8.2: each feature's own block, in the order of kFeatures (SceneRenderer_Graph.cpp) -- the order the blocks had
+    // here, which they rely on (the fog reads the sky visibility the ray tracing decided and the pre-exposure).
+    for (const Feature& feature : kFeatures)
+    {
+        if (feature.decide) { (this->*feature.decide)(renderer, frame); }
+    }
+}
+
+std::vector<std::string> SceneRenderer::CheckFrameTables()
+{
+    std::vector<std::string> problems;
+    const auto known = [](std::string_view name) {
+        return std::any_of(std::begin(kFeatures), std::end(kFeatures), [name](const Feature& f) { return name == f.name; });
+    };
+    for (size_t i = 0; i < std::size(kFeatures); ++i)
+    {
+        const Feature& f = kFeatures[i];
+        for (size_t j = 0; j < i; ++j)
+        {
+            if (std::string_view(f.name) == kFeatures[j].name) { problems.push_back(std::string("feature ") + f.name + " listed twice"); }
+        }
+        const bool stands = std::any_of(std::begin(kFrameSteps), std::end(kFrameSteps),
+                                        [&f](const Step& s) { return std::string_view(s.feature) == f.name; });
+        if (!stands && !f.reconcile && !f.decide) { problems.push_back(std::string("feature ") + f.name + " has no hook and no step"); }
+    }
+    for (size_t i = 0; i < std::size(kFrameSteps); ++i)
+    {
+        const Step& s = kFrameSteps[i];
+        if (!known(s.feature)) { problems.push_back(std::string("step ") + s.feature + "." + s.name + " names no feature of kFeatures"); }
+        if (!s.build) { problems.push_back(std::string("step ") + s.feature + "." + s.name + " builds nothing"); }
+        for (size_t j = 0; j < i; ++j)
+        {
+            if (std::string_view(s.feature) == kFrameSteps[j].feature && std::string_view(s.name) == kFrameSteps[j].name)
+            {
+                problems.push_back(std::string("step ") + s.feature + "." + s.name + " listed twice");
+            }
+        }
+    }
+    return problems;
+}
+
+// ------------------------------------------------------------------------------------------------ the steps, in order
+// sky.luts: the sky's LUTs; the moon's and the night's maps, once.
+void SceneRenderer::BuildSkyLuts(Renderer* renderer, GraphBuild& gb)
 {
     auto& rg = gb.rg;
     gb.pSkyLuts = skyAtmosphere_.Build(renderer, rg, frame_->settings.skyAtmosphere);
     // Plan part C: the noise set (seed-dirty) first -- the sky environment composites the clouds
     // from it (C4) -- then the environment, the distant light, and the cloud shadow map ahead of the
     // lighting and the fog that multiply it into the sun. The view trace itself is registered in
-    // BuildLighting, after the aerial volume it reads.
+    // BuildCloudTrace (clouds.trace), after the aerial volume it reads.
     gb.pCloudNoise = GraphBuild::kNone;
     gb.pCloudShadow = GraphBuild::kNone;
     // Time-of-day N1: the moon's albedo + normal texture, generated once, the first frame a procedural
@@ -231,17 +379,28 @@ void SceneRenderer::BuildPrologue(Renderer* renderer, GraphBuild& gb)
     // first such frame only asks for it; the next allocates and generates it).
     gb.pSkyNight = (frame_->settings.skyAtmosphere.mode != 0u && frame_->nightSky.present && frame_->nightSky.milkyWay > 0.0f)
         ? skyAtmosphere_.BuildNight(renderer, rg) : GraphBuild::kNone;
-    SkyEnvironmentOverlay cloudOverlay{};
+}
+
+// clouds.environment: the noise set and the overlay the sky's capture composites.
+void SceneRenderer::BuildCloudEnvironment(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
     if (decisions_.volumetricCloud)
     {
         gb.pCloudNoise = volumetricCloud_.BuildNoise(renderer, rg, frame_->settings.volumetricCloud);
-        cloudOverlay = volumetricCloud_.MakeEnvironmentOverlay(renderer, MakeCloudInputs(renderer), gb.pCloudNoise,
+        gb.cloudOverlay = volumetricCloud_.MakeEnvironmentOverlay(renderer, MakeCloudInputs(renderer), gb.pCloudNoise,
                                                                skyAtmosphere_.DistantMajorRevision());
     }
     else
     {
         volumetricCloud_.ClearFrameState();
     }
+}
+
+// sky.environment: the fog's sky light, the capture, the distant light.
+void SceneRenderer::BuildSkyEnvironment(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
     const auto environmentView = MakeSkyView(frame_->settings.skyAtmosphere, 1.0f, 1.0f, 0.0f, frame_->skyLight,
                                              frame_->skyMoon, frame_->nightSky);
     // The height fog's colour this frame (UE ComputeInscatteringColor): the distant sky light times UE's
@@ -288,11 +447,16 @@ void SceneRenderer::BuildPrologue(Renderer* renderer, GraphBuild& gb)
         skyAtmosphere_.SetEnvironmentFog(fog);
     }
     const auto pEnvironment = skyAtmosphere_.BuildEnvironment(renderer, rg, frame_->settings.skyAtmosphere,
-        environmentView, frame_->skybox, gb.pSkyLuts, &cloudOverlay,
+        environmentView, frame_->skybox, gb.pSkyLuts, &gb.cloudOverlay,
         MakeNightSky(frame_->nightSky, skyAtmosphere_.NightReady()), gb.pSkyNight);
-    RenderGraph<static_cast<size_t>(RenderPass::Main_Count)>::DependencyList environmentDeps;
     const auto pDistant = skyAtmosphere_.BuildDistant(renderer, rg, frame_->settings.skyAtmosphere, environmentView, pEnvironment);
-    if (pDistant != GraphBuild::kNone) environmentDeps.push_back(pDistant);
+    if (pDistant != GraphBuild::kNone) gb.environmentDeps.push_back(pDistant);
+}
+
+// prologue.clearAndCompute: the prologue clear, texture streaming, the objects' compute.
+void SceneRenderer::BuildFramePrologue(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
     // The cloud shadow map and the AS build are registered after the prologue clear, below.
     gb.pBuildAS = (size_t)-1;
 
@@ -315,7 +479,7 @@ void SceneRenderer::BuildPrologue(Renderer* renderer, GraphBuild& gb)
     // It rides one HERE instead. This pass is the frame's first, it is on the graphics queue, and
     // Main_ObjectCompute depends on it directly — which is exactly the shape Main_Hzb has for
     // Main_RTTrace. One transition per map, in a pass that was already being recorded.
-    auto pClear = rg.AddPass2(RenderPass::Main_PrologueClear, environmentDeps, {}, {},
+    gb.pClear = rg.AddPass2(RenderPass::Main_PrologueClear, gb.environmentDeps, {}, {},
         [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
             // The point is taken UNCONDITIONALLY, so the pass has one shape whether or not the
             // level has an ocean; with no maps to hand over the point is empty and the emit is a
@@ -343,7 +507,7 @@ void SceneRenderer::BuildPrologue(Renderer* renderer, GraphBuild& gb)
 
     // Texture streaming A2: this frame's mip copies, first on the graphics queue so every later
     // pass sees the swapped-in resources in their resting state. Empty when nothing is ready.
-    auto pTexStream = rg.AddPass2(RenderPass::Main_TextureStreaming, { pClear },
+    auto pTexStream = rg.AddPass2(RenderPass::Main_TextureStreaming, { gb.pClear },
         [renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
             streaming::TextureStreaming* ts = renderer->GetTextureStreaming();
             return ts ? ts->BuildPass(renderer, ctx) : std::function<void(RenderGraphPassContext)>{};
@@ -387,7 +551,7 @@ void SceneRenderer::BuildPrologue(Renderer* renderer, GraphBuild& gb)
 
     // The GI rotation. Stays on the graphics queue permanently — Main_ShadowCull's scatter reads
     // the very buffer this writes, so there is no window to hide it in.
-    auto pGiCompute = rg.AddPass2(RenderPass::Main_GpuInstanceCompute, { pClear, pTexStream },
+    gb.pGiCompute = rg.AddPass2(RenderPass::Main_GpuInstanceCompute, { gb.pClear, pTexStream },
         computeBuilder(/*feedsShadowCull=*/true, ProfilerScopes::kPassGpuInstanceCompute));
     rg.EndCLGroup();
 
@@ -408,9 +572,14 @@ void SceneRenderer::BuildPrologue(Renderer* renderer, GraphBuild& gb)
     // both the hand-over and the fence edge (a cross-queue wait comes from prereqs and mtDeps
     // alike — see RenderGraph's batch walk).
     gb.pObjectCompute = rg.AddPass2(RenderPass::Main_ObjectCompute, RenderQueue::AsyncCompute,
-        { pClear, pGiCompute },
+        { gb.pClear, gb.pGiCompute },
         computeBuilder(/*feedsShadowCull=*/false, ProfilerScopes::kPassObjectCompute));
+}
 
+// rayTracing.accelerationStructures: the TLAS / BLAS build (async).
+void SceneRenderer::BuildRtAccelerationStructures(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
     // The two async passes with nothing to wait for -- the RT acceleration-structure build and the cloud shadow map --
     // are ANCHORED to this frame's prologue clear (2026-10-23). With no prereq they floated onto the PREVIOUS frame's
     // tail: the CPU runs ahead of a GPU-bound frame, so a compute segment that waits on nothing executes the moment
@@ -436,7 +605,7 @@ void SceneRenderer::BuildPrologue(Renderer* renderer, GraphBuild& gb)
         //     resource declaration. That mtDep is load-bearing (R14) and must not be tidied away.
         // An acceleration-structure build is more fixed-function than the bandwidth-bound compute
         // RTTrace runs, which is exactly why it is worth measuring separately.
-        gb.pBuildAS = rg.AddPass2(RenderPass::Main_BuildAS, RenderQueue::AsyncCompute, { pClear },
+        gb.pBuildAS = rg.AddPass2(RenderPass::Main_BuildAS, RenderQueue::AsyncCompute, { gb.pClear },
             [this, renderer](RenderGraphPassContext&) -> std::function<void(RenderGraphPassContext)> {
                 return [this, renderer](RenderGraphPassContext c) {
                     CPU_SCOPE(ProfilerScopes::kPassBuildAS);
@@ -444,11 +613,22 @@ void SceneRenderer::BuildPrologue(Renderer* renderer, GraphBuild& gb)
                 };
             });
     }
+}
+
+// clouds.shadow: the cloud shadow map (async).
+void SceneRenderer::BuildCloudShadow(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
     if (decisions_.volumetricCloud)
     {
-        gb.pCloudShadow = volumetricCloud_.BuildShadow(renderer, rg, MakeCloudInputs(renderer), pClear);
+        gb.pCloudShadow = volumetricCloud_.BuildShadow(renderer, rg, MakeCloudInputs(renderer), gb.pClear);
     }
+}
 
+// ocean.surface: the surf sim, the wake, the shore wetness, the shore depth.
+void SceneRenderer::BuildOceanSurface(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
     // The surf sim and the wetness update follow the ocean sim and are grouped with each other:
     // both are tiny, both are ocean, and neither is an async candidate on its own. SurfSim is the
     // group's FIRST member, which is what lets it keep an outside prereq (BeginCLGroup's contract).
@@ -462,7 +642,7 @@ void SceneRenderer::BuildPrologue(Renderer* renderer, GraphBuild& gb)
     // from when all of this was one graphics chain. Keeping it made the GRAPHICS queue wait for the
     // compute queue at the very top of the frame — measured: Pass_ObjectCompute overlapped exactly
     // 0% of anything until this arc and Main_TerrainDepth's were repointed.
-    const size_t pSurfSim = rg.AddPass2(RenderPass::Main_SurfSim, { pGiCompute },
+    const size_t pSurfSim = rg.AddPass2(RenderPass::Main_SurfSim, { gb.pGiCompute },
         [this](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
             if (!frame_->ocean) { return {}; }
             return frame_->ocean->BuildSurfSimPass(ctx);
@@ -492,7 +672,7 @@ void SceneRenderer::BuildPrologue(Renderer* renderer, GraphBuild& gb)
     // one it saw when the clear lived in the record body.
     // Repointed off the ocean sim for the same reason as Main_SurfSim above: this pass renders the
     // shore depth map and builds its SDF, and reads nothing the sim writes.
-    gb.pShoreDepth = rg.AddPass2(RenderPass::Main_TerrainDepth, { pGiCompute },
+    gb.pShoreDepth = rg.AddPass2(RenderPass::Main_TerrainDepth, { gb.pGiCompute },
         [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
             OceanSimulation* oceanSim = frame_->oceanSimulation;
             if (!oceanSim) { return {}; }
@@ -556,12 +736,17 @@ void SceneRenderer::BuildPrologue(Renderer* renderer, GraphBuild& gb)
                 Pass_ShoreDepth(renderer, c, shoreView, pts);
             };
         });
+}
 
+// skyOcclusion.map: the world from above, reduced (the sky visibility's fallback).
+void SceneRenderer::BuildSkyOcclusionMap(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
     // Plan S's fallback without RT (SkyOcclusionMap): the world drawn from above -- the casters top-down and bottom-up,
     // the terrain top-down -- on a frame the camera moved a snap step or the caster set changed, then reduced into the
     // two levels Main_SkyVisFallback marches. Pass_CSM's shape: the depths' point, then the casters' own (a GPU-instanced
     // caster's instance buffer, which its RecordShadow asks for by name). Empty on every other frame.
-    const size_t pSkyOccDraw = rg.AddPass2(RenderPass::Main_SkyOcclusionMap, { pGiCompute },
+    const size_t pSkyOccDraw = rg.AddPass2(RenderPass::Main_SkyOcclusionMap, { gb.pGiCompute },
         [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
             SkyOcclusionMap* map = frame_->skyOcclusion;
             if (!map || !map->DrawThisFrame()) { return {}; }
@@ -601,16 +786,13 @@ void SceneRenderer::BuildPrologue(Renderer* renderer, GraphBuild& gb)
                 Pass_SkyOcclusionReduce(renderer, c, *map, point, pointFar, pointRest);
             };
         });
-
-    // Main_OceanReadback (buoyancy) is registered in BuildForwardAndEditor, right before Main_Transparent: see there.
 }
 
-// GPU cull, CSM (legacy only), spot and point shadow atlases.
-void SceneRenderer::BuildShadows(Renderer* renderer, GraphBuild& gb)
+// shadows.sun: the GPU cull, the cascades and their light-space HZB cull.
+void SceneRenderer::BuildSunShadows(Renderer* renderer, GraphBuild& gb)
 {
     auto& rg = gb.rg;
     const auto& D = gb.D;
-
     // Rung 0 / Step 4: GPU cull -> indirect shadow args, before the shadow passes (its output
     // is not consumed yet). Manages its own UAV states (declares none). Placed in the chain so
     // Step 6's ExecuteIndirect can consume it.
@@ -730,7 +912,12 @@ void SceneRenderer::BuildShadows(Renderer* renderer, GraphBuild& gb)
                 };
             });
     }
+}
 
+// shadows.local: the local lights' cache, spot and point shadows.
+void SceneRenderer::BuildLocalShadows(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
     // No declarations: the per-light command lists are recorded in parallel with
     // no deterministic submit order inside the batch, so each list must register
     // the atlas state itself (first-use in whichever list lands first).
@@ -827,13 +1014,11 @@ void SceneRenderer::BuildShadows(Renderer* renderer, GraphBuild& gb)
         });
 }
 
-// G-buffer, VSM page request/render, depth pyramid, GTAO.
-void SceneRenderer::BuildGBufferAndAo(Renderer* renderer, GraphBuild& gb)
+// gbuffer.base: the G-buffer and its two-pass HZB occlusion.
+void SceneRenderer::BuildGBuffer(Renderer* renderer, GraphBuild& gb)
 {
     auto& rg = gb.rg;
     const auto& D = gb.D;
-    const auto& P = gb.P;
-
     // pass-flow S7d: the G-buffer's target states used to be written TWICE — here, and again as
     // the inner graph's driver `declares` — with a comment asking the two lists to stay in step.
     // Now there is ONE list, and the inner driver emits the point this builder declared instead of
@@ -944,7 +1129,13 @@ void SceneRenderer::BuildGBufferAndAo(Renderer* renderer, GraphBuild& gb)
             });
     }
     gb.pGbufDone = (gb.pGbufB != GraphBuild::kNone) ? gb.pGbufB : gb.pGbuf;
+}
 
+// visibility.occlusionQueries: the camera's box queries against the depth.
+void SceneRenderer::BuildOcclusionQueries(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
     // Occlusion plan S3a: the camera prepare's box queries, drawn against the G-buffer depth
     // (read-only, no colour) right after the G-buffer -- UE's RenderOcclusion sits after the base
     // pass, before translucency, so glass and water never occlude. The builder declares nothing
@@ -967,7 +1158,12 @@ void SceneRenderer::BuildGBufferAndAo(Renderer* renderer, GraphBuild& gb)
                 Pass_OcclusionQueries(renderer, c, point);
             };
         });
+}
 
+// shadows.vsmPages: the virtual shadow map's page request and page render.
+void SceneRenderer::BuildVsmPages(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
     // Rung 2 / Step 19: VSM page-request pass — reads the camera depth (after GBuffer), marks the
     // virtual pages the frame needs. Independent consumer of depth (its output is unused for now),
     // so it doesn't gate lighting. Manages the request-buffer UAV state itself.
@@ -1033,7 +1229,13 @@ void SceneRenderer::BuildGBufferAndAo(Renderer* renderer, GraphBuild& gb)
                 };
             });
     }
+}
 
+// shadows.sdsm: the sun's SDSM chain after the G-buffer.
+void SceneRenderer::BuildSdsmShadows(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
     // ---- S15 (SDSM): analyze -> cull -> shadow, all AFTER the G-buffer -------------------------
     // This is the mode's defining structural change. Legacy renders the sun's cascades at the head
     // of the frame because their fit is CPU-side and depends on nothing this frame draws; SDSM
@@ -1177,14 +1379,13 @@ void SceneRenderer::BuildGBufferAndAo(Renderer* renderer, GraphBuild& gb)
         // stale) Main_CSM slot.
         gb.pShadow = gb.pSdsmShadow;
     }
+}
 
-    // P6B: AO reads the G-buffer normal and depth and writes its own half-res target, so it only
-    // has to order after the G-buffer. Lighting and compose consume it, so they order after this.
-    // Skipped entirely when disabled -- an unregistered pass costs nothing, whereas a registered
-    // one still pays its barriers.
-    // AddPass2: the builder makes the decision ONCE and declares from it, so a disabled frame
-    // declares nothing and the body is empty -- no separate Prepare to keep in sync, which is the
-    // whole point of the form.
+// visibility.hzb: the depth pyramid.
+void SceneRenderer::BuildHzb(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
     // P6C: the depth pyramid. Ordered after the G-buffer (it reduces the depth buffer) and before
     // anything that would consume it -- GTAO's horizon search (step 5) and SSR's HiZ march (step 6).
     gb.pHzb = rg.AddPass2(RenderPass::Main_Hzb, { gb.pGbufDone, gb.pOcclusion },
@@ -1238,7 +1439,13 @@ void SceneRenderer::BuildGBufferAndAo(Renderer* renderer, GraphBuild& gb)
                 Pass_Hzb(renderer, c, point);
             };
         });
+}
 
+// visibility.hzbTest: the camera's boxes against the pyramid.
+void SceneRenderer::BuildVisTest(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
     // Occlusion plan S3b: the camera prepare's boxes tested against the pyramid just built --
     // UE's FHZBOcclusionTester::Submit runs right after its HZB build, for the same reason. Two
     // points: the dispatch (pyramid readable, results UAV) and the readback copy (results
@@ -1270,7 +1477,21 @@ void SceneRenderer::BuildGBufferAndAo(Renderer* renderer, GraphBuild& gb)
                 Pass_VisTest(renderer, c, point);
             };
         });
+}
 
+// ao.gtao: ground-truth ambient occlusion.
+void SceneRenderer::BuildGtao(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    const auto& P = gb.P;
+    // P6B: AO reads the G-buffer normal and depth and writes its own half-res target, so it only
+    // has to order after the G-buffer. Lighting and compose consume it, so they order after this.
+    // Skipped entirely when disabled -- an unregistered pass costs nothing, whereas a registered
+    // one still pays its barriers.
+    // AddPass2: the builder makes the decision ONCE and declares from it, so a disabled frame
+    // declares nothing and the body is empty -- no separate Prepare to keep in sync, which is the
+    // whole point of the form.
     // P6C: the horizon search reads the pyramid, so GTAO orders after the build.
     //
     // ASYNC COMPUTE: TRIED AND REJECTED (2026-09-14), and the numbers are the reason to leave it
@@ -1396,7 +1617,12 @@ void SceneRenderer::BuildGBufferAndAo(Renderer* renderer, GraphBuild& gb)
                 Pass_Gtao(renderer, c, *frame_->camera, chain);
             };
         });
+}
 
+// reflections.rtTrace: the RT reflection's gather (async).
+void SceneRenderer::BuildRtReflectionTrace(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
     // Gather-then-shade split (async-compute prep): the RT reflection's GATHER phase, added HERE
     // -- before the shadow/lighting passes -- because its inputs (TLAS, depth, gb1, the sky
     // cubes, the CPU-filled spot/point light buffers) are complete once the G-buffer and
@@ -1449,7 +1675,14 @@ void SceneRenderer::BuildGBufferAndAo(Renderer* renderer, GraphBuild& gb)
                 };
             });
     }
+}
 
+// skyVis.trace: the RT sky visibility, or its fallback.
+void SceneRenderer::BuildSkyVisibility(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    const auto& P = gb.P;
     // Interior lighting plan S: the RT sky visibility (UE DFAO's bent normal, traced on the TLAS at
     // half resolution; a second dispatch filters each frame's rays in space and accumulates them). On the DIRECT queue: lighting
     // waits on it, and its cost is measured before it is moved anywhere. The mtDep on Pass_BuildAS is
@@ -1556,12 +1789,10 @@ void SceneRenderer::BuildGBufferAndAo(Renderer* renderer, GraphBuild& gb)
     }
 }
 
-// directional, spot and point lighting, skybox.
-void SceneRenderer::BuildLighting(Renderer* renderer, GraphBuild& gb)
+// sky.view: the sky view LUT and the aerial volume.
+void SceneRenderer::BuildSkyView(Renderer* renderer, GraphBuild& gb)
 {
     auto& rg = gb.rg;
-    const auto& D = gb.D;
-
     // THE SKY VIEW, THE AERIAL VOLUME AND THE CLOUDS' VIEW TRACE COME FIRST, ahead of the fog and the
     // lights. None of them reads anything the lighting writes -- the sky's LUTs, the camera, the depth
     // -- and they used to be registered after the point lights only by position (the SkyView LUT took
@@ -1571,41 +1802,46 @@ void SceneRenderer::BuildLighting(Renderer* renderer, GraphBuild& gb)
     // aerial volume is written and runs beside the fog, the lights, the sky and the reflections, until
     // compose waits for it (VolumetricCloud::BuildTrace has the measured result: -0.15..-0.20 ms).
     const auto& skySettings = frame_->settings.skyAtmosphere;
-    auto skyView = MakeSkyView(skySettings, frame_->camera->GetPosition().y, preExposure_,
+    gb.skyView = MakeSkyView(skySettings, frame_->camera->GetPosition().y, preExposure_,
                                frame_->skyLight ? frame_->skyLight->GetSunHalfApexRadians() : 0.0f, frame_->skyLight,
                                frame_->skyMoon, frame_->nightSky);
-    const auto pSkyView = skyAtmosphere_.BuildView(renderer, rg, skySettings, skyView, gb.pGbufDone, gb.pSkyLuts);
-    skyView.SkyPlanet[3] = pSkyView != gb.pGbufDone ? 1.0f : 0.0f;
+    const auto pSkyView = skyAtmosphere_.BuildView(renderer, rg, skySettings, gb.skyView, gb.pGbufDone, gb.pSkyLuts);
+    gb.skyView.SkyPlanet[3] = pSkyView != gb.pGbufDone ? 1.0f : 0.0f;
     // THE AIR UNDER AN OVERCAST DECK is in its shadow (CloudAirSunScale). The aerial perspective
     // between the camera and everything it hazes -- the ground, the water, the deck's own underside --
     // is lit by what comes through the deck, not by the sun: without this a closed deck kept a bright
     // blue horizon band, where a real overcast's horizon is a third of its zenith (the CIE overcast sky).
-    SkyViewFrameData aerialView = skyView;
+    SkyViewFrameData aerialView = gb.skyView;
     {
         const float scale = CloudAirSunScale(frame_->dirLight ? frame_->dirLight->GetCloudVisibility() : 1.0f);
         // Both lights: the deck shades the air from the moon as from the sun.
         for (int c = 0; c < 3; ++c) { aerialView.SkyIlluminance[c] *= scale; aerialView.SkyLight1Illuminance[c] *= scale; }
     }
-    const auto pAerial = skyAtmosphere_.BuildAerial(renderer, rg, skySettings, aerialView,
+    gb.pAerial = skyAtmosphere_.BuildAerial(renderer, rg, skySettings, aerialView,
         *frame_->camera, skySettings.aerialStartDepthMetres, pSkyView);
+}
+
+// clouds.trace: the clouds' march and resolve (async).
+void SceneRenderer::BuildCloudTrace(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
     // Plan C2: the clouds' march and resolve, after the depth it clamps to and the aerial volume it
     // hazes with (pAerial chains from the SkyView LUT and the distant light); compose applies the
-    // result, and that edge rides the reflection group's first member (withFog in BuildReflections).
+    // result, and that edge rides the reflection group's first member (withFog in BuildReflectionChain).
     gb.pCloud = GraphBuild::kNone;
     if (decisions_.volumetricCloud)
     {
         gb.pCloud = volumetricCloud_.BuildTrace(renderer, rg, MakeCloudInputs(renderer),
-            { pAerial, gb.pGbufDone, gb.pCloudNoise, GraphBuild::kNone }, 3);
+            { gb.pAerial, gb.pGbufDone, gb.pCloudNoise, GraphBuild::kNone }, 3);
         // No pass, no consumer: compose must not read a pair nobody wrote this frame.
         if (gb.pCloud == GraphBuild::kNone) { decisions_.volumetricCloud = false; }
     }
+}
 
-    // pass-flow S5: ONE builder shared by both variants below (VSM vs Legacy declare different
-    // first-use sets, but the readiness decision and the record are identical). It owns the
-    // gate Pass_Lighting used to repeat AFTER declaring — a missing material, a zero CB size or a
-    // null staged SRV made the body return without emitting a single one of the eleven barriers
-    // it had already declared, which under compiled barriers leaves every later reader of the
-    // G-buffer with a wrong before-state.
+// fog.volume: the froxel volume.
+void SceneRenderer::BuildVolumetricFog(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
     // Volumetric fog (plan part A): the froxel volume, after the shadows it samples (the CSM
     // atlas or the VSM pool + table -- the mtDep on pShadow and the prereq on the page render
     // order it) and before compose reads it. Registered only on frames DecideFrame said so;
@@ -1700,7 +1936,19 @@ void SceneRenderer::BuildLighting(Renderer* renderer, GraphBuild& gb)
         if (fogTracesSky) { RenderGraph<kMainRenderGraphPassCount>::PushDependency(fogMtDeps, gb.pBuildAS); }
         gb.pFog = rg.AddPass2(RenderPass::Main_VolumetricFog, fogPrereqs, fogMtDeps, {}, fogBuilder);
     }
+}
 
+// lighting.lights: the directional, spot and point lighting.
+void SceneRenderer::BuildLights(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    // pass-flow S5: ONE builder shared by both variants below (VSM vs Legacy declare different
+    // first-use sets, but the readiness decision and the record are identical). It owns the
+    // gate Pass_Lighting used to repeat AFTER declaring — a missing material, a zero CB size or a
+    // null staged SRV made the body return without emitting a single one of the eleven barriers
+    // it had already declared, which under compiled barriers leaves every later reader of the
+    // G-buffer with a wrong before-state.
     auto lightBuilder = [this, renderer](RenderGraphPassContext& ctx)
         -> std::function<void(RenderGraphPassContext)> {
         if (!resources_.GetLightingMaterial() || resources_.GetLightingCBSizeBytes() == 0)
@@ -1891,10 +2139,9 @@ void SceneRenderer::BuildLighting(Renderer* renderer, GraphBuild& gb)
             Pass_PointLights(renderer, c, *frame_->camera, point);
         };
     };
-    size_t pPointLights;
     if (vsmAlloc)
     {
-        pPointLights = rg.AddPass2(RenderPass::Main_PointLights, { pSpotLights, gb.pPointShadow }, /*mtDeps=*/{},
+        gb.pPointLights = rg.AddPass2(RenderPass::Main_PointLights, { pSpotLights, gb.pPointShadow }, /*mtDeps=*/{},
             { { D.light.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS },
               { D.gb0.Get(), kSrvAll }, { D.gb1.Get(), kSrvAll }, { D.gb2.Get(), kSrvAll },
               { D.gbVelocity.Get(), kSrvAll }, { D.gbAux.Get(), kSrvAll }, { D.depth.Get(), kSrvAll },
@@ -1905,7 +2152,7 @@ void SceneRenderer::BuildLighting(Renderer* renderer, GraphBuild& gb)
     }
     else
     {
-        pPointLights = rg.AddPass2(RenderPass::Main_PointLights, { pSpotLights, gb.pPointShadow }, /*mtDeps=*/{},
+        gb.pPointLights = rg.AddPass2(RenderPass::Main_PointLights, { pSpotLights, gb.pPointShadow }, /*mtDeps=*/{},
             { { D.light.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS },
               { D.gb0.Get(), kSrvAll }, { D.gb1.Get(), kSrvAll }, { D.gb2.Get(), kSrvAll },
               { D.gbVelocity.Get(), kSrvAll }, { D.gbAux.Get(), kSrvAll }, { D.depth.Get(), kSrvAll },
@@ -1917,24 +2164,30 @@ void SceneRenderer::BuildLighting(Renderer* renderer, GraphBuild& gb)
     // without spot/point shadows), but each variant declares its own first-use set, so ONE builder
     // per pass covers all of them — and every variant always creates a real pass, so no builder
     // can land on a pass index that aliases somebody else's.
+}
 
+// sky.skybox: the sky pixel, after the lights.
+void SceneRenderer::BuildSkybox(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
     // pass-flow S5: the builder owns the `frame_->skybox` gate the body used to repeat after the
     // declarations were already made. The sky view and the aerial volume are built at the top of
     // this function now (see there), so the lights are named here: the sky draws after them.
     RenderGraph<static_cast<size_t>(RenderPass::Main_Count)>::DependencyList skyDeps;
-    skyDeps.push_back(pAerial);
-    skyDeps.push_back(pPointLights);
+    skyDeps.push_back(gb.pAerial);
+    skyDeps.push_back(gb.pPointLights);
     if (gb.pSkyMoon != GraphBuild::kNone) { skyDeps.push_back(gb.pSkyMoon); }
     if (gb.pSkyNight != GraphBuild::kNone) { skyDeps.push_back(gb.pSkyNight); }
     // The moon's texture is drawn from only once generated (or generating this frame, ordered above).
     // The two views go to graphPass_ (too big for the builder's closure).
     SkyViewFrameData& drawView = graphPass_.skyDrawView;
-    drawView = skyView;
-    const bool moonTexture = skyView.SkyPlanet[3] != 0 && skyView.SkyLight1Direction[3] > 0.0f && skyAtmosphere_.MoonReady();
+    drawView = gb.skyView;
+    const bool moonTexture = gb.skyView.SkyPlanet[3] != 0 && gb.skyView.SkyLight1Direction[3] > 0.0f && skyAtmosphere_.MoonReady();
     drawView.SkyMoonDisc2[1] = moonTexture ? 1.0f : 0.0f;
     // N2: so is the Milky Way's map.
     graphPass_.skyNightView = MakeNightSky(frame_->nightSky, skyAtmosphere_.NightReady());
-    const bool nightMap = skyView.SkyPlanet[3] != 0 && graphPass_.skyNightView.nightLayers[1] > 0.0f;
+    const bool nightMap = gb.skyView.SkyPlanet[3] != 0 && graphPass_.skyNightView.nightLayers[1] > 0.0f;
     gb.pSky = rg.AddPass2(RenderPass::Main_Skybox, skyDeps, /*mtDeps=*/{},
         { { D.light.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET },
           { D.gbVelocity.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET },
@@ -1968,13 +2221,12 @@ void SceneRenderer::BuildLighting(Renderer* renderer, GraphBuild& gb)
         });
 }
 
-// reflection source (RT/SSR/clear), temporal, blur, compose, RT debug, glass.
-void SceneRenderer::BuildReflections(Renderer* renderer, GraphBuild& gb)
+// reflections.toCompose: the reflection source, temporal, blur and compose (one CL group).
+void SceneRenderer::BuildReflectionChain(Renderer* renderer, GraphBuild& gb)
 {
     auto& rg = gb.rg;
     const auto& D = gb.D;
     const auto& P = gb.P;
-
     // CL group (step 5): reflection source -> reflection blur -> compose is a sequential single-dispatch
     // chain with no mtDeps. Grouping collapses its 3 command lists into 1 — the
     // per-CL prologue/acquire overhead dominates these passes' tiny record cost,
@@ -1994,7 +2246,7 @@ void SceneRenderer::BuildReflections(Renderer* renderer, GraphBuild& gb)
     // The opaque RT reflection is the gather-then-shade split (Main_RTTrace upstream +
     // Main_RTResolve here); the old monolithic dispatch was deleted after a pixel-parity A/B
     // (only the HUD digits differed). rt_reflections_cs.hlsl survives for the GLASS dispatch.
-    const bool useRtReflections = decisions_.rtReflect && gb.pBuildAS != (size_t)-1 &&
+    gb.useRtReflections = decisions_.rtReflect && gb.pBuildAS != (size_t)-1 &&
                                   gb.pRtTrace != (size_t)-1;
     const std::initializer_list<ResourceStateDecl> reflectDecls = {
         { D.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
@@ -2022,7 +2274,7 @@ void SceneRenderer::BuildReflections(Renderer* renderer, GraphBuild& gb)
         return deps;
     };
     size_t pReflectionSource; // node the blur depends on (reflection chain end)
-    if (useRtReflections)
+    if (gb.useRtReflections)
     {
         // The SHADE phase of the split: payload + lit HDR -> reflection. The only RT dispatch
         // that waits for the lighting output; the expensive trace ran long before, upstream.
@@ -2112,7 +2364,7 @@ void SceneRenderer::BuildReflections(Renderer* renderer, GraphBuild& gb)
     // and the body emits markers for both points and re-decides nothing.
     // The RT reflection's glossy filter (reflection_glossy_cs.hlsl) needs the trace's hit distances (the payload), so it
     // is the RT path's alone; SSR keeps the separable blur. Decided here, once, with the graph's shape.
-    const bool lobeBlur = useRtReflections && frame_->settings.reflectionLobeBlur && D.reflectionPyramidMips > 0 &&
+    const bool lobeBlur = gb.useRtReflections && frame_->settings.reflectionLobeBlur && D.reflectionPyramidMips > 0 &&
                           resources_.GetReflectionPyramidMaterial() && resources_.GetReflectionGlossyMaterial();
     auto pBlur = rg.AddPass2(RenderPass::Main_ReflectionBlur, { pReflectionFiltered }, /*mtDeps=*/{},
         { { D.reflection.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
@@ -2230,7 +2482,13 @@ void SceneRenderer::BuildReflections(Renderer* renderer, GraphBuild& gb)
             };
         });
     rg.EndCLGroup();
+}
 
+// rayTracing.debugView: the RT debug visualization.
+void SceneRenderer::BuildRtDebugView(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
     // RT debug visualization (S6): runs AFTER the reflection group so it can overwrite
     // the already-consumed reflection target with ray-hit data for inspection via
     // TextureDebugViewer -> Reflection, without disturbing the composited scene. Needs
@@ -2268,7 +2526,14 @@ void SceneRenderer::BuildReflections(Renderer* renderer, GraphBuild& gb)
                 };
             });
     }
+}
 
+// glass.reflections: the glass front faces and their reflections.
+void SceneRenderer::BuildGlassReflections(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    const auto& P = gb.P;
     // Off-screen glass reflections (S15b): render a glass front-face G-buffer (normal+depth)
     // then compute reflections over it into glassReflection (sampled by the forward glass pass).
     // Active in RT mode (rt_reflections_cs, incl. off-screen recompute) AND SSR mode (ssr_cs).
@@ -2304,7 +2569,7 @@ void SceneRenderer::BuildReflections(Renderer* renderer, GraphBuild& gb)
             // RtReflectorSkyVisibility); already in that state, as the HZB.
             { D.skyVis.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
             { D.glassReflection.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS } };
-        if (useRtReflections && gb.pBuildAS != (size_t)-1)
+        if (gb.useRtReflections && gb.pBuildAS != (size_t)-1)
         {
             // RT mode: dispatch rt_reflections_cs (needs the TLAS, so mt-dep on gb.pBuildAS).
             gb.pGlassReflect = rg.AddPass2(RenderPass::Main_GlassReflections, { pGlassGbuf }, { pGlassGbuf, gb.pBuildAS },
@@ -2343,36 +2608,23 @@ void SceneRenderer::BuildReflections(Renderer* renderer, GraphBuild& gb)
     }
 }
 
-// transparent, object-id readback, debug draw, selection outline.
-void SceneRenderer::BuildForwardAndEditor(Renderer* renderer, GraphBuild& gb)
+// ocean.waterMask: the hulls' lids into the water's crossings.
+void SceneRenderer::BuildWaterMask(Renderer* renderer, GraphBuild& gb)
 {
     auto& rg = gb.rg;
-    const auto& D = gb.D;
-
-    // No declarations: the driver sequences depth/scene copies (COPY_SOURCE/DEST flips mid-list)
-    // before rebinding the targets — inherently ordered work. When glass reflections are active,
-    // order the transparent pass after the glass-reflection compute (it samples glassReflection;
-    // gb.pCompose + the AS build are covered transitively through it).
-    //
-    // ASYNC COMPUTE: `gb.pObjectCompute` runs on the compute queue and this is its ONLY graphics
-    // consumer — the ocean surface samples the sim's maps here, and particle emitters are
-    // transparent objects drawn in this same pass. The graph derives a cross-queue fence from
-    // prereqs and mtDeps and NOT from resource declarations, so this entry is what makes the wait
-    // exist at all. Dropping it as "already covered by the barriers" would be a read of maps the
-    // compute queue is still writing.
     // The water masks' lids (ocean/WaterMask.h): the hulls' caps and curtains into the crossings the ocean surface counts,
     // drawn before it. Only on a frame a marked hull is in view (its builder returns nothing otherwise).
-    const size_t pWaterMask = rg.AddPass2(RenderPass::Main_WaterMask, { gb.pCompose },
+    gb.pWaterMask = rg.AddPass2(RenderPass::Main_WaterMask, { gb.pCompose },
         [this](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
             if (!frame_->ocean || !frame_->camera || !WaterDrawsThisFrame()) { return {}; }
             return frame_->ocean->BuildWaterMaskPass(ctx, *frame_->camera);
         });
-    RenderGraph<kMainRenderGraphPassCount>::DependencyList transpDeps;
-    transpDeps.push_back(gb.pCompose);
-    if (decisions_.glassRefl) { transpDeps.push_back(gb.pGlassReflect); }
-    transpDeps.push_back(gb.pObjectCompute);
-    transpDeps.push_back(pWaterMask);
+}
 
+// ocean.readback: the cascades and the shore map into the buoyancy's readback.
+void SceneRenderer::BuildOceanReadback(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
     // Buoyancy: the first 1-2 FFT cascades and the shore depth map into a readback ring, read by
     // the CPU the first frame the GPU is known done with it -- never waited on. After the sim (the
     // cascades) and after the shore map this frame may have re-rendered; nothing consumes it on the
@@ -2393,7 +2645,29 @@ void SceneRenderer::BuildForwardAndEditor(Renderer* renderer, GraphBuild& gb)
             if (!frame_->ocean) { return {}; }
             return frame_->ocean->BuildReadbackPass(ctx);
         });
+}
 
+// forward.translucency: the transparents, the water's reflection, their fog, the translucents.
+void SceneRenderer::BuildForward(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    // No declarations: the driver sequences depth/scene copies (COPY_SOURCE/DEST flips mid-list)
+    // before rebinding the targets — inherently ordered work. When glass reflections are active,
+    // order the transparent pass after the glass-reflection compute (it samples glassReflection;
+    // gb.pCompose + the AS build are covered transitively through it).
+    //
+    // ASYNC COMPUTE: `gb.pObjectCompute` runs on the compute queue and this is its ONLY graphics
+    // consumer — the ocean surface samples the sim's maps here, and particle emitters are
+    // transparent objects drawn in this same pass. The graph derives a cross-queue fence from
+    // prereqs and mtDeps and NOT from resource declarations, so this entry is what makes the wait
+    // exist at all. Dropping it as "already covered by the barriers" would be a read of maps the
+    // compute queue is still writing.
+    RenderGraph<kMainRenderGraphPassCount>::DependencyList transpDeps;
+    transpDeps.push_back(gb.pCompose);
+    if (decisions_.glassRefl) { transpDeps.push_back(gb.pGlassReflect); }
+    transpDeps.push_back(gb.pObjectCompute);
+    transpDeps.push_back(gb.pWaterMask);
     auto pTransp = rg.AddPass2(RenderPass::Main_Transparent, transpDeps, /*mtDeps=*/{}, /*declares=*/{},
         [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
         RenderGraphPassContext& p = ctx;
@@ -2633,7 +2907,7 @@ void SceneRenderer::BuildForwardAndEditor(Renderer* renderer, GraphBuild& gb)
             };
         });
 
-    auto pTranslucent = rg.AddPass2(RenderPass::Main_Translucent, { pFog },
+    gb.pTranslucent = rg.AddPass2(RenderPass::Main_Translucent, { pFog },
         [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
         RenderGraphPassContext& p = ctx;
         const auto& DT = p.renderer->GetDeferredForFrame();
@@ -2688,15 +2962,20 @@ void SceneRenderer::BuildForwardAndEditor(Renderer* renderer, GraphBuild& gb)
             Pass_Translucent(renderer, c, *frame_->camera, *frame_->mainView, rebind, copyWaterPoint, copyWater);
         };
     });
+}
 
+// lightShafts.bloom: UE's light shaft bloom into scene colour.
+void SceneRenderer::BuildLightShafts(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
     // Plan A7: UE's LightShaftBloom, added into scene colour right after the transparents (UE: after
     // translucency, before post-processing -- RenderLightShaftBloom with RenderAfterDOF 0) and BEFORE the
     // debug draw, so debug geometry never blooms. DecideFrame registers it only with the sun in front of
     // the camera and everything it needs ready; five points, five dispatches, no gates in the body.
-    size_t pLightShafts = pTranslucent;
+    gb.pLightShafts = gb.pTranslucent;
     if (decisions_.lightShafts)
     {
-        pLightShafts = rg.AddPass2(RenderPass::Main_LightShafts, { pTranslucent },
+        gb.pLightShafts = rg.AddPass2(RenderPass::Main_LightShafts, { gb.pTranslucent },
             [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
                 constexpr D3D12_RESOURCE_STATES kNps = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
                 constexpr D3D12_RESOURCE_STATES kUav = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
@@ -2741,15 +3020,21 @@ void SceneRenderer::BuildForwardAndEditor(Renderer* renderer, GraphBuild& gb)
                 };
             });
     }
+}
 
+// overlays.debugAndSelection: the object-id pick, the debug draw, the selection outline.
+void SceneRenderer::BuildOverlays(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
 #if WITH_EDITOR
-    size_t pObjectIdReadback = pLightShafts;
+    size_t pObjectIdReadback = gb.pLightShafts;
     if (renderer->HasPendingObjectIdPick())
     {
         // pass-flow S5: with AddPass2 the builder is attached at Add time, so the old trap this
         // `if` guarded against (a Prepare set on an index that ALIASES pTransp when there is no
         // pending pick) cannot happen — there is no second call to misplace.
-        pObjectIdReadback = rg.AddPass2(RenderPass::Main_ObjectIdReadback, { pLightShafts }, /*mtDeps=*/{},
+        pObjectIdReadback = rg.AddPass2(RenderPass::Main_ObjectIdReadback, { gb.pLightShafts }, /*mtDeps=*/{},
             { { D.objectID.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE } },
             [renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
                 ctx.UseDeclared();
@@ -2764,7 +3049,7 @@ void SceneRenderer::BuildForwardAndEditor(Renderer* renderer, GraphBuild& gb)
             });
     }
 #else
-    const size_t pObjectIdReadback = pLightShafts;
+    const size_t pObjectIdReadback = gb.pLightShafts;
 #endif
 
     auto pDebugDraw = rg.AddPass2(RenderPass::Main_DebugDraw, { pObjectIdReadback }, /*mtDeps=*/{},
@@ -2810,12 +3095,17 @@ void SceneRenderer::BuildForwardAndEditor(Renderer* renderer, GraphBuild& gb)
 #endif
 }
 
-// exposure metering, DLSS, tonemap, debug preview, debug texture.
-void SceneRenderer::BuildPost(Renderer* renderer, GraphBuild& gb)
+// sky.debug: the sky's debug views, after the forward passes.
+void SceneRenderer::BuildSkyDebug(Renderer* renderer, GraphBuild& gb)
+{
+    gb.pSelectionOutline = skyAtmosphere_.BuildDebug(renderer, gb.rg, frame_->settings.skyAtmosphere, *frame_->camera, frame_->settings.skyAtmosphere.aerialStartDepthMetres, gb.pSelectionOutline, gb.pSkyLuts);
+}
+
+// exposure.metering: the histogram metering of the HDR image.
+void SceneRenderer::BuildExposureMetering(Renderer* renderer, GraphBuild& gb)
 {
     auto& rg = gb.rg;
     const auto& D = gb.D;
-
     // Ensure tonemapping runs after the debug draw pass so the resolved backbuffer
     // always includes any debug geometry submitted during rendering.
     // Only the unconditional outputs are declared; the tonemap source (scene or
@@ -2827,7 +3117,7 @@ void SceneRenderer::BuildPost(Renderer* renderer, GraphBuild& gb)
     // group contract only allows that on the first member (see the reflection group above).
     // Scheduled unconditionally but early-outs in the body when the camera is dormant, so a
     // disabled camera costs one empty command list rather than a graph-shape change per frame.
-    const size_t pExposure = rg.AddPass2(RenderPass::Main_ExposureMetering, { gb.pSelectionOutline },
+    gb.pExposure = rg.AddPass2(RenderPass::Main_ExposureMetering, { gb.pSelectionOutline },
         /*mtDeps=*/{},
         { { D.scene.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
           // The histogram's open-sky share (t1, read when traced); already in that state, its rest.
@@ -2909,7 +3199,12 @@ void SceneRenderer::BuildPost(Renderer* renderer, GraphBuild& gb)
                 Pass_ExposureMetering(renderer, c, pts);
             };
         });
+}
 
+// dlss.upscale: the DLSS upscale.
+void SceneRenderer::BuildDlss(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
     // DLSS-split: the upscale is its own pass, recorded CONCURRENTLY with the tonemap's bloom and
     // tone curve rather than in front of them in one command list. Three things make that legal:
     //   * GPU order comes from SUBMISSION order, and `pDlss` is in the tonemap's PREREQS (batch
@@ -2923,10 +3218,10 @@ void SceneRenderer::BuildPost(Renderer* renderer, GraphBuild& gb)
     // the metered exposure, so it can start recording while metering is still being recorded.
     // The prediction itself is DecideFrame's; this only selects whether the pass exists.
     const bool willDlss = decisions_.willDlss;
-    size_t pDlss = static_cast<size_t>(-1);
+    gb.pDlss = static_cast<size_t>(-1);
     if (willDlss)
     {
-        pDlss = rg.AddPass2(RenderPass::Main_DLSS, { gb.pSelectionOutline },
+        gb.pDlss = rg.AddPass2(RenderPass::Main_DLSS, { gb.pSelectionOutline },
             [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
                 const auto& DD = renderer->GetDeferredForFrame();
                 DlssPoints pts{};
@@ -2945,13 +3240,21 @@ void SceneRenderer::BuildPost(Renderer* renderer, GraphBuild& gb)
                 };
             });
     }
+}
 
+// post.tonemap: the tonemap, the inspector's preview, the debug texture (one CL group).
+void SceneRenderer::BuildTonemap(Renderer* renderer, GraphBuild& gb)
+{
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    // The upscale's prediction, as BuildDlss read it (DecideFrame's).
+    const bool willDlss = decisions_.willDlss;
     rg.BeginCLGroup();
     // The tonemap's prereqs carry BOTH the metering (its exposure input) and the upscale (its
     // colour input); neither is an mtDep, so neither makes this task wait to be recorded.
     const std::initializer_list<size_t> tonemapPrereqs = willDlss
-        ? std::initializer_list<size_t>{ pExposure, pDlss }
-        : std::initializer_list<size_t>{ pExposure };
+        ? std::initializer_list<size_t>{ gb.pExposure, gb.pDlss }
+        : std::initializer_list<size_t>{ gb.pExposure };
     // pass-flow S8: the last pass on the old API, and the one the plan called a counterexample.
     // It is not one any more — the DLSS split took the only mid-record discovery out of it, so
     // every remaining gate (bloom method, flares, FXAA readiness, the tonemap material, the
@@ -3123,4 +3426,3 @@ void SceneRenderer::BuildPost(Renderer* renderer, GraphBuild& gb)
         });
     rg.EndCLGroup();
 }
-

@@ -696,6 +696,9 @@ public:
     // per-CL overhead dominates their recording cost — measure one group at a
     // time. Fan-out passes (drivers, per-chunk/cascade/light workers) are never
     // groupable and must keep calling the renderer directly.
+    // Architecture plan R8.2: is a CL group open (between BeginCLGroup and EndCLGroup)? The frame's steps must not leave one.
+    bool InCLGroup() const { return currentGroup_ != kNoGroup; }
+
     void BeginCLGroup()
     {
         assert(currentGroup_ == kNoGroup && "nested CL groups are not supported");
@@ -1000,6 +1003,11 @@ private:
             if (!render::g_barrierCacheVerify) {
                 RestoreCachedOutput(slot);
                 ++prepare_->cacheHits;
+                // R8.2a: a dump asked for at run time (MCP debug.graphDump) lands on a still frame, i.e. a cache hit.
+                if (render::g_dumpBarriers) {
+                    render::g_dumpBarriers = false;
+                    DumpCompiledBarriers(schedule);
+                }
                 return;
             }
             // --barrier-cache-verify: keep what the cache WOULD have served, compile for real, diff.
@@ -1200,6 +1208,29 @@ private:
         // sit in one file and the before/after diff is between two files, not two halves.
         diag::ArtifactFile f("barrier_dump.log", diag::ArtifactMode::PerRunTruncate);
         if (!f) { return; }
+        // Architecture plan R8.2a: the graph as registered -- order, queue, CL group, edges, the declared uses -- and the
+        // schedule, so a before/after diff of a change to how the graph is BUILT sees its shape, not only the barriers.
+        f.Printf("== graph: %zu passes, %zu groups ==\n", passesNum_, groupCount_);
+        for (size_t i = 0; i < passesNum_; ++i) {
+            const Pass& p = passes_[i];
+            f.Printf("#%zu %ls queue=%s group=%lld prereqs=", i, RenderPassToWString(p.name).data(),
+                     p.queue == RenderQueue::Graphics ? "graphics" : "compute",
+                     p.groupId == kNoGroup ? -1ll : static_cast<long long>(p.groupId));
+            for (size_t d : p.prereqs) { f.Printf("%zu,", d); }
+            f.Printf(" mtDeps=");
+            for (size_t d : p.mtDeps) { f.Printf("%zu,", d); }
+            f.Printf("\n");
+            const auto& slice = prepare_->slices[i];
+            for (std::uint32_t u = 0; u < slice.count; ++u) {
+                const ResourceUse& use = prepare_->arena[slice.begin + u];
+                char label[160];
+                render::DebugObjectLabel(use.resource, label, sizeof(label));
+                f.Printf("  use point=%u res=%s state=0x%X\n", use.point, label, static_cast<unsigned>(use.state));
+            }
+        }
+        f.Printf("== schedule ==\n");
+        for (const FlatNode& n : schedule) { f.Printf("%zu@%zu ", n.pass, n.batch); }
+        f.Printf("\n");
         f.Printf("== compiled barriers: %u ==\n", prepare_->barrierCount);
         auto dumpPass = [&](size_t passIdx) {
             for (std::uint32_t pt = 0; pt < kResourceUsesPerPassBudget; ++pt) {

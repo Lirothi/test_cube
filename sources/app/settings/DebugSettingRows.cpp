@@ -2,6 +2,7 @@
 #include "app/scene/Scene.h"
 #include "app/settings/SettingContext.h"
 #include "core/settings/SettingsRegistry.h"
+#include "rendering/core/RenderGraph.h" // render::g_dumpBarriers (debug.graphDump)
 #include "rendering/scene/SceneFrameData.h"
 
 #include <algorithm>
@@ -52,6 +53,12 @@ const SettingDesc kDebugRows[] = {
     TC_SETTING("debug.probeSource", Float, SettingTransient,
                [](SettingContext& c, float value) { c.renderSettings.debugProbeSource = value >= 1.5f ? 2u : (value >= 0.5f ? 1u : 0u); return true; },
                [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.debugProbeSource); return true; }),
+    // Architecture plan R8.2a: the next main graph as registered and the barriers it compiled to, once, into the
+    // --dump-barriers artifact (barrier_dump.log; a run's first dump truncates, the rest append) -- the shape a change
+    // to how the graph is built must keep, read live through MCP instead of one launch per arm.
+    TC_SETTING("debug.graphDump", Bool, SettingTransient,
+               [](SettingContext&, float value) { render::g_dumpBarriers_game = value != 0.0f; return true; },
+               [](SettingContext&, float& out) { out = AsFloat(render::g_dumpBarriers_game); return true; }),
     TC_SETTING("debug.sunProbeAfterDlss", Bool, SettingTransient,
                [](SettingContext& c, float value) { c.renderSettings.sunProbeAfterDlss = value != 0.0f; return true; },
                [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.sunProbeAfterDlss); return true; }),

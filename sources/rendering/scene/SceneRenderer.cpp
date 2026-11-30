@@ -1,4 +1,5 @@
 #include "rendering/scene/SceneRenderer.h"
+#include "rendering/core/GpuIdlePoint.h" // R8.2: the features' Reconcile
 #include "core/logging/Log.h"
 
 #include <algorithm>
@@ -96,6 +97,26 @@ bool SceneRenderer::ReleaseUnwantedClouds(Renderer* renderer, bool wanted)
     cloudLogged_ = -1;
     LOG_INFO(logging::LogCategory::Render, "volumetric clouds: resources freed (cloud.enabled off)");
     return true;
+}
+
+// R8.2: the features' Reconcile, at the frame's GPU-idle point (RenderScene::Render -> Reconcile, in kFeatures' order).
+// The GI probe volumes a graphics level (or a knob) turned off give their memory back.
+void SceneRenderer::ReconcileGi(Renderer* renderer, GpuIdlePoint&, const SceneFrameData& frame)
+{
+    ReleaseUnwantedGi(renderer, frame.settings.giEnabled && renderer->IsRaytracingSupported(), frame.settings.giFarCascade);
+}
+
+// Likewise the bloom's convolution grids (3 x 32 MB at 1440p, 3 x 64 MB at 4K) while the pyramid bloom runs or none
+// (docs/scalability_plan.md §4.3).
+void SceneRenderer::ReconcileBloom(Renderer* renderer, GpuIdlePoint&, const SceneFrameData& frame)
+{
+    renderer->SetBloomFftResidency(frame.settings.bloom.enabled && frame.settings.bloom.method == 1u);
+}
+
+// ...and the clouds' volumes while the clouds are off.
+void SceneRenderer::ReconcileClouds(Renderer* renderer, GpuIdlePoint&, const SceneFrameData& frame)
+{
+    ReleaseUnwantedClouds(renderer, frame.settings.volumetricCloud.enabled);
 }
 
 void SceneRenderer::Reset()
@@ -348,19 +369,9 @@ void SceneRenderer::EnsureFrameResources(Renderer* renderer)
     }
 }
 
-// R6: every decision this frame takes, taken ONCE, here, before a single pass is registered.
-//
-// What used to be here was a mix: five members, eight locals, and three blocks of cross-frame
-// history bookkeeping, interleaved with the graph construction that reads them. The split is by
-// LIFETIME, not by topic — `decisions_` dies with the frame, the members it reads and updates
-// (the SSR and VSM histories, the pre-exposure pair) are exactly the things that do not.
-//
-// Runs after EnsureFrameResources, so the deferred targets it queries are this frame's, and before
-// the graph is built, so no builder can observe a half-decided frame.
-void SceneRenderer::DecideFrame(Renderer* renderer, const SceneFrameData& frame)
+// rayTracing: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideRayTracing(Renderer* renderer, const SceneFrameData& frame)
 {
-    decisions_ = FrameDecisions{};
-
     // Reflection source (S8) + RT debug viz (S6), gated on hardware support. RT
     // reflections fall back to SSR on non-RT hardware (rtReflect stays false, so
     // the screen-space reflection source runs). The AS is built only when RT reflections or the debug
@@ -406,39 +417,59 @@ void SceneRenderer::DecideFrame(Renderer* renderer, const SceneFrameData& frame)
     // now asks. The target, its descriptors and the shader's `writeClosest` path all stay --
     // P9's screen-space GI is the next consumer and wants exactly this chain.
     decisions_.ssrHiz = false;
+    if (decisions_.rtBuildAS)
+    {
+        rtAs_.EnsureInit(renderer);
+    }
+    // S11's hand-rolled RT denoise (ReflectionHistory ping-pong + rt_reflection_denoise_cs) was
+    // retired in S12 and DELETED once the shared reflection temporal resolve took over the RT
+    // source too -- one resolve, both sources, gated by settings.ssrTemporal. Glossy still waits
+    // on DLSS-RR (S16).
+}
+
+// exposure: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideExposure(Renderer* renderer, const SceneFrameData& frame)
+{
+    // P16.1 -- PRE-EXPOSURE, decided here, once, for the same reason the bloom's method is:
+    // several passes have to agree on it and a disagreement is a uniform brightness error that
+    // reads as a tuning problem. It is the multiplier the tonemap applies just before the tone
+    // curve, taken from the PREVIOUS frame's adapted exposure -- this frame's value is derived
+    // FROM scene colour, and scene colour is what is about to be scaled by it.
+    {
+        prevPreExposure_ = preExposure_; // what last frame's scene colour was stored with
+        preExposure_ = 1.0f;
+        ExposureMetering& metering = renderer->Exposure();
+        if (render::g_preExposureEnabled && frame.cameraExposure.enabled && metering.IsReady())
+        {
+            const float ev = metering.LatestReadback().adaptedEv100;
+            if (std::isfinite(ev))
+            {
+                const float m = render::ExposureMultiplierFromEv100(ev);
+                if (std::isfinite(m) && m > 0.0f) { preExposure_ = m; }
+            }
+        }
+        render::g_preExposure = preExposure_;
+    }
+}
+
+// bloom: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideBloom(Renderer* renderer, const SceneFrameData& frame)
+{
     // P8 bloom. Gated on everything the body needs, not just the setting: the material and its CB
     // have to exist, the pyramid has to have been created, and a zero intensity is the plan's
     // "schedules no unnecessary active work" -- with it off nothing is dispatched and the tonemap
     // reads a literal 0 for the term.
-    {
-        // P16.1 -- PRE-EXPOSURE, decided here, once, for the same reason the bloom's method is:
-        // several passes have to agree on it and a disagreement is a uniform brightness error that
-        // reads as a tuning problem. It is the multiplier the tonemap applies just before the tone
-        // curve, taken from the PREVIOUS frame's adapted exposure -- this frame's value is derived
-        // FROM scene colour, and scene colour is what is about to be scaled by it.
-        {
-            prevPreExposure_ = preExposure_; // what last frame's scene colour was stored with
-            preExposure_ = 1.0f;
-            ExposureMetering& metering = renderer->Exposure();
-            if (render::g_preExposureEnabled && frame.cameraExposure.enabled && metering.IsReady())
-            {
-                const float ev = metering.LatestReadback().adaptedEv100;
-                if (std::isfinite(ev))
-                {
-                    const float m = render::ExposureMultiplierFromEv100(ev);
-                    if (std::isfinite(m) && m > 0.0f) { preExposure_ = m; }
-                }
-            }
-            render::g_preExposure = preExposure_;
-        }
+    // R3: the whole bloom decision — the kernel asset, the bokeh bake and the three flags —
+    // belongs to the subsystem that reads it. It is still taken HERE, once, before the graph
+    // is built, for the reason it always was: the tonemap builder declares a different set of
+    // resources per method, and a body that disagreed would emit a barrier the compile never
+    // registered.
+    bloom_.Decide(renderer, frame);
+}
 
-        // R3: the whole bloom decision — the kernel asset, the bokeh bake and the three flags —
-        // belongs to the subsystem that reads it. It is still taken HERE, once, before the graph
-        // is built, for the reason it always was: the tonemap builder declares a different set of
-        // resources per method, and a body that disagreed would emit a barrier the compile never
-        // registered.
-        bloom_.Decide(renderer, frame);
-    }
+// reflections: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideReflections(Renderer* renderer, const SceneFrameData& frame)
+{
     // REFLECTION TEMPORAL RESOLVE. Born for SSR (a screen-space march is violently sensitive to
     // its jittered start). RT was assumed immune -- true on the mirror-on-flat-floor scenes it was
     // judged on, false the moment reflected FOLIAGE became subpixel at half reflection res: 1
@@ -459,18 +490,6 @@ void SceneRenderer::DecideFrame(Renderer* renderer, const SceneFrameData& frame)
         ssrHistoryWidth_ = rw;
         ssrHistoryHeight_ = rh;
     }
-    // P7: hand the ocean this frame's medium. Once per frame, from the one place that owns the
-    // render settings, so the water and the opaque compose pass are always given the same numbers.
-    if (frame.ocean)
-    {
-        const HeightFogPacked fog =
-            PackHeightFog(frame.settings.heightFog, frame.dirLight != nullptr,
-                          frame.dirLight ? frame.dirLight->GetOuterSpaceLuminance() : 0.0f);
-        frame.ocean->SetFogParams(fog.params0, fog.params1, fog.params2);
-        frame.ocean->SetFogDebugView(g_fogDebugView);
-        frame.ocean->SetReflectionNormalCascades(frame.settings.waterReflectionNormalCascades);
-        frame.ocean->SetReflectionNormalFilter(frame.settings.waterReflectionNormalFilter);
-    }
     // UE's SSRT color resolve is a separate temporal consumer: after finding a hit in CURRENT
     // depth it reprojects that hit into the PREVIOUS temporal SceneColor. Our Deferred.scene is
     // produced every frame, so validity must not depend on the optional reflection temporal pass.
@@ -488,15 +507,28 @@ void SceneRenderer::DecideFrame(Renderer* renderer, const SceneFrameData& frame)
         ssrSceneColorHistoryHeight_ = rh;
         ssrSceneColorCameraRevision_ = cameraRevision;
     }
-    if (decisions_.rtBuildAS)
-    {
-        rtAs_.EnsureInit(renderer);
-    }
-    // S11's hand-rolled RT denoise (ReflectionHistory ping-pong + rt_reflection_denoise_cs) was
-    // retired in S12 and DELETED once the shared reflection temporal resolve took over the RT
-    // source too -- one resolve, both sources, gated by settings.ssrTemporal. Glossy still waits
-    // on DLSS-RR (S16).
+}
 
+// ocean: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideOcean(Renderer* renderer, const SceneFrameData& frame)
+{
+    // P7: hand the ocean this frame's medium. Once per frame, from the one place that owns the
+    // render settings, so the water and the opaque compose pass are always given the same numbers.
+    if (frame.ocean)
+    {
+        const HeightFogPacked fog =
+            PackHeightFog(frame.settings.heightFog, frame.dirLight != nullptr,
+                          frame.dirLight ? frame.dirLight->GetOuterSpaceLuminance() : 0.0f);
+        frame.ocean->SetFogParams(fog.params0, fog.params1, fog.params2);
+        frame.ocean->SetFogDebugView(g_fogDebugView);
+        frame.ocean->SetReflectionNormalCascades(frame.settings.waterReflectionNormalCascades);
+        frame.ocean->SetReflectionNormalFilter(frame.settings.waterReflectionNormalFilter);
+    }
+}
+
+// shadows: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideShadows(Renderer* renderer, const SceneFrameData& frame)
+{
     // Step 24f-2: in VSM mode directional shadows come from the clipmap and the CSM cascade atlas is
     // a 1x1 placeholder — the Main_CSM pass is OMITTED entirely. (Adding it but skipping its
     // per-cascade command lists breaks the parallel-execution CL timeline the graph expects → GPU
@@ -623,7 +655,11 @@ void SceneRenderer::DecideFrame(Renderer* renderer, const SceneFrameData& frame)
                  t.x, t.y, t.z, renderer->GetTotalFrameNumber());
     }
     sunShadowsWereOff_ = decisions_.sunShadowsOff;
+}
 
+// fog: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideVolumetricFog(Renderer* renderer, const SceneFrameData& frame)
+{
     // Volumetric fog (docs/volumetric_fog_sky_clouds_ssgi_plan.md, part A). ONE decision: the
     // pass exists and compose reads the volume, or neither -- a compose that read a volume nobody
     // wrote would be the silent failure this rule exists for. History validity is the GTAO shape:
@@ -703,7 +739,11 @@ void SceneRenderer::DecideFrame(Renderer* renderer, const SceneFrameData& frame)
             fogLogged_ = state;
         }
     }
+}
 
+// clouds: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideClouds(Renderer* renderer, const SceneFrameData& frame)
+{
     // Volumetric clouds (docs/volumetric_fog_sky_clouds_ssgi_plan.md, part C): the level has them,
     // the sky is procedural (the trace reads its distant light and aerial volume), the owner's
     // fixed resources built and the ring holds the half-res pair. History as the fog's: frames in
@@ -744,7 +784,11 @@ void SceneRenderer::DecideFrame(Renderer* renderer, const SceneFrameData& frame)
             cloudLogged_ = state;
         }
     }
+}
 
+// lightShafts: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideLightShafts(Renderer* renderer, const SceneFrameData& frame)
+{
     // Plan A7 light shafts (UE LightShaftBloom). Registered only when the sun is in FRONT of the camera
     // (ShouldRenderLightShaftsForLight: the light's screen position has W > 0 -- LightShaftRendering.cpp:107-116)
     // and the bloom would be non-zero; off-screen but in front is fine, the shafts enter from the edge.
@@ -854,12 +898,20 @@ void SceneRenderer::DecideFrame(Renderer* renderer, const SceneFrameData& frame)
             lightShaftsLogged_ = state;
         }
     }
+}
 
+// dlss: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideDlss(Renderer* renderer, const SceneFrameData& frame)
+{
     // DLSS-split: the PREDICTION, not the outcome. The evaluate itself can still decline in the
     // record (and tells the handler so, which backs the prediction off for the next frames); what
     // this decides is which image the tonemap is built to read.
     decisions_.willDlss = renderer->WillEvaluateDlss();
+}
 
+// gbuffer: its part of the frame's decisions (DecideFrame, in kFeatures' order).
+void SceneRenderer::DecideCameraOcclusion(Renderer* renderer, const SceneFrameData& frame)
+{
     // Occlusion plan S5: the camera's two-pass HZB occlusion inside the indirect G-buffer. ONE
     // decision, here, because three passes exist or not by it and every consumer of the G-buffer
     // chains off whichever pass finishes it. The PREVIOUS pyramid may be tested against when the
@@ -1001,18 +1053,10 @@ void SceneRenderer::Render(Renderer* renderer, const SceneFrameData& frame)
     MainRenderGraph& rg = *mainRenderGraph_;
     graphSetupScope.reset();
 
-    // R5: the frame's SHAPE, in schedule order. Registration only — every builder these phases
-    // attach runs later, inside ExecuteParallel. The bodies live in SceneRenderer_Graph.cpp.
+    // R8.2: the frame's SHAPE is a table of steps (SceneRenderer_Graph.cpp, kFrameSteps), in schedule order.
+    // Registration only — every builder these steps attach runs later, inside ExecuteParallel.
     GraphBuild gb{ rg, D, P };
-    BuildPrologue(renderer, gb);
-    BuildShadows(renderer, gb);
-    BuildGBufferAndAo(renderer, gb);
-    BuildGi(renderer, gb); // plan D: the GI probe volume (trace + update), read by lighting
-    BuildLighting(renderer, gb);
-    BuildReflections(renderer, gb);
-    BuildForwardAndEditor(renderer, gb);
-    gb.pSelectionOutline = skyAtmosphere_.BuildDebug(renderer, rg, frame_->settings.skyAtmosphere, *frame_->camera, frame_->settings.skyAtmosphere.aerialStartDepthMetres, gb.pSelectionOutline, gb.pSkyLuts);
-    BuildPost(renderer, gb);
+    BuildFrameGraph(renderer, gb);
 
     // RenderObjectBatch's slots: every job of the last frame was joined by the wait below.
     objectBatchJobCount_.store(0, std::memory_order_relaxed);

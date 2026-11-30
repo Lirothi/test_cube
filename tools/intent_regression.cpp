@@ -1987,6 +1987,15 @@ void TestWorldTablesForgetAnObject()
 
 // R7.2c: the object no longer knows it has a body (physicsRegistered_ is gone) -- its moves, its visibility and its end reach the
 // worlds through its world links (the physics' table). A box in a world, a ray straight down on it.
+// Architecture plan R8.2: the frame's tables (SceneRenderer_Graph.cpp kFeatures, kFrameSteps) are whole -- every step
+// names a feature of the table, no step or feature is listed twice, every feature has a hook or stands in the frame.
+void TestTheFrameTableIsWhole()
+{
+    const std::vector<std::string> problems = SceneRenderer::CheckFrameTables();
+    for (const std::string& p : problems) { std::printf("  frame table: %s\n", p.c_str()); }
+    Check(problems.empty(), "the frame's tables are whole (SceneRenderer::CheckFrameTables)");
+}
+
 void TestPhysicsHearsTheObject()
 {
     class TableBox final : public RenderableObject
@@ -7148,6 +7157,7 @@ int main(int argc, char** argv)
         TestRenderStateHandOver(); // R7.1
         TestWorldTablesForgetAnObject(); // R7.2b, R7.2c
         TestPhysicsHearsTheObject(); // R7.2c
+        TestTheFrameTableIsWhole(); // R8.2
         TestEditorRaceTracks(actionCtx);
         TestRaceCourseAndBot(actionCtx);
         TestNightLampsSwitch();
