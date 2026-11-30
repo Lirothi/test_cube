@@ -1351,7 +1351,8 @@ void TestMcpDrivesTheSameRoad(const EditorActionContext& actionCtx)
     // The runtime door (set_settings / reset_settings / get_readouts): listed; refused without an app
     // behind it; with one, --set's own syntax reaches it name by name, an unknown name is reported
     // rather than swallowed, and the exposure is re-metered after a change.
-    for (const char* tool : { "set_settings", "get_settings", "reset_settings", "get_readouts", "get_profile", "get_memory" })
+    for (const char* tool : { "set_settings", "get_settings", "reset_settings", "get_readouts", "get_profile", "get_memory",
+                              "developer_controls" })
     {
         bool listed = false;
         for (const json& t : (*list)["result"]["tools"])
@@ -1364,6 +1365,10 @@ void TestMcpDrivesTheSameRoad(const EditorActionContext& actionCtx)
         { "arguments", { { "set", "bloom.intensity:0.5" } } } });
     Check((*noRuntime)["result"]["isError"].get<bool>(),
         "set_settings without an app behind it is refused: " + text(noRuntime));
+    const std::optional<json> noDevWindow = call(1001, "tools/call", { { "name", "developer_controls" },
+        { "arguments", { { "tab", "gi" } } } });
+    Check((*noDevWindow)["result"]["isError"].get<bool>(),
+        "developer_controls without an app behind it is refused: " + text(noDevWindow));
     struct FakeRuntime final : editormcp::RuntimeHost
     {
         std::vector<std::pair<std::string, float>> applied;
@@ -1413,6 +1418,13 @@ void TestMcpDrivesTheSameRoad(const EditorActionContext& actionCtx)
             memoryDiff = diff;
             memoryReport = report;
             return "{\"gpu\":{}}";
+        }
+        std::vector<std::string> devTabsAsked;
+        bool DeveloperTab(const std::string& label, std::vector<std::string>& outTabs) override
+        {
+            devTabsAsked.push_back(label);
+            outTabs = { "Frame", "GI", "AA / Scale" };
+            return label.empty() || label == "gi" || label == "aa";
         }
     } runtime;
     editormcp::SetRuntimeHost(&runtime);
@@ -1482,6 +1494,24 @@ void TestMcpDrivesTheSameRoad(const EditorActionContext& actionCtx)
           gotJson["unreadable"] == json::array({ "bloom.sunGlare" }) &&
           gotJson["unknown"] == json::array({ "nope.knob", "bloom.int" }),
         "get_settings reads names and prefixes, and says which are unreadable and which unknown: " + text(got));
+    // developer_controls (architecture plan wave 3 follow-up: a Developer Controls tab photographed in a running editor
+    // instead of a boot per tab): the label reaches the app as written, the answer names every tab; an unknown label is
+    // an error naming them; no tab closes the window.
+    {
+        const std::optional<json> opened = call(1207, "tools/call", { { "name", "developer_controls" },
+            { "arguments", { { "tab", "gi" } } } });
+        Check(!(*opened)["result"]["isError"].get<bool>() && runtime.devTabsAsked == std::vector<std::string>{ "gi" } &&
+              text(opened).find("'gi'") != std::string::npos && text(opened).find("AA / Scale") != std::string::npos,
+              "developer_controls hands the app the tab's label and names every tab: " + text(opened));
+        const std::optional<json> unknownTab = call(1208, "tools/call", { { "name", "developer_controls" },
+            { "arguments", { { "tab", "nope" } } } });
+        Check((*unknownTab)["result"]["isError"].get<bool>() && text(unknownTab).find("GI") != std::string::npos,
+              "an unknown tab is an error that lists the tabs: " + text(unknownTab));
+        const std::optional<json> closed = call(1209, "tools/call", { { "name", "developer_controls" } });
+        Check(!(*closed)["result"]["isError"].get<bool>() && runtime.devTabsAsked.size() == 3 &&
+              runtime.devTabsAsked.back().empty() && text(closed).find("closed") != std::string::npos,
+              "without a tab the window closes: " + text(closed));
+    }
     const std::optional<json> reset = call(13, "tools/call", { { "name", "reset_settings" } });
     Check(!(*reset)["result"]["isError"].get<bool>() && runtime.resets == 2,
         "reset_settings re-applies the document and re-meters: " + text(reset));

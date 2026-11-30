@@ -202,6 +202,11 @@ namespace editormcp
         // current state under that label; `report` also writes the full report into the session log.
         virtual std::string Memory(const std::string& filter, int top, const std::string& snapshot,
             const std::string& diff, bool report) = 0;
+        // developer_controls: Developer Controls open on the tab of that label (case-insensitive, or the label's first
+        // word: "aa"), the --dev-tab road, so a script photographs a tab in a running editor instead of a boot per tab;
+        // an empty label closes the window. `outTabs` gets every label in the window's order; false = no tab has that
+        // label (the window left as it was).
+        virtual bool DeveloperTab(const std::string& label, std::vector<std::string>& outTabs) = 0;
     };
     void SetRuntimeHost(RuntimeHost* host);
 

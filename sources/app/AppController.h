@@ -50,6 +50,16 @@ public:
     // wants a live change (the --sweep harness, the developer window) has to write HERE.
     // Writing Scene::RenderSettingsRef would survive exactly one frame.
     SceneRenderSettings& SettingsRef() { return settings_; }
+#if WITH_EDITOR
+    // MCP developer_controls: Developer Controls open on the tab of that label (DeveloperWindow::OpenTab, the --dev-tab
+    // road), closed with an empty one; `outTabs` = every label. False = no tab has that label.
+    bool DeveloperTab(const std::string& label, std::vector<std::string>& outTabs)
+    {
+        outTabs = DeveloperWindow::TabLabels();
+        if (label.empty()) { developerWindow_.SetOpen(false); return true; }
+        return developerWindow_.OpenTab(label);
+    }
+#endif
 
 private:
     void ScheduleHudBuild(Renderer& renderer, const Scene& scene);

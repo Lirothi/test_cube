@@ -193,6 +193,13 @@ bool DeveloperWindow::OpenTab(const std::string& label)
     return false;
 }
 
+std::vector<std::string> DeveloperWindow::TabLabels()
+{
+    std::vector<std::string> labels;
+    for (const TabEntry& entry : kTabs) { labels.emplace_back(entry.label); }
+    return labels;
+}
+
 // Every --set / MCP set_settings name the settings registry holds (architecture plan R2.n: "Developer Controls, an
 // ordinary widget by type"): a checkbox for a Bool, an integer for an Int, a drag for a Float, a button for an action --
 // read and written through the row, as --set does; a family's names (race.*, sg.<group>, the ocean's colours...) by its

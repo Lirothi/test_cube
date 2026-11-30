@@ -134,6 +134,7 @@ check: extend MCP first (the owner stopped a ~1 h series of one-exe-a-frame shot
 - Tools: `run_action`/`preview_action` (the local model's `{action, target, params}`), `query`, `get_camera`,
   `set_camera`, `screenshot`, `pick` (click-to-select by the object-id channel), `undo`, `open_level`, `save_level` (= Ctrl+S: ONLY when the owner asked), `set_settings`,
   `get_settings`, `reset_settings`, `get_readouts`, `get_profile`, `get_memory`, `thumbnails`, `play`/`stop`,
+  `race_bots`, `developer_controls {tab}` (Developer Controls on that tab, `--dev-tab`'s road; no tab closes it),
   `build_dist`. In Play, `run_action`, `undo`, `save_level` and `import_asset` are refused; `open_level` refuses over
   unsaved edits unless `discardChanges` (the owner's call).
 - `set_settings` (the `--set` names) is TRANSIENT; `reset_settings` undoes it -- every name it changed back to its value

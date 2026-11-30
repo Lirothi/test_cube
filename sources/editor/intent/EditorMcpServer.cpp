@@ -737,6 +737,17 @@ namespace editormcp
                     { "report", { { "type", "boolean" }, { "description", "also write the full report into the session log" } } } }) },
             },
             {
+                { "name", "developer_controls" },
+                { "description",
+                  "Open Developer Controls (F1) on a tab, as --dev-tab does at boot, so a screenshot shows that tab without a "
+                  "relaunch; without `tab` (or \"\") the window closes. The label is matched case-insensitively, or by its "
+                  "first word (\"aa\" for \"AA / Scale\"). The answer names every tab; an unknown label is refused and the "
+                  "window stays as it was. It is the person's window too: close it when done." },
+                { "inputSchema", ObjectSchema({
+                    { "tab", { { "type", "string" },
+                        { "description", "the tab's label (gi, fog, lod, contact, tessy, physics, streaming, bindings, ...); \"\" closes" } } } }) },
+            },
+            {
                 { "name", "undo" },
                 { "description",
                   "Undo the newest entry on the editor's undo stack -- WHOEVER made it, you or "
@@ -1546,11 +1557,29 @@ namespace editormcp
         }
 
         if (name == "set_settings" || name == "get_settings" || name == "get_readouts" || name == "get_profile" ||
-            name == "get_memory")
+            name == "get_memory" || name == "developer_controls")
         {
             if (!g_runtimeHost)
             {
                 return Error("There is no running app here to set or read (this host has none).");
+            }
+            if (name == "developer_controls")
+            {
+                const std::string tab = arguments.is_object() && arguments.contains("tab") && arguments["tab"].is_string()
+                    ? arguments["tab"].get<std::string>() : std::string();
+                std::vector<std::string> tabs;
+                const bool done = g_runtimeHost->DeveloperTab(tab, tabs);
+                std::string list;
+                for (const std::string& t : tabs) { list += (list.empty() ? "" : ", ") + t; }
+                ToolResult result;
+                result.text = !done ? "No Developer Controls tab is called '" + tab + "'; the window is as it was. The tabs: " + list + "."
+                    : tab.empty() ? "Developer Controls closed."
+                    : "Developer Controls open on '" + tab + "' from this frame; a screenshot shows it. The tabs: " + list + ".";
+                result.isError = !done;
+                outRecord.verdict = result.text;
+                outRecord.failed = !done;
+                outRecord.show = true;
+                return result;
             }
             if (name == "get_settings")
             {

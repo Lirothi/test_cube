@@ -6169,6 +6169,28 @@ Debug, реестр настроек и таблица графики, вкла�
   CRLF; живьём через MCP (свой редактор, 8176, wind_test): в редакторе мир стоит (0 шагов), в Play 60.2 шага в секунду,
   ожидания GPU — на местах вызова; Release `--scene-stress=150 --rt-audit` CLEAN, `rt audit: PASS`, 0 ошибок; Debug `--scene-stress=12` CLEAN.
 
+  **Хвосты волны 3: живая проверка (2026-11-30, владелец: «доделай реально необходимые вещи»).** Три места, которые
+  волна оставила без живой проверки. (1) MCP `developer_controls {tab}` (`EditorMcpServer.cpp`: `RuntimeHost::DeveloperTab`
+  → `AppController::DeveloperTab` → `DeveloperWindow::OpenTab`, дорога `--dev-tab`; без метки окно закрывается,
+  неизвестная метка — ошибка со списком вкладок; строка в `AGENTS.md`) и случай в `TestMcpDrivesTheSameRoad`: без
+  приложения — отказ, метка доходит до приложения как написана, неизвестная — ошибка, без метки — закрыть. Контроль
+  (`ctl_devtab.py`: инструмент отдаёт приложению пустую метку) — `intent_regression` FAIL «developer_controls hands the
+  app the tab's label», код 1; файл возвращён побайтно, PASS. (2) Восемь вкладок, которые R10.4 оставил без снимков (GI,
+  Fog, LOD, Contact, Tessy, Physics, Streaming, Bindings): свой редактор Release_Editor (MCP 8176, wind_test, ветер и время
+  заморожены), каждая вкладка — `developer_controls` и снимок окна; затем по одному элементу каждой, кроме Bindings,
+  сдвинут через `set_settings`, и вкладка показывает новое значение, то есть читает живой объект: GI Intensity 1.00 →
+  2.50; Fog — ячейка 16 → 32 px и сетка 93×53×64 → 47×27×64 (её считает рендерер); LOD Auto → 2; Contact и Tessy
+  выключены (Tessy пишет «camera G-buffer: off (tessy.enabled 0)»); Physics — гравитация −9.81 → −5.00 (локальная
+  `settings` вкладки — настройки физики, как в блоке `Draw`); Streaming — mip bias 0 → 2; Bindings — таблица клавиш.
+  `reset_settings` вернул все семь. Эталонного бинарника R10.3 нет: попиксельно с прежним `Draw` эти вкладки не
+  сравнены. (3) Гонка ботов после R14.3b (MCP `race_bots`, `classic`, один круг, четыре бота hard; пилоты, расстановка
+  на старте, уход лодок): Release_Editor — все четыре финишировали, 0 пропущенных ворот, 0 сбросов, 117.5 / 118.5 /
+  120.7 / 126.5 с, в среднем 243 кадра/с; Debug (свой стол, MCP 8177) — так же, 114.6 / 122.3 / 126.0 / 127.6 с, 105–200
+  кадров/с. Сессионные логи обоих прогонов: 0 FATAL / ERROR / WARNING. `imgui.ini` и `editor_state.json` возвращены
+  побайтно, уровень не тронут. Проверено: Debug, Release_Editor (снова C1002 и `.ipdb` «Permission denied» в LTCG —
+  `.iobj` / `.ipdb` удалены, собралось), Release; обе регрессии PASS; `check_*.py` 0; CRLF. Не покрыто: игрок сам у
+  штурвала в Debug (`helm_keys.py` с настоящими клавишами проверял это только в Release).
+
 ### 11.3 Как проверять
 
 Тип шага определяет набор. Команды — в 11.5.

@@ -76,6 +76,8 @@ public:
     // "--dev-tab=<label>": the window open on the tab of that label (case-insensitive: "gi", "lod"), for the
     // same reason. False (and the window left as it was) when no tab has that label.
     bool OpenTab(const std::string& label);
+    // The tabs' labels in the navigation's order (MCP developer_controls names them).
+    static std::vector<std::string> TabLabels();
     bool IsLogWindowOpen() const { return logWindow_.IsOpen(); }
     // A window of ours is on screen, and it wants the mouse: the play session lets it go.
     bool AnyWindowOpen() const { return open_ || logWindow_.IsOpen() || oceanControlsWindow_.IsOpen() || textureDebugViewer_.IsOpen(); }

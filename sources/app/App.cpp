@@ -1010,8 +1010,12 @@ namespace
     class McpRuntimeHost final : public editormcp::RuntimeHost
     {
     public:
-        McpRuntimeHost(Scene& scene, SceneRenderSettings& settings, Renderer& renderer)
-            : scene_(scene), settings_(settings), renderer_(renderer) {}
+        McpRuntimeHost(Scene& scene, AppController& app, Renderer& renderer)
+            : scene_(scene), app_(app), settings_(app.SettingsRef()), renderer_(renderer) {}
+        bool DeveloperTab(const std::string& label, std::vector<std::string>& outTabs) override
+        {
+            return app_.DeveloperTab(label, outTabs);
+        }
         bool Apply(const std::string& name, float value) override
         {
             // The value before the first change of a name, for reset_settings (architecture plan R2.n): a project-wide
@@ -1357,6 +1361,7 @@ namespace
             return h;
         }
         Scene& scene_;
+        AppController& app_;
         SceneRenderSettings& settings_;
         Renderer& renderer_;
         settings::SettingsSeries series_;
@@ -1591,7 +1596,7 @@ void App::Run(HINSTANCE hInstance, int nCmdShow) {
 #if WITH_EDITOR
         // The editor MCP's set_settings / get_readouts reach the app through this; it outlives every
         // frame that could call it and is withdrawn before the systems go away.
-        static McpRuntimeHost mcpRuntimeHost(scene, appController_.SettingsRef(), renderer);
+        static McpRuntimeHost mcpRuntimeHost(scene, appController_, renderer);
         editormcp::SetRuntimeHost(&mcpRuntimeHost);
 #endif
 
