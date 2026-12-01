@@ -77,6 +77,8 @@ public:
     // not have a private way of executing, or it would be testing a path nobody ships.
     void RunPendingPreview(const EditorActionContext& actionCtx,
         EditorCommandStack& commandStack);
+    // The box's last outcome line, as the panel shows it (MCP model {status}, architecture plan R17.5).
+    const std::string& StatusText() const { return status_; }
 
     void BeginHeadless(const EditorActionContext& actionCtx,
         const std::string& phrase,

@@ -6850,6 +6850,31 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
   до модели и возвращает действие; Stop останавливает сервер; `keepServerAfterExit: false` — сервер умирает вместе с
   редактором (job object); `true` — `model_reaper` убивает его после `keepAliveSeconds`. Готово: четыре наблюдения в
   «Сделано», `Get-Process llama-server` в конце пуст.
+  **Сделано (2026-12-01).** Чтобы не нажимать кнопки панели вслепую, MCP получил инструмент
+  `model {action: status|ask|run|stop}` (`editormcp::ModelHost`, хост — `EditorController::McpModelHost`). `ask`
+  кладёт фразу, и шаг харнесса в кадре отдаёт её `CommandBarPanel::SubmitPhrase` — дорогой `--chat`, когда модель тёплая
+  и свободна. `run` — Run превью, `stop` — то, что зовёт «Stop server», `status` — сервер, занятость, строка панели и
+  сырой ответ модели. Случай в `TestMcpDrivesTheSameRoad` (список, отказ без хоста, status, ask с фразой как есть, ask
+  без фразы, run без превью и с ним, stop, неизвестное действие): PASS; контроль (`ask` отдаёт хосту пустую фразу) —
+  «FAIL: model ask hands the host the phrase as written»; строка в `AGENTS.md`. Сервер — модель владельца
+  `Qwen3.8-27B-UD-IQ4_XS.gguf`, на время прогона в его `editor_state.json` (копия до первого прогона сессии,
+  возвращена побайтно после): `enabled: true`, `gpuLayers: 0`, остальное как было; редактор сам кладёт в командную
+  строку `--load-mode mmap` и не кладёт `--mlock` (`LlmClient.cpp:507-540`). Свой Release_Editor на отдельном столе.
+  - **(a) Фраза доходит до модели и возвращает действие.** Сервер поднят прогревом за 6-10 с (файл в кэше страниц),
+    прогрев на CPU — 95-133 с. «выдели все пальмы» — ответ через 177 с: `{"kind":"command","action":"select",
+    "target":{"filter":["models/coconut_palm/...","models/curly_palm/...","models/date_palm/...",
+    "models/ground_palm/..."],"scope":"all"}}` — все четыре пальмы уровня.
+  - **(b) Stop останавливает сервер.** До: `llama-server [64464]`; `model {stop}` — «Stop server: Server stopped»;
+    через 5 с процесса нет. Следующая фраза («выдели все камни») подняла сервер снова (`[18960]`) и получила ответ.
+  - **(c) `keepServerAfterExit: false`** — редактор убит по PID, `llama-server 18960` исчез через 1.5 с (job object).
+    Первый заход этой сессии оказался рядом с GBV-прогоном R17.7, словил его TDR и тоже был убит: сервер ушёл через
+    10.3 с — то же наблюдение, но прогон грязный, поэтому повторён отдельно.
+  - **(d) `keepServerAfterExit: true`, `keepAliveSeconds: 30`** — после прогрева `llama-server [40860]` и
+    `model_reaper [38476]`; редактор убит: через 3 с сервер и сторож живы, через 33 с сервера нет, сторож вышел сам.
+  В конце `Get-Process test_cube, llama-server, model_reaper` пуст; `imgui.ini`, `editor_state.json` и
+  `user_settings.json` — sha256 как до сессии. Не покрыто из четырёх пунктов шага: ничего. Вне их: поиск модели по
+  репозиторию из чата (`TOOL: grep`, «не покрыто» M9) — командные фразы его не зовут; адрес остаётся M9, а проверка
+  теперь — один вызов `model {ask}` с вопросом вместо команды.
 - **R17.6. Рост памяти внутри Streamline** (после В15). Факт сверки: на occlusion_test ряд `private` растёт на 1-3 МБ/с
   ступеньками по ~20 МБ, одинаково у HEAD и у exe до волны 3; с `--no-streamline` ровно (2746 → 2751 МБ за 30 с); 11-27
   роста не было. Шаги: (1) `--mem-readout=300` с Streamline и без — растёт ли дальше или выходит на полку; (2)

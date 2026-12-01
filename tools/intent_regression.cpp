@@ -1512,6 +1512,65 @@ void TestMcpDrivesTheSameRoad(const EditorActionContext& actionCtx)
               runtime.devTabsAsked.back().empty() && text(closed).find("closed") != std::string::npos,
               "without a tab the window closes: " + text(closed));
     }
+    // model (architecture plan R17.5: the Command Bar's local model driven by a script): listed; refused without an
+    // editor behind it; with one, status reads the host, ask hands it the phrase as written, run is refused with no
+    // preview waiting and asks the host when one does, stop reaches the panel's Stop, an unknown action is an error.
+    {
+        bool listed = false;
+        for (const json& t : (*list)["result"]["tools"]) { listed = listed || t.value("name", "") == "model"; }
+        Check(listed, "the tool list offers model");
+        const std::optional<json> noModel = call(1220, "tools/call", { { "name", "model" }, { "arguments", { { "action", "status" } } } });
+        Check((*noModel)["result"]["isError"].get<bool>(), "model without an editor behind it is refused: " + text(noModel));
+        struct FakeModel final : editormcp::ModelHost
+        {
+            std::vector<std::string> asked;
+            int runs = 0;
+            int stops = 0;
+            bool preview = false;
+            Status Describe() const override
+            {
+                Status s;
+                s.configured = true;
+                s.serverUp = true;
+                s.previewAwaitsRun = preview;
+                s.boxStatus = "Selected 3 objects";
+                return s;
+            }
+            void Ask(const std::string& phrase) override { asked.push_back(phrase); }
+            bool RunPreview(std::string& outStatus) override
+            {
+                if (!preview) { return false; }
+                ++runs;
+                outStatus = "ran";
+                return true;
+            }
+            bool StopServer(std::string& outStatus) override { ++stops; outStatus = "Server stopped"; return true; }
+        } model;
+        editormcp::SetModelHost(&model);
+        const std::optional<json> status = call(1221, "tools/call", { { "name", "model" }, { "arguments", { { "action", "status" } } } });
+        const json statusJson = json::parse(text(status), nullptr, false);
+        Check(!(*status)["result"]["isError"].get<bool>() && statusJson.is_object() && statusJson.value("serverUp", false) &&
+              statusJson.value("boxStatus", std::string()) == "Selected 3 objects",
+              "model status reads the host: " + text(status));
+        const std::optional<json> asked = call(1222, "tools/call", { { "name", "model" },
+            { "arguments", { { "action", "ask" }, { "phrase", "выдели все пальмы" } } } });
+        Check(!(*asked)["result"]["isError"].get<bool>() && model.asked == std::vector<std::string>{ "выдели все пальмы" },
+              "model ask hands the host the phrase as written: " + text(asked));
+        const std::optional<json> noPhrase = call(1223, "tools/call", { { "name", "model" }, { "arguments", { { "action", "ask" } } } });
+        Check((*noPhrase)["result"]["isError"].get<bool>() && model.asked.size() == 1, "ask without a phrase is an error: " + text(noPhrase));
+        const std::optional<json> noPreview = call(1224, "tools/call", { { "name", "model" }, { "arguments", { { "action", "run" } } } });
+        Check((*noPreview)["result"]["isError"].get<bool>() && model.runs == 0, "run with no preview waiting is refused: " + text(noPreview));
+        model.preview = true;
+        const std::optional<json> ran = call(1225, "tools/call", { { "name", "model" }, { "arguments", { { "action", "run" } } } });
+        Check(!(*ran)["result"]["isError"].get<bool>() && model.runs == 1, "run presses the waiting preview's Run: " + text(ran));
+        const std::optional<json> stopped = call(1226, "tools/call", { { "name", "model" }, { "arguments", { { "action", "stop" } } } });
+        Check(!(*stopped)["result"]["isError"].get<bool>() && model.stops == 1 && text(stopped).find("Server stopped") != std::string::npos,
+              "stop reaches the panel's Stop server: " + text(stopped));
+        const std::optional<json> unknown = call(1227, "tools/call", { { "name", "model" }, { "arguments", { { "action", "load" } } } });
+        Check((*unknown)["result"]["isError"].get<bool>() && model.stops == 1 && model.asked.size() == 1,
+              "an unknown action is an error and touches nothing: " + text(unknown));
+        editormcp::SetModelHost(nullptr);
+    }
     const std::optional<json> reset = call(13, "tools/call", { { "name", "reset_settings" } });
     Check(!(*reset)["result"]["isError"].get<bool>() && runtime.resets == 2,
         "reset_settings re-applies the document and re-meters: " + text(reset));

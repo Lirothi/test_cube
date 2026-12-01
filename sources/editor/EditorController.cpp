@@ -2823,6 +2823,36 @@ editormcp::LevelHost::Status EditorController::McpLevelHost::Describe()
     return status;
 }
 
+editormcp::ModelHost::Status EditorController::McpModelHost::Describe() const
+{
+    Status s;
+    LlmIntentSource& model = owner_.commandBar_.Model();
+    s.configured = owner_.commandBar_.ModelSettings().Configured();
+    s.warmed = owner_.modelWarmed_;
+    s.busy = model.Busy() || model.BusyInBackground();
+    s.serverUp = model.ServerIsUp();
+    s.ownsServer = model.OwnsRunningServer();
+    s.previewAwaitsRun = owner_.commandBar_.PreviewAwaitsRun();
+    s.askPending = !pendingPhrase.empty();
+    s.serverLine = model.StatusLine();
+    s.boxStatus = owner_.commandBar_.StatusText();
+    s.lastAnswer = model.LastRawAnswer();
+    return s;
+}
+
+bool EditorController::McpModelHost::RunPreview(std::string& outStatus)
+{
+    if (!owner_.commandBar_.PreviewAwaitsRun()) { return false; }
+    pendingRun = true; // pressed at the frame's harness step, through the button's own call
+    outStatus = "from this frame's end; model {action: status} shows the box's outcome";
+    return true;
+}
+
+bool EditorController::McpModelHost::StopServer(std::string& outStatus)
+{
+    return owner_.commandBar_.Model().StopServer(outStatus); // what "Stop server" calls
+}
+
 void EditorController::UpdateThumbnailEnvironment(Scene& scene)
 {
     const Skybox* skybox = scene.GetSkybox();
@@ -3193,6 +3223,7 @@ void EditorController::Draw(
             mcpLevelHost_.levelManager = &levelManager;
             editormcp::SetLevelHost(&mcpLevelHost_);
             editormcp::SetPlayHost(&mcpPlayHost_);
+            editormcp::SetModelHost(&mcpModelHost_);
             editormcp::SetThumbnailHost(&mcpThumbnailHost_);
             mcpImportHost_.Tick();
             mcpThumbnailHost_.Tick(renderer, scene);
@@ -4553,6 +4584,7 @@ void EditorController::Draw(
     mcpLevelHost_.levelManager = &levelManager;
     editormcp::SetLevelHost(&mcpLevelHost_);
     editormcp::SetPlayHost(&mcpPlayHost_);
+    editormcp::SetModelHost(&mcpModelHost_);
     editormcp::SetThumbnailHost(&mcpThumbnailHost_);
     mcpImportHost_.Tick();
     mcpThumbnailHost_.Tick(ctx.renderer, ctx.scene);
@@ -4606,6 +4638,18 @@ void EditorController::Draw(
         std::string LevelPath() const override { return NormalizeLevelPath(editor.document_.LevelPath()); }
     } scriptHost(*this, actionCtx);
     harness::EditorIntentFrame(scriptHost);
+    // R17.5: a script's phrase and Run (MCP model) take the box's own road here, as --chat's do -- the phrase once the
+    // model is warm and idle (a phrase sent first would only make the warmup wait).
+    if (!mcpModelHost_.pendingPhrase.empty() && modelWarmed_ && !scriptHost.ModelBusy())
+    {
+        LOG_INFO(logging::LogCategory::Editor, "MCP model: sent \"{}\"", mcpModelHost_.pendingPhrase);
+        scriptHost.SubmitPhrase(std::exchange(mcpModelHost_.pendingPhrase, std::string()));
+    }
+    if (std::exchange(mcpModelHost_.pendingRun, false) && commandBar_.PreviewAwaitsRun())
+    {
+        LOG_INFO(logging::LogCategory::Editor, "MCP model: pressed Run");
+        scriptHost.RunPendingPreview();
+    }
 
     // The frame loop reads this to stop rendering flat out while the model works. Set every
     // frame rather than on transitions, so a request that ends in any of its several ways

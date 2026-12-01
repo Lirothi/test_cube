@@ -392,6 +392,7 @@ namespace editormcp
         LevelHost* g_levelHost = nullptr; // the same
         PlayHost* g_playHost = nullptr; // the same
         ThumbnailHost* g_thumbnailHost = nullptr; // the same
+        ModelHost* g_modelHost = nullptr; // the same
         // Game thread plan G6: calls that read the RENDER half (get_readouts: the exposure, the lights' shadows, VSM,
         // Tessy) run at the hand-over (ServiceHandOver from App's Sync), where both halves may be read.
         std::mutex g_handOverMutex;
@@ -489,6 +490,11 @@ namespace editormcp
     void SetPlayHost(PlayHost* host)
     {
         g_playHost = host;
+    }
+
+    void SetModelHost(ModelHost* host)
+    {
+        g_modelHost = host;
     }
 
     void SetLevelHost(LevelHost* host)
@@ -852,6 +858,20 @@ namespace editormcp
                     { "camera", { { "description", "the place the camera chases: 1-4, or a kind (its first place); absent = none" } } } }) },
             },
             {
+                { "name", "model" },
+                { "description",
+                  "The Command Bar's local model (llama-server) as a person drives it. status: the server (up, started by this "
+                  "editor or found), busy, the panel's status line, the box's last outcome and the model's last raw answer -- "
+                  "poll it until busy is false. ask {phrase}: the phrase goes down the box exactly as typed (--chat's road) from "
+                  "this frame's end; a command comes back as a preview waiting for Run. run: press Run on that preview (one undo "
+                  "entry; nothing is saved). stop: the panel's \"Stop server\" -- whatever serves the endpoint, started here or "
+                  "not. The model's settings (on, endpoint, keepServerAfterExit) are the editor's own (editor_state.json)." },
+                { "inputSchema", ObjectSchema({
+                    { "action", { { "type", "string" }, { "enum", json::array({ "status", "ask", "run", "stop" }) } } },
+                    { "phrase", { { "type", "string" }, { "description", "ask: what a person would type into the box" } } } },
+                    json::array({ "action" })) },
+            },
+            {
                 { "name", "save_level" },
                 { "description",
                   "Save the open level to its file, exactly as Ctrl+S writes it (the editor's own "
@@ -1035,6 +1055,54 @@ namespace editormcp
             g_playHost->Request(play, arguments.is_object() && arguments.value("fromCamera", false));
             result.text = play ? "Playing from this frame's end. get_readouts: block player." : "Stopped at this frame's end: the bodies and the camera back.";
             outRecord.verdict = result.text;
+            outRecord.show = true;
+            return result;
+        }
+        if (name == "model")
+        {
+            if (!g_modelHost) { return Error("There is no Command Bar model here (this host has none)."); }
+            const std::string action = arguments.is_object() && arguments.contains("action") && arguments["action"].is_string()
+                ? arguments["action"].get<std::string>() : std::string();
+            ToolResult result;
+            if (action == "status")
+            {
+                const ModelHost::Status s = g_modelHost->Describe();
+                result.text = json{ { "configured", s.configured }, { "warmed", s.warmed }, { "busy", s.busy },
+                                    { "serverUp", s.serverUp }, { "ownsServer", s.ownsServer },
+                                    { "previewAwaitsRun", s.previewAwaitsRun }, { "askPending", s.askPending },
+                                    { "serverLine", s.serverLine }, { "boxStatus", s.boxStatus },
+                                    { "lastAnswer", s.lastAnswer.substr(0, 4000) } }.dump();
+                return result;
+            }
+            if (action == "ask")
+            {
+                const std::string phrase = arguments.contains("phrase") && arguments["phrase"].is_string()
+                    ? arguments["phrase"].get<std::string>() : std::string();
+                if (phrase.empty()) { return Error("ask needs a phrase."); }
+                g_modelHost->Ask(phrase);
+                result.text = "Sent down the Command Bar from this frame's end: \"" + phrase + "\". Poll model {action: status} "
+                              "until busy is false; a command waits for run.";
+            }
+            else if (action == "run")
+            {
+                std::string status;
+                const bool ran = g_modelHost->RunPreview(status);
+                result.text = ran ? "Run pressed: " + status : "No preview waits for Run.";
+                result.isError = !ran;
+            }
+            else if (action == "stop")
+            {
+                std::string status;
+                const bool stopped = g_modelHost->StopServer(status);
+                result.text = (stopped ? "Stop server: " : "Stop server refused: ") + status;
+                result.isError = !stopped;
+            }
+            else
+            {
+                return Error("model's action is one of status, ask, run, stop.");
+            }
+            outRecord.verdict = result.text;
+            outRecord.failed = result.isError;
             outRecord.show = true;
             return result;
         }

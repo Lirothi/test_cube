@@ -166,6 +166,34 @@ namespace editormcp
     };
     void SetPlayHost(PlayHost* host);
 
+    // model: the Command Bar's local model as a person drives it (architecture plan R17.5) -- a phrase down the box's
+    // own road (--chat's: CommandBarPanel::SubmitPhrase from this frame's end), Run on the preview it left, the panel's
+    // "Stop server", and what the box and the server say. The editor registers it; a host without one (the gate)
+    // refuses. Frame thread only.
+    class ModelHost
+    {
+    public:
+        virtual ~ModelHost() = default;
+        struct Status
+        {
+            bool configured = false;   // a model and a server exe are named
+            bool warmed = false;       // the warmup was sent (the server started, or found)
+            bool busy = false;         // a request in flight, in the foreground or behind it
+            bool serverUp = false;     // the server answered its last health check
+            bool ownsServer = false;   // this editor started it (and Stop terminates it)
+            bool previewAwaitsRun = false;
+            bool askPending = false;   // an `ask` not yet handed to the box
+            std::string serverLine;    // the model's status line, as the panel shows it
+            std::string boxStatus;     // the box's last outcome ("Spawned ...", a refusal, an answer)
+            std::string lastAnswer;    // the model's last raw answer
+        };
+        virtual Status Describe() const = 0;
+        virtual void Ask(const std::string& phrase) = 0;
+        virtual bool RunPreview(std::string& outStatus) = 0; // false: no preview waits for Run
+        virtual bool StopServer(std::string& outStatus) = 0;
+    };
+    void SetModelHost(ModelHost* host);
+
     // The running app's own knobs, for set_settings / get_readouts: the `--set` name table (App.cpp
     // ApplySweepValue) and what the renderer measured. App registers it -- it owns both -- and a
     // host without one (the gate) answers those tools with a refusal. Frame thread only.

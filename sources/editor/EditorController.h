@@ -300,6 +300,26 @@ private:
     PlayRequest playRequest_;
     bool playing_ = false;
 
+    // model: the Command Bar's local model for a script (architecture plan R17.5). A phrase and a Run wait here for the
+    // frame's harness step, where the box gets this frame's action context -- the road --chat takes; Stop is the
+    // panel's button, at once.
+    class McpModelHost final : public editormcp::ModelHost
+    {
+    public:
+        explicit McpModelHost(EditorController& owner) : owner_(owner) {}
+        ~McpModelHost() override { editormcp::SetModelHost(nullptr); }
+        Status Describe() const override;
+        void Ask(const std::string& phrase) override { pendingPhrase = phrase; }
+        bool RunPreview(std::string& outStatus) override;
+        bool StopServer(std::string& outStatus) override;
+        std::string pendingPhrase; // handed to the box once the model is warm and idle
+        bool pendingRun = false;
+
+    private:
+        EditorController& owner_;
+    };
+    McpModelHost mcpModelHost_{ *this };
+
     // thumbnails: the MCP door's view of the thumbnail cache. The Content Browser drives the cache only while it
     // draws -- and it usually sits behind the Command Bar's tab -- so a queued asset is driven here, every frame,
     // until the cache calls it ready or failed. Registered next to the import host.
