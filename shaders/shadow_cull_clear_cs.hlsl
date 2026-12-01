@@ -35,13 +35,13 @@ static const uint kArgStride = 20u;
 [RootSignature(SHADOW_CULL_CLEAR_RS)]
 void CSMain(uint3 dtid : SV_DispatchThreadID)
 {
-    if (dtid.y != 0u) { return; }
-    uint idx = dtid.x;
-    uint total = gNumViews * gNumGroups;
-    if (idx >= total) { return; }
-
-    uint v = idx / gNumGroups;
-    uint g = idx % gNumGroups;
+    // Architecture plan R17.7: x = the mesh group, y = the view row. The dispatch was one row of views x groups threads,
+    // and at the local shadows' capacity ceiling (4117 views) that is 520801 thread groups -- past D3D12's 65535, a
+    // Dispatch the runtime refuses (debug layer id=1296), so the cull's args went uncleared.
+    uint g = dtid.x;
+    uint v = dtid.y;
+    if (g >= gNumGroups || v >= gNumViews) { return; }
+    uint idx = v * gNumGroups + g;
     // S3.6: the bound buffer is now perGroupVg_ -- per VIRTUAL group (group * kMaxShadowLods +
     // receiver LOD), which is VIEW-INDEPENDENT, so indexing by the group alone is correct here.
     // It was NOT before: the buffer was perViewGroup_, laid out (view * numGroups + group), and

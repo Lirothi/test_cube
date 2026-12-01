@@ -699,7 +699,7 @@ void ShadowGpuData::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl
         { perGroupVg_.Srv(f) },
         { cullUav_[f], cullUav_[2 * render::kFrameCount + f], deferredCountUav() },
         noSampler,
-        numViews * numGroups, 1,
+        numGroups, numViews, // R17.7: groups x view rows (one row of both passed 65535 thread groups)
         indirectArgs_.buffer.Get()); // UAV barrier: args init visible to the cull's InterlockedAdd
 
     // S7: the static rows, seeded the same way (row = slot - kShadowViewCascades, StartInstance into their own list).
@@ -712,7 +712,7 @@ void ShadowGpuData::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl
             { perGroupVg_.Srv(f) },
             { cullUav_[16 * render::kFrameCount + f], cullUav_[2 * render::kFrameCount + f], deferredCountUav() },
             noSampler,
-            localRows * numGroups, 1,
+            numGroups, localRows,
             staticArgs_.buffer.Get());
     }
 
@@ -726,7 +726,7 @@ void ShadowGpuData::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl
             { perGroupVg_.Srv(f) },
             { cullUav_[5 * render::kFrameCount + f], cullUav_[2 * render::kFrameCount + f], deferredCountUav() },
             noSampler,
-            hzbViews * numGroups, 1,
+            numGroups, hzbViews,
             indirectArgsB_.buffer.Get());
     }
 
@@ -1133,15 +1133,15 @@ void ShadowGpuData::RecordDirectionalCull(Renderer* renderer, ID3D12GraphicsComm
     const D3D12_GPU_DESCRIPTOR_HANDLE noSampler{};
     const D3D12_CPU_DESCRIPTOR_HANDLE deferredCountUav = cullUav_[4 * render::kFrameCount + f];
 
-    // Re-seed rows [0, views): the clear's thread mapping is (view * numGroups + group) over
-    // `numViews * numGroups` threads, so a smaller numViews IS the sub-range -- no shader change.
+    // Re-seed rows [0, views): the clear's threads are (group, view row) (R17.7), so a smaller numViews IS the
+    // sub-range -- no shader change.
     // It also re-zeroes DeferredCount[0..views), the CASCADE counters; the camera's ([8]..[10])
     // are past that and untouched, which is what keeps the camera HZB path intact.
     RecordComputeDispatch(renderer, cl, cullClearMat_.get(), cbSize, writeCB,
         { perGroupVg_.Srv(f) },
         { cullUav_[f], cullUav_[2 * render::kFrameCount + f], deferredCountUav },
         noSampler,
-        dec.views * numGroups, 1,
+        numGroups, dec.views,
         indirectArgs_.buffer.Get());
 
     // Re-cull them against the GPU-written partition boxes. The camera row is off (camView = ~0)
