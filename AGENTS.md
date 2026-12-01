@@ -45,7 +45,7 @@ $b=[IO.File]::ReadAllBytes((Resolve-Path $f).Path);$lf=0;$cr=0;for($i=0;$i -lt $
   `sources/editor/intent/`, rebuild `tools/model_reaper.vcxproj` (close its tray icon: the running exe is locked).
 - Engine gates (`test_cube.exe`; verdict line in the session log + exit code): `--physics-gate[=<name>]` (with `=`),
   `--vfs-selftest`, `--scalability-selftest`, `--scalability-check`, `--scene-stress=<n>` (150 for `mem tags`),
-  `--rt-audit`, `--mem-readout=30`, `--crash-selftest=<arm>`, `--throw-selftest=<site>`;
+  `--rt-audit`, `--mem-readout=180`, `--crash-selftest=<arm>`, `--throw-selftest=<site>`;
   `python tools/dist/check_gate.py`.
 - A gate or test counts only once shown to FAIL without the fix: every gate has a control arm or a self-test.
 
@@ -192,8 +192,10 @@ check: extend MCP first (the owner stopped a ~1 h series of one-exe-a-frame shot
 - Which allocation: `--memtrace[=all|cpu|gpu][,stacks=big|all|off|1/N][,start=<frame>]` -> `traces/memtrace_*.mtrace`;
   `python tools/memtrace.py verify` must PASS before trusting it, then `summary|leaks|growth|churn|tags|query|view`.
   `memtrace.bat` = run + verify + view.
-- A leak: `--mem-readout=30` (`mem readout: PASS|FAIL <series>`); `--scene-stress=150` adds `mem tags:` (fewer
-  iterations = NOT JUDGED; read the largest climb). Prove the gate: `--mem-selftest=leak@<tag>`.
+- A leak: `--mem-readout=180`, and again with `--no-streamline` (`mem readout: PASS|FAIL <series>`): Streamline moves
+  `private` in ~20 MB steps that a 30 s window reads as a slope; an engine leak shows in a tag or `vram.local`.
+  `--scene-stress=150` adds `mem tags:` (fewer iterations = NOT JUDGED; read the largest climb). Prove the gate:
+  `--mem-selftest=leak@<tag>`.
 
 ## The session log
 

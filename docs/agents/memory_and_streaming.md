@@ -39,12 +39,16 @@ Pick the tool by the question:
 - **"Is there a leak?"** -- the gates:
 
   ```bash
-  test_cube.exe --level=data/levels/occlusion_test.json --cam-pos=0,8,0 --cam-orbit=35,14 --mem-readout=30
+  test_cube.exe --level=data/levels/occlusion_test.json --cam-pos=0,8,0 --cam-orbit=35,14 --mem-readout=180
+  test_cube.exe --level=data/levels/occlusion_test.json --cam-pos=0,8,0 --cam-orbit=35,14 --mem-readout=180 --no-streamline
   ```
 
-  15 s warm-up, 30 s at 4 Hz, a least-squares slope per series (private, vram.local, every tag);
+  15 s warm-up, then the window at 4 Hz, a least-squares slope per series (private, vram.local, every tag);
   `mem readout: PASS|FAIL <series> <MB/s>` in the session log, exit code = failing series. FAIL =
   above 1 MB/s AND climbing in every third of the window (a capacity step is not a leak).
+  Streamline (seen 2026-11-30 and 12-01) moves `private` / `other` up and down in ~10-20 MB steps, DLSS on or off,
+  10-150 s apart: a 30 s window read one step as 1-3 MB/s. Over 180 s it is bounded; without Streamline the
+  steps come in the first minute and stop (architecture plan R17.6). Hence 180 s, both arms.
   `--scene-stress=150` adds `mem tags: STABLE|DRIFT|NOT JUDGED` to `logs/scene_stress.log` (a tag
   that climbs from visit to visit of the same level; first visits are cold and resolution-sized
   tags are left out); fewer than 150 iterations is `NOT JUDGED`, never a pass.

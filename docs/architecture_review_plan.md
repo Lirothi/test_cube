@@ -6679,7 +6679,8 @@ x64\Release\test_cube.exe --scalability-selftest
 x64\Release\test_cube.exe --scene-stress=150 --rt-audit
 x64\Debug\test_cube.exe --scene-stress=12
 x64\Debug\test_cube.exe --level=data/levels/wind_test.json --gbv --gbv-passes=<пассы>,Skybox --gbv-selftest=1@Skybox --no-streamline --shot=<png> --shot-delay=3
-x64\Release\test_cube.exe --level=data/levels/occlusion_test.json --cam-pos=0,8,0 --cam-orbit=35,14 --mem-readout=30
+x64\Release\test_cube.exe --level=data/levels/occlusion_test.json --cam-pos=0,8,0 --cam-orbit=35,14 --mem-readout=180
+x64\Release\test_cube.exe --level=data/levels/occlusion_test.json --cam-pos=0,8,0 --cam-orbit=35,14 --mem-readout=180 --no-streamline
 x64\Release\test_cube.exe --crash-selftest=overflow
 x64\Release\test_cube.exe --renderer-submission-stress
 python tools/dist/dist_probe.py D:/Programming/test_cube <рабочая папка сессии>
@@ -6863,6 +6864,31 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
   / −0.098), 3157 → 3152 МБ — память ходит ступеньками по ~20 МБ вокруг одного уровня. «1-3 МБ/с» давало окно 30 с: в
   него попадала одна-две ступеньки. Остаются пункты (2)-(4) — кто даёт ступеньки и что изменилось с 11-27 — и решение
   для гейта: окно 180 с или `--no-streamline`.
+  **Сделано (2026-12-01), пункты (2)-(4) и решение.** Та же строка гейта, окно 180 с, Release, свой стол; ступеньки — из
+  строк `mem:` (раз в 5 с, первые 20 с — загрузка; scratchpad `mem_steps.py`, порог 10 МБ). Три плеча:
+  | плечо | ступеньки | `other`, МБ | `private` первая → последняя | вердикт |
+  |---|---|---|---|---|
+  | DLSS включён (11-30, лог `session_20261130_193544_4152`) | +16, +9 | 2615-2646 | 3149 → 3151 | PASS, `private 0.090` |
+  | `--set=dlss.mode:0`: Streamline загружен, DLSS выключен | −12, +9, −10, +12, +9 | 3570-3588 | 4110 → 4089 | PASS, круче всего `untagged 0.002` |
+  | `--no-streamline` | +53, +11, +11 — все в первую минуту, дальше ровно | 2456-2556 | 2794 → 2889 | PASS, `private 0.232` (трети 1.403 / 0.017 / 0.003) |
+
+  (1) Рост ограничен во всех трёх: со Streamline память ходит ступеньками вверх и вниз вокруг одного уровня, без него
+  выходит на полку за минуту; теги движка и `untagged` ровные (0.002 МБ/с). (2) Не DLSS: при `dlss.mode:0` оценки нет
+  (`DlssHandler::WillEvaluate` требует `IsActive`, а тот — `active_`, который режим Off снимает, `Renderer.cpp:2873`;
+  `other` на ~950 МБ больше — кадр в полном разрешении), а ступеньки вверх-вниз остаются. Их даёт Streamline — или
+  драйвер за его перехватчиками, — пока он загружен; без него остаются только ступеньки первой минуты. (3) Рядом с
+  exe всё как было: `sl.*.dll` 2.12 и `nvngx_*.dll` 310.7.0 от 2026-06-22. Драйвер 32.0.16.2140 (дата сборки 11-21)
+  поставлен 2026-11-27 в 11:24 (создание `nvlddmkm.sys` в DriverStore), `%ProgramData%\NVIDIA\NGX\models\nvngx_config.txt`
+  переписан в 11:28 того же дня (подмены `dlss_override` 310.9.16 и Streamline 2.14.16 для app `E658700`). Но замер R6.1
+  (`0.092 МБ/с`, коммит `64d7997b` в 14:42) шёл уже на этом драйвере, так что смена окружения одна ступеньки не
+  объясняет; вероятнее, 30-секундное окно 11-27 просто не поймало ни одной: ступеньки приходят неровно, от 10 до 150 с
+  между соседними (по таблице выше).
+  (4) Наш покадровый вызов чист: `slSetTagForFrame` (пять меток `eValidUntilPresent`), `slDLSSSetOptions`,
+  `slSetConstants`, `slEvaluateFeature` (`DlssHandler.cpp:641-681`) ничего не выделяют на нашей стороне, а при
+  выключенном DLSS оценки нет вовсе — ступеньки остаются. Это память Streamline, не наша; `--memtrace` чужие кучи не
+  видит. **Решение для гейта:** строка гейта утечек в 11.5 — окно 180 с, и (12.0, п. 5) она же с `--no-streamline`;
+  30 с не годится, потому что ловит одну ступеньку как наклон. Утечка движка видна в теге, в `vram.local` или в обоих
+  плечах сразу. Не покрыто: ничего.
 - **R17.7. Ёмкость локальных теней до потолка** (R6.4, R8.1). На виде «лагуна» ночью лампам нужно 15 / 34 вида, и
   ёмкость выросла один раз (32 / 16 → 32 / 64). Нужда должна вырасти несколько раз, до потолка 1024 / 512: прочитать в
   `ReconcileShadowCapacity` (`rendering/scene/RenderScene.cpp:1218`), от чего она считается, и поднять её живьём через
