@@ -151,7 +151,7 @@ bool ShadowGpuData::RecordTessyView(Renderer* renderer, ID3D12GraphicsCommandLis
     ctx.cbv[1] = viewCB;
     ctx.srvTable[0] = table;
     // Under N5 the camera row set holds tessy.camSplit rows per G-buffer PSO run (what the clusters drew); alone, the one row.
-    const std::uint32_t rows = tessyGbufFrame_ ? tessyGbufRows_ * tessyCamSplit_ : 1u;
+    const std::uint32_t rows = camGbuf_.tessyGbufFrame_ ? camGbuf_.tessyGbufRows_ * camGbuf_.tessyCamSplit_ : 1u;
     for (std::uint32_t r = 0; r < rows; ++r)
     {
         const std::uint32_t row = kTessyCameraRowSet * render::kShadowViewCeiling + r;
@@ -227,7 +227,7 @@ void ShadowGpuData::RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsComma
     // jittered matrix, SceneRenderer fills it every frame), the lamps by ViewRects, the partitions by their matrices. Not
     // the cluster view (it culls nothing).
     const bool rectCull = tessy::g_clusterCull && (sun ? (partitionSrv.ptr != 0 && sunTexels > 0.0f)
-                                                       : camera ? (byRun && camHzbParams_.gCamViewRect[2] > 0)
+                                                       : camera ? (byRun && camGbuf_.camHzbParams_.gCamViewRect[2] > 0)
                                                                 : viewRect_.Valid());
     if (rectCull) { c.gFlags |= kFlagRectCull; }
     c.gRectSize.x = c.gRectSize.y = sun ? sunTexels : 0.0f;
@@ -243,7 +243,7 @@ void ShadowGpuData::RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsComma
     // N5: the camera's runs test their clusters against last frame's pyramid too, when the two-pass HZB is on.
     const bool camHzb = byRun && dec.tessyCamHzb;
     c.gCamDeferCap = camHzb ? kTessyCamDeferCap : 0u;
-    CameraHzbParams hzb = camHzbParams_;
+    CameraHzbParams hzb = camGbuf_.camHzbParams_;
     hzb.gCamHzbOn = camHzb ? 1u : 0u;
     // The camera's runs are a handful of groups with thousands of tests each: the 1024-thread twin. (The SDSM partitions
     // are split instead -- 16 groups a partition, each a slice of its virtual groups.)
@@ -258,14 +258,14 @@ void ShadowGpuData::RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsComma
     rc.cbv[0] = cb0.gpu;
     rc.cbv[1] = cb1.gpu;
     // A volatile table has no holes: the placeholders the cull uses where a frame has no pyramid / no run table.
-    const D3D12_CPU_DESCRIPTOR_HANDLE prevHzb = (camHzb && camHzbPrevSrv_.ptr != 0) ? camHzbPrevSrv_ : renderer->GetDeferredForFrame().shadowSRV;
+    const D3D12_CPU_DESCRIPTOR_HANDLE prevHzb = (camHzb && camGbuf_.camHzbPrevSrv_.ptr != 0) ? camGbuf_.camHzbPrevSrv_ : renderer->GetDeferredForFrame().shadowSRV;
     rc.srvTable[0] = renderer->StageSrvUavTable({ InstanceReadSrv(f), sun ? frustumSrv : viewFrustums_.Srv(f), TessyClusterSrv(), TessyVgSrv(), GroupLodMegaSrv(),
-                                                  tessyVgRun_.Valid() ? tessyVgRun_.Srv(f) : TessyVgSrv(), // read by the camera's runs alone
+                                                  camGbuf_.tessyVgRun_.Valid() ? camGbuf_.tessyVgRun_.Srv(f) : TessyVgSrv(), // read by the camera's runs alone
                                                   prevHzb, TessyClusterLodSrv(), TessyDagGroupSrv(), CasterLodSrv(f),
                                                   TessyDagLevelSrv(), TessyDagSphereSrv(),
                                                   viewDag_.Valid() ? viewDag_.Srv(f) : TessyDagSphereSrv(), // N7e: t12
                                                   // t13: the runs' command order, read by the camera's runs alone
-                                                  tessyRunCmds_.Valid() ? tessyRunCmds_.Srv(f) : TessyVgSrv(),
+                                                  camGbuf_.tessyRunCmds_.Valid() ? camGbuf_.tessyRunCmds_.Srv(f) : TessyVgSrv(),
                                                   // t14 / t15: tessy.clusterCull's matrices -- the partitions (the sun's
                                                   // row set), the lamps' views (placeholders where unread)
                                                   partitionSrv.ptr != 0 ? partitionSrv : TessyVgSrv(),

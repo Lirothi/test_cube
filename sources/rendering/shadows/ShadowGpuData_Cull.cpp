@@ -78,17 +78,17 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
     // next pass that touches them (measured: VsmPageRender reading IndirectArgs right after a
     // level switch, when the cull bails on count_ == 0).
     CullDecisions dec{};
-    cmdFrameReady_ = false; // A6: decided below for this frame; a frame the cull skips has no merged draws
-    cmdMerge_ = { false, false };
+    camGbuf_.cmdFrameReady_ = false; // A6: decided below for this frame; a frame the cull skips has no merged draws
+    camGbuf_.cmdMerge_ = { false, false };
     localCompactFrame_ = false; // S6a: likewise -- a frame the cull skips has no compacted rows
     tessyAtlas_.tessySunFrame_ = false;     // tessy.sdsm: decided by Main_SdsmCull's builder, after this one
     tessyAtlas_.tessyCountersCleared_ = false;
     localCompactViews_ = 0;
     localSplitFrame_ = false;   // S7: and no static rows
     tessyAtlas_.tessyViewFrame_ = false;    // Tessy: and no cluster view for Main_DebugDraw
-    tessyGbufFrame_ = false;    // Tessy N5: and no cluster G-buffer
-    tessyGbufRows_ = 0;
-    tessyCamHzbFrame_ = false;
+    camGbuf_.tessyGbufFrame_ = false;    // Tessy N5: and no cluster G-buffer
+    camGbuf_.tessyGbufRows_ = 0;
+    camGbuf_.tessyCamHzbFrame_ = false;
     if (!cullClearMat_ || !cullMat_) { return dec; }
     if (count_ == 0 || numMeshGroups_ == 0) { return dec; }
     // S9e: `--set shadow.cullValidate:1` -- the one-shot validation once more, at whatever the view is now.
@@ -124,8 +124,8 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
     // S4: the camera row -- Scene's decision for the frame, provided the camera rings exist and
     // this frame's tables put something in a bucket. Independent of the validation frame: the
     // camera row is validated against its own snapshot (see below).
-    dec.gbuffer = gbufferIndirectFrame_ && camArgs_.Valid() && camVisibleList_.Valid() && perGroupVgCam_.Valid() &&
-                  casterCam_.Valid() && casterFade_.Valid() && numVirtualGroups_ > 0 && camListCount_ > 0;
+    dec.gbuffer = camGbuf_.gbufferIndirectFrame_ && camGbuf_.camArgs_.Valid() && camGbuf_.camVisibleList_.Valid() && camGbuf_.perGroupVgCam_.Valid() &&
+                  casterCam_.Valid() && casterFade_.Valid() && numVirtualGroups_ > 0 && camGbuf_.camListCount_ > 0;
     // S5: the camera candidates are also tested against last frame's pyramid when SceneRenderer
     // said the pyramids are live (SetCameraHzb), the post-cull PSO and the rings exist. A frame
     // with an invalid previous pyramid (cut, resize, first frame) still runs the three passes --
@@ -135,10 +135,10 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
     // Tessy's cluster view reads the camera row, so every caster the camera draws must be IN it: pass B (the casters
     // last frame's pyramid hid) does not run while the view is asked for.
     const bool tessyViewWanted = tessy::g_enabled && tessy::g_debugView != 0u && dec.gbuffer;
-    dec.camHzb = !tessyViewWanted && dec.gbuffer && camHzbParams_.gCamHzbOn != 0u && camCullPostMat_ != nullptr &&
-                 camDeferred_.Valid() && camArgsB_.Valid() && camVisibleListB_.Valid() && deferredCount_.Valid() &&
-                 camHzbPrev_ != nullptr && camHzbCur_ != nullptr && camHzbPrevSrv_.ptr != 0 && camHzbCurSrv_.ptr != 0;
-    camHzbThisFrame_ = dec.camHzb;
+    dec.camHzb = !tessyViewWanted && dec.gbuffer && camGbuf_.camHzbParams_.gCamHzbOn != 0u && camGbuf_.camCullPostMat_ != nullptr &&
+                 camGbuf_.camDeferred_.Valid() && camGbuf_.camArgsB_.Valid() && camGbuf_.camVisibleListB_.Valid() && deferredCount_.Valid() &&
+                 camGbuf_.camHzbPrev_ != nullptr && camGbuf_.camHzbCur_ != nullptr && camGbuf_.camHzbPrevSrv_.ptr != 0 && camGbuf_.camHzbCurSrv_.ptr != 0;
+    camGbuf_.camHzbThisFrame_ = dec.camHzb;
     // The matrices and the prev-valid bits as they stand NOW: the Main_CsmHzb builder, which runs
     // after this one and before any record, marks this frame's pyramids built, and a record-time
     // read would take that mark for last frame's.
@@ -157,7 +157,7 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
 
     // Local-light plan S6a: the atlas local views' rows compacted for one ExecuteIndirect each. Atlas modes only (VSM
     // renders the local views from these rows per page), with the mega buffer the compacted records point into. The
-    // draws ask localCompactFrame_, set HERE on the main thread like cmdMerge_ (they record on workers in parallel).
+    // draws ask localCompactFrame_, set HERE on the main thread like camGbuf_.cmdMerge_ (they record on workers in parallel).
     {
         const std::uint32_t views = activeViews_ > render::kShadowViewCascades ? activeViews_ - render::kShadowViewCascades : 0u;
         dec.localCompact = render::g_localShadowCompact && !render::VsmActive() && views > 0u &&
@@ -247,46 +247,46 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
         const bool readbackWanted = validator_.Idle() && !IsGiIndirectActive() &&
                                     ctx.renderer->GetTotalFrameNumber() > render::kFrameCount;
         const bool wireframe = ctx.renderer->GetWireframeMode();
-        const std::uint32_t rows = static_cast<std::uint32_t>(cmdRuns_.size());
+        const std::uint32_t rows = static_cast<std::uint32_t>(camGbuf_.cmdRuns_.size());
         // Each run culled by `split` groups (tessy.camSplit), a row each: pass A's rows are rows x split.
         const std::uint32_t split = std::clamp(tessy::g_camSplit, 1u, kTessyCamSplitMax);
         // N7d: the DAG's cut reaches the camera only through the clusters, so tessy.lod turns them on for itself.
         const bool dagWanted = tessy::g_lod && tessyTables_.DagGroups() > 0u;
         dec.tessyGBuffer = tessy::g_enabled && (tessy::g_gbuffer || dagWanted) && dec.gbuffer && !readbackWanted && !wireframe &&
-                           filled && tessyGbufTwins_ > 0 && tessyAtlas_.tessyAtlasCullMat_ && tessyAtlas_.tessyAtlasHeap_ &&
+                           filled && camGbuf_.tessyGbufTwins_ > 0 && tessyAtlas_.tessyAtlasCullMat_ && tessyAtlas_.tessyAtlasHeap_ &&
                            rows <= kTessyCamRunsMax && rows * split <= render::kShadowViewCeiling && numVirtualGroups_ <= 0x10000u &&
                            ctx.renderer->RhiDevice().DispatchMeshCommandSignature() != nullptr;
         dec.tessyCamRows = dec.tessyGBuffer ? rows : 0u;
         dec.tessyCamSplit = dec.tessyGBuffer ? split : 1u;
-        tessyGbufFrame_ = dec.tessyGBuffer;
-        tessyGbufRows_ = dec.tessyCamRows;
-        tessyCamSplit_ = dec.tessyCamSplit;
+        camGbuf_.tessyGbufFrame_ = dec.tessyGBuffer;
+        camGbuf_.tessyGbufRows_ = dec.tessyCamRows;
+        camGbuf_.tessyCamSplit_ = dec.tessyCamSplit;
         // The camera's two-pass HZB on: the clusters the previous pyramid hid wait for pass B (pass A's rows end where
         // pass B's begin: a run's pass-A slices and its pass-B row must fit the row set).
-        dec.tessyCamHzb = tessy::g_gbufferHzb && dec.tessyGBuffer && dec.camHzb && tessyCameraPostMat_ &&
+        dec.tessyCamHzb = tessy::g_gbufferHzb && dec.tessyGBuffer && dec.camHzb && camGbuf_.tessyCameraPostMat_ &&
                           tessyAtlas_.tessyCamDeferred_.Get() && rows * (split + 1u) <= render::kShadowViewCeiling;
-        tessyCamHzbFrame_ = dec.tessyCamHzb;
+        camGbuf_.tessyCamHzbFrame_ = dec.tessyCamHzb;
         // N7d: the camera position LodSelect selected the tiers from, and its projection of an error: pixels per unit at
         // depth 1 over lod.pixelError and lod.distanceScale (a discrete LOD of the same deviation switches where this
         // cut does -- ViewDistance + R).
         dec.tessyCamDag = dec.tessyGBuffer && dagWanted;
-        tessyCamDagFrame_ = dec.tessyCamDag;
-        if (!readbackWanted && dec.tessyCamDag != tessyCamDagLogged_)
+        camGbuf_.tessyCamDagFrame_ = dec.tessyCamDag;
+        if (!readbackWanted && dec.tessyCamDag != camGbuf_.tessyCamDagLogged_)
         {
             LOG_INFO(logging::LogCategory::RenderShadow, "tessy.lod: the camera draws {} (frame {})",
                      dec.tessyCamDag ? "the cluster DAG's cut" : "the discrete LODs", ctx.renderer->GetTotalFrameNumber());
-            tessyCamDagLogged_ = dec.tessyCamDag;
+            camGbuf_.tessyCamDagLogged_ = dec.tessyCamDag;
         }
         // The camera's eye and DAG threshold -- tessy.lodPixelError, the DAG's own pixel error (the discrete LODs keep
         // lod.pixelError). Kept every frame, drawn or not: the SDSM partitions and the VSM clipmap pages cut it the same way.
-        tessyDagCamFrame_[0] = lastCameraPos_.x;
-        tessyDagCamFrame_[1] = lastCameraPos_.y;
-        tessyDagCamFrame_[2] = lastCameraPos_.z;
-        tessyDagCamFrame_[3] = render::g_lodPixelsPerUnit / std::max(tessy::g_lodPixelError, 1e-3f) /
+        camGbuf_.tessyDagCamFrame_[0] = lastCameraPos_.x;
+        camGbuf_.tessyDagCamFrame_[1] = lastCameraPos_.y;
+        camGbuf_.tessyDagCamFrame_[2] = lastCameraPos_.z;
+        camGbuf_.tessyDagCamFrame_[3] = render::g_lodPixelsPerUnit / std::max(tessy::g_lodPixelError, 1e-3f) /
                                std::max(render::g_lodDistanceScale, 1e-3f);
         if (dec.tessyCamDag)
         {
-            for (int i = 0; i < 4; ++i) { dec.tessyDagCam[i] = tessyDagCamFrame_[i]; }
+            for (int i = 0; i < 4; ++i) { dec.tessyDagCam[i] = camGbuf_.tessyDagCamFrame_[i]; }
         }
         const char* verdict = dec.tessyGBuffer ? (tessy::g_gbuffer ? "on" : "on (tessy.lod: the DAG's cut is drawn by clusters)")
             : !tessy::g_enabled ? "off (tessy.enabled 0)"
@@ -295,13 +295,13 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
             : readbackWanted ? nullptr // the one validation frame: not an event
             : wireframe ? "classic -- wireframe"
             : !TessyReady() ? "classic -- no caster mesh has clusters"
-            : tessyGbufTwins_ == 0 ? "classic -- no G-buffer PSO run has a mesh shader twin (no mesh shader tier, raster.bindless off, or the builds failed)"
+            : camGbuf_.tessyGbufTwins_ == 0 ? "classic -- no G-buffer PSO run has a mesh shader twin (no mesh shader tier, raster.bindless off, or the builds failed)"
             : "classic -- the buffers, the kernel or the DispatchMesh signature are missing";
-        if (verdict) { tessyGbufVerdict_ = verdict; }
-        if (verdict && verdict != tessyGbufLogged_)
+        if (verdict) { camGbuf_.tessyGbufVerdict_ = verdict; }
+        if (verdict && verdict != camGbuf_.tessyGbufLogged_)
         {
             LOG_INFO(logging::LogCategory::RenderShadow, "tessy.gbuffer: {} (frame {})", verdict, ctx.renderer->GetTotalFrameNumber());
-            tessyGbufLogged_ = verdict;
+            camGbuf_.tessyGbufLogged_ = verdict;
         }
     }
 
@@ -348,22 +348,22 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
     if (dec.gbuffer)
     {
         // S4: the camera's pair, written here, consumed by Main_GBuffer's indirect pass.
-        ctx.Use(camArgs_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        ctx.Use(camVisibleList_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        ctx.Use(camGbuf_.camArgs_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        ctx.Use(camGbuf_.camVisibleList_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         // A6: the merged commands the expand kernel writes after the camera cull. The decision the
         // record bodies (RecordCull's expand, the G-buffer pass's draws) both read.
-        cmdMerge_[0] = cmdFrameReady_ && camCmds_.Valid();
-        if (cmdMerge_[0]) { ctx.Use(camCmds_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
+        camGbuf_.cmdMerge_[0] = camGbuf_.cmdFrameReady_ && camGbuf_.camCmds_.Valid();
+        if (camGbuf_.cmdMerge_[0]) { ctx.Use(camGbuf_.camCmds_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
     }
     if (dec.camHzb)
     {
         // S5: the deferred list (written here), pass B's pair (seeded here, filled by the post
         // cull), last frame's pyramid (read). The previous frame slot's pyramid rests NON_PIXEL
         // (Main_Hzb's restore), so this is a no-op transition on a steady frame.
-        ctx.Use(camDeferred_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        ctx.Use(camArgsB_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        ctx.Use(camVisibleListB_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        ctx.Use(camHzbPrev_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        ctx.Use(camGbuf_.camDeferred_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        ctx.Use(camGbuf_.camArgsB_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        ctx.Use(camGbuf_.camVisibleListB_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        ctx.Use(camGbuf_.camHzbPrev_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     }
 
     // Unified instance/bounds: uploaded, then scattered into, then read by the cull. The NESTING
@@ -455,7 +455,7 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
     {
         // S4: the camera row rides behind the shadow rows in the same readback; S5: the counters
         // behind that (the deferred entries the camera row is short by).
-        validator_.EnsureReadback(ctx.renderer->GetDevice(), indirectArgs_.regionBytes + camArgs_.regionBytes + kHzbStatsBytes);
+        validator_.EnsureReadback(ctx.renderer->GetDevice(), indirectArgs_.regionBytes + camGbuf_.camArgs_.regionBytes + kHzbStatsBytes);
         dec.readback = validator_.Readback() != nullptr;
     }
     if (dec.readback)
@@ -473,7 +473,7 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
         ctx.NextPoint();
         dec.valCopy = ctx.usePoint ? *ctx.usePoint : 0u;
         ctx.Use(indirectArgs_.buffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-        if (dec.gbuffer) { ctx.Use(camArgs_.buffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE); }
+        if (dec.gbuffer) { ctx.Use(camGbuf_.camArgs_.buffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE); }
         if (dec.camHzb) { ctx.Use(deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE); }
     }
     ctx.NextPoint();
@@ -509,9 +509,9 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
     }
     if (dec.gbuffer)
     {
-        ctx.Use(camArgs_.buffer.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-        ctx.Use(camVisibleList_.buffer.Get(), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
-        if (cmdMerge_[0]) { ctx.Use(camCmds_.buffer.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT); } // A6
+        ctx.Use(camGbuf_.camArgs_.buffer.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        ctx.Use(camGbuf_.camVisibleList_.buffer.Get(), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
+        if (camGbuf_.cmdMerge_[0]) { ctx.Use(camGbuf_.camCmds_.buffer.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT); } // A6
     }
     // S5: the counters back to UAV after the validation copy (the post cull adds to them); the
     // deferred list and pass B's pair stay UAV for the post cull, which consumes them.
@@ -723,31 +723,31 @@ void ShadowGpuData::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl
     {
         auto writeCBCam = [&](std::uint8_t* dst) { const ShadowCullCB c = clearCB(1u, camView); std::memcpy(dst, &c, sizeof(c)); };
         RecordComputeDispatch(renderer, cl, cullClearMat_.get(), cbSize, writeCBCam,
-            { perGroupVgCam_.Srv(f) },
+            { camGbuf_.perGroupVgCam_.Srv(f) },
             { cullUav_[7 * render::kFrameCount + f], cullUav_[2 * render::kFrameCount + f], deferredCountUav() },
             noSampler,
             numGroups, 1,
-            camArgs_.buffer.Get());
+            camGbuf_.camArgs_.buffer.Get());
         // S5: pass B's args, the same seed (the post cull bumps their InstanceCount).
         if (dec.camHzb)
         {
             RecordComputeDispatch(renderer, cl, cullClearMat_.get(), cbSize, writeCBCam,
-                { perGroupVgCam_.Srv(f) },
+                { camGbuf_.perGroupVgCam_.Srv(f) },
                 { cullUav_[10 * render::kFrameCount + f], cullUav_[2 * render::kFrameCount + f], deferredCountUav() },
                 noSampler,
                 numGroups, 1,
-                camArgsB_.buffer.Get());
+                camGbuf_.camArgsB_.buffer.Get());
         }
     }
     // S5: last frame's camera pyramid (t12) and the deferred list (u6); placeholders when off.
     // The CB says `on = 0` then, and the shader never reads either.
-    const D3D12_CPU_DESCRIPTOR_HANDLE camHzbPrevSrv = (dec.camHzb && camHzbPrevSrv_.ptr != 0) ? camHzbPrevSrv_ : renderer->GetDeferredForFrame().shadowSRV;
+    const D3D12_CPU_DESCRIPTOR_HANDLE camHzbPrevSrv = (dec.camHzb && camGbuf_.camHzbPrevSrv_.ptr != 0) ? camGbuf_.camHzbPrevSrv_ : renderer->GetDeferredForFrame().shadowSRV;
     const D3D12_CPU_DESCRIPTOR_HANDLE camDeferredUav = cullUav_[9 * render::kFrameCount + f];
-    CameraHzbParams camHzb = camHzbParams_;
+    CameraHzbParams camHzb = camGbuf_.camHzbParams_;
     camHzb.gCamHzbOn = dec.camHzb ? 1u : 0u;
     // S4: the camera tables of the cull (t9..t11, u4/u5); placeholders on a frame without the
     // camera row (the shader never reads them then, the table just may not have holes).
-    const D3D12_CPU_DESCRIPTOR_HANDLE camGroupSrv = (dec.gbuffer && perGroupVgCam_.Valid()) ? perGroupVgCam_.Srv(f) : perGroupVg_.Srv(f);
+    const D3D12_CPU_DESCRIPTOR_HANDLE camGroupSrv = (dec.gbuffer && camGbuf_.perGroupVgCam_.Valid()) ? camGbuf_.perGroupVgCam_.Srv(f) : perGroupVg_.Srv(f);
     const D3D12_CPU_DESCRIPTOR_HANDLE camFlagSrv = (dec.gbuffer && casterCam_.Valid()) ? casterCam_.Srv(f) : casterGroup_.Srv(0);
     const D3D12_CPU_DESCRIPTOR_HANDLE camFadeSrv = (dec.gbuffer && casterFade_.Valid()) ? casterFade_.Srv(f) : casterGroup_.Srv(0);
 
@@ -814,8 +814,8 @@ void ShadowGpuData::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl
     if (dec.tessyGBuffer || dec.tessyView)
     {
         GPU_SCOPE(cl, ProfilerScopes::kTessyCameraCull);
-        renderer->UAVBarrier(cl, camArgs_.buffer.Get());
-        renderer->UAVBarrier(cl, camVisibleList_.buffer.Get());
+        renderer->UAVBarrier(cl, camGbuf_.camArgs_.buffer.Get());
+        renderer->UAVBarrier(cl, camGbuf_.camVisibleList_.buffer.Get());
         RecordTessyAtlasCull(renderer, cl, dec, kTessyCameraRowSet);
     }
     if (dec.localCompact)
@@ -840,9 +840,9 @@ void ShadowGpuData::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl
 
     // A6: pair the camera cull's counts with the PSO-sorted static part into the bindless commands
     // (pass A). The cull's InterlockedAdds on the camera args have to land before the kernel reads.
-    if (dec.gbuffer && cmdMerge_[0])
+    if (dec.gbuffer && camGbuf_.cmdMerge_[0])
     {
-        renderer->UAVBarrier(cl, camArgs_.buffer.Get());
+        renderer->UAVBarrier(cl, camGbuf_.camArgs_.buffer.Get());
         RecordGBufferCommandExpand(renderer, cl, /*passB=*/false);
     }
 
@@ -857,13 +857,13 @@ void ShadowGpuData::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl
                              static_cast<UINT64>(f) * indirectArgs_.regionBytes, indirectArgs_.regionBytes);
         if (dec.gbuffer)
         {
-            cl->CopyBufferRegion(validator_.Readback(), indirectArgs_.regionBytes, camArgs_.buffer.Get(),
-                                 static_cast<UINT64>(f) * camArgs_.regionBytes, camArgs_.regionBytes);
+            cl->CopyBufferRegion(validator_.Readback(), indirectArgs_.regionBytes, camGbuf_.camArgs_.buffer.Get(),
+                                 static_cast<UINT64>(f) * camGbuf_.camArgs_.regionBytes, camGbuf_.camArgs_.regionBytes);
         }
         // S5: the counters as the main cull left them -- [9] is what the camera row is short by.
         if (dec.camHzb)
         {
-            cl->CopyBufferRegion(validator_.Readback(), indirectArgs_.regionBytes + camArgs_.regionBytes, deferredCount_.buffer.Get(),
+            cl->CopyBufferRegion(validator_.Readback(), indirectArgs_.regionBytes + camGbuf_.camArgs_.regionBytes, deferredCount_.buffer.Get(),
                                  static_cast<UINT64>(f) * deferredCount_.regionBytes, kHzbStatsBytes);
         }
     }
@@ -922,7 +922,7 @@ ShadowGpuData::DirectionalCullDecisions ShadowGpuData::PrepareDirectionalCullPas
         const bool pso = (tessyAtlas_.tessyCameraCullMat_ || tessyAtlas_.tessyAtlasCullMat_) && sunMat && sunMat->GetPipelineState();
         // tessy.lod turns the partitions' clusters on for itself, as it does the camera's: the cut reaches the shadow only
         // through them.
-        const bool sunWanted = tessy::g_sdsm || tessyCamDagFrame_;
+        const bool sunWanted = tessy::g_sdsm || camGbuf_.tessyCamDagFrame_;
         dec.tessySun = tessy::g_enabled && sunWanted && TessyReady() && pso && tessyAtlas_.tessyAtlasHeap_ &&
                        views <= render::kShadowViewCeiling && ctx.renderer->RhiDevice().DispatchMeshCommandSignature() != nullptr;
         tessyAtlas_.tessySunFrame_ = dec.tessySun;
@@ -931,8 +931,8 @@ ShadowGpuData::DirectionalCullDecisions ShadowGpuData::PrepareDirectionalCullPas
         // main view picked) -- with their discrete tier a far palm's shadow had LOD3's thinned fronds under a crown the
         // camera drew from the cut (wind_test aerial: 2.4 % of the frame over 8 levels, the floor 0-0.7 %). It costs the
         // SDSM cull + draw 0.015-0.06 ms (finer casters); tessy.sunCut:0 = the discrete tier, the A/B.
-        dec.tessySunDag = dec.tessySun && tessyCamDagFrame_ && tessy::g_sunCameraCut;
-        for (int i = 0; i < 4; ++i) { dec.tessyDagCam[i] = tessyDagCamFrame_[i]; }
+        dec.tessySunDag = dec.tessySun && camGbuf_.tessyCamDagFrame_ && tessy::g_sunCameraCut;
+        for (int i = 0; i < 4; ++i) { dec.tessyDagCam[i] = camGbuf_.tessyDagCamFrame_[i]; }
         tessyAtlas_.tessySunVerdict_ = dec.tessySun ? (dec.tessySunDag ? "on (the camera's DAG cut)" : "on")
             : !tessy::g_enabled ? "off (tessy.enabled 0)"
             : !sunWanted ? "off (tessy.sdsm 0)"

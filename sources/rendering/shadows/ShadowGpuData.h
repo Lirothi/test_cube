@@ -19,9 +19,9 @@
 #include "rendering/shadows/ShadowCullValidator.h" // R19.1: the cull validator's state
 #include "rendering/shadows/TessyClusterTables.h"  // R19.2a: Tessy's cluster tables
 #include "rendering/shadows/TessyAtlas.h"          // R19.2b: the Tessy atlas
+#include "rendering/shadows/CameraIndirectGBuffer.h" // R19.3: the camera's indirect G-buffer
 #include "rendering/shadows/VirtualShadowMap.h" // vsm::kMaxMeshGroups (the per-group override table)
 #include "shaders/shared/shader_types.h"
-#include "shaders/shared/camera_hzb.h" // CameraHzbParams's fields, once (R5.3)
 
 class Renderer;
 class GpuIdlePoint; // R8.1: rendering/core/GpuIdlePoint.h
@@ -280,8 +280,8 @@ public:
     // the camera occlusion verdict (S3a) and the chunk mask (S1) through per-caster flags, and
     // draws a crossfading caster in BOTH LOD buckets (the CPU path's two draws).
     // Once per frame from Scene, BEFORE PrepareViews: run the indirect G-buffer this frame?
-    void SetGBufferIndirect(bool on) { gbufferIndirectFrame_ = on; }
-    bool GBufferIndirectThisFrame() const { return gbufferIndirectFrame_; }
+    void SetGBufferIndirect(bool on) { camGbuf_.gbufferIndirectFrame_ = on; }
+    bool GBufferIndirectThisFrame() const { return camGbuf_.gbufferIndirectFrame_; }
     // The registry has eligible objects and the camera rings: what Scene asks before switching on.
     bool GBufferIndirectReady() const;
     std::uint32_t GBufferIndirectEligibleCasters() const { return eligibleCasterCount_; }
@@ -311,16 +311,8 @@ public:
     // upload batch. Anything else that needs the group registry refreshed wants that pair too.
 
     // ---- Occlusion plan S5: the camera's two-pass HZB occlusion ---------------------------------
-    // Mirrors CameraHzbCB (b2 of shadow_cull_cs.hlsl, b1 of cam_cull_post_cs.hlsl).
-    struct CameraHzbParams
-    {
-        // shaders/shared/camera_hzb.h (architecture plan R5.3): the fields, once for HLSL and C++.
-        using float4x4 = shader_shared::float4x4;
-        using int4 = shader_shared::int4;
-        using uint = shader_shared::uint;
-        using uint2 = shader_shared::uint2;
-        CAMERA_HZB_FIELDS
-    };
+    // R19.3: the camera's records are CameraIndirectGBuffer's (CameraIndirectGBuffer.h).
+    using CameraHzbParams = CameraIndirectGBuffer::CameraHzbParams;
     static_assert(sizeof(CameraHzbParams) == 288, "CameraHzbCB layout");
     // Once per frame from SceneRenderer::DecideFrame, before the graph is built: the matrices,
     // the validity of the previous pyramid and the two pyramids' resources (prev = the previous
@@ -329,7 +321,7 @@ public:
                       ID3D12Resource* curHzb, D3D12_CPU_DESCRIPTOR_HANDLE curHzbSrv);
     // Decided by PrepareCullPass: the main cull deferred against the previous pyramid this frame,
     // so Main_HzbA / Main_CamCullPost / Main_GBufferB run.
-    bool CamHzbThisFrame() const { return camHzbThisFrame_; }
+    bool CamHzbThisFrame() const { return camGbuf_.camHzbThisFrame_; }
     struct CamCullPostDecisions
     {
         bool active = false;
@@ -380,14 +372,14 @@ public:
     const char* TessyViewVerdict() const { return tessyAtlas_.tessyViewVerdict_; }
     // Tessy N5: the camera's G-buffer by clusters this frame, its verdict, and of the merged runs how many have a mesh
     // shader twin (the rest stay classic).
-    bool TessyGBufferThisFrame() const { return tessyGbufFrame_; }
-    const char* TessyGBufferVerdict() const { return tessyGbufVerdict_; }
-    bool TessyCameraDagThisFrame() const { return tessyCamDagFrame_; } // N7d: the camera's runs took the DAG's cut
+    bool TessyGBufferThisFrame() const { return camGbuf_.tessyGbufFrame_; }
+    const char* TessyGBufferVerdict() const { return camGbuf_.tessyGbufVerdict_; }
+    bool TessyCameraDagThisFrame() const { return camGbuf_.tessyCamDagFrame_; } // N7d: the camera's runs took the DAG's cut
     // The camera's eye (xyz) and DAG threshold (w: pixels per unit at distance 1 over tessy.lodPixelError), every frame --
     // the cut the VSM clipmap pages take under tessy.vsmCameraCut (the SDSM partitions' under tessy.sunCut).
-    const float* TessyDagCamThisFrame() const { return tessyDagCamFrame_; }
-    std::uint32_t TessyGBufferRuns() const { return tessyGbufTwins_; }
-    std::uint32_t TessyGBufferRunsTotal() const { return static_cast<std::uint32_t>(cmdRuns_.size()); }
+    const float* TessyDagCamThisFrame() const { return camGbuf_.tessyDagCamFrame_; }
+    std::uint32_t TessyGBufferRuns() const { return camGbuf_.tessyGbufTwins_; }
+    std::uint32_t TessyGBufferRunsTotal() const { return static_cast<std::uint32_t>(camGbuf_.cmdRuns_.size()); }
     // Draws the camera row's records in colour into the bound scene colour + depth (Main_DebugDraw). `viewCB` = the
     // camera's G-buffer PerView (BuildGBufferViewCB). False when the view is off this frame.
     bool RecordTessyView(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB);
@@ -814,35 +806,11 @@ private:
     static constexpr std::uint32_t kTessyCamDeferCap = TessyAtlas::kTessyCamDeferCap;
     TessyAtlas tessyAtlas_; // R19.2b: the atlas's buffers, heap, materials, the frame's decisions, the stats readback
     D3D12_CPU_DESCRIPTOR_HANDLE TessyAtlasDescriptor(UINT frame, UINT slot) const { return tessyAtlas_.Descriptor(frame, slot); }
-    std::shared_ptr<Material> tessyCameraPostMat_;      // tessy_camera_post_cs.hlsl: N5's pass B retest
-    bool tessyCamHzbFrame_ = false;                     // PrepareCullPass's decision: Main_CamCullPost / GBufferB read it
-    bool tessyCamDagFrame_ = false;                     // N7d: PrepareCullPass's decision (the readouts, the sun's cut)
-    float tessyDagCamFrame_[4] = {};                    // ...and its camera + threshold (CullDecisions::tessyDagCam)
-    bool tessyCamDagLogged_ = false;                    // ...as last logged (an event on each change)
+    CameraIndirectGBuffer camGbuf_; // R19.3: the camera's indirect G-buffer -- its rows, HZB, merged commands, Tessy twins
     std::shared_ptr<Material> tessyAtlasMeshMat_;       // shadow_indirect_csm.hlsl TESSY_ATLAS_MS (+ linear twins)
     std::shared_ptr<Material> tessyAtlasMeshMaskedMat_;
     bool tessyAtlasFrame_ = false;                      // PrepareCullPass's decision, read by the draws (workers)
     D3D12_GPU_DESCRIPTOR_HANDLE TessyAtlasDrawTable(Renderer* renderer, UINT f); // stages tessyAtlas_.tessyAtlasTable_ once a frame
-    // ---- Tessy N5: the camera's G-buffer by clusters ----
-    // Per merged run (cmdRuns_): its mesh shader twin -- the run's own desc with TESSY_GBUFFER_MS (gbuffer_indirect.hlsl);
-    // null for a table PSO's run or a failed build (that run's groups stay classic). Built on the first frame after the
-    // command order changes (BuildGBufferCommandOrder_), whatever tessy::g_gbuffer says (plan 4.7: no hitch to switch).
-    std::vector<std::shared_ptr<Material>> tessyGbufMats_;
-    bool tessyGbufMatsDirty_ = true;
-    std::uint32_t tessyGbufTwins_ = 0;
-    std::vector<std::uint32_t> tessyVgRunCpu_;   // per virtual group: its run's camera row, or ~0 (classic)
-    Ring tessyVgRun_;                            // per frame: tessyVgRunCpu_ (the kernel's t5)
-    // Per run {its first command, its commands} at [2r], [2r + 1], then the commands' virtual groups in the merged order
-    // (cmdOrder_): the kernel's t13, so the camera's runs lay their records out in the classic draw's order (coplanar
-    // surfaces of two meshes resolve the depth test as they did).
-    std::vector<std::uint32_t> tessyRunCmdsCpu_;
-    Ring tessyRunCmds_;
-    Ring tessyGroupSurface_;                     // per frame, per mesh group: MaterialSurfaceParamsGpu (the twins' t13)
-    bool tessyGbufFrame_ = false;                // PrepareCullPass's decision, read by the G-buffer pass (a worker)
-    std::uint32_t tessyGbufRows_ = 0;            // this frame's camera runs
-    std::uint32_t tessyCamSplit_ = 1;            // ...each culled by this many groups, a row each (pass A: runs x split rows)
-    const char* tessyGbufVerdict_ = "off";
-    const char* tessyGbufLogged_ = nullptr;
     void EnsureTessyGBufferMaterials_(Renderer* renderer);
     bool FillTessyGBufferForFrame_(Renderer* renderer); // this frame's VgRun and the groups' SurfaceParams
     void RecordTessyGBufferDraws_(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB,
@@ -885,51 +853,13 @@ private:
     std::vector<std::uint8_t> casterEligible_;    // per caster id (static after Rebuild)
     std::vector<std::uint32_t> casterCamCpu_;     // per caster per frame: bit0 eligible, bit1 skip (occluded / chunk masked)
     std::vector<float> casterFadeCpu_;            // per caster per frame: crossfade weight (> 0: two buckets)
-    std::vector<std::uint32_t> vgCamCount_;       // per virtual group: camera candidates this frame (fading counted twice)
     Ring casterCam_;                              // per frame uint, region f
     Ring casterFade_;                             // per frame float, region f
-    Ring perGroupVgCam_;                          // per frame uint4 {base, indexCount, lodRelStart, count}
-    UavRing camArgs_;                             // per virtual group D3D12_DRAW_INDEXED_ARGUMENTS
-    UavRing camVisibleList_;                      // 2 x casters (a fading caster occupies two slots)
-    // S5: the camera's deferred list (casters last frame's pyramid hid) and pass B's own pair.
-    UavRing camDeferred_;
-    UavRing camArgsB_;
-    UavRing camVisibleListB_;
-    CameraHzbParams camHzbParams_{};
-    ID3D12Resource* camHzbPrev_ = nullptr;        // the previous frame slot's pyramid (NON_PIXEL at rest)
-    ID3D12Resource* camHzbCur_ = nullptr;         // this frame slot's pyramid
-    D3D12_CPU_DESCRIPTOR_HANDLE camHzbPrevSrv_{};
-    D3D12_CPU_DESCRIPTOR_HANDLE camHzbCurSrv_{};
-    bool camHzbThisFrame_ = false;
-    std::shared_ptr<Material> camCullPostMat_;    // cam_cull_post_cs.hlsl
-    // A6 merged indirect: one command per (static group with a drawable material, LOD), ordered by
-    // PSO so a run is one ExecuteIndirect. Built at Rebuild; the static part is refilled per frame.
-    struct GBufferCmdRun
-    {
-        Material* mat = nullptr;
-        MaterialData* md = nullptr; // the run's first group's material (the sampler comes from it)
-        std::uint32_t first = 0;    // first command of the run
-        std::uint32_t count = 0;
-    };
-    std::vector<std::uint32_t> cmdOrder_;         // command k -> virtual group
-    std::vector<DirectX::XMUINT4> cmdGeom_;       // 2 per command: {vbVA lo, hi, size, stride} {ibVA lo, hi, size, format} (static after Rebuild)
-    std::vector<GBufferCmdRun> cmdRuns_;
-    Ring cmdStatic_;                              // per frame: 3 x uint4 per command (the expand kernel's input)
-    UavRing camCmds_;                             // per frame: 64 B per command, pass A (rests INDIRECT_ARGUMENT)
-    UavRing camCmdsB_;                            // pass B
-    std::shared_ptr<Material> gbufferCmdExpandMat_; // gbuffer_indirect_expand_cs.hlsl
-    bool cmdFrameReady_ = false;                  // this frame's static part is written (PrepareCullPass)
-    // [passB]: decided on the main thread by the pass builders (PrepareCullPass / PrepareCamCullPostPass):
-    // the expand kernel records and the draws merge. NOT set at record time -- the G-buffer passes
-    // record on workers in parallel with the cull passes, so a record-time flag is a race.
-    std::array<bool, 2> cmdMerge_{};
-    std::uint32_t cmdCountFrame_ = 0;
+    using GBufferCmdRun = CameraIndirectGBuffer::GBufferCmdRun; // R19.3
     void BuildGBufferCommandOrder_();
     void RecordIndirectGBufferStats_(bool passB, std::uint32_t mergedCalls, std::uint32_t mergedCmds,
                                      std::uint32_t perGroupDraws) const;
-    bool gbufferIndirectFrame_ = false;           // Scene's decision for this frame
     std::uint32_t eligibleCasterCount_ = 0;
-    std::uint32_t camListCount_ = 0;              // this frame's camera candidates (sum of vgCamCount_)
     bool hzbCullThisFrame_ = false;              // PrepareCullPass's decision, for the S5b builders
     // The cull shaders' b1, filled by PrepareCullPass -- at BUILDER time, before the Main_CsmHzb
     // builder marks this frame's pyramids built. Filling it at record time read the mark of the
@@ -966,7 +896,7 @@ private:
     // S4: [7k..8k)=camArgs (RAW), [8k..9k)=camVisibleList,
     // S5: [9k..10k)=camDeferred, [10k..11k)=camArgsB (RAW), [11k..12k)=camVisibleListB.
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> cullUavHeap_;
-    // A6: 12 = camCmds_ RAW, 13 = camCmdsB_ RAW; S6a: 14 localArgs_, 15 localCounts_; S7: 16 staticArgs_ RAW,
+    // A6: 12 = camGbuf_.camCmds_ RAW, 13 = camGbuf_.camCmdsB_ RAW; S6a: 14 localArgs_, 15 localCounts_; S7: 16 staticArgs_ RAW,
     // 17 staticVisibleList_, 18 localStaticArgs_, 19 localStaticCounts_.
     static constexpr std::size_t kCullUavSets = 20;
     std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kCullUavSets * render::kFrameCount> cullUav_{};

@@ -302,7 +302,7 @@ void ShadowGpuData::RefreshCasterLods(Renderer* renderer,
         // Candidates: eligible AND kept by the camera's CPU frustum cull this frame. The
         // rest carry stale verdicts and would only cost an empty ExecuteIndirect per group
         // (measured: the wall camera at K=4 issued ~all 448 groups for 7 visible objects).
-        if (gbufferIndirectFrame_ && obj->GBufferIndirect() && obj->CameraVisibleAt(frameNumber))
+        if (camGbuf_.gbufferIndirectFrame_ && obj->GBufferIndirect() && obj->CameraVisibleAt(frameNumber))
         {
             const bool occluded = cameraOcclusionValid && obj->CameraOccluded();
             const std::vector<std::uint8_t>& mask = ro->ChunkCameraVisible();
@@ -388,9 +388,9 @@ void ShadowGpuData::RefreshVirtualGroups(Renderer* renderer)
     // S4: the camera's buckets -- eligible, unskipped casters; a crossfading one in its own tier
     // AND the next (two visible-list slots). Its own base table, so the shadow views' slices
     // (which the VSM per-page cull also reads) never learn about the second slot.
-    vgCamCount_.assign(numVirtualGroups_, 0u);
-    camListCount_ = 0;
-    if (!gbufferIndirectFrame_) { return; }
+    camGbuf_.vgCamCount_.assign(numVirtualGroups_, 0u);
+    camGbuf_.camListCount_ = 0;
+    if (!camGbuf_.gbufferIndirectFrame_) { return; }
     const std::uint32_t nc = std::min<std::uint32_t>(n, static_cast<std::uint32_t>(std::min(casterCamCpu_.size(), casterFadeCpu_.size())));
     for (std::uint32_t c = 0; c < nc; ++c)
     {
@@ -400,20 +400,20 @@ void ShadowGpuData::RefreshVirtualGroups(Renderer* renderer)
         const std::uint32_t lod = casterLod_[c] & render::kCasterLodMask;
         const std::uint32_t vg = g * render::kMaxShadowLods +
             (lod < render::kMaxShadowLods ? lod : render::kMaxShadowLods - 1u);
-        ++vgCamCount_[vg];
-        ++camListCount_;
+        ++camGbuf_.vgCamCount_[vg];
+        ++camGbuf_.camListCount_;
         if (casterFadeCpu_[c] > 0.0f && (lod + 1u) < render::kMaxShadowLods)
         {
-            ++vgCamCount_[vg + 1u];
-            ++camListCount_;
+            ++camGbuf_.vgCamCount_[vg + 1u];
+            ++camGbuf_.camListCount_;
         }
     }
-    if (!EnsureRing(renderer, perGroupVgCam_, numVirtualGroups_, 4 * sizeof(std::uint32_t),
+    if (!EnsureRing(renderer, camGbuf_.perGroupVgCam_, numVirtualGroups_, 4 * sizeof(std::uint32_t),
                     L"ShadowGpuData.PerGroupVgCam"))
     {
         return;
     }
-    auto* cam = reinterpret_cast<std::uint32_t*>(perGroupVgCam_.Region(f));
+    auto* cam = reinterpret_cast<std::uint32_t*>(camGbuf_.perGroupVgCam_.Region(f));
     if (!cam) { return; }
     std::uint32_t camBase = 0;
     for (std::uint32_t vg = 0; vg < numVirtualGroups_; ++vg)
@@ -424,8 +424,8 @@ void ShadowGpuData::RefreshVirtualGroups(Renderer* renderer)
         cam[vg * 4 + 0] = camBase;
         cam[vg * 4 + 1] = (o + 2 < groupLodMega_.size()) ? groupLodMega_[o + 2] : 0u;
         cam[vg * 4 + 2] = (o + 1 < groupLodMega_.size()) ? groupLodMega_[o + 1] : 0u;
-        cam[vg * 4 + 3] = vgCamCount_[vg];
-        camBase += vgCamCount_[vg];
+        cam[vg * 4 + 3] = camGbuf_.vgCamCount_[vg];
+        camBase += camGbuf_.vgCamCount_[vg];
     }
 }
 
@@ -1306,18 +1306,18 @@ void ShadowGpuData::Rebuild(Renderer* renderer,
     }
     // S4: the camera's own args (one row of virtual groups) and visible list -- two slots per
     // caster, since a crossfading caster sits in two LOD buckets.
-    EnsureUavRing(renderer, camArgs_, groups * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, L"ShadowGpuData.CamArgs");
-    EnsureUavRing(renderer, camVisibleList_, 2u * casters * sizeof(std::uint32_t), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, L"ShadowGpuData.CamVisibleList");
+    EnsureUavRing(renderer, camGbuf_.camArgs_, groups * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, L"ShadowGpuData.CamArgs");
+    EnsureUavRing(renderer, camGbuf_.camVisibleList_, 2u * casters * sizeof(std::uint32_t), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, L"ShadowGpuData.CamVisibleList");
     // S5: the camera's deferred list (one entry per caster at most) and pass B's own pair, the
     // layout of the S4 pair above.
-    EnsureUavRing(renderer, camDeferred_, casters * sizeof(std::uint32_t), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, L"ShadowGpuData.CamDeferred");
-    EnsureUavRing(renderer, camArgsB_, groups * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, L"ShadowGpuData.CamArgsB");
-    EnsureUavRing(renderer, camVisibleListB_, 2u * casters * sizeof(std::uint32_t), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, L"ShadowGpuData.CamVisibleListB");
+    EnsureUavRing(renderer, camGbuf_.camDeferred_, casters * sizeof(std::uint32_t), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, L"ShadowGpuData.CamDeferred");
+    EnsureUavRing(renderer, camGbuf_.camArgsB_, groups * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, L"ShadowGpuData.CamArgsB");
+    EnsureUavRing(renderer, camGbuf_.camVisibleListB_, 2u * casters * sizeof(std::uint32_t), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, L"ShadowGpuData.CamVisibleListB");
     // A6: the merged G-buffer's commands (64 B per virtual group at most) for both passes, and the
     // CPU-written static part the expand kernel reads (3 x uint4 per command).
-    EnsureUavRing(renderer, camCmds_, groups * Renderer::kBindlessIndirectCommandBytes, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, L"ShadowGpuData.CamCmds");
-    EnsureUavRing(renderer, camCmdsB_, groups * Renderer::kBindlessIndirectCommandBytes, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, L"ShadowGpuData.CamCmdsB");
-    EnsureRing(renderer, cmdStatic_, std::max<size_t>(groups, 1) * 3, static_cast<UINT>(sizeof(DirectX::XMUINT4)), L"ShadowGpuData.GBufferCmdStatic");
+    EnsureUavRing(renderer, camGbuf_.camCmds_, groups * Renderer::kBindlessIndirectCommandBytes, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, L"ShadowGpuData.CamCmds");
+    EnsureUavRing(renderer, camGbuf_.camCmdsB_, groups * Renderer::kBindlessIndirectCommandBytes, D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, L"ShadowGpuData.CamCmdsB");
+    EnsureRing(renderer, camGbuf_.cmdStatic_, std::max<size_t>(groups, 1) * 3, static_cast<UINT>(sizeof(DirectX::XMUINT4)), L"ShadowGpuData.GBufferCmdStatic");
     // Step 2 (GI→VSM): DEFAULT-heap mirrors of instances_/bounds_, sized to `casters` per region.
     // RecordCull copies the ring's region into these each frame (verbatim at this step; Step 4 also
     // scatters GI casters into them). Their per-region SRVs feed the cull (bounds) + indirect VS (t0).
@@ -1751,11 +1751,11 @@ void ShadowGpuData::EnsureShaderResources(Renderer* renderer)
         Material::ComputeDesc cd{};
         cd.shaderFile = L"shaders/cam_cull_post_cs.hlsl";
         cd.csEntry = "CSMain";
-        camCullPostMat_ = mm->GetOrCreateCompute(renderer, cd);
-        if (!camCullPostMat_ || !camCullPostMat_->GetPipelineState())
+        camGbuf_.camCullPostMat_ = mm->GetOrCreateCompute(renderer, cd);
+        if (!camGbuf_.camCullPostMat_ || !camGbuf_.camCullPostMat_->GetPipelineState())
         {
             LOG_ERROR(logging::LogCategory::RenderShadow, "cam_cull_post_cs.hlsl did not build a PSO; camera HZB cull off");
-            camCullPostMat_.reset();
+            camGbuf_.camCullPostMat_.reset();
         }
     }
     // A6: the merged G-buffer's expand kernel. Failure is non-fatal: one ExecuteIndirect per group stays.
@@ -1763,11 +1763,11 @@ void ShadowGpuData::EnsureShaderResources(Renderer* renderer)
         Material::ComputeDesc cd{};
         cd.shaderFile = L"shaders/gbuffer_indirect_expand_cs.hlsl";
         cd.csEntry = "CSMain";
-        gbufferCmdExpandMat_ = mm->GetOrCreateCompute(renderer, cd);
-        if (!gbufferCmdExpandMat_ || !gbufferCmdExpandMat_->GetPipelineState())
+        camGbuf_.gbufferCmdExpandMat_ = mm->GetOrCreateCompute(renderer, cd);
+        if (!camGbuf_.gbufferCmdExpandMat_ || !camGbuf_.gbufferCmdExpandMat_->GetPipelineState())
         {
             LOG_ERROR(logging::LogCategory::RenderShadow, "gbuffer_indirect_expand_cs.hlsl did not build a PSO; the G-buffer keeps one ExecuteIndirect per group");
-            gbufferCmdExpandMat_.reset();
+            camGbuf_.gbufferCmdExpandMat_.reset();
         }
     }
     // Local-light plan S6a: the atlas local views' args compaction. Optional -- without it a view keeps one
@@ -1963,11 +1963,11 @@ void ShadowGpuData::EnsureShaderResources(Renderer* renderer)
             Material::ComputeDesc pd{};
             pd.shaderFile = L"shaders/tessy_camera_post_cs.hlsl";
             pd.csEntry = "CSMain";
-            tessyCameraPostMat_ = mm->GetOrCreateCompute(renderer, pd);
-            if (!tessyCameraPostMat_ || !tessyCameraPostMat_->GetPipelineState())
+            camGbuf_.tessyCameraPostMat_ = mm->GetOrCreateCompute(renderer, pd);
+            if (!camGbuf_.tessyCameraPostMat_ || !camGbuf_.tessyCameraPostMat_->GetPipelineState())
             {
                 LOG_ERROR(logging::LogCategory::RenderShadow, "tessy_camera_post_cs.hlsl did not build a PSO (the camera clusters skip the HZB test)");
-                tessyCameraPostMat_.reset();
+                camGbuf_.tessyCameraPostMat_.reset();
             }
         }
         if (renderer->RhiDevice().SupportsMeshShaders())
@@ -2159,15 +2159,15 @@ void ShadowGpuData::RebuildCullDescriptors(Renderer* renderer)
         // S4: the camera's args (RAW) + visible list.
         {
             const D3D12_CPU_DESCRIPTOR_HANDLE h = slotHandle(7 * render::kFrameCount + f);
-            if (camArgs_.Valid())
+            if (camGbuf_.camArgs_.Valid())
             {
                 D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
                 ud.Format = DXGI_FORMAT_R32_TYPELESS;
                 ud.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-                ud.Buffer.FirstElement = static_cast<UINT64>(f) * (camArgs_.regionBytes / 4);
-                ud.Buffer.NumElements = static_cast<UINT>(camArgs_.regionBytes / 4);
+                ud.Buffer.FirstElement = static_cast<UINT64>(f) * (camGbuf_.camArgs_.regionBytes / 4);
+                ud.Buffer.NumElements = static_cast<UINT>(camGbuf_.camArgs_.regionBytes / 4);
                 ud.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-                dev->CreateUnorderedAccessView(camArgs_.buffer.Get(), nullptr, &ud, h);
+                dev->CreateUnorderedAccessView(camGbuf_.camArgs_.buffer.Get(), nullptr, &ud, h);
                 cullUav_[7 * render::kFrameCount + f] = h;
             }
             else
@@ -2175,20 +2175,20 @@ void ShadowGpuData::RebuildCullDescriptors(Renderer* renderer)
                 cullUav_[7 * render::kFrameCount + f] = cullUav_[f];
             }
         }
-        structuredUint(camVisibleList_, 8);
+        structuredUint(camGbuf_.camVisibleList_, 8);
         // S5: the camera's deferred list, pass B's args (RAW) + visible list.
-        structuredUint(camDeferred_, 9);
+        structuredUint(camGbuf_.camDeferred_, 9);
         {
             const D3D12_CPU_DESCRIPTOR_HANDLE h = slotHandle(10 * render::kFrameCount + f);
-            if (camArgsB_.Valid())
+            if (camGbuf_.camArgsB_.Valid())
             {
                 D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
                 ud.Format = DXGI_FORMAT_R32_TYPELESS;
                 ud.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-                ud.Buffer.FirstElement = static_cast<UINT64>(f) * (camArgsB_.regionBytes / 4);
-                ud.Buffer.NumElements = static_cast<UINT>(camArgsB_.regionBytes / 4);
+                ud.Buffer.FirstElement = static_cast<UINT64>(f) * (camGbuf_.camArgsB_.regionBytes / 4);
+                ud.Buffer.NumElements = static_cast<UINT>(camGbuf_.camArgsB_.regionBytes / 4);
                 ud.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-                dev->CreateUnorderedAccessView(camArgsB_.buffer.Get(), nullptr, &ud, h);
+                dev->CreateUnorderedAccessView(camGbuf_.camArgsB_.buffer.Get(), nullptr, &ud, h);
                 cullUav_[10 * render::kFrameCount + f] = h;
             }
             else
@@ -2196,7 +2196,7 @@ void ShadowGpuData::RebuildCullDescriptors(Renderer* renderer)
                 cullUav_[10 * render::kFrameCount + f] = cullUav_[f];
             }
         }
-        structuredUint(camVisibleListB_, 11);
+        structuredUint(camGbuf_.camVisibleListB_, 11);
         // A6: the merged G-buffer's command buffers (RAW; the expand kernel writes them).
         const auto rawUav = [&](const UavRing& ring, std::size_t set)
         {
@@ -2217,8 +2217,8 @@ void ShadowGpuData::RebuildCullDescriptors(Renderer* renderer)
                 cullUav_[set * render::kFrameCount + f] = cullUav_[f];
             }
         };
-        rawUav(camCmds_, 12);
-        rawUav(camCmdsB_, 13);
+        rawUav(camGbuf_.camCmds_, 12);
+        rawUav(camGbuf_.camCmdsB_, 13);
         rawUav(localArgs_, 14);   // S6a
         rawUav(localCounts_, 15);
         rawUav(staticArgs_, 16);  // S7
@@ -2324,7 +2324,7 @@ void ShadowGpuData::RebuildUnifiedDescriptors(Renderer* renderer)
 
 void ShadowGpuData::PollValidation(Renderer* renderer)
 {
-    if (renderer) { validator_.Poll(renderer->GetTotalFrameNumber(), indirectArgs_.regionBytes, camArgs_.regionBytes); }
+    if (renderer) { validator_.Poll(renderer->GetTotalFrameNumber(), indirectArgs_.regionBytes, camGbuf_.camArgs_.regionBytes); }
 }
 
 void ShadowGpuData::Reset()
@@ -2351,12 +2351,12 @@ void ShadowGpuData::Reset()
     groupMaskMd_.clear();
     maskedGroupCount_ = 0;
     groupMaskRegion_ = 0;
-    cmdOrder_.clear();             // A6: the merged commands point at materials the level owned
-    cmdGeom_.clear();
-    cmdRuns_.clear();
-    cmdFrameReady_ = false;
-    cmdMerge_ = { false, false };
-    cmdCountFrame_ = 0;
+    camGbuf_.cmdOrder_.clear();             // A6: the merged commands point at materials the level owned
+    camGbuf_.cmdGeom_.clear();
+    camGbuf_.cmdRuns_.clear();
+    camGbuf_.cmdFrameReady_ = false;
+    camGbuf_.cmdMerge_ = { false, false };
+    camGbuf_.cmdCountFrame_ = 0;
     maskedAlbedoSrvs_.fill({});    // C2: MaterialData-owned SRV handles dangle across a level unload
     maskedAlbedoCount_ = 0;
     hasMaskedGroups_ = false;
@@ -2376,10 +2376,10 @@ void ShadowGpuData::Reset()
     casterEligible_.clear();
     casterCamCpu_.clear();
     casterFadeCpu_.clear();
-    vgCamCount_.clear();
+    camGbuf_.vgCamCount_.clear();
     eligibleCasterCount_ = 0;
-    camListCount_ = 0;
-    gbufferIndirectFrame_ = false;
+    camGbuf_.camListCount_ = 0;
+    camGbuf_.gbufferIndirectFrame_ = false;
     // S5: the pyramids are the renderer's and survive; the decision does not.
-    camHzbThisFrame_ = false;
+    camGbuf_.camHzbThisFrame_ = false;
 }
