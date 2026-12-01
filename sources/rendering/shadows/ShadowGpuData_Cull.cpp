@@ -455,7 +455,7 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
     {
         // S4: the camera row rides behind the shadow rows in the same readback; S5: the counters
         // behind that (the deferred entries the camera row is short by).
-        validator_.EnsureReadback(ctx.renderer, indirectArgs_.regionBytes + camArgs_.regionBytes + kHzbStatsBytes);
+        validator_.EnsureReadback(ctx.renderer->GetDevice(), indirectArgs_.regionBytes + camArgs_.regionBytes + kHzbStatsBytes);
         dec.readback = validator_.Readback() != nullptr;
     }
     if (dec.readback)

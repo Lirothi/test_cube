@@ -397,7 +397,7 @@ public:
     // InstanceCounts and compare per-view totals against a CPU frustum cull of the same
     // snapshot; log PASS/FAIL. Pure CPU + deferred (uses the natural per-frame fence), so no
     // mid-frame stall. Call once per frame (main thread) from Scene::Render.
-    void PollValidation(Renderer* renderer) { validator_.Poll(renderer, indirectArgs_.regionBytes, camArgs_.regionBytes); }
+    void PollValidation(Renderer* renderer);
 
     // Step 6: true when the indirect shadow draw path can run (PSO + buffers + group meshes
     // ready, casters present). The shadow passes gate the ExecuteIndirect path on this.

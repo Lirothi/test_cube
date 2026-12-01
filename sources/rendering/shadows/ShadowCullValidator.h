@@ -15,8 +15,6 @@
 #include "core/math/Math.h"                      // Math::float3
 #include "rendering/renderables/InstanceTypes.h" // render::CasterBounds, render::ShadowViewFrustum
 
-class Renderer;
-
 class ShadowCullValidator
 {
 public:
@@ -56,12 +54,13 @@ public:
         valCamOn_ = false;
         valCamHzbOn_ = false;
     }
-    void EnsureReadback(Renderer* renderer, size_t bytes); // validation readback buffer (READBACK heap)
+    void EnsureReadback(ID3D12Device* device, std::size_t bytes); // validation readback buffer (READBACK heap)
     ID3D12Resource* Readback() const { return valReadback_.Get(); }
     void Arm(const Inputs& in);
-    // Once the readback frame's fence surely passed: the GPU's rows against the CPU cull of the snapshot, the verdict
-    // logged. argsRegionBytes / camRegionBytes: the shadow rows' and the camera row's regions (the readback's layout).
-    void Poll(Renderer* renderer, std::size_t argsRegionBytes, std::size_t camRegionBytes);
+    // Once the readback frame's fence surely passed (frameNumber: the renderer's total frame number now): the GPU's rows
+    // against the CPU cull of the snapshot, the verdict logged. argsRegionBytes / camRegionBytes: the shadow rows' and
+    // the camera row's regions (the readback's layout).
+    void Poll(std::uint64_t frameNumber, std::size_t argsRegionBytes, std::size_t camRegionBytes);
 
 private:
     // Validation snapshot of the camera row (see PollValidation).

@@ -2,46 +2,15 @@
 // split it out of ShadowGpuData's definition as ShadowGpuData_Validation.cpp; R19.1 made it a type of its own.)
 #include "rendering/shadows/ShadowCullValidator.h"
 
-#include "core/logging/Log.h"
-#include "core/profiling/ProfilerScopes.h"
-#include "core/profiling/Profiler.h"
-#include "core/task/TaskSystem.h"
 #include <algorithm>
-#include <array>
-#include <atomic>
-#include <cfloat>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
-#include <optional>
 #include <string>
-#include <unordered_map>
 #include <vector>
-#include "core/math/Frustum.h"
-#include "materials/MaterialData.h" // C2: per-slot alphaMask/alphaCutoff/albedo for masked shadows
-#include "rendering/core/Renderer.h"
-#include "rendering/core/GpuIdlePoint.h" // R8.1: UpdateForFrame's rebuild waits through the frame's one idle point
-#include "rendering/core/RenderGraph.h" // PrepareCullPass takes a RenderGraphPassContext&
-#include "rendering/core/ComputeDispatch.h"
-#include "rhi/CommandListBindState.h" // A6: the merged draws bypass the bind cache
-#include "rendering/core/RasterSettings.h"       // A6: raster.bindless gates the merged path
-#include "rhi/Device.h"       // GbvEnabled: GBV takes the per-group path (id=1044)
-#include "rhi/GpuAlloc.h"
-#include "rhi/DeferredRelease.h"      // R16.9: an outgrown ring, the old mega buffers
-#include <chrono>                                // A6: the throttled readout
-#include "rendering/meshes/Mesh.h"
-#include "rendering/meshes/LodSelect.h" // render::g_shadowLodBias + ShadowTierBaseLod (per-view LOD)
-#include "rendering/shadows/VirtualShadowMap.h" // vsm::kNumCascades / kNumClipmapLevels (view tiers)
-#include "rendering/lighting/LightManager.h"
-#include "rendering/renderables/GBufferRenderable.h" // C2: per-slot MaterialData accessor
-#include "rendering/renderables/RenderableObject.h"
-#include "rendering/renderables/IInstanceable.h"
-#include "rendering/renderables/InstanceTypes.h" // Tessy N5: MaterialSurfaceParamsGpu by mesh group
-#include "rendering/shadows/ShadowSettings.h"
-#include "rendering/shadows/TessySettings.h" // Tessy N4: tessy::g_atlas
-#include "rendering/wind/WindState.h" // W8: g_windFadeStart/End (distance-fade mover re-check)
-#include "shaders/shared/shadow_cull.h" // ShadowCullCB's fields, once (R5.3)
-#include "shaders/shared/tessy_atlas_cull.h" // AtlasCullCB's fields, once (R5.3)
+#include "core/logging/Log.h"
+#include "rendering/core/RenderConstants.h" // render::MaxShadowViews, IsLocalShadowView, kFrameCount
+#include "rhi/GpuAlloc.h"                   // gpu::CreateCommittedResource
 
 namespace
 {
@@ -92,12 +61,12 @@ bool CpuLightBoundsPass(const DirectX::XMFLOAT4& sphere, const DirectX::XMFLOAT4
 }
 } // namespace
 
-void ShadowCullValidator::Poll(Renderer* renderer, std::size_t argsRegionBytes, std::size_t camRegionBytes)
+void ShadowCullValidator::Poll(std::uint64_t frameNumber, std::size_t argsRegionBytes, std::size_t camRegionBytes)
 {
-    if (valState_ != 1 || !renderer || !valReadback_) { return; }
+    if (valState_ != 1 || !valReadback_) { return; }
     // Wait until the fence for the readback frame has surely passed (BeginFrame waits on the
     // slot's fence kFrameCount frames later), so the copy has completed on the GPU.
-    if (renderer->GetTotalFrameNumber() < valFrame_ + render::kFrameCount) { return; }
+    if (frameNumber < valFrame_ + render::kFrameCount) { return; }
 
     const size_t argBytes = static_cast<size_t>(valViews_) * valGroups_ * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS);
     const size_t camBytes = valCamOn_ ? static_cast<size_t>(valCamGroups_) * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) : 0u;
@@ -258,9 +227,9 @@ void ShadowCullValidator::Poll(Renderer* renderer, std::size_t argsRegionBytes, 
     valState_ = 2;
 }
 
-void ShadowCullValidator::EnsureReadback(Renderer* renderer, size_t bytes)
+void ShadowCullValidator::EnsureReadback(ID3D12Device* device, std::size_t bytes)
 {
-    if (!renderer || !renderer->GetDevice() || bytes == 0) { return; }
+    if (!device || bytes == 0) { return; }
     if (valReadback_ && valReadback_->GetDesc().Width >= bytes) { return; }
     valReadback_.Reset();
 
@@ -276,7 +245,7 @@ void ShadowCullValidator::EnsureReadback(Renderer* renderer, size_t bytes)
     desc.SampleDesc.Count = 1;
     desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     desc.Flags = D3D12_RESOURCE_FLAG_NONE;
-    gpu::CreateCommittedResource(renderer->GetDevice(),
+    gpu::CreateCommittedResource(device,
         &heap, D3D12_HEAP_FLAG_NONE, &desc,
         D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
         MemTag::ShadowGpuData, L"ShadowGpuData.ValidationReadback",

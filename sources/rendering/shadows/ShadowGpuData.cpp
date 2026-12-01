@@ -2514,6 +2514,11 @@ void ShadowGpuData::RebuildUnifiedDescriptors(Renderer* renderer)
 
 // ---- S5b: the cascade HZB post cull ---------------------------------------------------------
 
+void ShadowGpuData::PollValidation(Renderer* renderer)
+{
+    if (renderer) { validator_.Poll(renderer->GetTotalFrameNumber(), indirectArgs_.regionBytes, camArgs_.regionBytes); }
+}
+
 void ShadowGpuData::Reset()
 {
     ++drawTablesGeneration_;
