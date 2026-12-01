@@ -161,17 +161,17 @@ void ShadowGpuData::PollTessyAtlasStats(Renderer* renderer)
 // GI groups draw their whole LOD0. Duplicated LODs (a mesh with fewer than kMaxShadowLods) share a range.
 void ShadowGpuData::BuildTessyTables_(const std::unordered_map<const Mesh*, std::string>& meshPath)
 {
-    tessyClusterCpu_.clear();
-    tessyMeshletsCpu_.clear();
-    tessyVertsCpu_.clear();
-    tessyTrisCpu_.clear();
-    tessyVgCpu_.assign(static_cast<size_t>(numMeshGroups_) * render::kMaxShadowLods, DirectX::XMUINT2{ 0u, 0u });
-    tessyGroupsWith_ = tessyGroupsTotal_ = 0;
-    tessyClusterLodCpu_.clear();
-    tessyDagGroupCpu_.assign(numMeshGroups_, DirectX::XMUINT4{ 0u, 0u, 0u, 0u });
-    tessyDagSphereCpu_.assign(numMeshGroups_, DirectX::XMFLOAT4{ 0.0f, 0.0f, 0.0f, 0.0f });
-    tessyDagLevelCpu_.clear();
-    tessyDagGroups_ = tessyDagClusters_ = 0;
+    tessyTables_.tessyClusterCpu_.clear();
+    tessyTables_.tessyMeshletsCpu_.clear();
+    tessyTables_.tessyVertsCpu_.clear();
+    tessyTables_.tessyTrisCpu_.clear();
+    tessyTables_.tessyVgCpu_.assign(static_cast<size_t>(numMeshGroups_) * render::kMaxShadowLods, DirectX::XMUINT2{ 0u, 0u });
+    tessyTables_.tessyGroupsWith_ = tessyTables_.tessyGroupsTotal_ = 0;
+    tessyTables_.tessyClusterLodCpu_.clear();
+    tessyTables_.tessyDagGroupCpu_.assign(numMeshGroups_, DirectX::XMUINT4{ 0u, 0u, 0u, 0u });
+    tessyTables_.tessyDagSphereCpu_.assign(numMeshGroups_, DirectX::XMFLOAT4{ 0.0f, 0.0f, 0.0f, 0.0f });
+    tessyTables_.tessyDagLevelCpu_.clear();
+    tessyTables_.tessyDagGroups_ = tessyTables_.tessyDagClusters_ = 0;
     if (!megaWanted_ || numMeshGroups_ == 0) { return; }
     std::vector<std::string> without; // asset paths whose groups stay classic
     for (std::uint32_t g = 0; g < numMeshGroups_; ++g)
@@ -180,7 +180,7 @@ void ShadowGpuData::BuildTessyTables_(const std::unordered_map<const Mesh*, std:
         if (!m) { continue; }
         const bool isStatic = g < numStaticGroups_;
         if (isStatic && g < groupGbuf_.size() && groupGbuf_[g].glassOnly) { continue; } // draws nothing anyway
-        if (isStatic) { ++tessyGroupsTotal_; }
+        if (isStatic) { ++tessyTables_.tessyGroupsTotal_; }
         if (!m->HasClusters())
         {
             if (isStatic)
@@ -200,7 +200,7 @@ void ShadowGpuData::BuildTessyTables_(const std::unordered_map<const Mesh*, std:
         {
             const UINT lod = isStatic ? m->ClampExplicitLod(L) : 0u;
             const size_t vg = static_cast<size_t>(g) * render::kMaxShadowLods + L;
-            if (lod == prevLod) { tessyVgCpu_[vg] = prevRange; continue; }
+            if (lod == prevLod) { tessyTables_.tessyVgCpu_[vg] = prevRange; continue; }
             const size_t o = vg * 4u;
             const std::uint32_t lodBase = groupLodMega_[o + 0] - groupLodMega_[o + 1]; // this LOD's IB in the mega IB
             const Mesh::LodDrawInfo info = m->GetLodDrawInfo(lod);
@@ -210,7 +210,7 @@ void ShadowGpuData::BuildTessyTables_(const std::unordered_map<const Mesh*, std:
                 lo = (*info.submeshes)[sOrd].indexOffset;
                 hi = lo + (*info.submeshes)[sOrd].indexCount;
             }
-            const std::uint32_t first = static_cast<std::uint32_t>(tessyClusterCpu_.size());
+            const std::uint32_t first = static_cast<std::uint32_t>(tessyTables_.tessyClusterCpu_.size());
             const std::vector<Mesh::Cluster>& clusters = m->GetClusters(lod);
             const Mesh::ClusterLocalTables& local = m->GetClusterLocal(lod); // N6: parallel to `clusters`
             const bool hasLocal = local.clusters.size() == clusters.size();
@@ -229,37 +229,37 @@ void ShadowGpuData::BuildTessyTables_(const std::unordered_map<const Mesh*, std:
                 if (hasLocal) // N6: its meshlets, their vertex lists and triangles copied per range (shared LODs share them)
                 {
                     const Mesh::ClusterLocal& cl = local.clusters[ci];
-                    t.firstMeshlet = static_cast<std::uint32_t>(tessyMeshletsCpu_.size());
+                    t.firstMeshlet = static_cast<std::uint32_t>(tessyTables_.tessyMeshletsCpu_.size());
                     t.meshletCount = cl.meshletCount;
                     for (std::uint32_t s = 0; s < cl.meshletCount; ++s)
                     {
                         const Mesh::ClusterMeshlet& m = local.meshlets[cl.firstMeshlet + s];
-                        tessyMeshletsCpu_.push_back(TessyMeshlet{ static_cast<std::uint32_t>(tessyVertsCpu_.size()), m.vertCount,
-                                                                  static_cast<std::uint32_t>(tessyTrisCpu_.size()), m.triCount });
-                        tessyVertsCpu_.insert(tessyVertsCpu_.end(), local.verts.begin() + m.vertOffset,
+                        tessyTables_.tessyMeshletsCpu_.push_back(TessyMeshlet{ static_cast<std::uint32_t>(tessyTables_.tessyVertsCpu_.size()), m.vertCount,
+                                                                  static_cast<std::uint32_t>(tessyTables_.tessyTrisCpu_.size()), m.triCount });
+                        tessyTables_.tessyVertsCpu_.insert(tessyTables_.tessyVertsCpu_.end(), local.verts.begin() + m.vertOffset,
                                               local.verts.begin() + m.vertOffset + m.vertCount);
-                        tessyTrisCpu_.insert(tessyTrisCpu_.end(), local.tris.begin() + m.triOffset,
+                        tessyTables_.tessyTrisCpu_.insert(tessyTables_.tessyTrisCpu_.end(), local.tris.begin() + m.triOffset,
                                              local.tris.begin() + m.triOffset + m.triCount);
                     }
                 }
-                tessyClusterCpu_.push_back(t);
-                tessyClusterLodCpu_.push_back(TessyClusterLod{}); // N7: a discrete LOD's cluster has no DAG record
+                tessyTables_.tessyClusterCpu_.push_back(t);
+                tessyTables_.tessyClusterLodCpu_.push_back(TessyClusterLod{}); // N7: a discrete LOD's cluster has no DAG record
             }
             prevLod = lod;
-            prevRange = DirectX::XMUINT2{ first, static_cast<std::uint32_t>(tessyClusterCpu_.size()) - first };
-            tessyVgCpu_[vg] = prevRange;
+            prevRange = DirectX::XMUINT2{ first, static_cast<std::uint32_t>(tessyTables_.tessyClusterCpu_.size()) - first };
+            tessyTables_.tessyVgCpu_[vg] = prevRange;
         }
         // N7: the group's submesh in the mesh's cluster DAG -- its clusters (mega-absolute, after the mesh's LODs in the
         // mega IB), their meshlets and LOD records, and its levels.
-        const auto dagBase = tessyDagBase_.find(m);
-        if (isStatic && m->HasDag() && dagBase != tessyDagBase_.end() && sOrd < m->GetDag().submeshes.size())
+        const auto dagBase = tessyTables_.tessyDagBase_.find(m);
+        if (isStatic && m->HasDag() && dagBase != tessyTables_.tessyDagBase_.end() && sOrd < m->GetDag().submeshes.size())
         {
             const Mesh::Dag& dag = m->GetDag();
             const Mesh::ClusterLocalTables& local = m->GetDagLocal();
             const bool hasLocal = local.clusters.size() == dag.clusters.size();
             const Mesh::DagSubmesh& ds = dag.submeshes[sOrd];
-            const std::uint32_t first = static_cast<std::uint32_t>(tessyClusterCpu_.size());
-            const std::uint32_t firstLevel = static_cast<std::uint32_t>(tessyDagLevelCpu_.size());
+            const std::uint32_t first = static_cast<std::uint32_t>(tessyTables_.tessyClusterCpu_.size());
+            const std::uint32_t firstLevel = static_cast<std::uint32_t>(tessyTables_.tessyDagLevelCpu_.size());
             // The asset's share of the frame's pixel error (mesh.json "lodPixelErrorScale"): every cut reads error x K over
             // the distance, so dividing the errors here is that pixel error times the share -- the camera's, the pages',
             // the atlases' and the level band's alike, the same factor on a cluster and its parent. A root's FLT_MAX stays.
@@ -273,7 +273,7 @@ void ShadowGpuData::BuildTessyTables_(const std::unordered_map<const Mesh*, std:
                 std::uint32_t lo, hi;
                 std::memcpy(&lo, &minLod, 4);
                 std::memcpy(&hi, &maxParent, 4);
-                tessyDagLevelCpu_.push_back(DirectX::XMUINT4{ first + (l.firstCluster - ds.firstCluster), l.clusterCount, lo, hi });
+                tessyTables_.tessyDagLevelCpu_.push_back(DirectX::XMUINT4{ first + (l.firstCluster - ds.firstCluster), l.clusterCount, lo, hi });
             }
             for (std::uint32_t ci = ds.firstCluster; ci < ds.firstCluster + ds.clusterCount; ++ci)
             {
@@ -289,29 +289,29 @@ void ShadowGpuData::BuildTessyTables_(const std::unordered_map<const Mesh*, std:
                 if (hasLocal)
                 {
                     const Mesh::ClusterLocal& cl = local.clusters[ci];
-                    t.firstMeshlet = static_cast<std::uint32_t>(tessyMeshletsCpu_.size());
+                    t.firstMeshlet = static_cast<std::uint32_t>(tessyTables_.tessyMeshletsCpu_.size());
                     t.meshletCount = cl.meshletCount;
                     for (std::uint32_t s = 0; s < cl.meshletCount; ++s)
                     {
                         const Mesh::ClusterMeshlet& ml = local.meshlets[cl.firstMeshlet + s];
-                        tessyMeshletsCpu_.push_back(TessyMeshlet{ static_cast<std::uint32_t>(tessyVertsCpu_.size()), ml.vertCount,
-                                                                  static_cast<std::uint32_t>(tessyTrisCpu_.size()), ml.triCount });
-                        tessyVertsCpu_.insert(tessyVertsCpu_.end(), local.verts.begin() + ml.vertOffset,
+                        tessyTables_.tessyMeshletsCpu_.push_back(TessyMeshlet{ static_cast<std::uint32_t>(tessyTables_.tessyVertsCpu_.size()), ml.vertCount,
+                                                                  static_cast<std::uint32_t>(tessyTables_.tessyTrisCpu_.size()), ml.triCount });
+                        tessyTables_.tessyVertsCpu_.insert(tessyTables_.tessyVertsCpu_.end(), local.verts.begin() + ml.vertOffset,
                                               local.verts.begin() + ml.vertOffset + ml.vertCount);
-                        tessyTrisCpu_.insert(tessyTrisCpu_.end(), local.tris.begin() + ml.triOffset,
+                        tessyTables_.tessyTrisCpu_.insert(tessyTables_.tessyTrisCpu_.end(), local.tris.begin() + ml.triOffset,
                                              local.tris.begin() + ml.triOffset + ml.triCount);
                     }
                 }
-                tessyClusterCpu_.push_back(t);
+                tessyTables_.tessyClusterCpu_.push_back(t);
                 static_assert(sizeof(TessyClusterLod) == sizeof(Mesh::ClusterLod), "the mirror of Mesh::ClusterLod");
                 Mesh::ClusterLod scaled = dag.lod[ci];
                 scaled.lodError = gained(scaled.lodError);
                 scaled.parentError = gained(scaled.parentError);
                 TessyClusterLod lod{};
                 std::memcpy(&lod, &scaled, sizeof(lod));
-                tessyClusterLodCpu_.push_back(lod);
+                tessyTables_.tessyClusterLodCpu_.push_back(lod);
             }
-            tessyDagGroupCpu_[g] = DirectX::XMUINT4{ first, ds.clusterCount, firstLevel, ds.levelCount };
+            tessyTables_.tessyDagGroupCpu_[g] = DirectX::XMUINT4{ first, ds.clusterCount, firstLevel, ds.levelCount };
             // N7e: a sphere around every lod and parent sphere of the submesh's DAG (the camera's level band reads the
             // distance range to it); a little over, so the band's test never cuts a cluster its own test would draw.
             {
@@ -338,25 +338,25 @@ void ShadowGpuData::BuildTessyTables_(const std::unordered_map<const Mesh*, std:
                     reach(dag.lod[ci].lodSphere);
                     reach(dag.lod[ci].parentSphere);
                 }
-                tessyDagSphereCpu_[g] = DirectX::XMFLOAT4{ cx, cy, cz, r * 1.001f + 1e-4f };
+                tessyTables_.tessyDagSphereCpu_[g] = DirectX::XMFLOAT4{ cx, cy, cz, r * 1.001f + 1e-4f };
             }
-            ++tessyDagGroups_;
-            tessyDagClusters_ += ds.clusterCount;
+            ++tessyTables_.tessyDagGroups_;
+            tessyTables_.tessyDagClusters_ += ds.clusterCount;
         }
-        if (isStatic) { ++tessyGroupsWith_; }
+        if (isStatic) { ++tessyTables_.tessyGroupsWith_; }
     }
-    tessyBytes_ = tessyClusterCpu_.size() * sizeof(TessyCluster) + tessyVgCpu_.size() * sizeof(DirectX::XMUINT2) +
-                  tessyMeshletsCpu_.size() * sizeof(TessyMeshlet) +
-                  (tessyVertsCpu_.size() + tessyTrisCpu_.size()) * sizeof(std::uint32_t) +
-                  tessyClusterLodCpu_.size() * sizeof(TessyClusterLod) +
-                  (tessyDagGroupCpu_.size() + tessyDagLevelCpu_.size() + tessyDagSphereCpu_.size()) * sizeof(DirectX::XMUINT4);
+    tessyTables_.tessyBytes_ = tessyTables_.tessyClusterCpu_.size() * sizeof(TessyCluster) + tessyTables_.tessyVgCpu_.size() * sizeof(DirectX::XMUINT2) +
+                  tessyTables_.tessyMeshletsCpu_.size() * sizeof(TessyMeshlet) +
+                  (tessyTables_.tessyVertsCpu_.size() + tessyTables_.tessyTrisCpu_.size()) * sizeof(std::uint32_t) +
+                  tessyTables_.tessyClusterLodCpu_.size() * sizeof(TessyClusterLod) +
+                  (tessyTables_.tessyDagGroupCpu_.size() + tessyTables_.tessyDagLevelCpu_.size() + tessyTables_.tessyDagSphereCpu_.size()) * sizeof(DirectX::XMUINT4);
     std::string list;
     for (size_t i = 0; i < without.size() && i < 24; ++i) { list += (i ? ", " : "") + without[i]; }
     if (without.size() > 24) { list += ", ... (" + std::to_string(without.size() - 24) + " more)"; }
     LOG_INFO(logging::LogCategory::RenderShadow,
              "tessy: clusters for {} of {} caster groups ({} clusters, {} KB); classic path: {}; cluster DAG for {} groups "
-             "({} clusters)", tessyGroupsWith_, tessyGroupsTotal_, tessyClusterCpu_.size(), (tessyBytes_ + 1023u) / 1024u,
-             without.empty() ? std::string("none") : list, tessyDagGroups_, tessyDagClusters_);
+             "({} clusters)", tessyTables_.tessyGroupsWith_, tessyTables_.tessyGroupsTotal_, tessyTables_.tessyClusterCpu_.size(), (tessyTables_.tessyBytes_ + 1023u) / 1024u,
+             without.empty() ? std::string("none") : list, tessyTables_.tessyDagGroups_, tessyTables_.tessyDagClusters_);
 }
 
 // Tessy N2: the tables into DEFAULT-heap buffers on the GPU-idle load list, beside the mega copy. They
@@ -364,26 +364,26 @@ void ShadowGpuData::BuildTessyTables_(const std::unordered_map<const Mesh*, std:
 // frame never transitions them.
 void ShadowGpuData::UploadTessyTables_(Renderer* renderer, ID3D12GraphicsCommandList* cl)
 {
-    tessyReady_ = false;
-    if (!renderer || !cl || !megaReady_ || tessyClusterCpu_.empty() || tessyVgCpu_.empty()) { return; }
+    tessyTables_.tessyReady_ = false;
+    if (!renderer || !cl || !megaReady_ || tessyTables_.tessyClusterCpu_.empty() || tessyTables_.tessyVgCpu_.empty()) { return; }
     ID3D12Device* dev = renderer->GetDevice();
-    if (tessyVertsCpu_.empty()) { tessyVertsCpu_.push_back(0u); } // N6: never a zero-sized buffer / view
-    if (tessyTrisCpu_.empty()) { tessyTrisCpu_.push_back(0u); }
-    if (tessyMeshletsCpu_.empty()) { tessyMeshletsCpu_.push_back(TessyMeshlet{}); }
-    if (tessyDagLevelCpu_.empty()) { tessyDagLevelCpu_.push_back(DirectX::XMUINT4{ 0u, 0u, 0u, 0u }); } // N7: never zero-sized
-    if (tessyDagGroupCpu_.empty()) { tessyDagGroupCpu_.push_back(DirectX::XMUINT4{ 0u, 0u, 0u, 0u }); }
-    if (tessyDagSphereCpu_.empty()) { tessyDagSphereCpu_.push_back(DirectX::XMFLOAT4{ 0.0f, 0.0f, 0.0f, 0.0f }); }
+    if (tessyTables_.tessyVertsCpu_.empty()) { tessyTables_.tessyVertsCpu_.push_back(0u); } // N6: never a zero-sized buffer / view
+    if (tessyTables_.tessyTrisCpu_.empty()) { tessyTables_.tessyTrisCpu_.push_back(0u); }
+    if (tessyTables_.tessyMeshletsCpu_.empty()) { tessyTables_.tessyMeshletsCpu_.push_back(TessyMeshlet{}); }
+    if (tessyTables_.tessyDagLevelCpu_.empty()) { tessyTables_.tessyDagLevelCpu_.push_back(DirectX::XMUINT4{ 0u, 0u, 0u, 0u }); } // N7: never zero-sized
+    if (tessyTables_.tessyDagGroupCpu_.empty()) { tessyTables_.tessyDagGroupCpu_.push_back(DirectX::XMUINT4{ 0u, 0u, 0u, 0u }); }
+    if (tessyTables_.tessyDagSphereCpu_.empty()) { tessyTables_.tessyDagSphereCpu_.push_back(DirectX::XMFLOAT4{ 0.0f, 0.0f, 0.0f, 0.0f }); }
     struct Table { const void* src; UINT64 bytes; GpuResource* dst; const wchar_t* name; };
     const Table tables[] = {
-        { tessyClusterCpu_.data(), tessyClusterCpu_.size() * sizeof(TessyCluster), &tessyClusters_, L"Tessy.Clusters" },
-        { tessyVgCpu_.data(), tessyVgCpu_.size() * sizeof(DirectX::XMUINT2), &tessyVg_, L"Tessy.VirtualGroups" },
-        { tessyVertsCpu_.data(), tessyVertsCpu_.size() * sizeof(std::uint32_t), &tessyVerts_, L"Tessy.ClusterVerts" },
-        { tessyTrisCpu_.data(), tessyTrisCpu_.size() * sizeof(std::uint32_t), &tessyTris_, L"Tessy.ClusterTris" },
-        { tessyMeshletsCpu_.data(), tessyMeshletsCpu_.size() * sizeof(TessyMeshlet), &tessyMeshlets_, L"Tessy.Meshlets" },
-        { tessyClusterLodCpu_.data(), tessyClusterLodCpu_.size() * sizeof(TessyClusterLod), &tessyClusterLod_, L"Tessy.ClusterLod" },
-        { tessyDagGroupCpu_.data(), tessyDagGroupCpu_.size() * sizeof(DirectX::XMUINT4), &tessyDagGroup_, L"Tessy.DagGroups" },
-        { tessyDagLevelCpu_.data(), tessyDagLevelCpu_.size() * sizeof(DirectX::XMUINT4), &tessyDagLevel_, L"Tessy.DagLevels" },
-        { tessyDagSphereCpu_.data(), tessyDagSphereCpu_.size() * sizeof(DirectX::XMFLOAT4), &tessyDagSphere_, L"Tessy.DagSpheres" },
+        { tessyTables_.tessyClusterCpu_.data(), tessyTables_.tessyClusterCpu_.size() * sizeof(TessyCluster), &tessyTables_.tessyClusters_, L"Tessy.Clusters" },
+        { tessyTables_.tessyVgCpu_.data(), tessyTables_.tessyVgCpu_.size() * sizeof(DirectX::XMUINT2), &tessyTables_.tessyVg_, L"Tessy.VirtualGroups" },
+        { tessyTables_.tessyVertsCpu_.data(), tessyTables_.tessyVertsCpu_.size() * sizeof(std::uint32_t), &tessyTables_.tessyVerts_, L"Tessy.ClusterVerts" },
+        { tessyTables_.tessyTrisCpu_.data(), tessyTables_.tessyTrisCpu_.size() * sizeof(std::uint32_t), &tessyTables_.tessyTris_, L"Tessy.ClusterTris" },
+        { tessyTables_.tessyMeshletsCpu_.data(), tessyTables_.tessyMeshletsCpu_.size() * sizeof(TessyMeshlet), &tessyTables_.tessyMeshlets_, L"Tessy.Meshlets" },
+        { tessyTables_.tessyClusterLodCpu_.data(), tessyTables_.tessyClusterLodCpu_.size() * sizeof(TessyClusterLod), &tessyTables_.tessyClusterLod_, L"Tessy.ClusterLod" },
+        { tessyTables_.tessyDagGroupCpu_.data(), tessyTables_.tessyDagGroupCpu_.size() * sizeof(DirectX::XMUINT4), &tessyTables_.tessyDagGroup_, L"Tessy.DagGroups" },
+        { tessyTables_.tessyDagLevelCpu_.data(), tessyTables_.tessyDagLevelCpu_.size() * sizeof(DirectX::XMUINT4), &tessyTables_.tessyDagLevel_, L"Tessy.DagLevels" },
+        { tessyTables_.tessyDagSphereCpu_.data(), tessyTables_.tessyDagSphereCpu_.size() * sizeof(DirectX::XMFLOAT4), &tessyTables_.tessyDagSphere_, L"Tessy.DagSpheres" },
     };
     auto makeBuf = [&](UINT64 bytes, D3D12_HEAP_TYPE type, D3D12_RESOURCE_STATES state, const wchar_t* name,
                        Microsoft::WRL::ComPtr<ID3D12Resource>& out) -> bool
@@ -401,11 +401,11 @@ void ShadowGpuData::UploadTessyTables_(Renderer* renderer, ID3D12GraphicsCommand
                                                       MemTag::ShadowTessy, name, IID_PPV_ARGS(out.GetAddressOf()))) && out;
     };
     for (const Table& t : tables) { t.dst->Reset(); } // GPU-idle here (EnsureMegaBuffer's contract)
-    tessyUpload_.Reset();
+    tessyTables_.tessyUpload_.Reset();
     UINT64 totalBytes = 0;
     for (const Table& t : tables) { totalBytes += t.bytes; }
     Microsoft::WRL::ComPtr<ID3D12Resource> made[std::size(tables)];
-    bool ok = makeBuf(totalBytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, L"Tessy.Upload", tessyUpload_);
+    bool ok = makeBuf(totalBytes, D3D12_HEAP_TYPE_UPLOAD, D3D12_RESOURCE_STATE_GENERIC_READ, L"Tessy.Upload", tessyTables_.tessyUpload_);
     for (size_t i = 0; ok && i < std::size(tables); ++i)
     {
         ok = makeBuf(tables[i].bytes, D3D12_HEAP_TYPE_DEFAULT, D3D12_RESOURCE_STATE_COMMON, tables[i].name, made[i]);
@@ -413,38 +413,38 @@ void ShadowGpuData::UploadTessyTables_(Renderer* renderer, ID3D12GraphicsCommand
     if (!ok)
     {
         LOG_ERROR(logging::LogCategory::RenderShadow, "tessy: the cluster tables could not be allocated; every group stays classic");
-        tessyUpload_.Reset();
+        tessyTables_.tessyUpload_.Reset();
         return;
     }
     std::uint8_t* dst = nullptr;
     D3D12_RANGE none{ 0, 0 };
-    if (FAILED(tessyUpload_->Map(0, &none, reinterpret_cast<void**>(&dst))) || !dst) { tessyUpload_.Reset(); return; }
+    if (FAILED(tessyTables_.tessyUpload_->Map(0, &none, reinterpret_cast<void**>(&dst))) || !dst) { tessyTables_.tessyUpload_.Reset(); return; }
     UINT64 at = 0;
     for (size_t i = 0; i < std::size(tables); ++i)
     {
         std::memcpy(dst + at, tables[i].src, static_cast<size_t>(tables[i].bytes));
         // COMMON -> COPY_DEST by implicit promotion, as the mega copy does.
-        cl->CopyBufferRegion(made[i].Get(), 0, tessyUpload_.Get(), at, tables[i].bytes);
+        cl->CopyBufferRegion(made[i].Get(), 0, tessyTables_.tessyUpload_.Get(), at, tables[i].bytes);
         tables[i].dst->Attach(renderer->Declarations(), std::move(made[i]), D3D12_RESOURCE_STATE_COMMON, tables[i].name);
         at += tables[i].bytes;
     }
-    tessyUpload_->Unmap(0, nullptr);
+    tessyTables_.tessyUpload_->Unmap(0, nullptr);
 
-    if (!tessyHeap_)
+    if (!tessyTables_.tessyHeap_)
     {
         D3D12_DESCRIPTOR_HEAP_DESC hd{};
         hd.NumDescriptors = 11; // N7: + ClusterLod, DAG groups, DAG levels; N7e: + DAG spheres
         hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
         hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-        if (FAILED(gpu::CreateDescriptorHeap(dev, &hd, MemTag::ShadowTessy, L"Tessy.SrvHeap", IID_PPV_ARGS(tessyHeap_.GetAddressOf()))))
+        if (FAILED(gpu::CreateDescriptorHeap(dev, &hd, MemTag::ShadowTessy, L"Tessy.SrvHeap", IID_PPV_ARGS(tessyTables_.tessyHeap_.GetAddressOf()))))
         {
-            tessyHeap_.Reset();
+            tessyTables_.tessyHeap_.Reset();
             return;
         }
     }
     const UINT incr = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    tessyHeapIncr_ = incr;
-    const D3D12_CPU_DESCRIPTOR_HANDLE base = tessyHeap_->GetCPUDescriptorHandleForHeapStart();
+    tessyTables_.tessyHeapIncr_ = incr;
+    const D3D12_CPU_DESCRIPTOR_HANDLE base = tessyTables_.tessyHeap_->GetCPUDescriptorHandleForHeapStart();
     const auto structured = [&](UINT slot, ID3D12Resource* res, UINT elems, UINT stride)
     {
         D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
@@ -455,8 +455,8 @@ void ShadowGpuData::UploadTessyTables_(Renderer* renderer, ID3D12GraphicsCommand
         sd.Buffer.StructureByteStride = stride;
         dev->CreateShaderResourceView(res, &sd, D3D12_CPU_DESCRIPTOR_HANDLE{ base.ptr + slot * incr });
     };
-    structured(0, tessyClusters_.Get(), static_cast<UINT>(tessyClusterCpu_.size()), sizeof(TessyCluster));
-    structured(1, tessyVg_.Get(), static_cast<UINT>(tessyVgCpu_.size()), sizeof(DirectX::XMUINT2));
+    structured(0, tessyTables_.tessyClusters_.Get(), static_cast<UINT>(tessyTables_.tessyClusterCpu_.size()), sizeof(TessyCluster));
+    structured(1, tessyTables_.tessyVg_.Get(), static_cast<UINT>(tessyTables_.tessyVgCpu_.size()), sizeof(DirectX::XMUINT2));
     {
         D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
         sd.Format = DXGI_FORMAT_R32_TYPELESS;
@@ -467,14 +467,14 @@ void ShadowGpuData::UploadTessyTables_(Renderer* renderer, ID3D12GraphicsCommand
         dev->CreateShaderResourceView(megaVB_.Get(), &sd, D3D12_CPU_DESCRIPTOR_HANDLE{ base.ptr + 2u * incr });
     }
     structured(3, megaIB_.Get(), megaIBBytes_ / 4u, sizeof(std::uint32_t));
-    structured(4, tessyVerts_.Get(), static_cast<UINT>(tessyVertsCpu_.size()), sizeof(std::uint32_t));
-    structured(5, tessyTris_.Get(), static_cast<UINT>(tessyTrisCpu_.size()), sizeof(std::uint32_t));
-    structured(6, tessyMeshlets_.Get(), static_cast<UINT>(tessyMeshletsCpu_.size()), sizeof(TessyMeshlet));
-    structured(7, tessyClusterLod_.Get(), static_cast<UINT>(tessyClusterLodCpu_.size()), sizeof(TessyClusterLod));
-    structured(8, tessyDagGroup_.Get(), static_cast<UINT>(tessyDagGroupCpu_.size()), sizeof(DirectX::XMUINT4));
-    structured(9, tessyDagLevel_.Get(), static_cast<UINT>(tessyDagLevelCpu_.size()), sizeof(DirectX::XMUINT4));
-    structured(10, tessyDagSphere_.Get(), static_cast<UINT>(tessyDagSphereCpu_.size()), sizeof(DirectX::XMFLOAT4));
-    tessyReady_ = true;
+    structured(4, tessyTables_.tessyVerts_.Get(), static_cast<UINT>(tessyTables_.tessyVertsCpu_.size()), sizeof(std::uint32_t));
+    structured(5, tessyTables_.tessyTris_.Get(), static_cast<UINT>(tessyTables_.tessyTrisCpu_.size()), sizeof(std::uint32_t));
+    structured(6, tessyTables_.tessyMeshlets_.Get(), static_cast<UINT>(tessyTables_.tessyMeshletsCpu_.size()), sizeof(TessyMeshlet));
+    structured(7, tessyTables_.tessyClusterLod_.Get(), static_cast<UINT>(tessyTables_.tessyClusterLodCpu_.size()), sizeof(TessyClusterLod));
+    structured(8, tessyTables_.tessyDagGroup_.Get(), static_cast<UINT>(tessyTables_.tessyDagGroupCpu_.size()), sizeof(DirectX::XMUINT4));
+    structured(9, tessyTables_.tessyDagLevel_.Get(), static_cast<UINT>(tessyTables_.tessyDagLevelCpu_.size()), sizeof(DirectX::XMUINT4));
+    structured(10, tessyTables_.tessyDagSphere_.Get(), static_cast<UINT>(tessyTables_.tessyDagSphereCpu_.size()), sizeof(DirectX::XMFLOAT4));
+    tessyTables_.tessyReady_ = true;
     EnsureTessyAtlasResources(renderer); // N4: once, fixed sizes
 }
 
@@ -764,8 +764,8 @@ void ShadowGpuData::RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsComma
 
 D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::TessySrv(UINT slot) const
 {
-    if (!tessyReady_ || !tessyHeap_ || !megaReady_) { return {}; }
-    D3D12_CPU_DESCRIPTOR_HANDLE h = tessyHeap_->GetCPUDescriptorHandleForHeapStart();
-    h.ptr += static_cast<SIZE_T>(slot) * tessyHeapIncr_;
+    if (!tessyTables_.tessyReady_ || !tessyTables_.tessyHeap_ || !megaReady_) { return {}; }
+    D3D12_CPU_DESCRIPTOR_HANDLE h = tessyTables_.tessyHeap_->GetCPUDescriptorHandleForHeapStart();
+    h.ptr += static_cast<SIZE_T>(slot) * tessyTables_.tessyHeapIncr_;
     return h;
 }

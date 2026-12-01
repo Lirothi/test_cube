@@ -16,10 +16,9 @@
 #include "rendering/renderables/InstanceTypes.h"
 #include "rendering/shadows/CascadeHzb.h"       // occlusion plan S5b: the cascade light-space pyramids
 #include "rendering/shadows/ShadowCullValidator.h" // R19.1: the cull validator's state
+#include "rendering/shadows/TessyClusterTables.h"  // R19.2a: Tessy's cluster tables
 #include "rendering/shadows/VirtualShadowMap.h" // vsm::kMaxMeshGroups (the per-group override table)
 #include "shaders/shared/shader_types.h"
-#include "shaders/shared/tessy_cluster.h" // TessyCluster's fields, once (R5.3)
-#include "shaders/shared/tessy_cluster_lod.h" // TessyClusterLod's fields, once (R5.3)
 #include "shaders/shared/camera_hzb.h" // CameraHzbParams's fields, once (R5.3)
 
 class Renderer;
@@ -642,29 +641,12 @@ public:
     // the GPU by EnsureMegaBuffer, WHATEVER the tessy.* knobs say: a switch allocates nothing and waits
     // for nothing (plan 4.7). A group whose mesh has no clusters (a v3 .mesh.bin) gets an empty range
     // and stays on the classic path in the same frame (plan 4.8). Mirrors tessy_common.hlsli.
-    struct TessyCluster
-    {
-        // shaders/shared/tessy_cluster.h (architecture plan R5.3): the fields, once for HLSL and C++.
-        using float3 = shader_shared::float3;
-        using uint = shader_shared::uint;
-        using uint3 = shader_shared::uint3;
-        TESSY_CLUSTER_FIELDS
-    };
-    static_assert(sizeof(TessyCluster) == 64, "TessyCluster layout");
-    // N6: one meshlet -- {its unique vertices in TessyClusterVerts (mesh-local), how many (<= Mesh::kMeshletMaxVerts, 64),
-    // its triangles in TessyClusterTris (one uint each: three 8-bit places in that vertex list), how many}.
-    struct TessyMeshlet { std::uint32_t vertOffset, vertCount, triOffset, triCount; };
-    // N7: Mesh::ClusterLod's layout (this header only forward-declares Mesh) -- tessy_vsm_cull_cs.hlsl's ClusterLod.
-    struct TessyClusterLod
-    {
-        // shaders/shared/tessy_cluster_lod.h (architecture plan R5.3): the fields, once for HLSL and C++.
-        using float4 = shader_shared::float4;
-        using uint = shader_shared::uint;
-        TESSY_CLUSTER_LOD_FIELDS
-    };
-    static_assert(sizeof(TessyClusterLod) == 48, "TessyClusterLod layout");
+    // R19.2a: the cluster tables' records are TessyClusterTables' (TessyClusterTables.h).
+    using TessyCluster = TessyClusterTables::TessyCluster;
+    using TessyMeshlet = TessyClusterTables::TessyMeshlet;
+    using TessyClusterLod = TessyClusterTables::TessyClusterLod;
     // The tables, the mega buffers they index and their SRVs exist (a level with clusters, mega ready).
-    bool TessyReady() const { return tessyReady_ && megaReady_; }
+    bool TessyReady() const { return tessyTables_.tessyReady_ && megaReady_; }
     D3D12_CPU_DESCRIPTOR_HANDLE TessyClusterSrv() const { return TessySrv(0); }      // StructuredBuffer<TessyCluster>
     D3D12_CPU_DESCRIPTOR_HANDLE TessyVgSrv() const { return TessySrv(1); }           // StructuredBuffer<uint2> per virtual group
     D3D12_CPU_DESCRIPTOR_HANDLE MegaVertexRawSrv() const { return TessySrv(2); }     // ByteAddressBuffer
@@ -679,13 +661,13 @@ public:
     D3D12_CPU_DESCRIPTOR_HANDLE TessyDagGroupSrv() const { return TessySrv(8); }     // StructuredBuffer<uint4> per mesh group
     D3D12_CPU_DESCRIPTOR_HANDLE TessyDagLevelSrv() const { return TessySrv(9); }     // StructuredBuffer<uint4>
     D3D12_CPU_DESCRIPTOR_HANDLE TessyDagSphereSrv() const { return TessySrv(10); }   // StructuredBuffer<float4> per mesh group
-    std::uint32_t TessyDagGroups() const { return tessyDagGroups_; }
-    std::uint32_t TessyDagClusters() const { return tessyDagClusters_; }
-    std::uint32_t TessyClusterCount() const { return static_cast<std::uint32_t>(tessyClusterCpu_.size()); }
+    std::uint32_t TessyDagGroups() const { return tessyTables_.tessyDagGroups_; }
+    std::uint32_t TessyDagClusters() const { return tessyTables_.tessyDagClusters_; }
+    std::uint32_t TessyClusterCount() const { return static_cast<std::uint32_t>(tessyTables_.tessyClusterCpu_.size()); }
     // Static caster groups drawn through clusters / all static caster groups (the "who is on which path" counter).
-    std::uint32_t TessyGroupsWithClusters() const { return tessyGroupsWith_; }
-    std::uint32_t TessyGroupsTotal() const { return tessyGroupsTotal_; }
-    std::uint64_t TessyBytes() const { return tessyBytes_; }
+    std::uint32_t TessyGroupsWithClusters() const { return tessyTables_.tessyGroupsWith_; }
+    std::uint32_t TessyGroupsTotal() const { return tessyTables_.tessyGroupsTotal_; }
+    std::uint64_t TessyBytes() const { return tessyTables_.tessyBytes_; }
 
 private:
     // The unified instance buffer's read (and resting) state: the shadow / G-buffer vertex shaders and the culls read it, and
@@ -1194,32 +1176,7 @@ private:
     void BuildTessyTables_(const std::unordered_map<const Mesh*, std::string>& meshPath);
     void UploadTessyTables_(Renderer* renderer, ID3D12GraphicsCommandList* cl);
     D3D12_CPU_DESCRIPTOR_HANDLE TessySrv(UINT slot) const;
-    std::vector<TessyCluster> tessyClusterCpu_;
-    std::vector<DirectX::XMUINT2> tessyVgCpu_;    // per virtual group {first cluster, count}
-    std::vector<TessyMeshlet> tessyMeshletsCpu_;  // N6: the clusters' meshlets (Mesh::ClusterLocalTables)
-    std::vector<std::uint32_t> tessyVertsCpu_;    // N6: their vertex lists
-    std::vector<std::uint32_t> tessyTrisCpu_;     // N6: their packed triangles
-    std::vector<TessyClusterLod> tessyClusterLodCpu_; // N7: parallel to tessyClusterCpu_
-    std::vector<DirectX::XMUINT4> tessyDagGroupCpu_;   // N7: per mesh group
-    std::vector<DirectX::XMUINT4> tessyDagLevelCpu_;   // N7
-    std::vector<DirectX::XMFLOAT4> tessyDagSphereCpu_; // N7e: per mesh group, around its DAG's spheres (object space)
-    std::unordered_map<const Mesh*, std::uint32_t> tessyDagBase_; // N7: a mesh's DAG IB in the mega IB (indices)
-    std::uint32_t tessyDagGroups_ = 0, tessyDagClusters_ = 0;
-    GpuResource tessyClusterLod_;
-    GpuResource tessyDagGroup_;
-    GpuResource tessyDagLevel_;
-    GpuResource tessyDagSphere_;
-    GpuResource tessyClusters_;
-    GpuResource tessyVg_;
-    GpuResource tessyVerts_;
-    GpuResource tessyTris_;
-    GpuResource tessyMeshlets_;
-    Microsoft::WRL::ComPtr<ID3D12Resource> tessyUpload_;      // the copy's source; lives until the next upload
-    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> tessyHeap_;  // CPU heap: clusters, vg, mega VB raw, mega IB
-    UINT tessyHeapIncr_ = 0;
-    bool tessyReady_ = false;
-    std::uint32_t tessyGroupsWith_ = 0, tessyGroupsTotal_ = 0;
-    std::uint64_t tessyBytes_ = 0;
+    TessyClusterTables tessyTables_; // R19.2a: the cluster tables, their GPU copies, upload and SRV heap
     UINT megaVBBytes_ = 0, megaIBBytes_ = 0, megaStride_ = 0;
     DXGI_FORMAT megaIndexFormat_ = DXGI_FORMAT_R32_UINT;
     bool megaWanted_ = false, megaBuilt_ = false, megaReady_ = false;

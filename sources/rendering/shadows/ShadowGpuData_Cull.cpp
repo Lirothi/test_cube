@@ -191,7 +191,7 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
                          ctx.renderer->RhiDevice().DispatchMeshCommandSignature() != nullptr;
         tessyAtlasFrame_ = dec.tessyAtlas;
         // Tessy N7e: the atlas views cut the cluster DAG (tessy.lod) by each view's light and texels (viewDag_).
-        dec.tessyAtlasDag = dec.tessyAtlas && tessy::g_lod && tessyDagGroups_ > 0u && viewDag_.Valid();
+        dec.tessyAtlasDag = dec.tessyAtlas && tessy::g_lod && tessyTables_.tessyDagGroups_ > 0u && viewDag_.Valid();
         if (!readbackWanted && dec.tessyAtlasDag != tessyAtlasDagLogged_)
         {
             LOG_INFO(logging::LogCategory::RenderShadow, "tessy.lod: the lamps' atlases draw {} (frame {})",
@@ -251,7 +251,7 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
         // Each run culled by `split` groups (tessy.camSplit), a row each: pass A's rows are rows x split.
         const std::uint32_t split = std::clamp(tessy::g_camSplit, 1u, kTessyCamSplitMax);
         // N7d: the DAG's cut reaches the camera only through the clusters, so tessy.lod turns them on for itself.
-        const bool dagWanted = tessy::g_lod && tessyDagGroups_ > 0u;
+        const bool dagWanted = tessy::g_lod && tessyTables_.tessyDagGroups_ > 0u;
         dec.tessyGBuffer = tessy::g_enabled && (tessy::g_gbuffer || dagWanted) && dec.gbuffer && !readbackWanted && !wireframe &&
                            filled && tessyGbufTwins_ > 0 && tessyAtlasCullMat_ && tessyAtlasHeap_ &&
                            rows <= kTessyCamRunsMax && rows * split <= render::kShadowViewCeiling && numVirtualGroups_ <= 0x10000u &&

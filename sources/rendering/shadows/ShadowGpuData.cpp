@@ -725,7 +725,7 @@ void ShadowGpuData::UploadCasterLods(Renderer* renderer)
         }
         // Tessy N7e: the lamps' atlases cut the cluster DAG (tessy.lod) at tessy.lodShadowTexels -- a change of either
         // draws other geometry into every cached static picture.
-        const float atlasDagKey = (tessy::g_enabled && tessy::g_atlas && tessy::g_lod && tessyDagGroups_ > 0u)
+        const float atlasDagKey = (tessy::g_enabled && tessy::g_atlas && tessy::g_lod && tessyTables_.tessyDagGroups_ > 0u)
                                       ? std::max(tessy::g_lodShadowTexels, 0.01f) : 0.0f;
         if (atlasDagKey != atlasDagKey_)
         {
@@ -1315,9 +1315,9 @@ void ShadowGpuData::Rebuild(Renderer* renderer,
     // RecordPageRender fall back to per-group binding; EnsureMegaBuffer (GPU-idle level load only)
     // frees + reallocates. So a mid-game caster change just drops the mega opt until the next load.
     megaWanted_ = megaBuilt_ = megaReady_ = false;
-    tessyReady_ = false; // Tessy N2: the tables follow the mega buffers (EnsureMegaBuffer uploads both)
+    tessyTables_.tessyReady_ = false; // Tessy N2: the tables follow the mega buffers (EnsureMegaBuffer uploads both)
     megaVBBytes_ = megaIBBytes_ = megaStride_ = 0;
-    tessyDagBase_.clear();
+    tessyTables_.tessyDagBase_.clear();
     megaIndexFormat_ = DXGI_FORMAT_R32_UINT;
     baseVertex_.assign(numMeshGroups_, 0u);
     startIndex_.assign(numMeshGroups_, 0u);
@@ -1381,7 +1381,7 @@ void ShadowGpuData::Rebuild(Renderer* renderer,
                 }
                 if (mc.dag) // N7: the cluster DAG's index buffer after the LODs
                 {
-                    tessyDagBase_[mc.mesh] = lodBase;
+                    tessyTables_.tessyDagBase_[mc.mesh] = lodBase;
                     lodBase += mc.mesh->GetDagIndexCount();
                 }
                 voff += mc.vbBytes;
@@ -2538,7 +2538,7 @@ void ShadowGpuData::Reset()
     giCasters_.clear();            // GI reservation dropped; next Rebuild re-enumerates + refreshes obj*
     giFoldableInstances_ = 0;
     megaCopy_.clear();             // mesh pointers dangle across a level unload
-    tessyDagBase_.clear();         // N7: so do these
+    tessyTables_.tessyDagBase_.clear();         // N7: so do these
     groupMaskCpu_.clear();         // A6: same contract as the SRV handles below (MaterialData-owned)
     groupMaskMd_.clear();
     maskedGroupCount_ = 0;
@@ -2554,13 +2554,13 @@ void ShadowGpuData::Reset()
     hasMaskedGroups_ = false;
     forceContentRefresh_ = false;
     megaWanted_ = megaReady_ = false; // groupMesh_ gone; next Rebuild frees + rebuilds the mega buffers
-    tessyReady_ = false;              // Tessy N2: the tables go with them (the GPU copies stay until replaced)
-    tessyClusterCpu_.clear();
-    tessyVgCpu_.clear();
-    tessyMeshletsCpu_.clear();
-    tessyVertsCpu_.clear();
-    tessyTrisCpu_.clear();
-    tessyGroupsWith_ = tessyGroupsTotal_ = 0;
+    tessyTables_.tessyReady_ = false;              // Tessy N2: the tables go with them (the GPU copies stay until replaced)
+    tessyTables_.tessyClusterCpu_.clear();
+    tessyTables_.tessyVgCpu_.clear();
+    tessyTables_.tessyMeshletsCpu_.clear();
+    tessyTables_.tessyVertsCpu_.clear();
+    tessyTables_.tessyTrisCpu_.clear();
+    tessyTables_.tessyGroupsWith_ = tessyTables_.tessyGroupsTotal_ = 0;
     validator_.Reset(); // R19.1: the check, its camera row and its deferred entries
     logFramesRemaining_ = 5;
     // S5b: the pyramids hold the OLD level's tiles; the next frames' culls treat every caster as
