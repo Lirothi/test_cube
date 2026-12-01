@@ -136,6 +136,7 @@ int RunEarlyTools(const char* lpCmdLine)
                     { "graphdep", &render::CrashSelfTestGraphDep },
                     { "graphdecl", &render::CrashSelfTestGraphDecl },
                     { "graphcycle", &render::CrashSelfTestGraphCycle },
+                    { "graphpoint", &render::CrashSelfTestGraphPoint }, // R18.8
                 };
                 return crash::SelfTest(arm, options, kMoreArms);
             }

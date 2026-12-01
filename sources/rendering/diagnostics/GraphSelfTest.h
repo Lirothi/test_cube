@@ -26,4 +26,7 @@ void CrashSelfTestGraphPasses();
 void CrashSelfTestGraphDep();
 void CrashSelfTestGraphDecl();
 void CrashSelfTestGraphCycle();
+// R18.8 (review 10.6.4): a use registered at a barrier point past kResourceUsesPerPassBudget (graphpoint) must end the
+// process with the graph's Fatal; returning is the failure.
+void CrashSelfTestGraphPoint();
 } // namespace render

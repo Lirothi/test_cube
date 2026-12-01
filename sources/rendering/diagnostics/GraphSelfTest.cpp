@@ -178,4 +178,26 @@ void CrashSelfTestGraphCycle()
     graph->ExecuteParallel(nullptr, TaskSystem::Get());
     DidNotCrash("graphcycle", "a cycle was unrolled");
 }
+
+void CrashSelfTestGraphPoint()
+{
+    // R18.8 (review 10.6.4): a pass's Prepare sink of its own (no graph, no renderer) -- a use registered at a barrier
+    // point past kResourceUsesPerPassBudget, which the compile used to skip without a word.
+    ResourceUse arena[4]{};
+    std::uint32_t count = 0;
+    std::uint32_t point = 0;
+    RenderGraphPassContext ctx{};
+    ctx.pass = SelfTestPassName(0);
+    ctx.useArena = arena;
+    ctx.useCount = &count;
+    ctx.useCapacity = 4;
+    ctx.usePoint = &point;
+    for (std::size_t i = 0; i < kResourceUsesPerPassBudget; ++i) { ctx.NextPoint(); }
+    LOG_INFO(logging::LogCategory::RenderGraph, "crash self-test graphpoint: a use at barrier point {} of a budget of {}",
+             point, kResourceUsesPerPassBudget);
+    logging::Flush(1000);
+    int stand = 0; // any address: Use stores the pointer and nothing reads it
+    ctx.Use(reinterpret_cast<ID3D12Resource*>(&stand), D3D12_RESOURCE_STATE_COMMON);
+    DidNotCrash("graphpoint", "a use past the barrier points' budget was registered");
+}
 } // namespace render

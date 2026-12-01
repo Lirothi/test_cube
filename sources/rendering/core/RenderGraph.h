@@ -276,6 +276,11 @@ struct RenderGraphPassContext {
             // barrier, which corrupts invisibly. Never downgrade this to an assert.
             RendererInvariantFailure("RenderGraph::Use: resource-use arena exhausted (raise kResourceUsesPerPassBudget)");
         }
+        // Architecture plan R18.8 (review 10.6.4): the barrier points are bounded by the same budget, and NextPoint
+        // counts them without one. A use past it was skipped by the compile -- a barrier never emitted.
+        if (usePoint && *usePoint >= kResourceUsesPerPassBudget) {
+            RendererInvariantFailure("RenderGraph::Use: a barrier point past kResourceUsesPerPassBudget (its barriers would never be emitted)");
+        }
         // Async-compute step 5 (D6): queue legality is checked HERE, at registration, where the
         // pass, the resource and the state are all in hand and the message can name all three.
         // Waiting for the debug layer means the failure surfaces as a barrier error on some other
@@ -1042,7 +1047,10 @@ private:
             const RenderQueue passQueue = passes_[passIdx].queue;
             for (std::uint32_t i = 0; i < slice.count; ++i) {
                 const ResourceUse& use = prepare_->arena[slice.begin + i];
-                if (!use.resource || use.point >= kResourceUsesPerPassBudget) { continue; }
+                if (!use.resource) { continue; }
+                if (use.point >= kResourceUsesPerPassBudget) { // R18.8: Use refuses it first; never a silent skip
+                    RendererInvariantFailure("RenderGraph compile: a use's barrier point past kResourceUsesPerPassBudget");
+                }
                 // Not ours to model: driven from outside the graph (the backbuffer), or never
                 // declared at all. The SAME predicate Renderer::Transition uses to decide whether
                 // to emit a compiled barrier or fall back to the tracker — the two disagreeing is
