@@ -1,8 +1,8 @@
-// ShadowGpuData: the per-frame GPU culls -- the shadow views' and the camera's rows (PrepareCullPass / RecordCull),
+// GpuScene: the per-frame GPU culls -- the shadow views' and the camera's rows (PrepareCullPass / RecordCull),
 // the sun's SDSM partitions, the cascades' light-space HZB pass B, its stats.
 // (Architecture plan R8.3: the class's definition split by responsibility, bodies unchanged; the GPU scene itself is
-// ShadowGpuData.cpp.)
-#include "rendering/shadows/ShadowGpuData.h"
+// GpuScene.cpp.)
+#include "rendering/shadows/GpuScene.h"
 
 #include "core/logging/Log.h"
 #include "core/profiling/ProfilerScopes.h"
@@ -60,15 +60,15 @@ struct ShadowCullCB
     using uint4 = shader_shared::uint4;
     SHADOW_CULL_FIELDS((render::kShadowViewCeiling + 127u) / 128u)
 };
-static_assert(sizeof(ShadowCullCB::gWindRigid) == sizeof(ShadowGpuData::ViewMask), "a ViewMask is gWindRigid's rows");
-static_assert(sizeof(ShadowCullCB) == 48 + sizeof(ShadowGpuData::ViewMask),
+static_assert(sizeof(ShadowCullCB::gWindRigid) == sizeof(GpuScene::ViewMask), "a ViewMask is gWindRigid's rows");
+static_assert(sizeof(ShadowCullCB) == 48 + sizeof(GpuScene::ViewMask),
               "ShadowCullCB mirrors shadow_cull_cs.hlsl's CullParams");
 
 // Mirrors the rule above for the VSM single-draw permutations. MaskedShadowsActive() keys off the
 // LOOP path's masked PSO on purpose: it answers "does this caster set contain masked groups", and
 // both permutation pairs are built from the same source, so they succeed or fail together in
 // practice. A null here is handled by the caller (it keeps the per-page loop).
-ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassContext& ctx)
+GpuScene::CullDecisions GpuScene::PrepareCullPass(RenderGraphPassContext& ctx)
 {
     // pass-flow S7a: this used to MIRROR RecordCull in body order, including every one of its
     // early returns, and the two shared a pair of predicate helpers so they could not drift.
@@ -519,7 +519,7 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
     return dec;
 }
 
-void ShadowGpuData::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl,
+void GpuScene::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl,
                                const CullDecisions& dec)
 {
     // pass-flow S7a: no gates. `dec` came from PrepareCullPass, which made every one of these
@@ -881,7 +881,7 @@ void ShadowGpuData::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl
     }
 }
 
-ShadowGpuData::DirectionalCullDecisions ShadowGpuData::PrepareDirectionalCullPass(
+GpuScene::DirectionalCullDecisions GpuScene::PrepareDirectionalCullPass(
     RenderGraphPassContext& ctx, D3D12_CPU_DESCRIPTOR_HANDLE planeSrv, std::uint32_t views,
     D3D12_GPU_VIRTUAL_ADDRESS hzbCB, bool hzb)
 {
@@ -987,7 +987,7 @@ ShadowGpuData::DirectionalCullDecisions ShadowGpuData::PrepareDirectionalCullPas
     return dec;
 }
 
-void ShadowGpuData::RecordSdsmCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl,
+void GpuScene::RecordSdsmCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl,
                                        const CullPostDecisions& dec, D3D12_GPU_VIRTUAL_ADDRESS hzbCB)
 {
     if (!renderer || !cl || !dec.active || hzbCB == 0) { return; }
@@ -1033,7 +1033,7 @@ void ShadowGpuData::RecordSdsmCullPost(Renderer* renderer, ID3D12GraphicsCommand
     renderer->EmitPoint(cl, dec.restore);
 }
 
-void ShadowGpuData::RecordDirectionalCull(Renderer* renderer, ID3D12GraphicsCommandList* cl,
+void GpuScene::RecordDirectionalCull(Renderer* renderer, ID3D12GraphicsCommandList* cl,
                                           const DirectionalCullDecisions& dec)
 {
     if (!renderer || !cl || !dec.active) { return; }
@@ -1161,7 +1161,7 @@ void ShadowGpuData::RecordDirectionalCull(Renderer* renderer, ID3D12GraphicsComm
     finish(true);
 }
 
-std::uint32_t ShadowGpuData::CountCpuTailCasters(
+std::uint32_t GpuScene::CountCpuTailCasters(
     const std::vector<std::unique_ptr<RenderableObjectBase>>& objects) const
 {
     std::uint32_t n = 0;
@@ -1176,7 +1176,7 @@ std::uint32_t ShadowGpuData::CountCpuTailCasters(
     return n;
 }
 
-void ShadowGpuData::RecordCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl, const CullPostDecisions& dec)
+void GpuScene::RecordCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl, const CullPostDecisions& dec)
 {
     if (!renderer || !cl || !dec.active) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
@@ -1224,12 +1224,12 @@ void ShadowGpuData::RecordCullPost(Renderer* renderer, ID3D12GraphicsCommandList
 }
 
 // R19.5: the stats readback is ShadowCull's; these two keep the old names for the passes that still call them.
-void ShadowGpuData::EnsureHzbStatsReadback(Renderer* renderer)
+void GpuScene::EnsureHzbStatsReadback(Renderer* renderer)
 {
     cull_.EnsureHzbStatsReadback(renderer ? renderer->GetDevice() : nullptr);
 }
 
-void ShadowGpuData::PollHzbStats(Renderer* renderer)
+void GpuScene::PollHzbStats(Renderer* renderer)
 {
     if (renderer) { cull_.PollHzbStats(renderer->GetTotalFrameNumber()); }
 }

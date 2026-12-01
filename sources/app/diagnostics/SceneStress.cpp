@@ -1165,7 +1165,7 @@ private:
         // Mirror the editor command path (EditorCommandStack): rebuild the shadow-caster GPU data +
         // mega VB/IB after the caster-set change, else VSM's per-page draw falls into the per-group
         // fallback. Also gives GBV coverage of the mid-game EnsureMegaBuffer.
-        scene_.RefreshShadowGpuForEditor(renderer_);
+        scene_.RefreshGpuSceneForEditor(renderer_);
 
         // Render a couple of frames with the object live, then delete it.
         spawnedId_ = id;
@@ -1178,7 +1178,7 @@ private:
         const std::size_t before = scene_.ObjectCount();
         scene_.RemoveEditorObject(spawnedId_);
         const std::size_t removed = before - scene_.ObjectCount();
-        scene_.RefreshShadowGpuForEditor(renderer_);
+        scene_.RefreshGpuSceneForEditor(renderer_);
         if (removed != 1)
         {
             std::snprintf(faultDetail_, sizeof(faultDetail_), "editor delete of id %llu removed %zu objects (one expected)",

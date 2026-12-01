@@ -16,7 +16,7 @@
 #include "rendering/core/Renderer.h"
 #include "rendering/core/RenderGraph.h" // PrepareRequestPass takes a RenderGraphPassContext&
 #include "rendering/core/ComputeDispatch.h"
-#include "rendering/shadows/ShadowGpuData.h"
+#include "rendering/shadows/GpuScene.h"
 #include "rendering/meshes/Mesh.h"
 #include "rendering/meshes/LodSelect.h" // render::kMaxShadowLods (per-view shadow LOD table)
 #include "rendering/shadows/ShadowSettings.h"
@@ -99,7 +99,7 @@ bool VirtualShadowMap::WillRecordDebugReadback(Renderer* renderer) const
 void VirtualShadowMap::RecordPageRequest(Renderer* renderer, ID3D12GraphicsCommandList* cl,
     const vsm::PageRequestConstants& constants, const vsm::ViewProjEntry* views, std::uint32_t viewCount,
     const PageRequestPoints& pts, D3D12_CPU_DESCRIPTOR_HANDLE depthSrv, D3D12_CPU_DESCRIPTOR_HANDLE gb1Srv,
-    D3D12_CPU_DESCRIPTOR_HANDLE gbAuxSrv, UINT screenW, UINT screenH, const ShadowGpuData* shadowGpu)
+    D3D12_CPU_DESCRIPTOR_HANDLE gbAuxSrv, UINT screenW, UINT screenH, const GpuScene* gpuScene)
 {
     if (!renderer || !cl || !IsAllocated() || !views) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
@@ -159,9 +159,9 @@ void VirtualShadowMap::RecordPageRequest(Renderer* renderer, ID3D12GraphicsComma
     std::uint32_t waterMode = static_cast<std::uint32_t>(std::clamp(vsm::g_waterCasterMask, 0, 2));
     if (constants.waterPlane.x != 0.0f && waterMode == 1u)
     {
-        const D3D12_CPU_DESCRIPTOR_HANDLE boundsSrv = shadowGpu ? shadowGpu->UnifiedBoundsSrv(f) : D3D12_CPU_DESCRIPTOR_HANDLE{};
-        const D3D12_CPU_DESCRIPTOR_HANDLE metaSrv = shadowGpu ? shadowGpu->CasterMetaSrv(f) : D3D12_CPU_DESCRIPTOR_HANDLE{};
-        const std::uint32_t casters = shadowGpu ? shadowGpu->ActiveCasterCount() : 0u;
+        const D3D12_CPU_DESCRIPTOR_HANDLE boundsSrv = gpuScene ? gpuScene->UnifiedBoundsSrv(f) : D3D12_CPU_DESCRIPTOR_HANDLE{};
+        const D3D12_CPU_DESCRIPTOR_HANDLE metaSrv = gpuScene ? gpuScene->CasterMetaSrv(f) : D3D12_CPU_DESCRIPTOR_HANDLE{};
+        const std::uint32_t casters = gpuScene ? gpuScene->ActiveCasterCount() : 0u;
         if (waterMaskMat_ && waterMaskMat_->GetPipelineState() && boundsSrv.ptr != 0 && metaSrv.ptr != 0)
         {
             struct WaterMaskCB {

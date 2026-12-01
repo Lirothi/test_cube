@@ -15,7 +15,7 @@
 #include "rendering/core/VisibilityStats.h" // S0 occlusion plan: per-view visibility table
 #include "rendering/visibility/OcclusionHistory.h" // S3a: vis::g_occlusion_game
 #include "rendering/shadows/ShadowSettings.h"
-#include "rendering/shadows/ShadowGpuData.h" // Tessy N3: the cluster counter
+#include "rendering/shadows/GpuScene.h" // Tessy N3: the cluster counter
 #include "rendering/core/RasterSettings.h" // A6: the bindless checkbox
 
 void DeveloperWindow::DrawVisibilityTab(Renderer& renderer, Scene& scene, SceneRenderSettings& settings,
@@ -121,7 +121,7 @@ void DeveloperWindow::DrawVisibilityTab(Renderer& renderer, Scene& scene, SceneR
                           "with a single ExecuteIndirect. Toggling rebuilds those PSOs in place (a hitch).\n"
                           "Same pixels either way. --set=raster.bindless:0|1");
     {
-        const ShadowGpuData& sg = scene.ShadowGpu();
+        const GpuScene& sg = scene.Gpu();
         ImGui::Text("indirect gbuffer: %s, %u eligible caster slots",
                     sg.GBufferIndirectThisFrame() ? "ON this frame" : "off",
                     sg.GBufferIndirectEligibleCasters());
@@ -136,7 +136,7 @@ void DeveloperWindow::DrawVisibilityTab(Renderer& renderer, Scene& scene, SceneR
                           "retests the deferred with this frame's camera, pass B draws the survivors.\n"
                           "Zero latency, no holes by construction. --set=gbuffer.hzb:0|1");
     {
-        const ShadowGpuData& sg = scene.ShadowGpu();
+        const GpuScene& sg = scene.Gpu();
         ImGui::Text("camera hzb cull: %s; deferred %u, drawn in pass B %u (fading casters twice, frame N-3)",
                     sg.CamHzbThisFrame() ? "ON this frame" : "off", sg.CamHzbDeferred(), sg.CamHzbDrawnB());
     }

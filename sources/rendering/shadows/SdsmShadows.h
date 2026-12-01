@@ -20,9 +20,9 @@ struct RenderGraphPassContext;
 // the partition buffer, the reduction scratch, the GPU-written cull-plane buffer, the five
 // analyze PSOs and the readout ring.
 //
-// WHY A SEPARATE CLASS. ShadowGpuData owns the caster set and the cull; VirtualShadowMap owns the
+// WHY A SEPARATE CLASS. GpuScene owns the caster set and the cull; VirtualShadowMap owns the
 // page pool. SDSM owns neither -- it REPLACES the CPU cascade fit with a compute reduction and
-// hands the result to both of them. Putting it inside ShadowGpuData would have made a class that
+// hands the result to both of them. Putting it inside GpuScene would have made a class that
 // is already 3k lines also responsible for a camera-depth analysis it does not otherwise know
 // about, and putting it in Scene would have split the resource lifetime from the passes.
 //
@@ -51,7 +51,7 @@ public:
     // config's bias knobs, the atlas geometry and how many cull-view slots to carry over.
     void SetFrameParams(const render::sdsm::AnalyzeConstants& cb);
     const render::sdsm::AnalyzeConstants& FrameParams() const { return cb_; }
-    // ShadowGpuData's CPU-uploaded per-view planes for THIS frame's ring region. The analyze pass
+    // GpuScene's CPU-uploaded per-view planes for THIS frame's ring region. The analyze pass
     // copies the non-directional slots out of it, which is what lets shadow_cull_cs.hlsl read one
     // buffer and stay unaware that SDSM exists. Set every frame -- it is a ring region, so the
     // handle moves.
@@ -87,7 +87,7 @@ public:
     MomentsDecisions PrepareMomentsPass(RenderGraphPassContext& ctx);
     void RecordMoments(Renderer* renderer, ID3D12GraphicsCommandList* cl, const MomentsDecisions& dec);
 
-    // pass-flow S7a contract, the same as ShadowGpuData's: the BUILDER decides and declares, the
+    // pass-flow S7a contract, the same as GpuScene's: the BUILDER decides and declares, the
     // record takes the decision by value so the two cannot disagree.
     struct AnalyzeDecisions
     {
@@ -115,7 +115,7 @@ public:
     // SRV over the partition buffer (StructuredBuffer<SdsmPartition>) -- the depth VS, the cull,
     // lighting, fog and glass all read this one.
     D3D12_CPU_DESCRIPTOR_HANDLE PartitionSrv() const { return partitionSrv_; }
-    // SRV over the GPU-written cull planes, laid out exactly like ShadowGpuData's CPU ring
+    // SRV over the GPU-written cull planes, laid out exactly like GpuScene's CPU ring
     // (ShadowViewFrustum[MaxShadowViews() + 1]) so shadow_cull_cs.hlsl binds it at t1 unchanged.
     D3D12_CPU_DESCRIPTOR_HANDLE FrustumSrv() const { return frustumSrv_; }
     // Local-light plan S9e: the frustum slots the buffers were made for -- the view capacity's MaxShadowViews() + the

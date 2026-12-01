@@ -243,7 +243,7 @@ public:
     // of queue ENTRIES sees one where there are InstanceCount() casters; anything that counts casters has to look through it.
 
     // GI→VSM (Step 1): access to a GPU-instanced caster's own per-instance transform buffer, so
-    // the GI-scatter compute can fold each instance into the consolidated ShadowGpuData caster
+    // the GI-scatter compute can fold each instance into the consolidated GpuScene caster
     // set (unified DEFAULT-heap path). GetInstanceCasterSrv is a CPU SRV handle to that
     // StructuredBuffer<InstanceData>; GetInstanceCasterCount is its instance count. Meaningful
     // only for IsGpuInstancedCaster() objects; default null/0 (dormant — no consumer yet).
@@ -393,7 +393,7 @@ public:
     virtual bool CastsShadowGame() const { return CastsShadow(); }
 
     // Occlusion plan S4: this object's G-buffer draws come out of the GPU registry's indirect
-    // path (ShadowGpuData decides at Rebuild: every submesh slot's material matches its group's).
+    // path (GpuScene decides at Rebuild: every submesh slot's material matches its group's).
     // The camera prepare drops such objects from the CPU buckets on frames the indirect path runs.
     bool GBufferIndirect() const { return gbufferIndirect_; }
     void SetGBufferIndirect(bool on) { gbufferIndirect_ = on; }

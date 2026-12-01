@@ -86,13 +86,13 @@ void RenderScene::FinishLevelLoad(Renderer* renderer, ID3D12GraphicsCommandList*
     // W5 sway-extent global, docs/bug_shadow_lod_bias_perf.md) splits the two builds' cost/behavior.
     {
         BOOT_SCOPE("ShadowGpuData::Rebuild");
-        shadowGpu_.Rebuild(renderer, objects_);
+        gpuScene_.Rebuild(renderer, objects_);
     }
     // Rung 2 mega-buffer: concatenate the caster meshes' VB/IB on this GPU-idle upload CL (meshes
     // are all in COMMON here, so the copy uses implicit promotion) for the VSM per-page draws.
     {
         BOOT_SCOPE("ShadowGpuData::EnsureMegaBuffer");
-        shadowGpu_.EnsureMegaBuffer(renderer, uploadCmdList);
+        gpuScene_.EnsureMegaBuffer(renderer, uploadCmdList);
     }
     // Rung 2 (Step 24b): allocate the persistent VSM page pool + page table only when VSM is the
     // active mode — Legacy mode keeps ZERO VSM resources resident. A runtime Ctrl+V switch reconciles
@@ -108,7 +108,7 @@ void RenderScene::Clear()
 {
     sceneRenderer_.Reset();
     frameData_ = SceneFrameData{}; // drop pointers into objects we are about to destroy
-    shadowGpu_.Reset(); // drop CPU caster state; GPU buffers retained
+    gpuScene_.Reset(); // drop CPU caster state; GPU buffers retained
     shadowCasterSource_.Clear();
     cameraObjectSource_.Clear();
     renderQueueSourcesValid_ = false;
@@ -226,13 +226,13 @@ void RenderScene::RebuildShadowCasters(Renderer& renderer, GpuIdlePoint& idle, b
     idle.Ensure(); // R8.1: no in-flight frame references the old mega buffers before we free them (the frame's one wait)
     UploadBatch uploads;
     if (!uploads.Begin(&renderer)) { return; }
-    shadowGpu_.Rebuild(&renderer, objects_, sameGeometry);
-    shadowGpu_.EnsureMegaBuffer(&renderer, uploads.CommandList());
+    gpuScene_.Rebuild(&renderer, objects_, sameGeometry);
+    gpuScene_.EnsureMegaBuffer(&renderer, uploads.CommandList());
     uploads.SubmitAndWait(&renderer);
     idle.NoteIdle(); // its wait covered everything handed out: the next need of the frame finds the GPU idle
     // Content (materials/geometry) may have changed without a transform change. Keep the next VSM
     // frame from reusing cached pages rendered with the previous descriptors / previous LOD.
-    shadowGpu_.ForceContentRefreshNextFrame();
+    gpuScene_.ForceContentRefreshNextFrame();
 }
 
 void RenderScene::RebuildShadowMegaBuffer(Renderer& renderer)
@@ -241,7 +241,7 @@ void RenderScene::RebuildShadowMegaBuffer(Renderer& renderer)
     // batch's implicit-promotion copies are valid, as in RebuildShadowCasters.
     UploadBatch uploads;
     if (!uploads.Begin(&renderer)) { return; }
-    shadowGpu_.EnsureMegaBuffer(&renderer, uploads.CommandList());
+    gpuScene_.EnsureMegaBuffer(&renderer, uploads.CommandList());
     uploads.SubmitAndWait(&renderer);
 }
 
@@ -273,12 +273,12 @@ void RenderScene::ReconcileShadowLodCurve(Renderer* renderer, GpuIdlePoint& idle
     // GPU-idle rebuild. Cheap to poll; only rebuilds on an actual slider/sweep change. The clipmap's base moves the same
     // tiers, at each whole doubling (a drag of its slider rebuilds at those and nowhere between).
     // (Chunked-terrain LOD needs NO rebuild anywhere: its per-chunk camera tiers travel through a
-    // per-frame CB override — see ShadowGpuData::RefreshChunkGroupLods.)
+    // per-frame CB override — see GpuScene::RefreshChunkGroupLods.)
     if (!renderer) { return; }
-    if (shadowGpu_.BuiltShadowLod() == render::g_shadowLodBias &&
-        shadowGpu_.BuiltShadowLodTierStride() == render::ShadowLodTierStride() &&
-        shadowGpu_.BuiltShadowLodBiasNearTier() == render::g_shadowLodBiasNearTier &&
-        shadowGpu_.BuiltClipmapTierShift() == ShadowGpuData::ClipmapTierShift()) { return; }
+    if (gpuScene_.BuiltShadowLod() == render::g_shadowLodBias &&
+        gpuScene_.BuiltShadowLodTierStride() == render::ShadowLodTierStride() &&
+        gpuScene_.BuiltShadowLodBiasNearTier() == render::g_shadowLodBiasNearTier &&
+        gpuScene_.BuiltClipmapTierShift() == GpuScene::ClipmapTierShift()) { return; }
     RebuildShadowCasters(*renderer, idle);
 }
 
@@ -370,7 +370,7 @@ void RenderScene::PrepareViewQueue(SceneView& view, uint32_t cameraLayerMask)
         // S4: stamp what the camera's frustum kept -- the registry offers the GPU camera cull
         // only these (an object outside carries stale verdicts, and this frame's counters below
         // count exactly this set as "in the frustum").
-        if (shadowGpu_.GBufferIndirectThisFrame())
+        if (gpuScene_.GBufferIndirectThisFrame())
         {
             const std::uint64_t frame = frameNumber_;
             for (const SceneRenderQueue::BucketType type : { SceneRenderQueue::BucketType::OpaqueSimple,
@@ -421,7 +421,7 @@ void RenderScene::PrepareViewQueue(SceneView& view, uint32_t cameraLayerMask)
     // CPU buckets here -- after the counters (they ARE in the frustum), before the batching (a
     // batch must not re-collect them). Only on frames the indirect path runs; the registry's
     // camera cull then draws exactly these, with this frame's occlusion verdicts and chunk masks.
-    if (view.type == SceneView::Type::Camera && shadowGpu_.GBufferIndirectThisFrame())
+    if (view.type == SceneView::Type::Camera && gpuScene_.GBufferIndirectThisFrame())
     {
         for (const SceneRenderQueue::BucketType type : { SceneRenderQueue::BucketType::OpaqueSimple,
                                                           SceneRenderQueue::BucketType::OpaqueComplex })
@@ -449,7 +449,7 @@ void RenderScene::ApplyOcclusion(SceneView& view, std::uint32_t& objectsOccluded
     // nothing). So they are not considered here: verdict cleared, chunk masks left as the frustum
     // made them, the GPU decides. Everything the CPU still draws -- and the lights -- stays with
     // the history. The knob is the S5 knob; `indirectQueries` is the pre-S6 A/B arm.
-    const bool gpuOwnsIndirect = shadowGpu_.GBufferIndirectThisFrame() && render::g_gbufferHzbCullEnabled &&
+    const bool gpuOwnsIndirect = gpuScene_.GBufferIndirectThisFrame() && render::g_gbufferHzbCullEnabled &&
                                  !vis::g_occlusion.indirectQueries;
     std::uint32_t gpuOwned = 0;
     // Opaque buckets only in S3a: the transparent buckets are mirrored in the queue's sorted
@@ -619,7 +619,7 @@ void RenderScene::PrepareViews(Renderer* renderer)
     frameData_.lightManager = &lightManager_;
     frameData_.skybox = skyBox_.get();
     frameData_.objects = &objects_;
-    frameData_.shadowGpu = &shadowGpu_;
+    frameData_.gpuScene = &gpuScene_;
     frameData_.localShadowCache = &localShadowCache_;
     frameData_.vsm = &vsm_;
     frameData_.ocean = FindOcean(objects_); // caustics source for the deferred lighting pass
@@ -961,8 +961,8 @@ void RenderScene::PrepareViews(Renderer* renderer)
     {
         // Without a pool yet every request is uncached and asks for one (grown at the next reconcile).
         const bool cacheOn = !vsmLocal && render::g_localShadowCache && render::g_localShadowCompact &&
-                             shadowGpu_.MegaReady();
-        localShadowCache_.BeginFrame(renderer ? renderer->GetTotalFrameNumber() : 0ull, shadowGpu_.LocalStaticVersion());
+                             gpuScene_.MegaReady();
+        localShadowCache_.BeginFrame(renderer ? renderer->GetTotalFrameNumber() : 0ull, gpuScene_.LocalStaticVersion());
         // `view` names the key: its matrices and resolution (a point block's: its +X face's, the other five follow it).
         const auto request = [this](const SceneView& view, std::uint32_t id, bool linearDepth, bool pointBlock,
                                     render::LocalShadowCache::Rect& rect)
@@ -991,12 +991,12 @@ void RenderScene::PrepareViews(Renderer* renderer)
         // its swaying casters to draw); a spot only while a pool page is a spot atlas page (the receivers' texel is the
         // page's), a point only as one 3f x 2f block (the receivers' face addressing).
         lightManager_.ClearShadowDirect();
-        if (cacheOn) { shadowGpu_.CollectLocalMovables(); }
+        if (cacheOn) { gpuScene_.CollectLocalMovables(); }
         const auto readsDirect = [&](const SceneView& view)
         {
             return render::g_localShadowDirectRead &&
                    view.cacheMode == static_cast<std::uint8_t>(render::LocalShadowCache::Mode::Hit) && view.windRigid &&
-                   !shadowGpu_.LocalMovableTouches(view.lightSphere.xyz(), view.lightSphere.w);
+                   !gpuScene_.LocalMovableTouches(view.lightSphere.xyz(), view.lightSphere.w);
         };
         for (size_t s = 0; s < shadowedSpotCount; ++s)
         {
@@ -1188,7 +1188,7 @@ ShadowPlanInputs RenderScene::ShadowInputs(const Camera& camera)
     // pointers from the cascade queues only while the object set and layer mask still match that queue: editor placement
     // removes the preview and bumps the set version before the planning; without this gate the previous queue retains a
     // dangling pointer until PrepareViewQueue clears it later in this same frame.
-    ShadowPlanInputs in{ frameData_, renderCamera_, renderSun_, renderWind_, renderCascadeConfig_, shadowGpu_, sdsm_,
+    ShadowPlanInputs in{ frameData_, renderCamera_, renderSun_, renderWind_, renderCascadeConfig_, gpuScene_, sdsm_,
                          objects_, renderStaticSetVersion_ };
     in.previousCascadeQueuesCurrent = renderQueueSourcesValid_ && renderQueueSourceVersion_ == renderStaticSetVersion_ &&
                                       renderQueueSourceMask_ == camera.GetRenderLayerMask();
@@ -1448,7 +1448,7 @@ void RenderScene::Render(Renderer* renderer) {
             f.Printf("occlusion method=%u individual=%u grouped=%u dropped=%u tested=%u latency=%u entries=%u ignored=%u lightsOccluded=%u gpuOwned=%u gpuHzbDeferred=%u gpuHzbDrawnB=%u vsmHzbDeferred=%u vsmHzbDrawnB=%u vsmHzbOverflow=%u\n",
                      os.method, os.queriesIndividual, os.queriesGrouped, os.queriesDropped, os.queriesTested,
                      os.latencyFrames, os.historyEntries, os.ignoredResults, os.lightsOccluded, os.gpuOwnedObjects,
-                     shadowGpu_.CamHzbDeferred(), shadowGpu_.CamHzbDrawnB(), vh[0], vh[1], vh[2]);
+                     gpuScene_.CamHzbDeferred(), gpuScene_.CamHzbDrawnB(), vh[0], vh[1], vh[2]);
         }
     }
     if (!renderer) {
@@ -1475,7 +1475,7 @@ void RenderScene::Render(Renderer* renderer) {
         // THE MEGA BUFFER IS WHY THIS IS A FULL REBUILD AND NOT `InvalidateGroupMaterials`.
         //
         // That call only set `rebuildPending_`, so the next `UpdateForFrame` ran
-        // `ShadowGpuData::Rebuild` -- which CLEARS `megaReady_` and does not put it back, because
+        // `GpuScene::Rebuild` -- which CLEARS `megaReady_` and does not put it back, because
         // the consolidated VB/IB is only ever built by `EnsureMegaBuffer`, and that needs a
         // GPU-idle upload batch. `VirtualShadowMap::RecordPageRender` then falls back to the
         // per-page loop (pool pages x mesh-groups x bind VB/IB + ExecuteIndirect) and STAYS there
@@ -1504,15 +1504,15 @@ void RenderScene::Render(Renderer* renderer) {
     // Rung 0 / Steps 1-2: refresh the persistent per-caster shadow buffers (instance + bounds),
     // re-uploading only the movers' entries into this frame's ring region. Pure CPU write into
     // mapped upload memory; no consumer yet.
-    shadowGpu_.UpdateForFrame(renderer, objects_, idle);
+    gpuScene_.UpdateForFrame(renderer, objects_, idle);
     // A caster-set change mid-session (the editor's setEnabled / spawn) was just rebuilt, and that drops the mega VB/IB:
     // without it the local views lose their compaction and the Tessy atlas path, VSM its single-draw page render.
-    if (shadowGpu_.TakeMegaRebuildRequest()) { RebuildShadowMegaBuffer(*renderer); }
+    if (gpuScene_.TakeMegaRebuildRequest()) { RebuildShadowMegaBuffer(*renderer); }
     {
         CPU_SCOPE(ProfilerScopes::kSceneRenderPolls);
-        shadowGpu_.PollValidation(renderer); // Step 4: one-shot GPU-vs-CPU cull-count check when ready
-        shadowGpu_.PollHzbStats(renderer);   // S5b: the cascade HZB cull's counters of frame N - 3
-        shadowGpu_.PollTessyAtlasStats(renderer); // Tessy N4: the atlas cluster cull's counters of frame N - 3
+        gpuScene_.PollValidation(renderer); // Step 4: one-shot GPU-vs-CPU cull-count check when ready
+        gpuScene_.PollHzbStats(renderer);   // S5b: the cascade HZB cull's counters of frame N - 3
+        gpuScene_.PollTessyAtlasStats(renderer); // Tessy N4: the atlas cluster cull's counters of frame N - 3
         vsm_.PollPageRequestDebug(renderer);  // Step 19: one-shot page-request count log when ready
         vsm_.UpdateDynamicResolution(renderer); // S10e: the page pool's load of frame N - kFrameCount -> the local mip bias
         vsm_.PollHzbStats(renderer);          // S5b.2: the light-space two-pass counters of frame N - 3
@@ -1522,8 +1522,8 @@ void RenderScene::Render(Renderer* renderer) {
     // camera prepare (which drops eligible objects from its CPU buckets on such frames) and the
     // registry's per-frame tables (which fill the camera flags only then). The registry was
     // refreshed above, so its eligibility is this frame's.
-    const bool gbufferIndirect = render::g_indirectGBufferEnabled && shadowGpu_.GBufferIndirectReady();
-    shadowGpu_.SetGBufferIndirect(gbufferIndirect);
+    const bool gbufferIndirect = render::g_indirectGBufferEnabled && gpuScene_.GBufferIndirectReady();
+    gpuScene_.SetGBufferIndirect(gbufferIndirect);
     frameData_.gbufferIndirect = gbufferIndirect;
     frameNumber_ = renderer->GetTotalFrameNumber(); // the stamp the camera prepare puts on visible objects
 
@@ -1535,7 +1535,7 @@ void RenderScene::Render(Renderer* renderer) {
     // the camera flags + crossfade tables from the verdicts PrepareViews just produced.
     {
         CPU_SCOPE(ProfilerScopes::kRefreshCasterLods);
-        shadowGpu_.RefreshCasterLods(renderer, objects_, renderCamera_.GetPosition(), occlusionHistory_.Enabled(),
+        gpuScene_.RefreshCasterLods(renderer, objects_, renderCamera_.GetPosition(), occlusionHistory_.Enabled(),
                                      renderer->GetTotalFrameNumber());
     }
 
@@ -1585,7 +1585,7 @@ void RenderScene::Render(Renderer* renderer) {
         const size_t kSpotSlots = render::ShadowSpotCapacity();          // plan S9e: the capacity, not a cap
         const size_t kPointFaceSlots = 6u * render::ShadowPointCapacity();
         constexpr size_t kClipmapSlots = vsm::kNumClipmapLevels; // Step 24e: directional clipmap cull views
-        const size_t maxViews = render::MaxShadowViews(); // the indirect buffers (ShadowGpuData) size per view by it
+        const size_t maxViews = render::MaxShadowViews(); // the indirect buffers (GpuScene) size per view by it
         static_assert(kCascadeSlots == render::kShadowViewCascades && kClipmapSlots == render::kShadowViewClipmapLevels,
                       "the cull layout's cascades / clipmap are VSM's");
         // Local-light shadow plan S9: [cascades | 8 spots | 24 point faces | clipmap | S - 8 more spots | 6 (P - 4) more
@@ -1683,14 +1683,14 @@ void RenderScene::Render(Renderer* renderer) {
             const float m00 = camView.proj.m.m[0][0];
             const float hfovDeg = m00 > 1e-6f ? DirectX::XMConvertToDegrees(2.0f * std::atan(1.0f / m00)) : 90.0f;
             const float share = std::max(render::g_localShadowRadiusThreshold, 0.0f) * (hfovDeg / 90.0f);
-            shadowGpu_.SetLocalRadiusThreshold(camView.position, share * share);
+            gpuScene_.SetLocalRadiusThreshold(camView.position, share * share);
         }
         // render::g_localShadowWindRange: the slots of the lights past it (Scene::PrepareViews' verdicts). Tessy N4: and
         // the slots that draw their static rows this frame -- every view but a cache hit (PrepareViews' cacheMode).
         {
-            ShadowGpuData::ViewMask rigid{};
-            ShadowGpuData::ViewMask staticDrawn{};
-            const auto mark = [](ShadowGpuData::ViewMask& mask, unsigned slot)
+            GpuScene::ViewMask rigid{};
+            GpuScene::ViewMask staticDrawn{};
+            const auto mark = [](GpuScene::ViewMask& mask, unsigned slot)
             {
                 if (slot / 32u < mask.size()) { mask[slot / 32u] |= 1u << (slot % 32u); }
             };
@@ -1710,10 +1710,10 @@ void RenderScene::Render(Renderer* renderer) {
                 if (shadowViews_.PointViews()[i].windRigid) { mark(rigid, slot); }
                 if (drawsStatics(shadowViews_.PointViews()[i])) { mark(staticDrawn, slot); }
             }
-            shadowGpu_.SetLocalWindRigid(rigid);
-            shadowGpu_.SetLocalStaticDrawn(staticDrawn);
+            gpuScene_.SetLocalWindRigid(rigid);
+            gpuScene_.SetLocalStaticDrawn(staticDrawn);
         }
-        shadowGpu_.UpdateViewFrustums(renderer, frustums.data(), frustums.size(), shadowViews_.LocalViewCullPtr().data());
+        gpuScene_.UpdateViewFrustums(renderer, frustums.data(), frustums.size(), shadowViews_.LocalViewCullPtr().data());
         // Plan S9: the cull walks VSM's prefix and, past it, only up to the last occupied extra slot.
         {
             unsigned activeViews = render::kVsmShadowViews;
@@ -1726,7 +1726,7 @@ void RenderScene::Render(Renderer* renderer) {
                 activeViews = std::max(activeViews,
                                        render::ShadowViewPointFaceSlot(static_cast<unsigned>(pointFaceCount) - 1u) + 1u);
             }
-            shadowGpu_.SetActiveViewCount(activeViews);
+            gpuScene_.SetActiveViewCount(activeViews);
         }
 
         // Occlusion plan S5b: this frame's cascade light matrices for the light-space HZB cull
@@ -1744,7 +1744,7 @@ void RenderScene::Render(Renderer* renderer) {
             const UINT content = (tile > 2u * border) ? (tile - 2u * border) : tile;
             const bool wantOn = renderCascadeConfig_.hzbCull && !render::VsmActive() && render::g_indirectShadowsEnabled &&
                                 shadowViews_.Cascades()[0].frustum.IsValid();
-            shadowGpu_.SetCascadeHzbViews(renderer, lightViewProj.data(), renderer->GetTotalFrameNumber(), wantOn, content);
+            gpuScene_.SetCascadeHzbViews(renderer, lightViewProj.data(), renderer->GetTotalFrameNumber(), wantOn, content);
         }
 
         // S15: everything the GPU analysis needs that only the CPU knows. AFTER UpdateViewFrustums,

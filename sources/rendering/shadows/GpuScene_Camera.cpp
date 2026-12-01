@@ -1,8 +1,8 @@
-// ShadowGpuData: the camera's indirect G-buffer -- its two-pass HZB occlusion, the command order and the draws,
+// GpuScene: the camera's indirect G-buffer -- its two-pass HZB occlusion, the command order and the draws,
 // Tessy's cluster G-buffer.
 // (Architecture plan R8.3: the class's definition split by responsibility, bodies unchanged; the GPU scene itself is
-// ShadowGpuData.cpp.)
-#include "rendering/shadows/ShadowGpuData.h"
+// GpuScene.cpp.)
+#include "rendering/shadows/GpuScene.h"
 
 #include "core/logging/Log.h"
 #include "core/profiling/ProfilerScopes.h"
@@ -45,7 +45,7 @@
 #include "shaders/shared/shadow_cull.h" // ShadowCullCB's fields, once (R5.3)
 #include "shaders/shared/tessy_atlas_cull.h" // AtlasCullCB's fields, once (R5.3)
 
-ShadowGpuData::CamCullPostDecisions ShadowGpuData::PrepareCamCullPostPass(RenderGraphPassContext& ctx)
+GpuScene::CamCullPostDecisions GpuScene::PrepareCamCullPostPass(RenderGraphPassContext& ctx)
 {
     CamCullPostDecisions dec{};
     if (!camGbuf_.camHzbThisFrame_ || !camGbuf_.camCullPostMat_ || !camGbuf_.camHzbCur_) { return dec; }
@@ -106,7 +106,7 @@ ShadowGpuData::CamCullPostDecisions ShadowGpuData::PrepareCamCullPostPass(Render
     return dec;
 }
 
-void ShadowGpuData::RecordCamCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl, const CamCullPostDecisions& dec)
+void GpuScene::RecordCamCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl, const CamCullPostDecisions& dec)
 {
     if (!renderer || !cl || !dec.active) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
@@ -189,13 +189,13 @@ void ShadowGpuData::RecordCamCullPost(Renderer* renderer, ID3D12GraphicsCommandL
     renderer->EmitPoint(cl, dec.restore);
 }
 
-bool ShadowGpuData::GBufferIndirectReady() const
+bool GpuScene::GBufferIndirectReady() const
 {
     return eligibleCasterCount_ > 0 && camGbuf_.camArgs_.Valid() && camGbuf_.camVisibleList_.Valid() &&
            cull_.cullMat_ && cull_.cullClearMat_ && numVirtualGroups_ > 0 && IndirectDrawReady();
 }
 
-bool ShadowGpuData::RecordIndirectGBufferDraws(Renderer* renderer, ID3D12GraphicsCommandList* cl,
+bool GpuScene::RecordIndirectGBufferDraws(Renderer* renderer, ID3D12GraphicsCommandList* cl,
                                                D3D12_GPU_VIRTUAL_ADDRESS viewCB, bool wireframe,
                                                std::uint32_t vgBegin, std::uint32_t vgEnd, bool passB)
 {
@@ -376,7 +376,7 @@ bool ShadowGpuData::RecordIndirectGBufferDraws(Renderer* renderer, ID3D12Graphic
 // kernel's groups, contiguous parts of the run's commands), IN ORDER, so the records are drawn in the classic draw's
 // order (coplanar surfaces resolve their tie as it did); pass B's one row a run. The table is the classic draws' t4..t6
 // followed by the cluster inputs, the run's row and the groups' SurfaceParams.
-void ShadowGpuData::RecordTessyGBufferDraws_(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB,
+void GpuScene::RecordTessyGBufferDraws_(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB,
                                              bool wireframe, std::uint32_t rowFirst, std::uint32_t slices)
 {
     const UINT f = renderer->GetCurrentFrameIndex();

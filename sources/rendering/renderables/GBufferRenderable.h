@@ -39,7 +39,7 @@ public:
     // A counter the GPU-side instance mirror watches, bumped by every mutable path into
     // `matParamses_` below.
     //
-    // WHY IT HAS TO EXIST. `ShadowGpuData::UpdateForFrame` re-fills a caster's
+    // WHY IT HAS TO EXIST. `GpuScene::UpdateForFrame` re-fills a caster's
     // `InstancePerObject` only when the object MOVED -- "the move signal tracks transform changes,
     // which is all a depth-only shadow entry depends on", as its Step 7 says. That was true while
     // that buffer fed shadows alone. Occlusion plan S4 then pointed the INDIRECT G-BUFFER at the
@@ -144,7 +144,7 @@ public:
     float EffectiveWindStrength(float rawWindStrength) const;
     void SetWindFoliageWeights(std::vector<float> w) { windFoliageWeights_ = std::move(w); }
     // Resolved foliage weight of a material slot (slot 0 when the index is out of range).
-    // ShadowGpuData uses this to give each per-slot caster id its own weight.
+    // GpuScene uses this to give each per-slot caster id its own weight.
     float FoliageForSlot(size_t slot) const
     {
         const std::vector<MaterialParams>& params = RenderParams();
@@ -214,7 +214,7 @@ public:
                            D3D12_GPU_VIRTUAL_ADDRESS viewCB) override;
     // A glass slot with NO alpha test (MaterialData::IsGlassOnly): no texel of it is opaque, so it takes
     // no opaque path -- Render / RenderShadow skip it, instancing refuses the object, its indirect
-    // G-buffer PSO is null and ShadowGpuData zeroes its group, and an object made only of such slots
+    // G-buffer PSO is null and GpuScene zeroes its group, and an object made only of such slots
     // is not in the TLAS. The slot is the one a submesh draws with (slot 0 for a single-material draw).
     bool SlotIsGlassOnly(size_t slot) const
     {

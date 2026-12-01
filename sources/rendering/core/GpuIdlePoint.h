@@ -4,7 +4,7 @@
 // point's own site), and every later need finds the GPU idle while no work was handed out since (rhi::Frame::
 // WorkHandedOut) -- an upload in between, or the frame's own submission, makes the next need wait again. The frame's
 // reconciles (RenderScene::Render: the shadow mode, its capacity, the shadow LOD curve, a shader reload's caster rebuild)
-// and the caster set's growth (ShadowGpuData::UpdateForFrame) share one a frame: until R8.1 each waited on its own, three
+// and the caster set's growth (GpuScene::UpdateForFrame) share one a frame: until R8.1 each waited on its own, three
 // or four times in a row on a frame that changed two of them.
 // What it counts is the engine's own work (rhi::Frame: ExecuteOrDefer, the frame's submission). Work submitted past it
 // is not counted and need not be: ImGui's backend waits for its own font upload, and its platform windows' lists read

@@ -55,7 +55,7 @@ inline unsigned g_csmAtlasRes_game = 4096u;
 inline const bool g_csmAtlasRes_knob = ::knob::Register(g_csmAtlasRes_game, g_csmAtlasRes, "render::g_csmAtlasRes");
 
 // Rung 0 runtime toggle (default ON): the shadow passes draw via GPU cull + ExecuteIndirect
-// (ShadowGpuData) instead of the per-object CPU RenderShadow loop — the CPU-submission win.
+// (GpuScene) instead of the per-object CPU RenderShadow loop — the CPU-submission win.
 // Toggle OFF (Ctrl+I, "ToggleIndirectShadows") for the CPU-path A/B. If the cull PSOs fail to
 // build, IndirectDrawReady() returns false and the passes fall back to the CPU path anyway.
 inline bool g_indirectShadowsEnabled = true;
@@ -63,7 +63,7 @@ inline bool g_indirectShadowsEnabled_game = true;
 inline const bool g_indirectShadowsEnabled_knob = ::knob::Register(g_indirectShadowsEnabled_game, g_indirectShadowsEnabled, "render::g_indirectShadowsEnabled");
 
 // GI→VSM runtime toggle (default ON): fold GPU-instanced casters' instances into the consolidated
-// ShadowGpuData caster set (GPU scatter → cull → indirect), so they cast in VSM and via the indirect
+// GpuScene caster set (GPU scatter → cull → indirect), so they cast in VSM and via the indirect
 // path in Legacy (dropping their per-view CPU RenderShadow tail). Toggle OFF (Ctrl+G,
 // "ToggleGiIndirectShadows") for the A/B: GI reverts to the Legacy CPU tail only (nothing in VSM) —
 // exactly today's behavior. Also the safety fallback: if the scatter PSO fails or an object is over

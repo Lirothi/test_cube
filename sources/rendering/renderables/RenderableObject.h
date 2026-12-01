@@ -213,7 +213,7 @@ public:
 
     // The exact radius LOD selection divides distance by — every per-asset factor folded in. The
     // ONE place this expression lives: SelectLod and the shadow path's receiver-LOD recompute
-    // (ShadowGpuData::RefreshCasterLods) must agree to the bit, or caster and receiver drift.
+    // (GpuScene::RefreshCasterLods) must agree to the bit, or caster and receiver drift.
     float LodSelectionRadius() const { return GetLodRadius() * lodDistanceScale_; }
     // ...and the distance/radius bounds it is compared with: UE's screen sizes for this mesh (authored
     // or estimated) as bounds under this frame's projection, or the global bounds. The same ONE-place
@@ -239,7 +239,7 @@ public:
     // Chunked-terrain LOD: one camera tier per chunk (submesh) of a chunked mesh, chosen in
     // SelectLod from the chunk's own world AABB (render::SelectChunkLodTier, hysteresis per
     // chunk). Empty for non-chunked meshes. CONSUMED BY THREE PATHS THAT MUST AGREE: the gbuffer
-    // draw, the Legacy per-view shadow loop, and (via ShadowGpuData's per-group override) the VSM
+    // draw, the Legacy per-view shadow loop, and (via GpuScene's per-group override) the VSM
     // page render — one array is what makes caster == receiver a construction, not a hope.
     const std::vector<std::uint8_t>& ChunkCameraLods() const { return chunkLods_; }
     // Occlusion plan S1: 1 = the chunk's world box meets the CAMERA frustum this frame (written by
@@ -272,7 +272,7 @@ public:
 
     bool CastsShadow() const override { return render_.castsShadow; }
     // Take an object OUT of the shadow-caster set without touching its visibility. One moving caster
-    // is enough to set VSM's `forceAll` (ShadowGpuData::MoverCount() > 0), which marks EVERY resident
+    // is enough to set VSM's `forceAll` (GpuScene::MoverCount() > 0), which marks EVERY resident
     // page dirty and re-renders the whole pool -- measured at ~195 ms per frame in Debug against a
     // 0.38 ms baseline while a mesh was being dragged. A transient ghost like the editor's spawn
     // preview has no business paying that, or making the rest of the scene pay it.
@@ -291,7 +291,7 @@ public:
     }
     // The per-object switch is what says no (the level's "castShadow": false, the Inspector) -- not a type that never
     // casts (the ocean, particles: their CastsShadow() override is false with the switch left on). Such an object
-    // keeps its shadow PSOs and its place in the GPU-driven table (ShadowGpuData::IsCaster) so the switch can go back.
+    // keeps its shadow PSOs and its place in the GPU-driven table (GpuScene::IsCaster) so the switch can go back.
     bool ShadowSwitchedOff() const { return !render_.castsShadow; }
     // How much of the light this mesh's cutouts (alpha-tested slots: a leaf card, a frond) stop for the VISIBILITY rays
     // -- the sky visibility, the GI's probe/shadow/sky rays, the fog's sky and sun: a ray that hits one carries 1 - this

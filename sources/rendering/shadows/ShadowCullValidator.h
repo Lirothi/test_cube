@@ -18,7 +18,7 @@
 class ShadowCullValidator
 {
 public:
-    // The counters the readback holds behind the rows (ShadowGpuData::kHzbStatsBytes; [9] is what the camera row is
+    // The counters the readback holds behind the rows (GpuScene::kHzbStatsBytes; [9] is what the camera row is
     // short by).
     using Counters = std::array<std::uint32_t, 12>;
     static constexpr UINT kCountersBytes = sizeof(Counters);

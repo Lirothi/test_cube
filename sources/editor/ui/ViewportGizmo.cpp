@@ -223,7 +223,7 @@ namespace
     // The cursor crosses off a surface constantly during a drag -- sky, water, the gaps between palm
     // fronds -- so whatever happens here happens many times a second. Destroying was the first cut
     // (a mesh create plus an UploadBatch::SubmitAndWait, a full GPU round trip, each way). Hiding
-    // looked free but is not: `ShadowGpuData::IsCaster` reads IsVisible(), so toggling it changes the
+    // looked free but is not: `GpuScene::IsCaster` reads IsVisible(), so toggling it changes the
     // size of the CASTER SET, and `UpdateForFrame` answers a changed count with a full Rebuild. With
     // the ray alternating hit/miss the rebuild ran EVERY FRAME -- traced as ten consecutive frames at
     // ~250 ms, all of it Pass_VsmPageRender, while dragging the same mesh already spawned was smooth.
@@ -246,7 +246,7 @@ namespace
         g_spawnPreview = SpawnPreviewState{};
         // Same reason as on the add below: the caster set changed, so the mega VB/IB has to be
         // rebuilt or VSM stays on its per-page fallback.
-        ctx.scene.RefreshShadowGpuForEditor(ctx.renderer);
+        ctx.scene.RefreshGpuSceneForEditor(ctx.renderer);
     }
 
     // Places the preview at `position`, building it first if this is a new asset. Returns false
@@ -301,7 +301,7 @@ namespace
         }
         // THE PREVIEW IS CREATED OUTSIDE THE COMMAND STACK, so it misses the choke point every
         // editor COMMAND passes through (EditorCommandStack, which calls this after each command).
-        // Without it `ShadowGpuData::Rebuild` drops `megaReady_` and nothing ever puts it back, so
+        // Without it `GpuScene::Rebuild` drops `megaReady_` and nothing ever puts it back, so
         // VirtualShadowMap::RecordPageRender falls back to per-group binding -- 1024 pool pages x
         // mesh groups x (bind VB/IB + ExecuteIndirect) -- for the whole drag.
         //
@@ -310,7 +310,7 @@ namespace
         // ~240 ms per frame against 0.82 ms for a genuinely busy VSM frame, with the engine's own
         // "[VSM] single-draw page render OFF: mega buffer unavailable" line explaining it to a log
         // nobody was reading.
-        ctx.scene.RefreshShadowGpuForEditor(ctx.renderer);
+        ctx.scene.RefreshGpuSceneForEditor(ctx.renderer);
         g_spawnPreview.alive = true;
         g_spawnPreview.lift = lift;
         g_spawnPreview.assetKey = record.id.key;

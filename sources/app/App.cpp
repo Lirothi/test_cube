@@ -1271,7 +1271,7 @@ namespace
             // the cluster view's verdict and the meshlet records of the cluster rows (atlases, S7's static, the view).
             {
                 const VirtualShadowMap::TessyStats& t = scene_.Vsm().GetTessyStats();
-                const ShadowGpuData& sg = scene_.ShadowGpu();
+                const GpuScene& sg = scene_.Gpu();
                 const auto& as = sg.TessyAtlasStats();
                 char tessyItem[2048];
                 std::snprintf(tessyItem, sizeof(tessyItem),

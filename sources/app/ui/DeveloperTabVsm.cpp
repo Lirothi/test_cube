@@ -17,7 +17,7 @@
 #include "rendering/meshes/LodSelect.h"
 #include "rendering/shadows/VirtualShadowMap.h"
 #include "rendering/shadows/ShadowSettings.h"
-#include "rendering/shadows/ShadowGpuData.h" // Tessy N3: the cluster counter
+#include "rendering/shadows/GpuScene.h" // Tessy N3: the cluster counter
 #include "rendering/shadows/TessySettings.h"
 
 void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSettings& settings,

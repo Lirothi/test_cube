@@ -43,7 +43,7 @@
 #include "rendering/renderables/InstanceTypes.h"
 #include "rendering/shadows/VirtualShadowMap.h"
 #include "rendering/shadows/ShadowSettings.h"
-#include "rendering/shadows/ShadowGpuData.h" // Tessy N3: the cluster counter
+#include "rendering/shadows/GpuScene.h" // Tessy N3: the cluster counter
 #include "rendering/shadows/TessySettings.h"
 #include "rendering/core/RasterSettings.h" // A6: the bindless checkbox
 #include "core/threading/RenderThread.h"  // game thread plan G8: the Frame tab's switch

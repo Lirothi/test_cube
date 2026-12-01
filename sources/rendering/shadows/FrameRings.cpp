@@ -1,5 +1,5 @@
 // render::FrameRing / FrameUavRing: the GPU scene's rings (architecture plan R19.3.0 moved them, bodies unchanged, out of
-// ShadowGpuData.cpp, where they were ShadowGpuData::Ring / UavRing).
+// GpuScene.cpp, where they were GpuScene::Ring / UavRing).
 #include "rendering/shadows/FrameRings.h"
 
 #include <algorithm>

@@ -15,7 +15,7 @@
 #include "rendering/visibility/OcclusionHistory.h" // S3a: vis::g_occlusion_game
 #include "rendering/shadows/VirtualShadowMap.h"
 #include "rendering/shadows/ShadowSettings.h"
-#include "rendering/shadows/ShadowGpuData.h" // Tessy N3: the cluster counter
+#include "rendering/shadows/GpuScene.h" // Tessy N3: the cluster counter
 #include "rendering/core/RasterSettings.h" // A6: the bindless checkbox
 
 void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSettings& settings,
@@ -228,7 +228,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "whose HIDDEN casters are expensive; hzbDef below says how many there are.\n"
                           "--set=csm.hzbCull:0|1; readout columns hzbDef / hzbB.");
     {
-        const ShadowGpuData& sg = scene.ShadowGpu();
+        const GpuScene& sg = scene.Gpu();
         ImGui::Text("hzb cull: deferred %u / %u / %u / %u, pass B drew %u / %u / %u / %u",
                     sg.HzbDeferred(0), sg.HzbDeferred(1), sg.HzbDeferred(2), sg.HzbDeferred(3),
                     sg.HzbDrawnB(0), sg.HzbDrawnB(1), sg.HzbDrawnB(2), sg.HzbDrawnB(3));

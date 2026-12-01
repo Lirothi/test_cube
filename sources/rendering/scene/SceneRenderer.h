@@ -10,9 +10,9 @@
 
 #include "rendering/core/RenderGraph.h"
 #include "rendering/core/RenderPass.h"
-// pass-flow S7a: Pass_ShadowCull takes ShadowGpuData::CullDecisions by reference, so the type has
+// pass-flow S7a: Pass_ShadowCull takes GpuScene::CullDecisions by reference, so the type has
 // to be complete here (SceneFrameData only forward-declares the class).
-#include "rendering/shadows/ShadowGpuData.h"
+#include "rendering/shadows/GpuScene.h"
 #include "rendering/shadows/SdsmShadows.h" // S15: the analyze pass's decision type
 #include "rendering/rt/RtSceneAs.h"
 #include "core/task/TaskSystem.h"
@@ -404,7 +404,7 @@ private:
                             const ObjectComputeList& objects, Profiler::ScopeNameKey gpuScope);
 
     void Pass_ShadowCull(Renderer* r, RenderGraphPassContext ctx,
-        const ShadowGpuData::CullDecisions& dec);
+        const GpuScene::CullDecisions& dec);
     void Pass_CSM(Renderer* r, RenderGraphPassContext ctx,
         const std::array<SceneView, kCascades>& cascadeViews,
         std::uint32_t atlasPoint, bool indirect);
@@ -412,7 +412,7 @@ private:
     // pass A's atlas (point, point + 1), the deferred casters against them, pass B into the tiles.
     void Pass_CsmHzb(Renderer* r, RenderGraphPassContext ctx, std::uint32_t point);
     void Pass_ShadowCullPost(Renderer* r, RenderGraphPassContext ctx,
-        const ShadowGpuData::CullPostDecisions& dec);
+        const GpuScene::CullPostDecisions& dec);
     void Pass_CSMPost(Renderer* r, RenderGraphPassContext ctx,
         const std::array<SceneView, kCascades>& cascadeViews, std::uint32_t atlasPoint);
     // S15 (SDSM). Analyze reduces this frame's depth into the partition buffer + the cull planes;
@@ -422,12 +422,12 @@ private:
     void Pass_SdsmAnalyze(Renderer* r, RenderGraphPassContext ctx,
         const SdsmShadows::AnalyzeDecisions& dec);
     void Pass_SdsmCull(Renderer* r, RenderGraphPassContext ctx,
-        const ShadowGpuData::DirectionalCullDecisions& dec);
+        const GpuScene::DirectionalCullDecisions& dec);
     // `passB` draws the post cull's survivors (the main cull's bad occlusion guesses) into the
     // same tiles, without the clear -- occlusion S5b's two-pass shape, reused verbatim.
     void Pass_SdsmShadow(Renderer* r, RenderGraphPassContext ctx, std::uint32_t atlasPoint, bool passB);
     void Pass_SdsmCullPost(Renderer* r, RenderGraphPassContext ctx,
-        const ShadowGpuData::CullPostDecisions& dec);
+        const GpuScene::CullPostDecisions& dec);
     void Pass_SdsmMoments(Renderer* r, RenderGraphPassContext ctx,
         const SdsmShadows::MomentsDecisions& dec);
     // pass-flow S7d: `bindPoint` is the outer pass's single declared point; the INNER graph's
@@ -504,7 +504,7 @@ private:
     // Occlusion plan S5: the deferred camera candidates against pass A's pyramid, and pass B --
     // the survivors drawn into the same G-buffer, one list, `bindPoint` the builder's target
     // declarations (the same list as Main_GBuffer's).
-    void Pass_CamCullPost(Renderer* r, RenderGraphPassContext ctx, const ShadowGpuData::CamCullPostDecisions& dec);
+    void Pass_CamCullPost(Renderer* r, RenderGraphPassContext ctx, const GpuScene::CamCullPostDecisions& dec);
     void Pass_GBufferB(Renderer* r, RenderGraphPassContext ctx, const Camera& camera, std::uint32_t bindPoint);
     // Occlusion plan S3a: the box queries against the G-buffer depth (read-only), right after
     // Main_GBuffer, before anything reads depth as a texture.
@@ -847,8 +847,8 @@ private:
         SkyViewFrameData skyDrawView{};                  // Main_Skybox
         NightSkyFrameData skyNightView{};
         TonemapPoints tonemap{};                         // Main_Tonemap
-        ShadowGpuData::CullDecisions shadowCull{};       // Main_ShadowCull (~750 B)
-        ShadowGpuData::DirectionalCullDecisions sdsmCull{}; // Main_SdsmCull
+        GpuScene::CullDecisions shadowCull{};       // Main_ShadowCull (~750 B)
+        GpuScene::DirectionalCullDecisions sdsmCull{}; // Main_SdsmCull
     };
     GraphPassFrame graphPass_;
     // RenderObjectBatch's per-call state. Its fan-out workers read it until the frame's

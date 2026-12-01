@@ -1,9 +1,9 @@
-// ShadowGpuData: the engine's GPU scene -- the casters' instances, bounds and mesh groups, their LODs, the per-frame
+// GpuScene: the engine's GPU scene -- the casters' instances, bounds and mesh groups, their LODs, the per-frame
 // rebuild and update, the views' frustums, the descriptors. Architecture plan R8.3 split the class's definition by
-// responsibility (bodies unchanged): the culls are ShadowGpuData_Cull.cpp, the camera's indirect G-buffer
-// ShadowGpuData_Camera.cpp, the shadow draws ShadowGpuData_Draw.cpp, Tessy ShadowGpuData_Tessy.cpp; the cull validator
+// responsibility (bodies unchanged): the culls are GpuScene_Cull.cpp, the camera's indirect G-buffer
+// GpuScene_Camera.cpp, the shadow draws GpuScene_Draw.cpp, Tessy GpuScene_Tessy.cpp; the cull validator
 // is a type of its own since R19.1 (ShadowCullValidator.cpp).
-#include "rendering/shadows/ShadowGpuData.h"
+#include "rendering/shadows/GpuScene.h"
 #include "core/logging/Log.h"
 #include "core/profiling/ProfilerScopes.h"
 #include "core/profiling/Profiler.h"
@@ -61,7 +61,7 @@ static size_t CasterSlots(const RenderableObjectBase* obj)
     return n > 0 ? n : 1u;
 }
 
-bool ShadowGpuData::IsCaster(const RenderableObjectBase* obj)
+bool GpuScene::IsCaster(const RenderableObjectBase* obj)
 {
     // Match SceneRenderQueue's visibility predicate. A visibility change changes the count seen by
     // UpdateForFrame, which rebuilds this cache before VSM or indirect draws consume it. In no-editor
@@ -79,7 +79,7 @@ bool ShadowGpuData::IsCaster(const RenderableObjectBase* obj)
     return obj->CastsShadow() || ro->ShadowSwitchedOff();
 }
 
-bool ShadowGpuData::IsGiFoldable(const RenderableObjectBase* obj)
+bool GpuScene::IsGiFoldable(const RenderableObjectBase* obj)
 {
     // A GPU-instanced caster we can fold into the consolidated caster set (Step 3): it casts
     // shadow, exposes a per-instance transform SRV + non-zero instance count, and has a mesh.
@@ -89,7 +89,7 @@ bool ShadowGpuData::IsGiFoldable(const RenderableObjectBase* obj)
     return ro && ro->GetMesh() != nullptr;
 }
 
-void ShadowGpuData::FillInstance(const RenderableObjectBase* obj, render::InstancePerObject& out)
+void GpuScene::FillInstance(const RenderableObjectBase* obj, render::InstancePerObject& out)
 {
     std::memset(&out, 0, sizeof(out));
     if (!obj) { return; }
@@ -112,7 +112,7 @@ void ShadowGpuData::FillInstance(const RenderableObjectBase* obj, render::Instan
     }
 }
 
-std::uint32_t ShadowGpuData::MaterialSlotOf(const Mesh* mesh, size_t ordinal, size_t slotCount)
+std::uint32_t GpuScene::MaterialSlotOf(const Mesh* mesh, size_t ordinal, size_t slotCount)
 {
     // GBufferRenderable::Render's clamp: submesh -> its materialSlot, the last slot past the end.
     const std::vector<Mesh::Submesh>* subs = mesh ? &mesh->GetSubmeshes() : nullptr;
@@ -121,7 +121,7 @@ std::uint32_t ShadowGpuData::MaterialSlotOf(const Mesh* mesh, size_t ordinal, si
     return slot;
 }
 
-void ShadowGpuData::FillInstanceSlot(const RenderableObjectBase* obj, size_t ordinal, render::InstancePerObject& out)
+void GpuScene::FillInstanceSlot(const RenderableObjectBase* obj, size_t ordinal, render::InstancePerObject& out)
 {
     const GBufferRenderable* gb = obj ? obj->As<GBufferRenderable>() : nullptr;
     const RenderableObject* ro = obj ? obj->As<RenderableObject>() : nullptr;
@@ -139,7 +139,7 @@ void ShadowGpuData::FillInstanceSlot(const RenderableObjectBase* obj, size_t ord
 // 0.05); the bend (kWindBendSteady 1 + kWindBendOsc 0.55 x |osc| 1.5) x WindBendProfile <= 1 / stiffness, its rate 0.55 x
 // d osc / dp <= 0.55 x 2.15; the leaf streaming <= kWindFoliageStream 0.9 x the bend (the leaf share <= 1); the flutter
 // kWindFlutterAmp 0.15 x 1.12 at the rate kWindFlutterRate 2.7 x 1.65.
-void ShadowGpuData::NoteWindCaster(float windStrength, float trunkStiff)
+void GpuScene::NoteWindCaster(float windStrength, float trunkStiff)
 {
     const float amp = std::max(windStrength, 0.0f) * 1.25f;
     const float stiffInv = 1.0f / std::max(trunkStiff * 0.8f, 0.05f);
@@ -147,7 +147,7 @@ void ShadowGpuData::NoteWindCaster(float windStrength, float trunkStiff)
     windSpeedK_ = std::max(windSpeedK_, amp * (0.55f * 2.15f * (stiffInv + 0.9f) + 0.15f * 2.7f * 1.65f));
 }
 
-void ShadowGpuData::FillBounds(const RenderableObjectBase* obj, render::CasterBounds& out)
+void GpuScene::FillBounds(const RenderableObjectBase* obj, render::CasterBounds& out)
 {
     std::memset(&out, 0, sizeof(out));
     if (!obj) { return; }
@@ -201,29 +201,29 @@ static void FillChunkBounds(const RenderableObject* ro, size_t slot,
 
 // ---- Public API ------------------------------------------------------------
 
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::InstanceSrv(UINT frameIndex) const { return instances_.Srv(frameIndex); }
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::BoundsSrv(UINT frameIndex) const { return bounds_.Srv(frameIndex); }
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::ViewFrustumSrv(UINT frameIndex) const { return cull_.viewFrustums_.Srv(frameIndex); }
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::CasterGroupSrv() const { return casterGroup_.Srv(0); }
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::CasterMetaSrv(UINT frameIndex) const { return casterMeta_.Srv(frameIndex); }
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::PerGroupSrv() const { return perGroup_.Srv(0); }
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::GroupLodMegaSrv() const { return groupLodMegaBuf_.Srv(0); }
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::GroupLodOverrideSrv(UINT f) const { return groupLodOverrideBuf_.Srv(f); }
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::PerGroupVgSrv(UINT f) const { return perGroupVg_.Srv(f); }
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::InstanceSrv(UINT frameIndex) const { return instances_.Srv(frameIndex); }
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::BoundsSrv(UINT frameIndex) const { return bounds_.Srv(frameIndex); }
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::ViewFrustumSrv(UINT frameIndex) const { return cull_.viewFrustums_.Srv(frameIndex); }
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::CasterGroupSrv() const { return casterGroup_.Srv(0); }
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::CasterMetaSrv(UINT frameIndex) const { return casterMeta_.Srv(frameIndex); }
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::PerGroupSrv() const { return perGroup_.Srv(0); }
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::GroupLodMegaSrv() const { return groupLodMegaBuf_.Srv(0); }
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::GroupLodOverrideSrv(UINT f) const { return groupLodOverrideBuf_.Srv(f); }
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::PerGroupVgSrv(UINT f) const { return perGroupVg_.Srv(f); }
 
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::UnifiedInstanceSrv(UINT f) const
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::UnifiedInstanceSrv(UINT f) const
 {
     return (f < render::kFrameCount) ? unifiedDescr_[f] : D3D12_CPU_DESCRIPTOR_HANDLE{};
 }
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::UnifiedBoundsSrv(UINT f) const
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::UnifiedBoundsSrv(UINT f) const
 {
     return (f < render::kFrameCount) ? unifiedDescr_[render::kFrameCount + f] : D3D12_CPU_DESCRIPTOR_HANDLE{};
 }
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::UnifiedInstanceUav(UINT f) const
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::UnifiedInstanceUav(UINT f) const
 {
     return (f < render::kFrameCount) ? unifiedDescr_[2 * render::kFrameCount + f] : D3D12_CPU_DESCRIPTOR_HANDLE{};
 }
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::UnifiedBoundsUav(UINT f) const
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::UnifiedBoundsUav(UINT f) const
 {
     return (f < render::kFrameCount) ? unifiedDescr_[3 * render::kFrameCount + f] : D3D12_CPU_DESCRIPTOR_HANDLE{};
 }
@@ -241,7 +241,7 @@ D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::UnifiedBoundsUav(UINT f) const
 // value here is not cosmetic. The tent repro (2026-08-25): both tents boot at LOD0, the far one
 // gets its real coarse LOD the first time the camera sweeps across it, and from then on any
 // per-GROUP answer was poisoned for the near tent. Fresh per-instance math has no such state.
-void ShadowGpuData::RefreshCasterLods(Renderer* renderer,
+void GpuScene::RefreshCasterLods(Renderer* renderer,
     const std::vector<std::unique_ptr<RenderableObjectBase>>& objects,
     const Math::float3& cameraPos, bool cameraOcclusionValid, std::uint64_t frameNumber)
 {
@@ -344,7 +344,7 @@ void ShadowGpuData::RefreshCasterLods(Renderer* renderer,
 // live here, and because the bucket is VIEW-INDEPENDENT: the caster LOD comes from the receiver, so
 // unlike the VSM scatter there is nothing per-view to decide. The prefix sum still totals count_,
 // which is why the visible list does NOT grow -- each caster occupies exactly one slot per view.
-void ShadowGpuData::RefreshVirtualGroups(Renderer* renderer)
+void GpuScene::RefreshVirtualGroups(Renderer* renderer)
 {
     if (!renderer || numVirtualGroups_ == 0) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
@@ -432,7 +432,7 @@ void ShadowGpuData::RefreshVirtualGroups(Renderer* renderer)
 // The override table's home is a PER-FRAME ring region: it is rewritten every frame, so writing it
 // into region f is the same WAR discipline the instance/bounds rings use. Sized by numMeshGroups_,
 // which is what took the group cap off this table.
-void ShadowGpuData::CollectLocalMovables()
+void GpuScene::CollectLocalMovables()
 {
     localMovables_.clear();
     localMovableGi_ = count_ > staticCount_;
@@ -447,7 +447,7 @@ void ShadowGpuData::CollectLocalMovables()
     }
 }
 
-bool ShadowGpuData::LocalMovableTouches(const Math::float3& centre, float radius) const
+bool GpuScene::LocalMovableTouches(const Math::float3& centre, float radius) const
 {
     if (localMovableGi_) { return true; }
     for (const std::uint32_t i : localMovables_)
@@ -461,7 +461,7 @@ bool ShadowGpuData::LocalMovableTouches(const Math::float3& centre, float radius
     return false;
 }
 
-void ShadowGpuData::UploadCasterLods(Renderer* renderer)
+void GpuScene::UploadCasterLods(Renderer* renderer)
 {
     if (!renderer || groupLodOverride_.empty()) { return; }
     if (!EnsureRing(renderer, groupLodOverrideBuf_, groupLodOverride_.size(),
@@ -557,42 +557,42 @@ void ShadowGpuData::UploadCasterLods(Renderer* renderer)
     }
 }
 
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::CasterLodSrv(UINT f) const { return casterLodBuf_.Srv(f); }
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::CasterLodSrv(UINT f) const { return casterLodBuf_.Srv(f); }
 
 // ---- S5: the camera's two-pass HZB occlusion ---------------------------------------------------
 
 // ---- S4: the camera's indirect G-buffer -------------------------------------------------------
 
-bool ShadowGpuData::IsGiIndirectActive() const
+bool GpuScene::IsGiIndirectActive() const
 {
     return render::g_giIndirectShadowsEnabled && !giCasters_.empty() &&
            cull_.giScatterMat_ && cull_.giScatterMat_->GetPipelineState();
 }
-bool ShadowGpuData::IsGiFoldedActive(const RenderableObjectBase* obj) const
+bool GpuScene::IsGiFoldedActive(const RenderableObjectBase* obj) const
 {
     if (!obj || !IsGiIndirectActive()) { return false; }
     for (const GiCaster& gc : giCasters_) { if (gc.obj == obj) { return true; } }
     return false;
 }
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::InstanceReadSrv(UINT f) const
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::InstanceReadSrv(UINT f) const
 {
     const D3D12_CPU_DESCRIPTOR_HANDLE u = UnifiedInstanceSrv(f);
     return u.ptr != 0 ? u : instances_.Srv(f);
 }
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::BoundsReadSrv(UINT f) const
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::BoundsReadSrv(UINT f) const
 {
     const D3D12_CPU_DESCRIPTOR_HANDLE u = UnifiedBoundsSrv(f);
     return u.ptr != 0 ? u : bounds_.Srv(f);
 }
 
-int ShadowGpuData::ClipmapTierShift()
+int GpuScene::ClipmapTierShift()
 {
     // Level 0's receivers lie within 2^(first + 1 - bias) cm of the camera (vsm_page_request_cs.hlsl MarkClipmap).
     const float outerM = std::exp2(static_cast<float>(vsm::g_clipmapFirstLevel + 1) - vsm::g_clipmapFrameBias) * 0.01f;
     return static_cast<int>(std::lround(std::log2(outerM / 4.0f)));
 }
 
-void ShadowGpuData::Rebuild(Renderer* renderer,
+void GpuScene::Rebuild(Renderer* renderer,
     const std::vector<std::unique_ptr<RenderableObjectBase>>& objects, bool sameGeometry)
 {
     if (!renderer) { return; }
@@ -1356,7 +1356,7 @@ void ShadowGpuData::Rebuild(Renderer* renderer,
     logFramesRemaining_ = 5;
 }
 
-std::uint32_t ShadowGpuData::UpdateForFrame(Renderer* renderer,
+std::uint32_t GpuScene::UpdateForFrame(Renderer* renderer,
     const std::vector<std::unique_ptr<RenderableObjectBase>>& objects, GpuIdlePoint& idle)
 {
     if (!renderer) { return 0; }
@@ -1390,7 +1390,7 @@ std::uint32_t ShadowGpuData::UpdateForFrame(Renderer* renderer,
     {
         // Rebuild re-creates the rings it outgrows, and all kFrameCount regions live in one buffer: the frames still
         // in flight -- on either queue -- read the old one. Wait for them first, as Scene::RebuildShadowCasters does.
-        // Without it, switching the 104 bulbs of wind_test's "Lamps" group on mid-session freed ShadowGpuData.Bounds
+        // Without it, switching the 104 bulbs of wind_test's "Lamps" group on mid-session freed GpuScene.Bounds
         // under the GPU: a DRED page fault on the freed buffer, DEVICE_HUNG about 1 time in 3 early in a session with
         // async compute (2026-10-27). Since R16.9 an outgrown ring goes to render::deferred, but the wait stays: a ring
         // that still FITS is written in place -- instances_, bounds_ and casterMeta_ in every region (the priming),
@@ -1594,13 +1594,13 @@ std::uint32_t ShadowGpuData::UpdateForFrame(Renderer* renderer,
     return uploaded;
 }
 
-void ShadowGpuData::SetActiveViewCount(std::uint32_t views)
+void GpuScene::SetActiveViewCount(std::uint32_t views)
 {
     // S9e: never past the rows the last rebuild made (a capacity growth rebuilds them before the frame that uses it).
     cull_.activeViews_ = std::clamp<std::uint32_t>(views, render::kVsmShadowViews, std::max(builtViews_, render::kVsmShadowViews));
 }
 
-void ShadowGpuData::UpdateViewFrustums(Renderer* renderer, const Frustum* const* frustums, size_t count,
+void GpuScene::UpdateViewFrustums(Renderer* renderer, const Frustum* const* frustums, size_t count,
                                        const render::LocalViewCull* const* local)
 {
     if (!renderer) { return; }
@@ -1714,7 +1714,7 @@ void ShadowGpuData::UpdateViewFrustums(Renderer* renderer, const Frustum* const*
 
 // ---- Step 4: GPU cull dispatch + validation --------------------------------
 
-void ShadowGpuData::EnsureShaderResources(Renderer* renderer)
+void GpuScene::EnsureShaderResources(Renderer* renderer)
 {
     if (shaderResourcesTried_) { return; }
     shaderResourcesTried_ = true;
@@ -2054,7 +2054,7 @@ void ShadowGpuData::EnsureShaderResources(Renderer* renderer)
     }
 }
 
-void ShadowGpuData::RebuildCullDescriptors(Renderer* renderer)
+void GpuScene::RebuildCullDescriptors(Renderer* renderer)
 {
     cull_.cullUav_.fill({});
     cull_.cullUavHeap_.Reset();
@@ -2228,7 +2228,7 @@ void ShadowGpuData::RebuildCullDescriptors(Renderer* renderer)
     }
 }
 
-void ShadowGpuData::RebuildUnifiedDescriptors(Renderer* renderer)
+void GpuScene::RebuildUnifiedDescriptors(Renderer* renderer)
 {
     unifiedDescr_.fill({});
     unifiedSrvHeap_.Reset();
@@ -2322,12 +2322,12 @@ void ShadowGpuData::RebuildUnifiedDescriptors(Renderer* renderer)
 
 // ---- S5b: the cascade HZB post cull ---------------------------------------------------------
 
-void ShadowGpuData::PollValidation(Renderer* renderer)
+void GpuScene::PollValidation(Renderer* renderer)
 {
     if (renderer) { validator_.Poll(renderer->GetTotalFrameNumber(), cull_.indirectArgs_.regionBytes, camGbuf_.camArgs_.regionBytes); }
 }
 
-void ShadowGpuData::Reset()
+void GpuScene::Reset()
 {
     ++draws_.drawTablesGeneration_;
     // Retain the GPU buffers + SRV descriptors across a level unload (a pass may reference an
@@ -2384,7 +2384,7 @@ void ShadowGpuData::Reset()
     camGbuf_.camHzbThisFrame_ = false;
 }
 
-void ShadowGpuData::EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsCommandList* cl)
+void GpuScene::EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsCommandList* cl)
 {
     if (!renderer || !renderer->GetDevice() || !cl || megaBuilt_ || !megaWanted_) { return; }
     megaBuilt_ = true; // one-shot: never re-attempt (a failed alloc falls back to per-group binding)

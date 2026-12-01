@@ -1,8 +1,8 @@
-// ShadowGpuData: the shadow depth draws -- the indirect shadow materials, the masked casters' table, the local
+// GpuScene: the shadow depth draws -- the indirect shadow materials, the masked casters' table, the local
 // views' args, the mega buffer the page render draws from.
 // (Architecture plan R8.3: the class's definition split by responsibility, bodies unchanged; the GPU scene itself is
-// ShadowGpuData.cpp.)
-#include "rendering/shadows/ShadowGpuData.h"
+// GpuScene.cpp.)
+#include "rendering/shadows/GpuScene.h"
 
 #include "core/logging/Log.h"
 #include "core/profiling/ProfilerScopes.h"
@@ -48,19 +48,19 @@
 // S15: SDSM draws with the LEGACY atlas PSOs -- its per-partition projection arrives as the b1
 // root CBV like everyone else's, from a buffer the analyze pass wrote (SdsmShadows::ViewCbAddress).
 // There is no SDSM permutation to be ready or not, so the gate is the plain indirect one.
-bool ShadowGpuData::SdsmDrawReady() const
+bool GpuScene::SdsmDrawReady() const
 {
     return IndirectDrawReady();
 }
 
-bool ShadowGpuData::IndirectDrawReady() const
+bool GpuScene::IndirectDrawReady() const
 {
     return draws_.indirectShadowMat_ && draws_.indirectShadowMat_->GetPipelineState() &&
            count_ > 0 && numMeshGroups_ > 0 && !groupMesh_.empty() &&
            cull_.indirectArgs_.Valid() && cull_.visibleList_.Valid() && instances_.Valid();
 }
 
-bool ShadowGpuData::RecordIndirectShadowDraws(Renderer* renderer, ID3D12GraphicsCommandList* cl,
+bool GpuScene::RecordIndirectShadowDraws(Renderer* renderer, ID3D12GraphicsCommandList* cl,
                                               std::uint32_t viewSlot, D3D12_GPU_VIRTUAL_ADDRESS viewCB,
                                               bool passB, bool staticRows, bool linearDepth)
 {

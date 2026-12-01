@@ -503,7 +503,7 @@ void InspectorMultiEdit::End(EditorContext& ctx, EditorCommandStack& history, bo
             }
             if (staticVersionBeforeDraw_ != ctx.scene.GetStaticSetVersion())
             {
-                ctx.scene.RefreshShadowGpuForEditor(ctx.renderer);
+                ctx.scene.RefreshGpuSceneForEditor(ctx.renderer);
             }
         }
         Refresh(ctx);

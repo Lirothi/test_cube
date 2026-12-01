@@ -45,7 +45,7 @@ inline const bool g_shadowLodBias_knob = ::knob::Register(g_shadowLodBias_game, 
 // Whether g_shadowLodBias also applies to the NEAREST shadow tier (clipmap level 0, and local
 // lights, which are pinned there). Default OFF: the bias is a shift of the TIER curve, and at
 // tier 0 there is no distance to hide a coarser caster behind, so it lands as self-shadow blobs
-// on thin shells. See the note at the assignment in ShadowGpuData.cpp.
+// on thin shells. See the note at the assignment in GpuScene.cpp.
 // --set=vsm.shadowLodBiasNearTier
 inline bool g_shadowLodBiasNearTier = false;
 inline bool g_shadowLodBiasNearTier_game = false;
@@ -103,7 +103,7 @@ inline unsigned int SelectChunkLodTier(float distMeters, unsigned int currentTie
 // the LOD indices, far cascades add GFarShadowStaticMeshLODBias) both go COARSER. A caster is never
 // FINER than its receiver.
 //
-// This engine broke that for non-chunked meshes: ShadowGpuData picks the caster LOD purely per SHADOW
+// This engine broke that for non-chunked meshes: GpuScene picks the caster LOD purely per SHADOW
 // VIEW (ShadowTierBaseLod(tier) + g_shadowLodBias), knowing nothing about the camera LOD. A sphere
 // drawn at LOD2 while its caster rasterizes LOD1 self-shadows: LOD geometry is a vertex SUBSET, so
 // the coarse receiver sits inside the finer caster hull and the depth test puts it behind its own
@@ -111,7 +111,7 @@ inline unsigned int SelectChunkLodTier(float distMeters, unsigned int currentTie
 // makes them go away" report -- raising the bias is a manual, global version of this rule.
 //
 // The transport is PER INSTANCE, like Unreal's: one byte per caster SLOT in
-// ShadowGpuData::RefreshCasterLods' ring, consumed by vsm_page_scatter_cs, which buckets each
+// GpuScene::RefreshCasterLods' ring, consumed by vsm_page_scatter_cs, which buckets each
 // instance into a VIRTUAL draw group (group * kMaxShadowLods + lod). A per-GROUP value was tried
 // first (a FLOOR = "no finer than the coarsest receiver") and was wrong by construction: instances
 // of one mesh sit at different receiver LODs in the same frame (demo.json's spheres span two LODs
@@ -128,7 +128,7 @@ inline unsigned int SelectChunkLodTier(float distMeters, unsigned int currentTie
 // receiver, coarser only where the view's tier curve already coarsens (which distance hides).
 // Keep in sync with the decode in vsm_page_scatter_cs.hlsl.
 inline constexpr unsigned int kCasterLodExactBit = 0x80u;
-// Local-light shadow plan S7: set on the UPLOADED CasterLod only (ShadowGpuData::UploadCasterLods) -- the caster is
+// Local-light shadow plan S7: set on the UPLOADED CasterLod only (GpuScene::UploadCasterLods) -- the caster is
 // movable for the local shadow cache. Every reader masks the LOD with kCasterLodMask; shadow_cull_cs.hlsl reads this.
 inline constexpr unsigned int kCasterLocalDynamicBit = 0x100u;
 // ...and this one when it is movable ONLY because it sways in the wind: static for a local view whose light is past

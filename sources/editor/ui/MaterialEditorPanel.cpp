@@ -643,7 +643,7 @@ int MaterialEditorPanel::ApplyToScene(EditorContext& ctx) const
         // This direct live-apply bypasses EditorCommandStack. Rebuild the shadow caster data now:
         // masked palm groups cache MaterialData-owned albedo SRVs, and destroying the old runtime
         // objects invalidated those handles even though the caster count stayed unchanged.
-        ctx.scene.RefreshShadowGpuForEditor(ctx.renderer);
+        ctx.scene.RefreshGpuSceneForEditor(ctx.renderer);
 
         // The rebuilt material has NEW albedo/MR SRVs; the RT bindless caches the old ones per-mesh,
         // so drop the RT caches too. Next RT frame re-registers with the current SRVs.

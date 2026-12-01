@@ -18,7 +18,7 @@
 #include "rendering/core/Renderer.h"
 #include "rendering/core/RenderGraph.h" // PrepareRequestPass takes a RenderGraphPassContext&
 #include "rendering/core/ComputeDispatch.h"
-#include "rendering/shadows/ShadowGpuData.h"
+#include "rendering/shadows/GpuScene.h"
 #include "rendering/meshes/Mesh.h"
 #include "rendering/meshes/LodSelect.h" // render::kMaxShadowLods (per-view shadow LOD table)
 #include "rendering/shadows/ShadowSettings.h"
@@ -622,23 +622,23 @@ void VirtualShadowMap::EnsureShaderResources(Renderer* renderer)
     }
 }
 
-void VirtualShadowMap::EnsureFrameResources(Renderer* renderer, ShadowGpuData* shadowGpu)
+void VirtualShadowMap::EnsureFrameResources(Renderer* renderer, GpuScene* gpuScene)
 {
     if (!renderer || !IsAllocated()) { return; }
     EnsureShaderResources(renderer);
     // Same guard the render path used to apply inline: without mesh groups / this frame's
     // Rung 0 args there is nothing to size the per-page buffers against, and the pass
     // early-outs anyway.
-    if (shadowGpu) { EnsureRenderResources(renderer, shadowGpu); }
+    if (gpuScene) { EnsureRenderResources(renderer, gpuScene); }
 }
 
-void VirtualShadowMap::EnsureRenderResources(Renderer* renderer, ShadowGpuData* shadowGpu)
+void VirtualShadowMap::EnsureRenderResources(Renderer* renderer, GpuScene* gpuScene)
 {
-    if (!renderer || !renderer->GetDevice() || !shadowGpu) { return; }
+    if (!renderer || !renderer->GetDevice() || !gpuScene) { return; }
     ID3D12Device* dev = renderer->GetDevice();
-    const std::uint32_t groups = shadowGpu->MeshGroupCount();
-    const std::uint32_t casters = shadowGpu->CasterCount();
-    ID3D12Resource* rung0Args = shadowGpu->IndirectArgsBuffer();
+    const std::uint32_t groups = gpuScene->MeshGroupCount();
+    const std::uint32_t casters = gpuScene->CasterCount();
+    ID3D12Resource* rung0Args = gpuScene->IndirectArgsBuffer();
     if (groups == 0 || !rung0Args) { return; }
 
     const std::uint32_t argUints = sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) / 4; // 5

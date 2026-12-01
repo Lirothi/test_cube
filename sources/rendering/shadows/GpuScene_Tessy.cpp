@@ -1,8 +1,8 @@
-// ShadowGpuData: Tessy -- the atlas's cull and draw, the sun's cluster cull and draw, the
+// GpuScene: Tessy -- the atlas's cull and draw, the sun's cluster cull and draw, the
 // cluster view, the atlas's stats. (The cluster tables are TessyClusterTables.cpp since R19.2a.)
 // (Architecture plan R8.3: the class's definition split by responsibility, bodies unchanged; the GPU scene itself is
-// ShadowGpuData.cpp.)
-#include "rendering/shadows/ShadowGpuData.h"
+// GpuScene.cpp.)
+#include "rendering/shadows/GpuScene.h"
 
 #include "core/logging/Log.h"
 #include "core/profiling/ProfilerScopes.h"
@@ -49,7 +49,7 @@
 // rows 0..views against the analyze's 16 planes, kTessySunSplit 256-thread groups a partition (each a slice of its
 // virtual groups and its own run). The SDSM counters are cleared first (the main cull and the camera's post pass used the
 // rest of the region). `empty`: the re-cull did not run -- every run is written empty, so the draw reads nothing stale.
-void ShadowGpuData::RecordTessySunCull_(Renderer* renderer, ID3D12GraphicsCommandList* cl, const DirectionalCullDecisions& dec,
+void GpuScene::RecordTessySunCull_(Renderer* renderer, ID3D12GraphicsCommandList* cl, const DirectionalCullDecisions& dec,
                                         bool empty)
 {
     const UINT f = renderer->GetCurrentFrameIndex();
@@ -74,7 +74,7 @@ void ShadowGpuData::RecordTessySunCull_(Renderer* renderer, ID3D12GraphicsComman
     renderer->UAVBarrier(cl, tessyAtlas_.tessyAtlasArgs_.Get());
 }
 
-void ShadowGpuData::RecordTessySunDraw(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t partition,
+void GpuScene::RecordTessySunDraw(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t partition,
                                        D3D12_GPU_VIRTUAL_ADDRESS viewCB)
 {
     if (!tessyAtlas_.tessySunFrame_ || !renderer || !cl || viewCB == 0 || partition >= render::kShadowViewCeiling) { return; }
@@ -102,7 +102,7 @@ void ShadowGpuData::RecordTessySunDraw(Renderer* renderer, ID3D12GraphicsCommand
     }
 }
 
-void ShadowGpuData::PollTessyAtlasStats(Renderer* renderer)
+void GpuScene::PollTessyAtlasStats(Renderer* renderer)
 {
     if (renderer) { tessyAtlas_.PollStats(renderer->GetTotalFrameNumber()); }
 }
@@ -110,7 +110,7 @@ void ShadowGpuData::PollTessyAtlasStats(Renderer* renderer)
 // The cluster draws' table (TESSY_ATLAS_MS, TESSY_VIEW), staged once a frame for every view under draws_.drawTablesMutex_ (the
 // views record on workers in parallel): Instances (+ CasterGroup, GroupMask), the records, the mega VB, the meshlet
 // tables, the runs (+ the masked albedos on the table path).
-D3D12_GPU_DESCRIPTOR_HANDLE ShadowGpuData::TessyAtlasDrawTable(Renderer* renderer, UINT f)
+D3D12_GPU_DESCRIPTOR_HANDLE GpuScene::TessyAtlasDrawTable(Renderer* renderer, UINT f)
 {
     std::lock_guard<std::mutex> lock(draws_.drawTablesMutex_);
     const std::uint64_t frame = renderer->GetTotalFrameNumber();
@@ -138,7 +138,7 @@ D3D12_GPU_DESCRIPTOR_HANDLE ShadowGpuData::TessyAtlasDrawTable(Renderer* rendere
 
 // Tessy's cluster view: the camera row's records (row set 2), one colour per cluster or meshlet, into the scene colour
 // and depth Main_DebugDraw bound (reversed-Z, read only). b0's bit 31 picks meshlets.
-bool ShadowGpuData::RecordTessyView(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB)
+bool GpuScene::RecordTessyView(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB)
 {
     if (!tessyAtlas_.tessyViewFrame_ || !renderer || !cl || viewCB == 0) { return false; }
     const UINT f = renderer->GetCurrentFrameIndex();
@@ -167,7 +167,7 @@ bool ShadowGpuData::RecordTessyView(Renderer* renderer, ID3D12GraphicsCommandLis
 // cull's adds have landed and before the compaction reads the rows it zeroes), 2 the camera's row: for N5's G-buffer
 // culled by the camera frustum and taken from the classic draw, one group per PSO run (kFlagByRun); for the cluster
 // view alone no cull and nothing zeroed (the G-buffer still draws those rows). The camera's records carry their group.
-void ShadowGpuData::RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsCommandList* cl, const CullDecisions& dec,
+void GpuScene::RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsCommandList* cl, const CullDecisions& dec,
                                          std::uint32_t rowSet, D3D12_CPU_DESCRIPTOR_HANDLE frustumSrv, bool empty,
                                          D3D12_CPU_DESCRIPTOR_HANDLE partitionSrv, float sunTexels)
 {
@@ -278,7 +278,7 @@ void ShadowGpuData::RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsComma
     cl->Dispatch(views * c.gSplit, 1, 1); // one group per view (the camera: per run; the sun: kTessySunSplit per partition)
 }
 
-D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::TessySrv(UINT slot) const
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::TessySrv(UINT slot) const
 {
     return megaReady_ ? tessyTables_.Srv(slot) : D3D12_CPU_DESCRIPTOR_HANDLE{};
 }

@@ -6,7 +6,7 @@
 #include <vector>
 
 #include "rendering/renderables/RenderableObjectBase.h"
-#include "rendering/shadows/ShadowGpuData.h"
+#include "rendering/shadows/GpuScene.h"
 #include "rendering/shadows/LocalShadowCache.h"
 #include "rendering/shadows/VirtualShadowMap.h"
 #include "rendering/shadows/SdsmShadows.h"
@@ -69,7 +69,7 @@ public:
     // S0.1: the whole cascade block, including the *Dbg diagnostics the developer window reads.
     const SceneFrameData::CascadeData& GetCascadeData() const { return frameData_.cascades; }
     // Occlusion plan S5b: the cascade HZB cull's counters for the Render tab (read-only).
-    const ShadowGpuData& ShadowGpu() const { return shadowGpu_; }
+    const GpuScene& Gpu() const { return gpuScene_; }
     // S15: the SDSM partition readout (dev window + --sdsm-readout).
     const SdsmShadows& Sdsm() const { return sdsm_; }
 
@@ -103,7 +103,7 @@ public:
     // GPU-idle rebuild of the shadow caster data + consolidated mega VB/IB (the body shared by the
     // editor caster-set refresh and shadow-LOD curve changes). Waits for the GPU through `idle` (R8.1: once with whatever
     // else of the frame needs it), so call sparingly.
-    // `sameGeometry`: only the shadow view capacity changed (ShadowGpuData::Rebuild keeps the local shadow cache).
+    // `sameGeometry`: only the shadow view capacity changed (GpuScene::Rebuild keeps the local shadow cache).
     void RebuildShadowCasters(Renderer& renderer, GpuIdlePoint& idle, bool sameGeometry = false);
 
     // The frame's render half (Scene::Render calls it after the hand-over).
@@ -133,7 +133,7 @@ private:
     void ReconcileSkyOcclusion(Renderer* renderer);
     // R6.1: what the shadow view planner reads from the render half this frame (`camera`: the one it plans for).
     ShadowPlanInputs ShadowInputs(const Camera& camera);
-    // The mega VB/IB alone, after ShadowGpuData::UpdateForFrame rebuilt a changed caster set (it waited for the GPU).
+    // The mega VB/IB alone, after GpuScene::UpdateForFrame rebuilt a changed caster set (it waited for the GPU).
     void RebuildShadowMegaBuffer(Renderer& renderer);
     // Poll the live shadow-LOD bias/stride against the caster tables; rebuild on a change.
     void ReconcileShadowLodCurve(Renderer* renderer, GpuIdlePoint& idle);
@@ -185,7 +185,7 @@ private:
     bool renderQueueSourcesValid_ = false;
     // Rung 0 / Steps 1-2: GPU-side shadow data (per-caster instance + bounds, per-view
     // frustum planes). Built at level load, maintained per frame; not yet consumed by any pass.
-    ShadowGpuData shadowGpu_{};
+    GpuScene gpuScene_{};
     // Local-light plan S7: the atlas spot / point lights' cache of their static casters (pool + entries).
     render::LocalShadowCache localShadowCache_{};
     // Plan S's fallback without RT (skyVis.fallback): the world from above, drawn when the camera moved a snap step.

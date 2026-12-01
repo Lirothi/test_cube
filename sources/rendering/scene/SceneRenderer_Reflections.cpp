@@ -38,7 +38,7 @@
 #include "rendering/core/RenderPass.h"
 #include "rendering/renderables/GBufferRenderable.h" // per-slot RT materials (B3 follow-up)
 #include "rendering/renderables/RenderableObject.h"
-#include "rendering/shadows/ShadowGpuData.h"
+#include "rendering/shadows/GpuScene.h"
 #include "rendering/shadows/VirtualShadowMap.h"
 #include "ocean/OceanSimulation.h"
 #include "rendering/core/PhotographicSettings.h" // P16.1 pre-exposure

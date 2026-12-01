@@ -34,7 +34,7 @@
 #include "rendering/core/RenderPass.h"
 #include "rendering/renderables/GBufferRenderable.h" // per-slot RT materials (B3 follow-up)
 #include "rendering/renderables/RenderableObject.h"
-#include "rendering/shadows/ShadowGpuData.h"
+#include "rendering/shadows/GpuScene.h"
 #include "rendering/shadows/VirtualShadowMap.h"
 #include "ocean/OceanSimulation.h"
 #include "rendering/core/PhotographicSettings.h" // P16.1 pre-exposure
@@ -211,7 +211,7 @@ void SceneRenderer::PrepareOpaqueDrawStates(RenderGraphPassContext& p, const Sce
                                             size_t viewCount, bool indirect)
 {
     if (!frame_ || !views || viewCount == 0) { return; }
-    ShadowGpuData* const shadowGpu = frame_->shadowGpu;
+    GpuScene* const gpuScene = frame_->gpuScene;
 
     // The VISIBLE buckets of the pass's own views, not every opaque object. This used to be the
     // whole object list on the reasoning that "a culled object's redundant barrier is free" —
@@ -227,7 +227,7 @@ void SceneRenderer::PrepareOpaqueDrawStates(RenderGraphPassContext& p, const Sce
         // shadows on, only the GPU-instanced casters the GI fold did NOT take are drawn here —
         // everything else casts through the indirect cull and its RenderShadow is never called.
         const bool gpuInstanced = obj->IsGpuInstancedCaster();
-        if (indirect && (!gpuInstanced || shadowGpu->IsGiFoldedActive(obj))) { return; }
+        if (indirect && (!gpuInstanced || gpuScene->IsGiFoldedActive(obj))) { return; }
         if (gpuInstanced)
         {
             // The only kind that registers PER-OBJECT state (its instance buffer), so the only
@@ -322,7 +322,7 @@ void SceneRenderer::Pass_GBuffer(Renderer* renderer, RenderGraphPassContext ctx,
     // (the objects the registry did not take). Depth-tested opaque draws, so the order among the
     // three is free; the position only has to be past the driver's clear.
     size_t pIndirect = static_cast<size_t>(-1);
-    if (frame_->gbufferIndirect && frame_->shadowGpu)
+    if (frame_->gbufferIndirect && frame_->gpuScene)
     {
         pIndirect = rgGB.AddPass(RenderPass::GBuffer_Indirect, { pDriver }, [this, renderer, viewCB](RenderGraphPassContext sub) {
             // ONE list, deliberately. A fan-out over 7 worker lists by virtual-group range (the
@@ -330,15 +330,15 @@ void SceneRenderer::Pass_GBuffer(Renderer* renderer, RenderGraphPassContext ctx,
             // binds, cold PSO/VB state on every chunk) took the CPU record from 0.16 to 0.43 ms
             // total and the GPU from 0.19 to 0.28 ms, for ~1000 ExecuteIndirect that record in
             // 0.16 ms on one thread anyway.
-            ShadowGpuData* const shadowGpu = frame_->shadowGpu;
+            GpuScene* const gpuScene = frame_->gpuScene;
             auto t = renderer->BeginThreadCommandList(D3D12_COMMAND_LIST_TYPE_DIRECT);
             SetCommandListName(t.cl, sub.pass);
             {
                 GPU_SCOPE(t.cl, ProfilerScopes::kGBufferIndirect);
                 CPU_SCOPE(ProfilerScopes::kGBufferIndirect);
                 renderer->BindGBuffer(t.cl, Renderer::ClearMode::None); // the driver cleared
-                shadowGpu->RecordIndirectGBufferDraws(renderer, t.cl, viewCB, renderer->GetWireframeMode(),
-                                                      0u, shadowGpu->VirtualGroupCount());
+                gpuScene->RecordIndirectGBufferDraws(renderer, t.cl, viewCB, renderer->GetWireframeMode(),
+                                                      0u, gpuScene->VirtualGroupCount());
             }
             renderer->EndThreadCommandList(t, sub.batchIndex, kGBufferIndirectLocalOrder);
             });
@@ -733,9 +733,9 @@ void SceneRenderer::Pass_DebugDraw(Renderer* renderer, RenderGraphPassContext ct
 
         // Tessy's cluster view: the camera row's clusters in colour, under the debug lines. The camera's own PerView
         // (the jittered matrix and the wind the G-buffer drew with), so the very same triangles land on the depth.
-        if (frame_->shadowGpu && frame_->shadowGpu->TessyViewThisFrame())
+        if (frame_->gpuScene && frame_->gpuScene->TessyViewThisFrame())
         {
-            frame_->shadowGpu->RecordTessyView(renderer, t.cl,
+            frame_->gpuScene->RecordTessyView(renderer, t.cl,
                                                BuildGBufferViewCB(renderer, camera, frame_->wind, frame_->dirLight));
         }
         if (debugDraw && debugDraw->HasCommands())
@@ -867,13 +867,13 @@ void SceneRenderer::Pass_VisTest(Renderer* renderer, RenderGraphPassContext ctx,
 
 // ---- Occlusion plan S5: the camera's HZB post cull and pass B ----
 void SceneRenderer::Pass_CamCullPost(Renderer* renderer, RenderGraphPassContext ctx,
-    const ShadowGpuData::CamCullPostDecisions& dec)
+    const GpuScene::CamCullPostDecisions& dec)
 {
     auto t = ctx.BeginCL();
     SetCommandListName(t.cl, ctx.pass);
     {
         GPU_SCOPE(t.cl, ProfilerScopes::kPassCamCullPost);
-        if (frame_->shadowGpu) { frame_->shadowGpu->RecordCamCullPost(renderer, t.cl, dec); }
+        if (frame_->gpuScene) { frame_->gpuScene->RecordCamCullPost(renderer, t.cl, dec); }
     }
     ctx.EndCL(t);
 }
@@ -891,12 +891,12 @@ void SceneRenderer::Pass_GBufferB(Renderer* renderer, RenderGraphPassContext ctx
         GPU_SCOPE(t.cl, ProfilerScopes::kPassGBufferB);
         renderer->EmitPoint(t.cl, bindPoint);
         renderer->BindGBuffer(t.cl, Renderer::ClearMode::None);
-        ShadowGpuData* const shadowGpu = frame_->shadowGpu;
-        if (shadowGpu)
+        GpuScene* const gpuScene = frame_->gpuScene;
+        if (gpuScene)
         {
             const D3D12_GPU_VIRTUAL_ADDRESS viewCB = BuildGBufferViewCB(renderer, camera, frame_->wind, frame_->dirLight);
-            shadowGpu->RecordIndirectGBufferDraws(renderer, t.cl, viewCB, renderer->GetWireframeMode(),
-                                                  0u, shadowGpu->VirtualGroupCount(), /*passB=*/true);
+            gpuScene->RecordIndirectGBufferDraws(renderer, t.cl, viewCB, renderer->GetWireframeMode(),
+                                                  0u, gpuScene->VirtualGroupCount(), /*passB=*/true);
         }
     }
     ctx.EndCL(t);
@@ -955,7 +955,7 @@ void SceneRenderer::BuildGBuffer(Renderer* renderer, GraphBuild& gb)
         gb.pHzbA = rg.AddPass2(RenderPass::Main_HzbA, { gb.pGbuf },
             [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
                 const auto& D = renderer->GetDeferredForFrame();
-                if (!frame_->shadowGpu || !frame_->shadowGpu->CamHzbThisFrame()) { return {}; }
+                if (!frame_->gpuScene || !frame_->gpuScene->CamHzbThisFrame()) { return {}; }
                 if (!resources_.GetHzbMaterial() || resources_.GetHzbCBSizeBytes() == 0u ||
                     D.depthSRV.ptr == 0 || D.hzb.Get() == nullptr || D.hzbClosest.Get() == nullptr ||
                     D.hzbMips == 0)
@@ -979,8 +979,8 @@ void SceneRenderer::BuildGBuffer(Renderer* renderer, GraphBuild& gb)
             });
         gb.pCamCullPost = rg.AddPass2(RenderPass::Main_CamCullPost, { gb.pHzbA },
             [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
-                if (!frame_->shadowGpu) { return {}; }
-                ShadowGpuData::CamCullPostDecisions dec = frame_->shadowGpu->PrepareCamCullPostPass(ctx);
+                if (!frame_->gpuScene) { return {}; }
+                GpuScene::CamCullPostDecisions dec = frame_->gpuScene->PrepareCamCullPostPass(ctx);
                 if (!dec.active) { return {}; }
                 if (dec.tessy && frame_->wind) // Tessy N5: the deferred clusters' sway pad, as pass A padded them
                 {
@@ -996,7 +996,7 @@ void SceneRenderer::BuildGBuffer(Renderer* renderer, GraphBuild& gb)
             });
         gb.pGbufB = rg.AddPass2(RenderPass::Main_GBufferB, { gb.pCamCullPost },
             [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
-                if (!frame_->shadowGpu || !frame_->shadowGpu->CamHzbThisFrame()) { return {}; }
+                if (!frame_->gpuScene || !frame_->gpuScene->CamHzbThisFrame()) { return {}; }
                 const std::uint32_t bindPoint = ctx.usePoint ? *ctx.usePoint : 0u;
                 // Main_GBuffer's target list, verbatim: pass B draws with the same PSOs into the
                 // same targets (Main_HzbA read depth in between).
@@ -1096,9 +1096,9 @@ void SceneRenderer::DecideCameraOcclusion(Renderer* renderer, const SceneFrameDa
     // SHAPE does not depend on history, only its work does. The registry gets the matrices and
     // the two pyramids now, before any builder runs (its own builder applies the final gate).
     decisions_.camHzb = false;
-    if (frame.shadowGpu)
+    if (frame.gpuScene)
     {
-        ShadowGpuData::CameraHzbParams p{};
+        GpuScene::CameraHzbParams p{};
         ID3D12Resource* prevHzb = nullptr;
         ID3D12Resource* curHzb = nullptr;
         D3D12_CPU_DESCRIPTOR_HANDLE prevSrv{};
@@ -1149,7 +1149,7 @@ void SceneRenderer::DecideCameraOcclusion(Renderer* renderer, const SceneFrameDa
             p.gCamViewRect[2] = static_cast<std::int32_t>(renderer->GetRenderWidth());
             p.gCamViewRect[3] = static_cast<std::int32_t>(renderer->GetRenderHeight());
         }
-        frame.shadowGpu->SetCameraHzb(p, prevHzb, prevSrv, curHzb, curSrv);
+        frame.gpuScene->SetCameraHzb(p, prevHzb, prevSrv, curHzb, curSrv);
         const int state = decisions_.camHzb ? (1 + static_cast<int>(p.gCamHzbPrevValid)) : 0;
         if (state != camHzbLogged_)
         {
@@ -1513,7 +1513,7 @@ void SceneRenderer::BuildDebugDraw(Renderer* renderer, GraphBuild& gb)
         [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
             DebugDrawSystem* const dd = renderer->GetDebugDrawSystem();
             // Tessy's cluster view draws here too; Main_ShadowCull's builder (earlier in this build) decided it.
-            const bool tessyView = frame_->shadowGpu && frame_->shadowGpu->TessyViewThisFrame();
+            const bool tessyView = frame_->gpuScene && frame_->gpuScene->TessyViewThisFrame();
             if ((!dd || !dd->HasCommands()) && !tessyView) { return {}; } // nothing submitted this frame
             ctx.UseDeclared();
             const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;

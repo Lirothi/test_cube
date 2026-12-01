@@ -29,7 +29,7 @@ class OceanRenderable;
 class OceanSimulation;
 class RenderableObjectBase;
 class Skybox;
-class ShadowGpuData;
+class GpuScene;
 class SkyOcclusionMap;
 class VirtualShadowMap;
 class SdsmShadows;
@@ -504,7 +504,7 @@ struct SceneFrameData
     // S8: the CSM knobs the lighting pass needs (receiver bias / sharpen / over-blur). Same object
     // the developer window edits, so a slider move reaches the shader the very next frame.
     const CascadeShadowConfig* cascadeConfig = nullptr;
-    ShadowGpuData* shadowGpu = nullptr; // Rung 0: GPU-driven shadow cull inputs/outputs
+    GpuScene* gpuScene = nullptr; // Rung 0: GPU-driven shadow cull inputs/outputs
     render::LocalShadowCache* localShadowCache = nullptr; // local-light plan S7: the atlas lights' static-caster cache
     // Occlusion plan S4: this frame draws the registry's eligible objects through the indirect
     // G-buffer pass (Scene decided before the camera prepare; the CPU buckets hold the rest).

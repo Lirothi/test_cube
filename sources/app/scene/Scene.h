@@ -41,7 +41,7 @@ public:
     void InvalidateRaytracing() { render_.InvalidateRaytracing(); }
     D3D12_CPU_DESCRIPTOR_HANDLE GetRtTlasSrv(UINT frameIndex) const { return render_.GetRtTlasSrv(frameIndex); }
     const SceneFrameData::CascadeData& GetCascadeData() const { return render_.GetCascadeData(); }
-    const ShadowGpuData& ShadowGpu() const { return render_.ShadowGpu(); }
+    const GpuScene& Gpu() const { return render_.Gpu(); }
     const SdsmShadows& Sdsm() const { return render_.Sdsm(); }
 
     void InitializeCommonResources(Renderer* renderer, ID3D12GraphicsCommandList* uploadCmdList, std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>>* uploadKeepAlive);
@@ -50,7 +50,7 @@ public:
     // Rebuild the shadow-caster GPU data + the consolidated mega VB/IB after an editor caster-set
     // change (spawn/delete). Runs on a fresh GPU-idle upload batch, so the VSM per-page draw keeps its
     // fast single-ExecuteIndirect-per-page path instead of the ~10ms per-group fallback until reload.
-    void RefreshShadowGpuForEditor(Renderer& renderer);
+    void RefreshGpuSceneForEditor(Renderer& renderer);
 #endif
 
     // Game thread plan (docs/game_thread_plan.md): the hand-over between the game half of the frame and the render

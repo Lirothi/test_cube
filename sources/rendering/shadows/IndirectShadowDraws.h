@@ -4,7 +4,7 @@
 // indirectShadow*Mat_, groupMask*, masked*, drawTable*, localCompact*...) -- the draw PSOs, the per-group mask and the
 // masked albedos, the once-a-frame draw tables, the frame's compaction / split / atlas decisions, the per-virtual-group
 // caster counts -- and the methods that need only them. The state stays open (`draws_.x_`) while the culls that decide
-// it and the draws that bind the GPU scene (PrepareCullPass, RecordIndirectShadowDraws) are ShadowGpuData's (R19.5, R19.6).
+// it and the draws that bind the GPU scene (PrepareCullPass, RecordIndirectShadowDraws) are GpuScene's (R19.5, R19.6).
 
 #include <array>
 #include <cstdint>

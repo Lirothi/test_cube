@@ -27,7 +27,7 @@
 #include "rendering/core/RenderPass.h"
 #include "rendering/renderables/GBufferRenderable.h" // per-slot RT materials (B3 follow-up)
 #include "rendering/renderables/RenderableObject.h"
-#include "rendering/shadows/ShadowGpuData.h"
+#include "rendering/shadows/GpuScene.h"
 #include "rendering/shadows/LocalShadowCache.h" // local-light plan S7: the direct read's pool page size
 #include "rendering/shadows/VirtualShadowMap.h"
 #include "ocean/OceanSimulation.h"
@@ -127,17 +127,17 @@ void SceneRenderer::EnsureFrameResources(Renderer* renderer, GpuIdlePoint& idle)
     skyAtmosphere_.Prepare(renderer, frame_->settings.skyAtmosphere);
     // The clouds' and the GI probe volumes' fixed resources: their Reconcile, at the frame's GPU-idle point (R8.2d).
 
-    if (frame_->shadowGpu)
+    if (frame_->gpuScene)
     {
         // Was lazy inside RecordCull. Prepare needs the GI-scatter PSO to already exist,
         // because IsGiIndirectActive() gates on it and decides whether the GI instance
         // buffers get registered at all.
-        frame_->shadowGpu->EnsureShaderResources(renderer);
+        frame_->gpuScene->EnsureShaderResources(renderer);
     }
 
     if (frame_->vsm)
     {
-        frame_->vsm->EnsureFrameResources(renderer, frame_->shadowGpu);
+        frame_->vsm->EnsureFrameResources(renderer, frame_->gpuScene);
     }
 
     if (frame_->ocean)

@@ -542,7 +542,7 @@ namespace
         if (targets.empty()) { return 0; }
 
         // One park and one upload batch for the whole set, not per object: a grove is dozens
-        // of instances. (The GPU idles once after, in RefreshShadowGpuForEditor.)
+        // of instances. (The GPU idles once after, in RefreshGpuSceneForEditor.)
         threading::ParkRenderForGame("EditorController"); // R16.10: a park, no GPU idle
         UploadBatch uploads;
         if (!uploads.Begin(&ctx.renderer)) { return 0; }
@@ -567,7 +567,7 @@ namespace
         (void)uploads.Submit(&ctx.renderer); // R16.10: with the hand-over (render::deferred)
         if (applied > 0)
         {
-            ctx.scene.RefreshShadowGpuForEditor(ctx.renderer);
+            ctx.scene.RefreshGpuSceneForEditor(ctx.renderer);
             ctx.scene.InvalidateRaytracing();
         }
         return applied;

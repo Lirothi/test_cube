@@ -22,7 +22,7 @@
 class Renderer;
 class Material;
 class Camera;
-class ShadowGpuData;
+class GpuScene;
 struct RenderGraphPassContext;
 struct RenderContext;
 namespace vfx { struct WindState; } // W5: global wind, folded into the per-page shadow view CB
@@ -210,7 +210,7 @@ namespace vsm
     // build — a group past it casts no local-light shadow there, deterministically; (b) the GI-fold
     // policy cap. Neither is a limit on ordinary rendering.
     //
-    // Consumers: ShadowGpuData::Rebuild's GI-fold cap, the editor's mesh import dialog (which quotes
+    // Consumers: GpuScene::Rebuild's GI-fold cap, the editor's mesh import dialog (which quotes
     // the budget while the user picks a chunk grid), and VSM_MAX_SETUP_GROUPS in
     // vsm_page_setup_cs.hlsl — the one copy that cannot include this header, so keep it in step by
     // hand. Removing the local-light cap too is S5 in docs/vsm_group_cap_removal_plan.md.
@@ -784,7 +784,7 @@ inline bool g_windPageMarks_game = true;
 inline const bool g_windPageMarks_knob = ::knob::Register(g_windPageMarks_game, g_windPageMarks, "vsm::g_windPageMarks");
 // The wind's levels in time slices: a clipmap level takes the wind's pose (its clock, gusts and the camera the sway fades
 // round) only once the fastest swaying vertex could have moved this many of the level's texels since it last took it
-// (ShadowGpuData::WindSpeedBound, WindOffsetBound for the fade's camera), and redraws its swaying pages only then. A near
+// (GpuScene::WindSpeedBound, WindOffsetBound for the fade's camera), and redraws its swaying pages only then. A near
 // level whose texel the sway crosses every frame takes it every frame; a level of 8 cm texels, a few times a second. What a
 // page shows lags the tree by at most that many of its own texels. 0 = every level every frame. --set=vsm.windSliceTexels
 inline float g_windSliceTexels = 2.0f;
@@ -878,7 +878,7 @@ public:
     // resource that already exists, and a lazy grow inside a recording body is what freed
     // the spot/point light buffers mid-render and produced the DXGI_DEVICE_HUNG that the
     // --scene-stress harness was built to catch. Idempotent and cheap when nothing changed.
-    void EnsureFrameResources(Renderer* renderer, ShadowGpuData* shadowGpu);
+    void EnsureFrameResources(Renderer* renderer, GpuScene* gpuScene);
 
     // Barrier plan step 5: VSM's own contribution to the page-request pass's Prepare. The
     // resources the Record* functions transition are private to VSM, so VSM registers them
@@ -978,7 +978,7 @@ public:
         bool tessyLod = false;
         // ...and on a CLIPMAP page that cut is the camera's (tessy::g_vsmCameraCut, while the camera draws the DAG): the
         // caster draws the clusters its receiver drew, the same surface in every level. `tessyDagCam` = its eye and
-        // threshold (ShadowGpuData::CullDecisions::tessyDagCam). A local light's page keeps its own texels' cut.
+        // threshold (GpuScene::CullDecisions::tessyDagCam). A local light's page keeps its own texels' cut.
         bool tessyLodCamCut = false;
         float tessyDagCam[4] = {};
     };
@@ -1014,7 +1014,7 @@ public:
 
     // Registers this frame's exact resource uses AND returns the decisions they were derived
     // from. Call only on frames the pass will record (the AddPass2 builder gates both at once).
-    PageRenderDecisions PrepareRenderPass(RenderGraphPassContext& ctx, ShadowGpuData* shadowGpu,
+    PageRenderDecisions PrepareRenderPass(RenderGraphPassContext& ctx, GpuScene* gpuScene,
                                           const vfx::WindState* wind);
     // Step 24b: free every VSM GPU allocation (Legacy mode / teardown). MUST be at GPU idle.
     void ReleaseResources();
@@ -1057,7 +1057,7 @@ public:
                            const vsm::PageRequestConstants& constants,
                            const vsm::ViewProjEntry* views, std::uint32_t viewCount, const PageRequestPoints& pts,
                            D3D12_CPU_DESCRIPTOR_HANDLE depthSrv, D3D12_CPU_DESCRIPTOR_HANDLE gb1Srv, D3D12_CPU_DESCRIPTOR_HANDLE gbAuxSrv,
-                           UINT screenW, UINT screenH, const ShadowGpuData* shadowGpu);
+                           UINT screenW, UINT screenH, const GpuScene* gpuScene);
 
     // Step 20: consume the request bitfield produced by RecordPageRequest (same command list,
     // right after it) and turn it into physical-page assignments with cross-frame caching: touch
@@ -1074,13 +1074,13 @@ public:
     // Step 22: render shadow casters into the resident physical pages. A setup compute builds a
     // per-page off-center projection + per-page indirect args (copied from Rung 0's per-view cull),
     // then the whole pool is cleared and each pool page is drawn via ExecuteIndirect (reusing
-    // ShadowGpuData's instance buffer + visible list + indirect depth VS) with its page-cell
+    // GpuScene's instance buffer + visible list + indirect depth VS) with its page-cell
     // viewport. `views` are the VSM local shadow views (spots then point faces) in slot order.
     // Same-frame, race-free (no readback). Correctness-first: re-renders every resident page each
     // frame (Step 23 will gate to changed pages only).
     // W5: `wind` (may be null) is copied into every page's PerView slot so the shadow VS sways
     // foliage casters exactly like the gbuffer does.
-    void RecordPageRender(Renderer* renderer, ID3D12GraphicsCommandList* cl, ShadowGpuData* shadowGpu,
+    void RecordPageRender(Renderer* renderer, ID3D12GraphicsCommandList* cl, GpuScene* gpuScene,
                           const vsm::ViewProjEntry* views, std::uint32_t viewCount,
                           const vfx::WindState* wind, const PageRenderDecisions& dec);
 
@@ -1379,10 +1379,10 @@ private:
     std::uint64_t hzbReadbackFrame_[render::kFrameCount] = {};
     std::array<std::uint32_t, 4> hzbStats_{};
     void EnsureHzbResources(Renderer* renderer, std::uint32_t groups, std::uint32_t casters);
-    bool groupsBSized_(ShadowGpuData* shadowGpu) const;
+    bool groupsBSized_(GpuScene* gpuScene) const;
     // The pass-B chain after pass A's single draw (see the definition). `writeSetupCB` fills the
     // setup CB exactly as pass A did, with the pass-B flag.
-    void RecordHzbPassB(Renderer* renderer, ID3D12GraphicsCommandList* cl, ShadowGpuData* shadowGpu,
+    void RecordHzbPassB(Renderer* renderer, ID3D12GraphicsCommandList* cl, GpuScene* gpuScene,
                         D3D12_CPU_DESCRIPTOR_HANDLE viewsSrv, const PageRenderDecisions& dec,
                         ID3D12CommandSignature* sig, Material* pageMat, RenderContext& ctx, UINT setupCbSize,
                         const std::function<void(std::uint8_t*, std::uint32_t)>& writeSetupCB);
@@ -1401,8 +1401,8 @@ private:
     // was on (0 = available / nothing logged). Dedupes the DBWIN line to one per distinct cause —
     // a silent fallback to the per-page loop is the expensive thing to diagnose later.
     int             singleDrawFallbackLogged_ = 0;
-    ID3D12Resource* cachedRung0Args_ = nullptr;  // detect a ShadowGpuData rebuild (re-create the SRV)
-    void EnsureRenderResources(Renderer* renderer, ShadowGpuData* shadowGpu);
+    ID3D12Resource* cachedRung0Args_ = nullptr;  // detect a GpuScene rebuild (re-create the SRV)
+    void EnsureRenderResources(Renderer* renderer, GpuScene* gpuScene);
 
     // Step 22 CPU: the render loop only draws RESIDENT pool pages, not all kPoolPageCount. A per-
     // frame readback ring of physOwner (kFrameCount-latency) tells the CPU which physical pages are
@@ -1474,7 +1474,7 @@ private:
     // drift — a Prepare that registers what its Record skips is fatal once barriers are compiled.
     bool WillRecordDebugReadback(Renderer* renderer) const;
     // D1.1 → pass-flow S3: pure — returns the frame's decisions, stores nothing.
-    PageRenderDecisions ComputePageRenderDecisions(ShadowGpuData* shadowGpu,
+    PageRenderDecisions ComputePageRenderDecisions(GpuScene* gpuScene,
                                                    const vfx::WindState* wind) const;
     void EnsureAllocResources(Renderer* renderer); // create the alloc buffers + descriptors
 };

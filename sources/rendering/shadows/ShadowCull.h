@@ -4,7 +4,7 @@
 // cull*, indirectArgs*, the visible lists, local(Static)Args/Counts_, deferred*, hzb*, cascadeHzb_, the views) -- the views'
 // rings and CPU mirrors, the cull outputs, the cascade HZB pass B and its stats, the UAV table, the kernels' materials,
 // the frame's decisions -- and the methods that need only them. The state stays open (`cull_.x_`) while the main culls
-// that bind the GPU scene (PrepareCullPass, RecordCull, the directional and SDSM culls) are ShadowGpuData's (R19.6).
+// that bind the GPU scene (PrepareCullPass, RecordCull, the directional and SDSM culls) are GpuScene's (R19.6).
 
 #include <array>
 #include <cstddef>

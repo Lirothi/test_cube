@@ -536,7 +536,7 @@ void ShadowViewPlanner::UpdateCascades(const ShadowPlanInputs& in, const Camera&
         // shadow-depth VS (ApplyShadowDepthBias, shadow_depth_common.hlsli) presses them onto it.
         // Shrinking the CULL near instead would delete exactly the casters pancaking exists to save
         // -- they would never reach the VS -- and `Frustum::FromOrthoBounds` feeds both the CPU cull
-        // (SceneView::frustum) and the GPU cull (Frustum::Planes -> ShadowGpuData::UpdateViewFrustums,
+        // (SceneView::frustum) and the GPU cull (Frustum::Planes -> GpuScene::UpdateViewFrustums,
         // slots 0..3). So `casterReachWS` stays alive; only its meaning narrows, from "how far back
         // to push the projection" to "how far toward the light to look for casters".
         const float zPad = in.cascadeConfig.zPadding;
@@ -886,7 +886,7 @@ void ShadowViewPlanner::UpdateCascades(const ShadowPlanInputs& in, const Camera&
                          zRange, (zRange / 65535.0f) * 1000.0f,
                          cascades.scissorAreaDbg[i] * 100.0f, sr.x0, sr.y0, sr.x1, sr.y1,
                          cascades.cullPlanesDbg[i], cascades.cullCastersDbg[i], cascades.cullLeakDbg[i],
-                         in.shadowGpu.HzbDeferred(static_cast<unsigned>(i)), in.shadowGpu.HzbDrawnB(static_cast<unsigned>(i)));
+                         in.gpuScene.HzbDeferred(static_cast<unsigned>(i)), in.gpuScene.HzbDrawnB(static_cast<unsigned>(i)));
             }
             if (!c0Survivors.empty()) { f.Printf("cascade 0 survivors (last frame), box/acc verdicts:\n%s", c0Survivors.c_str()); }
         }
@@ -1071,8 +1071,8 @@ void ShadowViewPlanner::UpdateSdsmFrameParams(const ShadowPlanInputs& in, Render
     cb.tileRes = tileRes;
     cb.borderRes = borderRes;
     // Clamped to what the SDSM frustum buffer holds (MaxShadowViews() + 1, the camera slot
-    // included). ShadowGpuData owns this count; a slot added there must not run off this buffer.
-    cb.viewFrustumCount = std::min<std::uint32_t>(in.shadowGpu.ViewFrustumCount(), in.sdsm.FrustumViewCapacity());
+    // included). GpuScene owns this count; a slot added there must not run off this buffer.
+    cb.viewFrustumCount = std::min<std::uint32_t>(in.gpuScene.ViewFrustumCount(), in.sdsm.FrustumViewCapacity());
     // S15.4: the accurate cull volume, on the SAME knob Legacy uses -- it is the same construction
     // (UE's ComputeShadowCullingVolume), just evaluated in the analyze instead of on the CPU,
     // because the partition intervals it needs are a GPU result.
@@ -1172,8 +1172,8 @@ void ShadowViewPlanner::UpdateSdsmFrameParams(const ShadowPlanInputs& in, Render
     // only the CPU knows, and they travel in the analyze CB so the block it writes is complete.
     {
         const bool wantHzb = in.cascadeConfig.hzbCull && render::g_indirectShadowsEnabled;
-        const ShadowGpuData::SdsmHzbState hzb =
-            in.shadowGpu.SetSdsmHzbViews(renderer, renderer->GetTotalFrameNumber(), wantHzb, contentRes);
+        const GpuScene::SdsmHzbState hzb =
+            in.gpuScene.SetSdsmHzbViews(renderer, renderer->GetTotalFrameNumber(), wantHzb, contentRes);
         for (int c = 0; c < 4; ++c)
         {
             cb.hzbPrevValid[c] = hzb.prevValid[c];
@@ -1185,12 +1185,12 @@ void ShadowViewPlanner::UpdateSdsmFrameParams(const ShadowPlanInputs& in, Render
     }
 
     in.sdsm.SetFrameParams(cb);
-    in.sdsm.SetSourceFrustumSrv(in.shadowGpu.ViewFrustumSrv(renderer->GetCurrentFrameIndex()));
+    in.sdsm.SetSourceFrustumSrv(in.gpuScene.ViewFrustumSrv(renderer->GetCurrentFrameIndex()));
     in.sdsm.PollReadout(renderer);
     // The Anno grabble, made visible: a GPU-instanced caster the GI fold did not take is drawn in
     // Legacy by Pass_CSM's CPU tail with the cascade's matrix. SDSM has no such matrix on the CPU,
     // so those casters do not cast at all -- and this is the number that says whether that matters.
-    in.sdsm.SetCpuCasterCount(in.shadowGpu.CountCpuTailCasters(in.objects));
+    in.sdsm.SetCpuCasterCount(in.gpuScene.CountCpuTailCasters(in.objects));
     in.frame.sdsm = &in.sdsm;
 
     // --sdsm-readout: the same table the dev window shows, into the SESSION LOG, once, past the
@@ -1225,9 +1225,9 @@ void ShadowViewPlanner::UpdateSdsmFrameParams(const ShadowPlanInputs& in, Render
             {
                 LOG_INFO(logging::LogCategory::RenderShadow,
                          "  p{} hzb deferred {} drawnB {} (cut {})", c,
-                         in.shadowGpu.HzbDeferred(c), in.shadowGpu.HzbDrawnB(c),
-                         in.shadowGpu.HzbDeferred(c) >= in.shadowGpu.HzbDrawnB(c)
-                             ? in.shadowGpu.HzbDeferred(c) - in.shadowGpu.HzbDrawnB(c) : 0u);
+                         in.gpuScene.HzbDeferred(c), in.gpuScene.HzbDrawnB(c),
+                         in.gpuScene.HzbDeferred(c) >= in.gpuScene.HzbDrawnB(c)
+                             ? in.gpuScene.HzbDeferred(c) - in.gpuScene.HzbDrawnB(c) : 0u);
             }
         }
         for (std::uint32_t p = 0; p < render::sdsm::kMaxPartitions; ++p)

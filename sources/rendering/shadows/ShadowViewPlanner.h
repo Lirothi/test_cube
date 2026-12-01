@@ -18,7 +18,7 @@
 #include "rendering/scene/SceneFrameData.h"
 #include "rendering/scene/SceneRenderConfig.h" // CascadeShadowConfig
 #include "rendering/scene/SceneView.h"
-#include "rendering/shadows/ShadowGpuData.h"
+#include "rendering/shadows/GpuScene.h"
 #include "rendering/shadows/ShadowSettings.h"
 #include "rendering/shadows/VirtualShadowMap.h"
 
@@ -38,7 +38,7 @@ struct ShadowPlanInputs
     const DirectionalLight& sun; // the render sun
     const vfx::WindState& wind;  // the render wind
     const CascadeShadowConfig& cascadeConfig; // the cascade knobs Sync took
-    ShadowGpuData& shadowGpu;
+    GpuScene& gpuScene;
     SdsmShadows& sdsm;
     const std::vector<std::unique_ptr<RenderableObjectBase>>& objects;
     std::uint32_t staticSetVersion; // the render half's caster-set version

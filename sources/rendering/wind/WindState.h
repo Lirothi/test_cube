@@ -112,7 +112,7 @@ struct WindState
 
 // (The W5 "max sway extent" caster-bounds pad used to live here. Removed 2026-08-20: shadow caster
 // cull bounds now deliberately ignore the sway displacement — rationale + measured cost in
-// ShadowGpuData::FillBounds and docs/bug_shadow_lod_bias_perf.md.)
+// GpuScene::FillBounds and docs/bug_shadow_lod_bias_perf.md.)
 
 // W8: the current wind push for anything that drifts but is not foliage — GPU particles today.
 // windDirXZ * strength * gustMul, i.e. the visible travel direction (matching the water) scaled by

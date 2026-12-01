@@ -4,6 +4,8 @@ Moved verbatim from `AGENTS.md` on 2026-11-24, when that file had grown to 513 K
 short form and an index of these notes. This note keeps the full text: design, measurements, history and the reasons
 behind each rule. Section titles are the old ones, so an old reference «AGENTS.md "<title>"» lands here.
 
+**`ShadowGpuData` is `GpuScene` since architecture plan R19.6** (`rendering/shadows/GpuScene.h`, `GpuScene*.cpp`); its parts are their own types since R19.1-R19.5 -- `ShadowCull` (the per-frame culls), `CameraIndirectGBuffer`, `IndirectShadowDraws`, `TessyClusterTables`, `TessyAtlas`, `ShadowCullValidator` -- and its rings `render::FrameRing` / `FrameUavRing` (`FrameRings.h`). Below, `ShadowGpuData` names the same code under its old name; the log lines (`[ShadowGpuData] cull validation PASS`), the profiler scopes and the memory tag keep it.
+
 ## VSM Is UE's High -- the Clipmap, the Pool, the Marks
 
 2026-11-06, owner: "let's match UE's VSM, as they have it on High: as many pages, the same physical layout, the selection heuristic". UE 5.8.2 at `sg.ShadowQuality` 2, read off the owner's running editor and the source; the table with UE's files and lines: `docs/vsm_ue_high_plan.md`.

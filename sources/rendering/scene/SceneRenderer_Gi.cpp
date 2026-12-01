@@ -37,7 +37,7 @@
 #include "rendering/core/RenderConstants.h"
 #include "rendering/core/RenderPass.h"
 #include "rendering/renderables/RenderableObject.h"
-#include "rendering/shadows/ShadowGpuData.h"
+#include "rendering/shadows/GpuScene.h"
 #include "rendering/shadows/LocalShadowCache.h" // local-light plan S7
 #include "rendering/shadows/VirtualShadowMap.h"
 #include "rendering/shadows/ShadowSettings.h"

@@ -119,7 +119,7 @@ inline constexpr uint32_t kLocalViewSphereSlot = 6;
 inline constexpr uint32_t kLocalViewConeSlot = 7;
 inline constexpr uint32_t kLocalViewHullFirst = 8;
 inline constexpr uint32_t kLocalViewHullPlanes = kShadowViewPlanes - kLocalViewHullFirst;
-// What Scene hands ShadowGpuData::UpdateViewFrustums for one local slot, beside its Frustum.
+// What Scene hands GpuScene::UpdateViewFrustums for one local slot, beside its Frustum.
 struct LocalViewCull
 {
     DirectX::XMFLOAT4 sphere{ 0.0f, 0.0f, 0.0f, -1.0f };
@@ -127,7 +127,7 @@ struct LocalViewCull
     DirectX::XMFLOAT4 hull[kLocalViewHullPlanes] = {};
     uint32_t hullCount = 0;
     // Tessy N7e: the view's eye (the light) and its texels per unit at distance 1 (0.5 x resolution x P[0][0]) -- the
-    // lamps' atlases cut the cluster DAG by it (ShadowGpuData's per-view DAG table; w 0 = no cut).
+    // lamps' atlases cut the cluster DAG by it (GpuScene's per-view DAG table; w 0 = no cut).
     DirectX::XMFLOAT4 dag{ 0.0f, 0.0f, 0.0f, 0.0f };
     // Tessy: the matrix the atlas draw projects with (view x proj, as BuildShadowViewCB) and its viewport's edge in texels
     // -- the cluster cull drops a cluster that holds no texel centre of it (tessy.clusterCull; 0 = no test).

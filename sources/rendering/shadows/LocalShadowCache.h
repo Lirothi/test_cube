@@ -5,7 +5,7 @@
 // rendered once into a persistent pool and copied into its atlas rectangle every frame; only the movable ones are
 // drawn on top (SDCM_MovablePrimitivesOnly). A miss -- the light moved, its resolution changed, the static set
 // changed, or it is new -- renders the statics into the pool first (SDCM_StaticPrimitivesOnly). What is "static" is
-// decided per caster in ShadowGpuData (CasterLod bit 0x100): moved recently, IsDynamicCaster, wind or GI = movable,
+// decided per caster in GpuScene (CasterLod bit 0x100): moved recently, IsDynamicCaster, wind or GI = movable,
 // UE's IsMeshShapeOftenMoving with r.Shadow.CacheWPOPrimitives 0 (a swaying palm is WPO there).
 //
 // The pool is pages of PageSize^2 (D16), carved by a buddy allocator into power-of-two squares: a spot's square of its
@@ -81,7 +81,7 @@ public:
     Material* CopyMaterial(Renderer* renderer);
 
     // ---- CPU side, per frame, main thread -----------------------------------------------------------------------
-    // A changed `staticVersion` (ShadowGpuData::LocalStaticVersion) invalidates every entry.
+    // A changed `staticVersion` (GpuScene::LocalStaticVersion) invalidates every entry.
     void BeginFrame(std::uint64_t frame, std::uint32_t staticVersion);
     // `pointBlock`: key.res is a FACE's size and the entry a point light's 3f x 2f block (PointBlockId; its corner and
     // the face size come back in `out`), placed in one buddy square of 4f with the unused quarter-squares handed back --

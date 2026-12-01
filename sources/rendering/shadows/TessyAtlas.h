@@ -4,7 +4,7 @@
 // ShadowGpuData (R19.0's table) -- the counter layout, the buffers the atlas kernel writes and the draws read, their
 // descriptor heap, the kernels' and the cluster view's materials, the frame's decisions and verdicts, the stats
 // readback, and the methods that need only them. The state stays open (`tessyAtlas_.tessyX_`) while the culls, the camera
-// and the draws that bind it are ShadowGpuData's (R19.3-R19.5).
+// and the draws that bind it are GpuScene's (R19.3-R19.5).
 
 #include <array>
 #include <cstdint>

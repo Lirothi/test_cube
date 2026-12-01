@@ -66,9 +66,9 @@ void Scene::StaticSetChanged()
 }
 
 #if WITH_EDITOR
-void Scene::RefreshShadowGpuForEditor(Renderer& renderer)
+void Scene::RefreshGpuSceneForEditor(Renderer& renderer)
 {
-    // An editor spawn/delete changed the caster set, so ShadowGpuData's next UpdateForFrame will
+    // An editor spawn/delete changed the caster set, so GpuScene's next UpdateForFrame will
     // Rebuild and drop megaReady_ — but nothing rebuilds the consolidated mega VB/IB mid-game (it is
     // only built at level load). Without it, VirtualShadowMap::RecordPageRender falls back to per-group
     // binding: 1024 pool pages × mesh-groups × (bind VB/IB + ExecuteIndirect) → ~10ms CPU, forever.

@@ -347,7 +347,7 @@ void RenderableObject::SelectLod(const Camera& camera, const Frustum& cameraFrus
     // tier above is meaningless for a mesh whose radius is the whole island). Closest-point
     // distance, not centre distance — a 60 m chunk whose near edge the camera stands on must be
     // LOD0 even though its centre is 40 m away. The same array feeds the gbuffer draw, the Legacy
-    // shadow loop and (through ShadowGpuData's per-group override) the VSM page render.
+    // shadow loop and (through GpuScene's per-group override) the VSM page render.
     // S1: the same world box, tested against the camera frustum, is the chunk's camera mask. Only
     // the mask -- the tier is still chosen for every chunk, visible or not (see ChunkCameraVisible).
     const Mesh* mesh = GetMesh();
@@ -713,7 +713,7 @@ void RenderableObject::ConfigureShadowPipeline(Renderer* renderer, Material::Gra
     desc.depth.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
     desc.depth.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
     // Local-light plan S8: masked foliage is authored double-sided, and culling a depth-only pass would drop half of
-    // every frond -- the indirect path's masked PSO (ShadowGpuData, C2) draws CULL_NONE for the same reason.
+    // every frond -- the indirect path's masked PSO (GpuScene, C2) draws CULL_NONE for the same reason.
     desc.raster.CullMode = D3D12_CULL_MODE_BACK;
     for (const auto& define : desc.defines)
     {

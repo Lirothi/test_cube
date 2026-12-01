@@ -20,7 +20,7 @@ namespace
 using render::sdsm::kMaxPartitions;
 
 constexpr UINT kPlanesPerView = render::kShadowViewPlanes;
-// ONE MORE SLOT THAN MaxShadowViews(). ShadowGpuData's own ring carries the CAMERA frustum past
+// ONE MORE SLOT THAN MaxShadowViews(). GpuScene's own ring carries the CAMERA frustum past
 // the shadow views (occlusion plan S4 addresses it as slot MaxShadowViews()), so its
 // ViewFrustumCount() is one more than the views -- and CarryFrustums copies every slot that count names.
 // Sizing this to the views alone made the copy write one view past the end, which GBV reports as an
@@ -646,7 +646,7 @@ void SdsmShadows::RecordAnalyze(Renderer* renderer, ID3D12GraphicsCommandList* c
     // points, and Material::Bind reports an SRV table left unbound whether the shader reads it or
     // not. One staging call per dispatch is the price of not tracking which entry uses what.
     // t1 is the CPU ring's region for this frame. When the caller has not set it (a frame with no
-    // ShadowGpuData) the depth SRV stands in: the table must have no hole, and CarryFrustums is
+    // GpuScene) the depth SRV stands in: the table must have no hole, and CarryFrustums is
     // the only reader -- it is dispatched with zero groups in that case.
     const D3D12_CPU_DESCRIPTOR_HANDLE srcFrustums = (srcFrustumSrv_.ptr != 0) ? srcFrustumSrv_ : depthSrv;
     const D3D12_CPU_DESCRIPTOR_HANDLE srvs[3] = { depthSrv, srcFrustums, prevPartitionSrv_ };
@@ -702,7 +702,7 @@ void SdsmShadows::RecordAnalyze(Renderer* renderer, ID3D12GraphicsCommandList* c
     renderer->UAVBarrier(cl, cullCB_.Get());
 
     // 6. carry the CPU-owned view slots (spot, point faces, clipmap, camera) into the same buffer.
-    // Clamped to what the buffer actually holds: the count comes from ShadowGpuData, and a future
+    // Clamped to what the buffer actually holds: the count comes from GpuScene, and a future
     // slot added there must not silently run off the end of this one.
     {
         const UINT views = std::min<UINT>(cb_.viewFrustumCount, frustumViews_);

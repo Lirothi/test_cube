@@ -902,7 +902,7 @@ void GBufferRenderable::BuildIndirectMaterials(Renderer* renderer)
     std::vector<std::shared_ptr<Material>> built(slots);
     for (size_t i = 0; i < slots; ++i)
     {
-        // A glass-only slot has no G-buffer draw: null, which ShadowGpuData reads as "this group draws
+        // A glass-only slot has no G-buffer draw: null, which GpuScene reads as "this group draws
         // nothing anywhere" (its index count is zeroed for the camera and every shadow view alike).
         if (SlotIsGlassOnly(i)) { continue; }
         Material::GraphicsDesc gd = BuildGraphicsDesc(renderer); // slot-0 configured desc
@@ -942,7 +942,7 @@ void GBufferRenderable::FillInstanceDataForSlot(render::InstancePerObject& out, 
     out.emissive = DirectX::XMFLOAT3(e.x, e.y, e.z);
     out.windStrength = EffectiveWindStrength(p.windStrength); // W3 uniform per object; W8 distance fade
     out.windLeafScale = GetWindLeafScaleWorld();
-    // The slot's foliage weight (ShadowGpuData's caster ids are one per submesh, so each carries
+    // The slot's foliage weight (GpuScene's caster ids are one per submesh, so each carries
     // its own; the multi-slot instanced gbuffer reads its own from the slot CB).
     out.windFoliage = p.windFoliage;
     out.windTrunkStiff = windTrunkStiffness_;

@@ -2,7 +2,7 @@
 
 // Architecture plan R19.2a (12.0, p. 6): Tessy's cluster tables (docs/tessy_plan.md N2, N6, N7) as a type of their own,
 // out of ShadowGpuData (R19.0's table) -- the records, the CPU tables Build fills beside the mega layout, their GPU
-// copies, Upload and the CPU heap of their SRVs. ShadowGpuData holds one (`tessyTables_`) and forwards its Tessy* API.
+// copies, Upload and the CPU heap of their SRVs. GpuScene holds one (`tessyTables_`) and forwards its Tessy* API.
 
 #include <cstdint>
 #include <functional>

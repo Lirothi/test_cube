@@ -158,7 +158,7 @@ public:
         // Texture streaming A2: swap in a resource holding `residentMips` mips (copies already on the
         // GPU) and hand back the old resource for the retire bin. The SRV is rewritten IN PLACE in
         // the same CPU heap: every consumer that keeps the CPU handle and copies it per frame
-        // (ShadowGpuData::maskedAlbedoSrvs_, material tables) sees the new resource on its next
+        // (GpuScene::maskedAlbedoSrvs_, material tables) sees the new resource on its next
         // copy; the one consumer that keeps a GPU COPY (rt::BindlessTable) keys on the generation.
         void AdoptResource(Renderer* r, GpuResource&& newRes, UINT residentMips, GpuResource& outOld);
         // A4 mip fade: rewrite the SRV in place with this ResourceMinLODClamp (0 = none). Returning to

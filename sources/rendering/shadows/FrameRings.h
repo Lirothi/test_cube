@@ -18,7 +18,7 @@ namespace render
 {
 // One upload-heap structured buffer of kFrameCount regions x `capacity` elements of
 // `stride` bytes, persistently mapped, with one SRV per region. The shared boilerplate
-// behind ShadowGpuData's per-caster and per-view buffers.
+// behind GpuScene's per-caster and per-view buffers.
 struct FrameRing
 {
     GpuResource                                   buffer; // step 6b: self-unregistering

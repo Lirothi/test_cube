@@ -58,7 +58,7 @@ class Mesh;
 // changed ones (propagating each change across all ring regions) — a static scene does
 // zero re-uploads after warmup. UpdateViewFrustums() rewrites this frame's frustum region
 // from the active shadow views.
-class ShadowGpuData
+class GpuScene
 {
 public:
     // Full (re)build of the per-caster buffers for a caster set — call at level load, under
@@ -670,7 +670,7 @@ public:
 private:
     // The unified instance buffer's read (and resting) state: the shadow / G-buffer vertex shaders and the culls read it, and
     // the indirect G-buffer's pixel shader its material values (gbuffer_indirect.hlsl, 2026-10-23). A member since R8.3: the
-    // cull (ShadowGpuData_Cull.cpp) and the rebuild (ShadowGpuData.cpp) both read it.
+    // cull (GpuScene_Cull.cpp) and the rebuild (GpuScene.cpp) both read it.
     static constexpr D3D12_RESOURCE_STATES kInstancesReadState =
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     // R19.3.0: the two ring kinds are render::FrameRing / FrameUavRing (FrameRings.h); the names stay.

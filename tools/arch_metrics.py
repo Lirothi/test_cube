@@ -9,7 +9,7 @@ that drives it to zero or watches it. Read-only; prints to stdout.
     python tools/arch_metrics.py                       # everything (a few seconds)
     python tools/arch_metrics.py --mechanic <commit>.. # what a commit touched, by subfolder (section 9.4)
     python tools/arch_metrics.py --root <tree>         # another tree, e.g. `git archive <commit> | tar -x -C <tree>`
-    python tools/arch_metrics.py --fields rendering/shadows/ShadowGpuData.h ShadowGpuData
+    python tools/arch_metrics.py --fields rendering/shadows/GpuScene.h GpuScene
                                                        # a class's fields by the .cpp files that read and write them
                                                        # (R19.0, R20.0: where a class is cut into types)
 
@@ -288,7 +288,7 @@ def print_sizes(tree):
     for n, rel, line, header in blocks[:15]:
         print(f"    {n:5d}  {rel}:{line}  {header}")
     print("  class surface (regex, an order of magnitude; plan F2):")
-    for rel, cls in (("rendering/core/Renderer.h", "Renderer"), ("rendering/shadows/ShadowGpuData.h", "ShadowGpuData"),
+    for rel, cls in (("rendering/core/Renderer.h", "Renderer"), ("rendering/shadows/GpuScene.h", "GpuScene"),
                      ("rendering/shadows/VirtualShadowMap.h", "VirtualShadowMap"), ("app/scene/Scene.h", "Scene"),
                      ("rendering/renderables/RenderableObject.h", "RenderableObject"),
                      ("app/scene/SceneRenderer.h", "SceneRenderer"), ("editor/EditorController.h", "EditorController")):

@@ -403,7 +403,7 @@ void OceanSimulation::EnsureFrameResources(Renderer* renderer)
     // setting (wind force) released the sim's resources, Prepare then registered NULL pointers,
     // the body recreated them, and the transparent pass handed Renderer::Transition a resource the
     // barrier compile had never seen: "no compiled barrier for res=...". Same class as the
-    // ShadowGpuData::RecordCull miss the comparator caught, and it only fires when a setting
+    // GpuScene::RecordCull miss the comparator caught, and it only fires when a setting
     // changes, which is why the stress harness never reached it.
     //
     // Its own upload batch, because there is no pass command list this early.

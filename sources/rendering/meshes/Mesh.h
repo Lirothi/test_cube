@@ -142,7 +142,7 @@ public:
     // mesh.json "lodPixelErrorScale" (the asset's, RenderableObject::SetLodPixelErrorScale): this mesh takes the frame's
     // pixel error (lod.pixelError for the discrete LODs, tessy.lodPixelError for the cluster DAG's cut) times this -- under
     // 1 it keeps its detail nearer the eye (a glossy hull, where a collapse the geometric error calls small shows in the
-    // shading). 1 = the frame's. The DAG's errors are divided by it where ShadowGpuData uploads them.
+    // shading). 1 = the frame's. The DAG's errors are divided by it where GpuScene uploads them.
     void SetLodPixelErrorScale(float scale) { lodPixelErrorScale_ = std::clamp(scale, 0.05f, 20.0f); }
     float GetLodPixelErrorScale() const { return lodPixelErrorScale_; }
 

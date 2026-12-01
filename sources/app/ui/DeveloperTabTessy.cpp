@@ -12,7 +12,7 @@
 #include "rendering/renderables/InstanceTypes.h"
 #include "rendering/shadows/VirtualShadowMap.h"
 #include "rendering/shadows/ShadowSettings.h"
-#include "rendering/shadows/ShadowGpuData.h" // Tessy N3: the cluster counter
+#include "rendering/shadows/GpuScene.h" // Tessy N3: the cluster counter
 #include "rendering/shadows/TessySettings.h"
 #include "rendering/core/RasterSettings.h" // A6: the bindless checkbox
 
@@ -64,7 +64,7 @@ void DeveloperWindow::DrawTessyTab(Scene& scene)
                           "mesh shader. Pass B of the light-space HZB cull stays classic.\n"
                           "OFF: every such caster drawn whole into every partition it touches.\n"
                           "Needs a mesh shader tier. The depth is the same either way. --set=tessy.sdsm:0|1");
-    ImGui::Text("SDSM partitions: %s", scene.ShadowGpu().TessySunVerdict());
+    ImGui::Text("SDSM partitions: %s", scene.Gpu().TessySunVerdict());
     GRAPHICS_CONTROL(TessyGBuffer, "tessyGBuffer",
         ImGui::Checkbox("Tessy: camera G-buffer cluster by cluster", &tessy::g_gbuffer_game));
     if (ImGui::IsItemHovered())
@@ -74,8 +74,8 @@ void DeveloperWindow::DrawTessyTab(Scene& scene)
                           "holds no pixel centre culled before setup). Pass B of the HZB cull, the table PSOs\n"
                           "and the validation frame stay classic. Needs a mesh shader tier.\n"
                           "The picture is the same either way. --set=tessy.gbuffer:0|1");
-    ImGui::Text("camera G-buffer: %s (%u of %u PSO runs have a mesh shader twin)", scene.ShadowGpu().TessyGBufferVerdict(),
-                scene.ShadowGpu().TessyGBufferRuns(), scene.ShadowGpu().TessyGBufferRunsTotal());
+    ImGui::Text("camera G-buffer: %s (%u of %u PSO runs have a mesh shader twin)", scene.Gpu().TessyGBufferVerdict(),
+                scene.Gpu().TessyGBufferRuns(), scene.Gpu().TessyGBufferRunsTotal());
     ImGui::Indent();
     ImGui::BeginDisabled(!tessy::g_gbuffer_game);
     ImGui::Checkbox("Clusters against the previous HZB (two-pass)", &tessy::g_gbufferHzb_game);
@@ -100,7 +100,7 @@ void DeveloperWindow::DrawTessyTab(Scene& scene)
                           "tessy.lodShadowTexels (a switch flushes the page cache and the lamps' static cache).\n"
                           "--set=tessy.lod:0|1, tessy.lodShadowTexels:<x>, tessy.lodBand:0|1 (the camera's level band)");
     ImGui::SameLine();
-    ImGui::TextDisabled("(%u groups, %u clusters)", scene.ShadowGpu().TessyDagGroups(), scene.ShadowGpu().TessyDagClusters());
+    ImGui::TextDisabled("(%u groups, %u clusters)", scene.Gpu().TessyDagGroups(), scene.Gpu().TessyDagClusters());
     ImGui::Indent();
     ImGui::SetNextItemWidth(220.0f);
     GRAPHICS_CONTROL(TessyLodPixelError, "tessyLodPixelError",
@@ -127,12 +127,12 @@ void DeveloperWindow::DrawTessyTab(Scene& scene)
                               "Levels: a cluster of the DAG's cut by its DAG level -- green = the leaves (LOD0's\n"
                               "detail), yellow, red, magenta = the coarsest -- and a discrete LOD's cluster by its\n"
                               "tier, light (LOD0) to dark blue (LOD3). With tessy.lod on, the cut moves as you fly.");
-        ImGui::Text("cluster view: %s", scene.ShadowGpu().TessyViewVerdict());
+        ImGui::Text("cluster view: %s", scene.Gpu().TessyViewVerdict());
     }
     ImGui::EndDisabled();
     ImGui::Separator();
     {
-        const ShadowGpuData& sg = scene.ShadowGpu();
+        const GpuScene& sg = scene.Gpu();
         const auto& ts = scene.Vsm().GetTessyStats();
         ImGui::Text("tessy: clusters for %u of %u caster groups (%u clusters, %llu KB)",
                     sg.TessyGroupsWithClusters(), sg.TessyGroupsTotal(), sg.TessyClusterCount(),
@@ -143,7 +143,7 @@ void DeveloperWindow::DrawTessyTab(Scene& scene)
         }
         const auto& as = sg.TessyAtlasStats();
         ImGui::Text("meshlet records: atlases %u + static %u, camera %u (cap %u a row set)",
-                    as[0], as[1], as[2], ShadowGpuData::TessyAtlasRowSetCap());
+                    as[0], as[1], as[2], GpuScene::TessyAtlasRowSetCap());
         ImGui::Text("%u views did not fit; %u clusters tested; %u camera clusters deferred to pass B (HZB) "
                     "(frame N-3, the last frame a cluster row ran)", as[3], as[4], as[5]);
         ImGui::Text("camera pass A: %.3f M triangles, %u DAG clusters (the DAG's cut %s)", as[6] * 1e-6, as[7],

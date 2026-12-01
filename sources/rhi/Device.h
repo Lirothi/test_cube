@@ -36,7 +36,7 @@ public:
     // --no-d3d-debug: a Debug run without the D3D12 debug layer (before device creation; GBV keeps it).
     static void DisableDebugLayer(bool disable);
     // True when GPU-based validation is on (Debug, `--gbv` / `--scene-stress-gbv`). Paths GBV cannot track take their
-    // trackable twin under it -- the G-buffer's merged bindless ExecuteIndirect (ShadowGpuData).
+    // trackable twin under it -- the G-buffer's merged bindless ExecuteIndirect (GpuScene).
     static bool GbvEnabled();
 
     // GBV shader patch mode, as D3D12_GPU_BASED_VALIDATION_SHADER_PATCH_MODE (0 none,

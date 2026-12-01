@@ -1575,7 +1575,7 @@ int MeshEditorPanel::ApplyToScene(EditorContext& ctx) const
     {
         // Like Material Editor, this direct live-apply bypasses EditorCommandStack's automatic
         // caster refresh. Rebuild mesh groups and material-owned masked SRV handles explicitly.
-        ctx.scene.RefreshShadowGpuForEditor(ctx.renderer);
+        ctx.scene.RefreshGpuSceneForEditor(ctx.renderer);
         ctx.scene.InvalidateRaytracing();
     }
     return applied;

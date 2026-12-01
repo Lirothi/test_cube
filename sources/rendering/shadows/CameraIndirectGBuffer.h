@@ -4,7 +4,7 @@
 // own, out of ShadowGpuData (R19.0's table: cam*, cmd*, gbuffer*, tessyGbuf*, tessyCam*...) -- the camera row's lists and
 // args, its two-pass HZB occlusion, the merged commands, the Tessy twins, the frame's decisions -- and the methods that
 // need only them (and a few GPU-scene inputs). The state stays open (`camGbuf_.x_`) while the culls and the draws that
-// bind it (PrepareCullPass, RecordCamCullPost, RecordIndirectGBufferDraws...) are ShadowGpuData's (R19.5, R19.6).
+// bind it (PrepareCullPass, RecordCamCullPost, RecordIndirectGBufferDraws...) are GpuScene's (R19.5, R19.6).
 
 #include <array>
 #include <cstdint>
@@ -29,7 +29,7 @@ public:
     using UavRing = render::FrameUavRing;
 
     // Occlusion plan S4: per static group the MaterialData (textures + surface params) and the indirect PSO of the FIRST
-    // object that defined the group (ShadowGpuData::groupGbuf_, filled by Rebuild).
+    // object that defined the group (GpuScene::groupGbuf_, filled by Rebuild).
     struct GroupGbuf
     {
         MaterialData* md = nullptr;
