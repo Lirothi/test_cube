@@ -552,7 +552,7 @@ public:
     // contains masked (alphaMode=MASK) groups, this returns the SHADOW_MASKED variant instead —
     // one PSO for the whole set (opaque groups early-out in the PS), so the single-ExecuteIndirect
     // structure of both consumers (per-view CSM + VSM per-page) is preserved.
-    Material* IndirectShadowMaterial() const; // defined in the .cpp (needs Material's definition)
+    Material* IndirectShadowMaterial() const { return draws_.IndirectShadowMaterial(); } // R19.4: IndirectShadowDraws
 
     // S15: the gate the mode's passes ask. SDSM draws with the LEGACY atlas PSOs.
     bool SdsmDrawReady() const;
@@ -560,21 +560,21 @@ public:
     // Same selection rule, but the VSM_PAGE permutations: ONE ExecuteIndirect over every pool page
     // instead of the per-page CPU loop. Null when those PSOs failed to build, which is the signal
     // for VirtualShadowMap::RecordPageRender to stay on the loop. Never used by the Legacy path.
-    Material* IndirectShadowPageMaterial() const;
+    Material* IndirectShadowPageMaterial() const { return draws_.IndirectShadowPageMaterial(); }
     // Tessy N3: the VSM_TESSY twin of the page PSO above (the same masked/opaque choice) -- the surviving clusters of
     // tessy_vsm_cull_cs, DrawInstanced(128 * 3, N) with no input assembler. Built at Init with the others whatever
     // tessy.vsm says, so switching it on never waits for a compile (plan 4.7). Null when it failed: the page render
     // then stays classic.
-    Material* IndirectShadowTessyMaterial() const;
+    Material* IndirectShadowTessyMaterial() const { return draws_.IndirectShadowTessyMaterial(); }
     // Tessy N6: its MESH SHADER twin (MSMain of the same permutation: each cluster's vertices once, DispatchMesh).
     // Null without a mesh shader tier or when it failed: `tessy.raster` 1 then draws through the VS path above.
-    Material* IndirectShadowTessyMeshMaterial() const;
+    Material* IndirectShadowTessyMeshMaterial() const { return draws_.IndirectShadowTessyMeshMaterial(); }
 
     // Same shader as IndirectShadowMaterial but with the VSM POOL's DSV format (D32_FLOAT — the
     // pool is 32-bit so the receiver-plane bias can run with a ~zero constant; the Legacy atlases
     // stay D16). Used ONLY by the VSM per-page LOOP fallback, which draws into the pool with the
     // non-VSM_PAGE shader — one PSO cannot serve two depth formats.
-    Material* IndirectShadowPoolMaterial() const;
+    Material* IndirectShadowPoolMaterial() const { return draws_.IndirectShadowPoolMaterial(); }
 
     // Barrier plan step 4/5: create the cull + indirect-draw PSOs once per frame BEFORE the
     // graph runs. RecordCull used to do this itself, which meant PrepareCullPass ran while
@@ -586,12 +586,12 @@ public:
     // C2: masked-shadow bindings for the indirect draw call sites. When active, srvTable[0] must
     // carry {instances, casterGroup, groupMask} and srvTable[3] the masked albedo table.
     static constexpr std::uint32_t kMaxMaskedGroups = IndirectShadowDraws::kMaxMaskedGroups; // R19.4
-    bool MaskedShadowsActive() const;
+    bool MaskedShadowsActive() const { return draws_.MaskedShadowsActive(); }
     // A6: the masked PSOs are GBUFFER_BINDLESS permutations: GroupMask.x is the albedo's slot in the
     // shared heap (rewritten into region f every frame, RefreshGroupMaskForFrame), there is no
     // albedo table and no 16-group cap. Call sites stage srvTable[3] only when this is false.
-    bool MaskedShadowsBindless() const;
-    void RefreshGroupMaskForFrame(Renderer* renderer);
+    bool MaskedShadowsBindless() const { return draws_.MaskedShadowsBindless(); }
+    void RefreshGroupMaskForFrame(Renderer* renderer) { draws_.RefreshGroupMaskForFrame(renderer, numMeshGroups_); }
     D3D12_CPU_DESCRIPTOR_HANDLE GroupMaskSrv() const { return draws_.groupMask_.Srv(draws_.groupMaskRegion_); }
     const std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kMaxMaskedGroups>& MaskedAlbedoSrvs() const { return draws_.maskedAlbedoSrvs_; }
     std::uint32_t MaskedAlbedoCount() const { return draws_.maskedAlbedoCount_; }
@@ -774,7 +774,10 @@ private:
     // mega VB/IB, and their count (both rest INDIRECT_ARGUMENT). Decided per frame by PrepareCullPass (main thread).
     UavRing localArgs_;
     UavRing localCounts_;
-    void RecordLocalArgsCompact(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t views, bool staticRows);
+    void RecordLocalArgsCompact(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t views, bool staticRows)
+    {
+        draws_.RecordLocalArgsCompact(renderer, cl, views, staticRows, numVirtualGroups_, GroupLodMegaSrv(), cullUav_.data());
+    }
     // Local-light plan S7: on a split frame the cull writes a local view's STATIC casters here (row = slot -
     // kShadowViewCascades, the same layout as the main pair), compacted like the main rows into localStatic*.
     UavRing staticArgs_;

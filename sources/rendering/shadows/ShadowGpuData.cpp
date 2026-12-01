@@ -2383,3 +2383,78 @@ void ShadowGpuData::Reset()
     // S5: the pyramids are the renderer's and survive; the decision does not.
     camGbuf_.camHzbThisFrame_ = false;
 }
+
+void ShadowGpuData::EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsCommandList* cl)
+{
+    if (!renderer || !renderer->GetDevice() || !cl || megaBuilt_ || !megaWanted_) { return; }
+    megaBuilt_ = true; // one-shot: never re-attempt (a failed alloc falls back to per-group binding)
+
+    auto makeBuf = [&](UINT bytes, GpuResource& out, const wchar_t* name) -> bool
+    {
+        // Reset now unregisters as well as frees — the previous ComPtr::Reset() dropped the
+        // prior level's buffer while leaving its registry entry behind (measured: net 2 -> 5).
+        // EnsureMegaBuffer runs GPU-idle (a load, or after UpdateForFrame's wait); the old buffer goes to the service
+        // anyway (R16.9), so a caller without that wait cannot free it under a frame in flight.
+        render::deferred::Retire(std::move(out), "shadow mega buffer");
+        D3D12_HEAP_PROPERTIES heap{};
+        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+        D3D12_RESOURCE_DESC desc{};
+        desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+        desc.Width = bytes;
+        desc.Height = 1; desc.DepthOrArraySize = 1; desc.MipLevels = 1;
+        desc.Format = DXGI_FORMAT_UNKNOWN;
+        desc.SampleDesc.Count = 1;
+        desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+        desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+        Microsoft::WRL::ComPtr<ID3D12Resource> buf;
+        HRESULT hr = gpu::CreateCommittedResource(renderer->GetDevice(),
+            &heap, D3D12_HEAP_FLAG_NONE, &desc,
+            D3D12_RESOURCE_STATE_COMMON, nullptr, MemTag::ShadowGpuData, name, IID_PPV_ARGS(buf.GetAddressOf()));
+        if (FAILED(hr) || !buf) { return false; }
+        // Geometry is never transitioned, so it rests where it is created.
+        out.Attach(renderer->Declarations(), std::move(buf), D3D12_RESOURCE_STATE_COMMON, name);
+        return true;
+    };
+    if (!makeBuf(megaVBBytes_, megaVB_, L"ShadowGpuData.MegaVB") ||
+        !makeBuf(megaIBBytes_, megaIB_, L"ShadowGpuData.MegaIB"))
+    {
+        megaVB_.Reset(); megaIB_.Reset();
+        return; // fall back to per-group binding
+    }
+
+    // Concatenate each group's mesh VB/IB into the mega buffers. This runs on the GPU-idle
+    // level-load CL, where the mesh buffers (created in COMMON) + the freshly-created mega buffers
+    // are all in COMMON, so the copies rely on implicit COMMON->COPY_SOURCE / COMMON->COPY_DEST
+    // promotion — no barriers, and robust whether a mesh is fresh this load or a cached reuse. The
+    // load CL's execute+fence (before any frame renders) is the write->read sync; the mega buffers
+    // decay back to COMMON and the per-page draw's IA bind promotes them to VERTEX_/INDEX_BUFFER.
+    // B3: one copy per UNIQUE mesh (submesh groups share their mesh's slice).
+    UINT voff = 0, ioff = 0;
+    for (const MegaCopy& mc : megaCopy_)
+    {
+        ID3D12Resource* vb = mc.mesh ? mc.mesh->GetVertexBufferResource() : nullptr;
+        if (vb) { cl->CopyBufferRegion(megaVB_.Get(), voff, vb, 0, mc.vbBytes); }
+        voff += mc.vbBytes;
+        // Concatenate this mesh's LOD index buffers ([LOD0|LOD1|...]); layout in Rebuild matched this
+        // order (meshLodIBBase). Each LOD IB is COMMON (Mesh::AddLod) so the copy implicitly promotes.
+        for (std::uint32_t L = 0; mc.mesh && L < mc.lodCount; ++L)
+        {
+            ID3D12Resource* ib = mc.mesh->GetLodIndexBufferResource(L);
+            const UINT bytes = mc.mesh->GetLodIndexCount(L) * 4u; // R32 indices
+            if (ib && bytes > 0) { cl->CopyBufferRegion(megaIB_.Get(), ioff, ib, 0, bytes); }
+            ioff += bytes;
+        }
+        if (mc.mesh && mc.dag) // N7: the cluster DAG's indices (COMMON, as the LOD IBs)
+        {
+            const UINT bytes = mc.mesh->GetDagIndexCount() * 4u;
+            if (bytes > 0) { cl->CopyBufferRegion(megaIB_.Get(), ioff, mc.mesh->GetDagIndexBufferResource(), 0, bytes); }
+            ioff += bytes;
+        }
+    }
+    megaReady_ = true;
+    if (tessyTables_.Upload(renderer->GetDevice(), renderer->Declarations(), cl,
+                            { .ready = megaReady_, .vb = megaVB_.Get(), .vbBytes = megaVBBytes_, .ib = megaIB_.Get(), .ibBytes = megaIBBytes_ }))
+    {
+        tessyAtlas_.EnsureResources(renderer->GetDevice(), renderer->Declarations()); // N4: once, fixed sizes
+    }
+}

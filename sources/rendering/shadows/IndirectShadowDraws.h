@@ -3,7 +3,8 @@
 // Architecture plan R19.4 (12.0, p. 6): the shadow draws as a type of their own, out of ShadowGpuData (R19.0's table:
 // indirectShadow*Mat_, groupMask*, masked*, drawTable*, localCompact*...) -- the draw PSOs, the per-group mask and the
 // masked albedos, the once-a-frame draw tables, the frame's compaction / split / atlas decisions, the per-virtual-group
-// caster counts. Diff 1 of 3: moved verbatim; ShadowGpuData's methods still reach the state as `draws_.x_`.
+// caster counts -- and the methods that need only them. The state stays open (`draws_.x_`) while the culls that decide
+// it and the draws that bind the GPU scene (PrepareCullPass, RecordIndirectShadowDraws) are ShadowGpuData's (R19.5, R19.6).
 
 #include <array>
 #include <cstdint>
@@ -17,11 +18,27 @@
 
 class Material;
 class MaterialData;
+class Renderer;
 
 class IndirectShadowDraws
 {
 public:
     using Ring = render::FrameRing;
+
+    // C2: the masked variant serves the whole caster set whenever any group is alpha-masked; the plain PSO otherwise.
+    Material* IndirectShadowMaterial() const;
+    Material* IndirectShadowPoolMaterial() const;      // the pool-format (D32) twins, the VSM per-page loop
+    Material* IndirectShadowTessyMaterial() const;     // Tessy N3: VSM_TESSY
+    Material* IndirectShadowTessyMeshMaterial() const; // Tessy N6: VSM_TESSY_MS
+    Material* IndirectShadowPageMaterial() const;      // VSM single-draw page render
+    bool MaskedShadowsActive() const;
+    bool MaskedShadowsBindless() const;
+    void RefreshGroupMaskForFrame(Renderer* renderer, std::uint32_t numMeshGroups);
+    // S6a / S7: the local views' records compacted into localArgs_/localCounts_ (or the static rows' pair); `cullUav`:
+    // the cull's UAV table, kCullUavSets x kFrameCount.
+    void RecordLocalArgsCompact(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t views, bool staticRows,
+                                std::uint32_t numVirtualGroups, D3D12_CPU_DESCRIPTOR_HANDLE groupLodMegaSrv,
+                                const D3D12_CPU_DESCRIPTOR_HANDLE* cullUav);
 
     static constexpr std::uint32_t kMaxMaskedGroups = 16; // matches gMaskAlbedo[16] in shadow_indirect_csm.hlsl
 

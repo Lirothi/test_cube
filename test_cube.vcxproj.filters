@@ -1224,6 +1224,9 @@
     <ClCompile Include="sources/rendering/shadows/ShadowGpuData_Draw.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
+    <ClCompile Include="sources/rendering/shadows/IndirectShadowDraws.cpp">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClCompile>
     <ClCompile Include="sources/rendering/shadows/CameraIndirectGBuffer.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
