@@ -155,6 +155,8 @@ void FrameScheduler::CreateFrameResources(ID3D12Device* device, render::Bindless
         }
         frameResources_[i]->GetSamplerAlloc().Init(device, D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, 256);
         frameFenceValues_[i] = 0;
+        // R18.6: 4 MB a slot is enough today -- wind_test's three views of the plan's 11.3 and --scene-stress=150 made
+        // no overflow chunk (the mem: line's upload.ovf row 0); a frame that needs more makes one and says so.
         frameResources_[i]->InitUpload(device, /*bytes*/ 4 * 1024 * 1024);
     }
 }

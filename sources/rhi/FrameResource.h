@@ -51,6 +51,10 @@ public:
 
     // Reset the offset at the start of the frame (after waiting for the fence)
     void ResetUpload();
+    // Architecture plan R18.6 (review 10.2.6): the overflow chunks past the 4 MB ring -- the bytes alive in every slot,
+    // and how many were ever made. The mem: line's `upload.ovf` row; each one is also a throttled Warning.
+    static std::uint64_t OverflowLiveBytes();
+    static std::uint64_t OverflowChunksMade();
 
     // Thread-safe linear allocation from the frame upload buffer.
 // align must be a power of two (defaults to 16).
@@ -84,6 +88,7 @@ public:
     DescriptorAllocator& GetSamplerAlloc() { return samplerAlloc_; }
 
 private:
+    void ReleaseOverflowChunks_(); // extraUploads_ cleared, the live count with them
     static constexpr int kQueueCount_ = 4; // Direct, Compute, Copy, Bundle
     static int QueueIndex_(D3D12_COMMAND_LIST_TYPE t) {
         if (t == D3D12_COMMAND_LIST_TYPE_DIRECT) { return 0; }

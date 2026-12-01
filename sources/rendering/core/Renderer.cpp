@@ -129,6 +129,8 @@ ID3D12GraphicsCommandList4* Renderer::AsCmdList4(ID3D12GraphicsCommandList* cl) 
 
 // The key of the mem: line's "retire" provider (R16.1): any unique address.
 static const int g_retireProviderKey = 0;
+// R18.6: the "upload.ovf" provider's.
+static const int g_uploadOverflowProviderKey = 0;
 
 void Renderer::Shutdown()
 {
@@ -150,6 +152,7 @@ void Renderer::Shutdown()
     // R16.1: the GPU is idle -- what still waits for its frame goes now, and what the teardown below retires goes at once.
     render::deferred::Shutdown();
     render::UnregisterMemoryProvider(&g_retireProviderKey);
+    render::UnregisterMemoryProvider(&g_uploadOverflowProviderKey); // R18.6
     render::UnregisterMemoryProvider(&services_->contexts);           // R18.3
     render::StopDeviceRemovalWatch();
     render::ShutdownUploadRingCheck(); // --upload-ring-check: its readback released, its verdict logged
@@ -382,6 +385,9 @@ void Renderer::InitD3D12(HWND window, UINT width, UINT height) {
         { return static_cast<std::uint64_t>(static_cast<const RenderContextPool*>(self)->Created() * sizeof(RenderContext)); },
         &services_->contexts,
         [](const void* self) -> std::uint64_t { return static_cast<const RenderContextPool*>(self)->Created(); });
+    // R18.6: the upload ring's overflow chunks -- the bytes alive now, (how many were ever made).
+    render::RegisterMemoryProvider("upload.ovf", [](const void*) -> std::uint64_t { return FrameResource::OverflowLiveBytes(); },
+        &g_uploadOverflowProviderKey, [](const void*) -> std::uint64_t { return FrameResource::OverflowChunksMade(); });
 
     // Texture streaming A2: registry + IO worker; the upload ring is created on first use.
     textureStreaming_ = std::make_unique<streaming::TextureStreaming>();

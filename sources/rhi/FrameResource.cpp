@@ -394,13 +394,30 @@ void FrameResource::InitUpload(ID3D12Device* dev, UINT bytes) {
     uploadCPU_ = p;
 
     // Clear fallback chunks
+    ReleaseOverflowChunks_();
+}
+
+namespace
+{
+    // R18.6: every slot's overflow chunks (FrameResource::OverflowLiveBytes / OverflowChunksMade).
+    std::atomic<std::uint64_t> g_overflowLiveBytes{ 0 };
+    std::atomic<std::uint64_t> g_overflowChunksMade{ 0 };
+}
+
+std::uint64_t FrameResource::OverflowLiveBytes() { return g_overflowLiveBytes.load(std::memory_order_relaxed); }
+std::uint64_t FrameResource::OverflowChunksMade() { return g_overflowChunksMade.load(std::memory_order_relaxed); }
+
+void FrameResource::ReleaseOverflowChunks_() {
+    std::uint64_t bytes = 0;
+    for (const UploadChunk_& chunk : extraUploads_) { bytes += chunk.size; }
+    g_overflowLiveBytes.fetch_sub(bytes, std::memory_order_relaxed);
     extraUploads_.clear();
 }
 
 void FrameResource::ResetUpload() {
     uploadOffset_.store(0u, std::memory_order_release);
     // Release fallback chunks from the previous frame
-    extraUploads_.clear();
+    ReleaseOverflowChunks_();
     if (render::g_uploadRingCheck) {
         std::lock_guard<std::mutex> lk(checkMtx_);
         checkAllocsPrev_.swap(checkAllocs_);
@@ -529,7 +546,13 @@ FrameResource::DynamicAlloc FrameResource::AllocDynamic(UINT size, UINT align) {
         out.offset = aligned;
         out.resource = ch.res.Get(); // the object stays where it is when the ComPtr moves into the vector
 
+        const UINT chunkSize = ch.size;
         extraUploads_.push_back(std::move(ch));
+        g_overflowLiveBytes.fetch_add(chunkSize, std::memory_order_relaxed);
+        const std::uint64_t made = g_overflowChunksMade.fetch_add(1u, std::memory_order_relaxed) + 1u;
+        LOG_WARNING_THROTTLED(std::chrono::seconds(10), logging::LogCategory::RenderRhi,
+                              "upload ring: a frame asked for more than its {} KB -- an overflow chunk of {} KB made ({} this "
+                              "session), released with its slot", uploadSize_ >> 10, chunkSize >> 10, made);
         if (render::g_uploadRingCheck) {
             NoteAlloc_(static_cast<UINT>(extraUploads_.size()), aligned, size);
         }
