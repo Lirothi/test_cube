@@ -6786,6 +6786,23 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
   или настоящими клавишами (`PostMessage` в `D3D12WindowClass`). Минута у штурвала с газом и поворотами, `stop`. Готово:
   0 Error и Fatal, нет `CRT assert`, `rt audit: PASS`, кадр камеры штурвала посмотрен (`screenshot`), `imgui.ini` и
   `editor_state.json` возвращены побайтно, уровень не сохранён.
+  **Сделано (2026-12-01).** `x64\Debug\test_cube.exe` (код `3d9cdbd2`: после него менялись только план и
+  `tools/plan_status.py`), свой стол (`CreateDesktopW`), порт 8141, проверен свободным: `--editor
+  --level=data/levels/wind_test.json --mcp-port=8141 --rt-audit=420`, море и часы идут (без `--wind-freeze`). Окно
+  аудита — 420 с, а не 120: вердикт закрывает приложение, а Debug-редактору до первого кадра 30 с. Всё через MCP
+  (scratchpad `helm_debug.py`): `reset_settings`; `set_camera` на палубу small_yacht 001 (52.66, 3.2, 115.45 — точка
+  `tools/helm_keys.py`); `play {fromCamera: true}` — `play: the player at 52.66 1.55 115.45, from the camera`;
+  `player.testInteract:1` (дорога клавиш, R12.3) — `play: at the helm` на кадре 650. Минута у штурвала, блок `helm`
+  каждые 2 с: полный вперёд 20 с — 0.45 → 18.4 м/с; руль до упора вправо 10 с и влево 10 с — 12-14 м/с в повороте;
+  половина хода с видом из кокпита (`player.testView:1`); задний ход 6 с — 13.9 → 2.5 м/с; газ 0; `stop` — `play: left
+  the helm`, `stopped, the camera back where it stood`, игрока нет (`exists: false`). Debug держал 84-105 кадров в
+  секунду. Вердикт: `rt audit: PASS -- 35874 frames, 1660 objects: nothing the hand-over froze moved while the render
+  thread drew`; в логе 0 Error, Fatal и Warning, `CRT assert` нет, `session end: clean shutdown`, выход 0. Кадры
+  посмотрены: вид сзади — «PLAY: at the helm, 35.8 kn, throttle +100 %», яхта на волне с кильватерным следом; кокпит
+  — «25.0 kn, throttle +50 %, V view: cockpit», приборы, поручни, море в крене. `imgui.ini` и `editor_state.json`
+  возвращены из копии: sha256 их, `user_settings.json` и `data/levels/wind_test.json` до и после прогона равны;
+  `save_level` не звался. Не покрыто: ничего. Настоящие клавиши не нажимались: E через окно — гейт `tools/helm_keys.py
+  --expect helm` (R12.2), а `player.test*` с R12.3 идут тем же каналом клавиш.
 - **R17.4. Null-куб неба под GBV в `RTTrace` и `GlassReflections`** (10.18: их читатели идут через
   `Skybox::EnvironmentSrv()`, под валидацией этот путь не был). Уровень — копия в рабочей папке сессии, в `data/` не
   писать: в сборках без `TC_SHIPPING` `--level=<абсолютный путь>` грузится (отказ абсолютному пути стоит под `#if
