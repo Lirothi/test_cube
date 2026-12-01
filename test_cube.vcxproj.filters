@@ -1224,6 +1224,9 @@
     <ClCompile Include="sources/rendering/shadows/ShadowGpuData_Draw.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
+    <ClCompile Include="sources/rendering/shadows/FrameRings.cpp">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClCompile>
     <ClCompile Include="sources/rendering/shadows/TessyAtlas.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
@@ -2325,6 +2328,9 @@
       <Filter>sources\rendering\shadows</Filter>
     </ClInclude>
     <ClInclude Include="sources/rendering/shadows/TessyAtlas.h">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/rendering/shadows/FrameRings.h">
       <Filter>sources\rendering\shadows</Filter>
     </ClInclude>
     <ClInclude Include="sources/rendering/shadows/ShadowGpuData.h">

@@ -15,6 +15,7 @@
 #include "rhi/ResourceDeclarations.h"
 #include "rendering/renderables/InstanceTypes.h"
 #include "rendering/shadows/CascadeHzb.h"       // occlusion plan S5b: the cascade light-space pyramids
+#include "rendering/shadows/FrameRings.h"          // R19.3.0: Ring, UavRing
 #include "rendering/shadows/ShadowCullValidator.h" // R19.1: the cull validator's state
 #include "rendering/shadows/TessyClusterTables.h"  // R19.2a: Tessy's cluster tables
 #include "rendering/shadows/TessyAtlas.h"          // R19.2b: the Tessy atlas
@@ -676,48 +677,20 @@ private:
     // cull (ShadowGpuData_Cull.cpp) and the rebuild (ShadowGpuData.cpp) both read it.
     static constexpr D3D12_RESOURCE_STATES kInstancesReadState =
         D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
-    // One upload-heap structured buffer of kFrameCount regions x `capacity` elements of
-    // `stride` bytes, persistently mapped, with one SRV per region. The shared boilerplate
-    // behind all three logical buffers above.
-    struct Ring
+    // R19.3.0: the two ring kinds are render::FrameRing / FrameUavRing (FrameRings.h); the names stay.
+    using Ring = render::FrameRing;
+    using UavRing = render::FrameUavRing;
+    static bool EnsureRing(Renderer* renderer, Ring& ring, size_t elements, UINT stride, const wchar_t* name)
     {
-        GpuResource                                   buffer; // step 6b: self-unregistering
-        Microsoft::WRL::ComPtr<ID3D12DescriptorHeap>  srvHeap;
-        std::array<D3D12_CPU_DESCRIPTOR_HANDLE, render::kFrameCount> srvHandles{};
-        std::uint8_t* mapped = nullptr; // persistent map, region f at mapped + f*capacity*stride
-        size_t        capacity = 0;     // elements per region
-        UINT          stride = 0;
-
-        bool Valid() const { return mapped != nullptr; }
-        std::uint8_t* Region(UINT f) const;              // base of region f, or null
-        D3D12_CPU_DESCRIPTOR_HANDLE Srv(UINT f) const;
-    };
-
-    // Ensure `ring` holds >= `elements` per region of `stride` bytes; (re)allocate + rebuild
-    // its per-region SRVs on growth. Returns false on allocation failure.
-    static bool EnsureRing(Renderer* renderer, Ring& ring, size_t elements, UINT stride,
-                           const wchar_t* name);
-    static void ReleaseRing(Renderer* renderer, Ring& ring);
-
-    // A DEFAULT-heap UAV buffer of kFrameCount regions of `regionBytes` each (the GPU cull
-    // writes these, so they are GPU-local + UAV, not CPU-mapped like Ring). No descriptors
-    // here — the cull (Step 4) creates the UAVs, ExecuteIndirect (Step 6) reads by address.
-    struct UavRing
+        return render::EnsureFrameRing(renderer, ring, elements, stride, name);
+    }
+    static void ReleaseRing(Renderer* renderer, Ring& ring) { render::ReleaseFrameRing(renderer, ring); }
+    static bool EnsureUavRing(Renderer* renderer, UavRing& ring, size_t regionBytes, D3D12_RESOURCE_STATES canonical,
+                              const wchar_t* name)
     {
-        GpuResource buffer; // step 6b: self-unregistering
-        size_t regionBytes = 0; // bytes per region; region f base offset = f * regionBytes
-
-        bool Valid() const { return static_cast<bool>(buffer); } // GpuResource: explicit operator bool
-    };
-
-    // Ensure `ring` holds >= `regionBytes` per region; (re)allocate on growth. Registers the
-    // resource state (COMMON) with the tracker. Returns false on allocation failure.
-    // `canonical` = the state the FRAME LEAVES this buffer in (barrier plan step 6b). It differs
-    // per buffer even though one helper creates them all, so the caller states it.
-    static bool EnsureUavRing(Renderer* renderer, UavRing& ring, size_t regionBytes,
-                              D3D12_RESOURCE_STATES canonical,
-                              const wchar_t* name);
-    static void ReleaseUavRing(Renderer* renderer, UavRing& ring);
+        return render::EnsureFrameUavRing(renderer, ring, regionBytes, canonical, name);
+    }
+    static void ReleaseUavRing(Renderer* renderer, UavRing& ring) { render::ReleaseFrameUavRing(renderer, ring); }
 
     static bool IsCaster(const RenderableObjectBase* obj);
     // GI→VSM (Step 3): a GPU-instanced caster eligible to be folded into the caster set (casts
