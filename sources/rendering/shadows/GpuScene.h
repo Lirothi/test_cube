@@ -744,7 +744,25 @@ private:
     void UploadCasterLods(Renderer* renderer);
 
 
-    // R19.6b: Rebuild's stages.
+    // R19.6b: Rebuild's stages, and what its caster stages hand each other (they were its locals).
+    struct CasterSet
+    {
+        std::unordered_map<const Mesh*, std::uint32_t> meshToGroup; // mesh -> FIRST group id
+        std::unordered_map<const Mesh*, std::string> meshPath;      // Tessy N2: mesh -> its geometry path
+        std::vector<const Mesh*> casterMesh;
+        std::vector<std::uint32_t> casterSub;     // submesh ordinal within casterMesh
+        std::vector<std::uint32_t> staticDynamic; // per static caster: IsDynamicCaster
+        std::vector<CameraIndirectGBuffer::GroupGbuf> groupGbuf; // per static group, pushed as groups are allocated
+        bool maskedOverflow = false;
+        std::uint32_t chunkedMeshes = 0;          // meshes whose submeshes are spatial chunks (independent casters)
+        std::uint32_t staticGroups = 0;
+        std::vector<const Mesh*> giGroupMesh;     // folded GI group (relative id staticGroups+j) -> mesh
+        std::vector<std::uint32_t> giGroupIndexCount; // its base-mesh index count
+        bool giCapped = false;
+    };
+    void CollectStaticCasters_(const std::vector<std::unique_ptr<RenderableObjectBase>>& objects, size_t casterCount, CasterSet& cs);
+    void FoldGiCasters_(const std::vector<std::unique_ptr<RenderableObjectBase>>& objects, size_t casterCount, CasterSet& cs);
+    void BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterSet& cs);
     void BuildMegaLayout_(std::uint32_t staticGroups);
     void AllocateFrameBuffers_(Renderer* renderer);
     void RebuildCullDescriptors(Renderer* renderer);        // per-region UAVs for args/visible/counts

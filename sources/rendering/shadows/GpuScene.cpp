@@ -633,22 +633,96 @@ void GpuScene::Rebuild(Renderer* renderer,
     // The material-content version each caster's mirror was last filled from. Rebuild fills every
     // record below, so seeding these from the objects happens there; 0 here only sizes the array.
     cpuMaterialVersion_.assign(casterCount, 0u);
+    CasterSet cs; // R19.6b: what the caster stages hand each other
+    CollectStaticCasters_(objects, casterCount, cs); // (1)
+
+    FoldGiCasters_(objects, casterCount, cs); // (2)
+
+    BuildGroupTables_(renderer, casterCount, cs); // (3)-(4): group meshes, ranges, per-view LOD, the static uploads, the masks
+
+    BuildMegaLayout_(cs.staticGroups); // R19.6b: the mega layout (Tessy's tables need its starts)
+    // Tessy N2: needs the mega-absolute starts the block above wrote.
+    tessyTables_.Build(cs.meshPath, { .megaWanted = megaWanted_, .numMeshGroups = numMeshGroups_, .numStaticGroups = numStaticGroups_,
+                                   .groupMesh = groupMesh_, .groupLodMega = groupLodMega_, .dagBase = tessyDagBase_,
+                                   .glassOnly = [this](std::uint32_t g) { return g < groupGbuf_.size() && groupGbuf_[g].glassOnly; } });
+
+    // Per-(group,lod) mega ranges -> their SRV. Written LAST because the mega block above patches
+    // groupLodMega_ in place (absolute starts + base vertex). Static region 0: it only changes when
+    // the caster set is rebuilt, which is when this runs.
+    if (numMeshGroups_ > 0 &&
+        EnsureRing(renderer, groupLodMegaBuf_, groupLodMega_.size() / 4u,
+                   4 * sizeof(std::uint32_t), L"ShadowGpuData.GroupLodMega"))
+    {
+        if (std::uint8_t* dst = groupLodMegaBuf_.Region(0))
+        {
+            std::memcpy(dst, groupLodMega_.data(), groupLodMega_.size() * sizeof(std::uint32_t));
+        }
+    }
+    // The LOD tables are per-frame, but they must be VALID before the first RefreshCasterLods of
+    // the new caster set — a rebuild can land between two frames' refreshes. Neutral defaults:
+    // no chunk override, every caster at LOD0 (never coarser than any receiver for one frame).
+    groupLodOverride_.assign(std::max<size_t>(numMeshGroups_, 1), -1);
+    casterLod_.assign(std::max<std::uint32_t>(count_, 1u), render::kCasterLodExactBit); // EXACT LOD0 (see RefreshCasterLods)
+    UploadCasterLods(renderer);
+
+    // Prime ALL ring regions — after this a static scene re-uploads nothing.
+    if (casterCount > 0)
+    {
+        for (UINT f = 0; f < render::kFrameCount; ++f)
+        {
+            std::memcpy(instances_.Region(f), cpuInstances_.data(), casterCount * sizeof(render::InstancePerObject));
+            std::memcpy(bounds_.Region(f), cpuBounds_.data(), casterCount * sizeof(render::CasterBounds));
+        }
+    }
+
+    AllocateFrameBuffers_(renderer); // R19.6b: the cull's, the camera's and the unified buffers, their descriptors
+    validator_.Restart(); // re-validate after a caster-set change
+    // S7: a new caster set -- every cached local-light picture is stale. Not after a capacity-only rebuild: the casters
+    // draw what they drew, and the Lamps' capacity growth (two doublings while the camera turned) refilled every light.
+    if (!sameGeometry) { ++localStaticVersion_; }
+    // ...and every cached VSM page (ComputePageRenderDecisions: forceAll once). It used to follow from the caster-LOD
+    // table changing size, but a Cast Shadow switch keeps the mesh in the table (IsCaster) and only flips its bounds'
+    // verdict: the pages it should now darken -- or stop darkening -- would stay as cached.
+    casterLodsChanged_ = true;
+
+    constexpr std::uint32_t kMaxGroups = vsm::kMaxMeshGroups; // the log line's "cast from local lights"
+    char buf[352];
+    std::snprintf(buf, sizeof(buf),
+        "[ShadowGpuData] rebuilt: %u casters (%u static + %u GI in %zu objs%s), %u mesh-groups "
+        "(%u chunked of %u meshes; %u cast from local lights); %.2f KB instance + %.2f KB bounds x%u regions.\n",
+        count_, staticCount_, count_ - staticCount_, giCasters_.size(),
+        cs.giCapped ? ", CAPPED" : "", numMeshGroups_, cs.chunkedMeshes, static_cast<std::uint32_t>(cs.meshToGroup.size()),
+        // NOT a cap on the group count any more (directional shadows have none) — it is how many
+        // groups the local-light per-page cull can still address. Printing it as "cap N" read like a
+        // hard limit the moment a level went past it.
+        (numMeshGroups_ < kMaxGroups) ? numMeshGroups_ : kMaxGroups,
+        (instances_.capacity * sizeof(render::InstancePerObject)) / 1024.0,
+        (bounds_.capacity * sizeof(render::CasterBounds)) / 1024.0,
+        render::kFrameCount);
+    // The group count is the number this whole feature is capped by (VSM_MAX_SETUP_GROUPS), so a
+    // re-bake's effect on the caster set can be READ (session log) rather than assumed.
+    logging::WriteRaw(logging::LogLevel::Info, logging::LogCategory::RenderShadow, buf);
+    logFramesRemaining_ = 5;
+}
+
+// R19.6b: Rebuild's stage (1) -- the STATIC casters: per-caster records, mesh groups (first-seen), the groups' G-buffer
+// identity and shadow mask. Body unchanged but for its locals, which are `cs`'s now.
+void GpuScene::CollectStaticCasters_(const std::vector<std::unique_ptr<RenderableObjectBase>>& objects, size_t casterCount,
+                                     CasterSet& cs)
+{
     // S4: eligibility is re-decided below for every object in the registry; everything else (a
     // non-caster, a GI object, an object that just stopped casting) must read as CPU-drawn.
     casterEligible_.assign(casterCount, 0u);
-    std::vector<GroupGbuf> groupGbufCpu; // per static group, pushed as groups are allocated
     for (const auto& o : objects) { if (o) { o->SetGBufferIndirect(false); } }
 
     // (1) STATIC casters: fill per-caster data + assign mesh-groups (the cull groups draws by mesh,
     // so the indirect arg/count buffers are sized per (view, mesh-group)). B3: one caster SLOT per
     // (object, submesh) and one group per (mesh, submesh) — a mesh's groups are allocated
-    // contiguously first-seen, so group(mesh, s) = meshToGroup[mesh] + s. All of an object's slots
+    // contiguously first-seen, so group(mesh, s) = cs.meshToGroup[mesh] + s. All of an object's slots
     // share its instance data/bounds (per-submesh bounds are a future refinement).
-    std::unordered_map<const Mesh*, std::uint32_t> meshToGroup; // mesh -> FIRST group id
-    std::unordered_map<const Mesh*, std::string> meshPath;      // Tessy N2: mesh -> its geometry path
-    std::vector<const Mesh*> casterMesh(casterCount, nullptr);
-    std::vector<std::uint32_t> casterSub(casterCount, 0u);      // submesh ordinal within casterMesh
-    std::vector<std::uint32_t> staticDynamic(casterCount, 0u); // per static caster: IsDynamicCaster (VSM page-cache invalidation)
+    cs.casterMesh.assign(casterCount, nullptr);
+    cs.casterSub.assign(casterCount, 0u);      // submesh ordinal within cs.casterMesh
+    cs.staticDynamic.assign(casterCount, 0u); // per static caster: IsDynamicCaster (VSM page-cache invalidation)
     // Local-light plan S7: per caster, the object sways in the wind (its BASE strength -- the distance fade would flip a
     // caster at the fade radius between static and movable as the camera moves, and every flip empties the cache).
     casterWindy_.assign(casterCount, 0u);
@@ -664,9 +738,7 @@ void GpuScene::Rebuild(Renderer* renderer,
     hasWindCasters_ = false; // W5: recomputed below over the static set + the folded GI objects
     windSpeedK_ = 0.0f;
     windOffsetK_ = 0.0f;
-    bool maskedOverflow = false;
     std::uint32_t nextGroup = 0;
-    std::uint32_t chunkedMeshes = 0; // meshes whose submeshes are spatial chunks (independent casters)
     size_t idx = 0;
     for (const auto& objPtr : objects)
     {
@@ -675,11 +747,11 @@ void GpuScene::Rebuild(Renderer* renderer,
         const RenderableObject* ro = obj->As<RenderableObject>();
         const Mesh* mesh = ro ? ro->GetMesh() : nullptr; // non-null: IsCaster requires it
         const size_t slots = CasterSlots(obj);
-        if (mesh && meshToGroup.find(mesh) == meshToGroup.end())
+        if (mesh && cs.meshToGroup.find(mesh) == cs.meshToGroup.end())
         {
-            meshToGroup.emplace(mesh, nextGroup);
-            meshPath.emplace(mesh, ro ? ro->GetGeometryPath() : std::string()); // Tessy N2: named when it has no clusters
-            if (mesh->IsChunkedSubmeshes()) { ++chunkedMeshes; }
+            cs.meshToGroup.emplace(mesh, nextGroup);
+            cs.meshPath.emplace(mesh, ro ? ro->GetGeometryPath() : std::string()); // Tessy N2: named when it has no clusters
+            if (mesh->IsChunkedSubmeshes()) { ++cs.chunkedMeshes; }
             GBufferRenderable* gb = obj->As<GBufferRenderable>();
             for (size_t s = 0; s < slots; ++s)
             {
@@ -697,7 +769,7 @@ void GpuScene::Rebuild(Renderer* renderer,
                         // shadow view; the slot's glass is drawn by Main_Translucent.
                         gg.glassOnly = gb->SlotIsGlassOnly(slot);
                     }
-                    groupGbufCpu.push_back(gg);
+                    cs.groupGbuf.push_back(gg);
                 }
                 DirectX::XMUINT2 gm{ 0xFFFFFFFFu, 0u };
                 const MaterialData* md = gb ? gb->GetMaterialDataForSlot(s) : nullptr;
@@ -718,7 +790,7 @@ void GpuScene::Rebuild(Renderer* renderer,
                     }
                     else
                     {
-                        maskedOverflow = true; // over the t3 table cap -> this group casts solid
+                        cs.maskedOverflow = true; // over the t3 table cap -> this group casts solid
                     }
                 }
                 groupMaskCpu.push_back(gm);
@@ -749,11 +821,11 @@ void GpuScene::Rebuild(Renderer* renderer,
         bool eligible = gbFoliage != nullptr && mesh != nullptr;
         if (eligible)
         {
-            const std::uint32_t g0 = meshToGroup[mesh];
+            const std::uint32_t g0 = cs.meshToGroup[mesh];
             for (size_t s = 0; s < slots && eligible; ++s)
             {
                 const std::uint32_t slot = MaterialSlotOf(mesh, s, gbFoliage->SlotCount());
-                const GroupGbuf& gg = groupGbufCpu[g0 + s];
+                const GroupGbuf& gg = cs.groupGbuf[g0 + s];
                 if (gbFoliage->SlotIsGlassOnly(slot))
                 {
                     eligible = gg.glassOnly; // nothing to draw, as long as the group draws nothing too
@@ -788,19 +860,23 @@ void GpuScene::Rebuild(Renderer* renderer,
                 const GBufferRenderable* gbVer = obj->As<GBufferRenderable>();
                 cpuMaterialVersion_[idx] = gbVer ? gbVer->MaterialContentVersion() : 0u;
             }
-            casterMesh[idx] = mesh;
-            casterSub[idx] = static_cast<std::uint32_t>(s);
-            staticDynamic[idx] = dyn;
+            cs.casterMesh[idx] = mesh;
+            cs.casterSub[idx] = static_cast<std::uint32_t>(s);
+            cs.staticDynamic[idx] = dyn;
             casterWindy_[idx] = (gbFoliage && gbFoliage->GetWindStrength() > 0.0f) ? 1u : 0u; // S7
             casterEligible_[idx] = eligible ? 1u : 0u;
             ++idx;
         }
     }
-    const std::uint32_t staticGroups = nextGroup;
+    cs.staticGroups = nextGroup;
     // Chunked-terrain LOD: keep the mesh -> first-group mapping so the per-frame override refresh
     // (RefreshChunkGroupLods) can address a chunk's group without re-deriving the layout.
-    meshFirstGroup_ = meshToGroup;
+    meshFirstGroup_ = cs.meshToGroup;
+}
 
+// R19.6b: Rebuild's stage (2) -- the GI casters folded in after the static set (one group per object, the group cap).
+void GpuScene::FoldGiCasters_(const std::vector<std::unique_ptr<RenderableObjectBase>>& objects, size_t casterCount, CasterSet& cs)
+{
     // (2) GI→VSM reservation (Step 3): fold each GPU-instanced caster's instances into the caster
     // set as an id sub-range [giBase, giBase+count) after the static casters, one mesh-group per GI
     // object (all its instances share one mesh). Still DORMANT: the cull count stays at Nstatic
@@ -811,17 +887,14 @@ void GpuScene::Rebuild(Renderer* renderer,
     giCasters_.clear();
     giFoldableInstances_ = 0;
     std::uint32_t totalCount = static_cast<std::uint32_t>(casterCount);
-    std::uint32_t numGroups = staticGroups;
-    std::vector<const Mesh*>   giGroupMesh;       // folded GI group (relative id staticGroups+j) -> mesh
-    std::vector<std::uint32_t> giGroupIndexCount; // its base-mesh index count
-    bool giCapped = false;
+    std::uint32_t numGroups = cs.staticGroups;
     for (const auto& objPtr : objects)
     {
         RenderableObjectBase* obj = objPtr.get();
         if (!IsGiFoldable(obj)) { continue; }
         const std::uint32_t giCount = obj->GetInstanceCasterCount();
         giFoldableInstances_ += giCount;
-        if (numGroups >= kMaxGroups) { giCapped = true; continue; } // over cap -> CPU tail (Step 5)
+        if (numGroups >= kMaxGroups) { cs.giCapped = true; continue; } // over cap -> CPU tail (Step 5)
         const RenderableObject* ro = obj->As<RenderableObject>();
         const Mesh* mesh = ro ? ro->GetMesh() : nullptr; // non-null: IsGiFoldable requires it
         if (!mesh) { continue; }
@@ -847,8 +920,8 @@ void GpuScene::Rebuild(Renderer* renderer,
             }
         }
         giCasters_.push_back(gc);
-        giGroupMesh.push_back(mesh);
-        giGroupIndexCount.push_back(static_cast<std::uint32_t>(mesh->GetIndexCount()));
+        cs.giGroupMesh.push_back(mesh);
+        cs.giGroupIndexCount.push_back(static_cast<std::uint32_t>(mesh->GetIndexCount()));
         totalCount += giCount;
         ++numGroups;
     }
@@ -856,27 +929,33 @@ void GpuScene::Rebuild(Renderer* renderer,
     count_ = totalCount;
     numMeshGroups_ = numGroups;
     numVirtualGroups_ = numMeshGroups_ * render::kMaxShadowLods; // S3.6: one bucket per (group, receiver LOD)
-    numStaticGroups_ = staticGroups; // groups below this are static (LOD-biased); the rest are GI (LOD0)
+    numStaticGroups_ = cs.staticGroups; // groups below this are static (LOD-biased); the rest are GI (LOD0)
     // S4: per-group G-buffer identity (static groups; GI groups draw through their own path).
-    groupGbuf_ = std::move(groupGbufCpu);
+    groupGbuf_ = std::move(cs.groupGbuf);
     groupGbuf_.resize(numMeshGroups_);
     eligibleCasterCount_ = 0;
     for (std::uint8_t e : casterEligible_) { eligibleCasterCount_ += e; }
+}
 
+// R19.6b: Rebuild's stages (3)-(4) -- group -> mesh, the groups' caster counts and index ranges, the per-view LOD, the
+// per-(group, LOD) ranges, the static cull inputs' uploads, the mask table.
+void GpuScene::BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterSet& cs)
+{
+    std::vector<DirectX::XMUINT2>& groupMaskCpu = draws_.groupMaskCpu_; // per group: {albedo slot (~0 = opaque), asuint(cutoff)}
     // (3) group id -> Mesh*: static groups from the first-seen map (B3: a mesh's submesh groups
     // are contiguous and all map to it), then one per folded GI object.
     groupMesh_.assign(numMeshGroups_, nullptr);
-    for (const auto& kv : meshToGroup)
+    for (const auto& kv : cs.meshToGroup)
     {
         const size_t slots = std::max<size_t>(kv.first->GetSubmeshCount(), 1u);
-        for (size_t s = 0; s < slots && kv.second + s < staticGroups; ++s)
+        for (size_t s = 0; s < slots && kv.second + s < cs.staticGroups; ++s)
         {
             groupMesh_[kv.second + s] = kv.first;
         }
     }
-    for (size_t j = 0; j < giGroupMesh.size(); ++j)
+    for (size_t j = 0; j < cs.giGroupMesh.size(); ++j)
     {
-        groupMesh_[staticGroups + j] = giGroupMesh[j];
+        groupMesh_[cs.staticGroups + j] = cs.giGroupMesh[j];
     }
 
     // (4) Per-group caster count + index range, per-caster group id, and per-caster dynamic flag
@@ -895,31 +974,31 @@ void GpuScene::Rebuild(Renderer* renderer,
     std::vector<std::uint32_t> casterMeta(std::max<std::uint32_t>(count_, 1u), 0);
     for (size_t i = 0; i < casterCount; ++i)
     {
-        const Mesh* mesh = casterMesh[i];
-        const std::uint32_t g = (mesh ? meshToGroup[mesh] : 0u) + casterSub[i];
+        const Mesh* mesh = cs.casterMesh[i];
+        const std::uint32_t g = (mesh ? cs.meshToGroup[mesh] : 0u) + cs.casterSub[i];
         casterGroupId[i] = g;
         // Chunked meshes break the "one object, one box, N slots" rule on purpose: every chunk owns
         // its own bounds, so every chunk must LEAD ITSELF (slot count 1) or the cull would test the
         // first chunk's box and hand the verdict to all 35 others — the exact opposite of chunking.
         const std::uint32_t slots = (mesh && mesh->IsChunkedSubmeshes())
             ? 1u
-            : ((casterSub[i] == 0u && mesh)
+            : ((cs.casterSub[i] == 0u && mesh)
                 ? static_cast<std::uint32_t>(std::max<size_t>(mesh->GetSubmeshCount(), 1u))
                 : 0u);
         // Only a caster that casts can dirty a page by its sway (a Cast Shadow off one is in no page's list).
         const bool windy = i < casterWindy_.size() && casterWindy_[i] != 0u &&
                            i < cpuBounds_.size() && cpuBounds_[i].halfExtents.w == 0.0f; // FillBounds: w 1 = Cast Shadow off
         casterMeta[i] = (slots << kCasterMetaSlotShift) | (windy ? kCasterMetaWind : 0u) |
-                        ((staticDynamic[i] & 1u) != 0u ? kCasterMetaDynamic : 0u);
+                        ((cs.staticDynamic[i] & 1u) != 0u ? kCasterMetaDynamic : 0u);
         if (g < numMeshGroups_) { ++groupCount[g]; }
     }
     // perGroup_ carries LOD0 ranges + the visible-list base. Only its base (.x) is read at draw time
     // now (by shadow_cull_cs); the per-VIEW LOD ranges live in perViewGroup_ / groupLodMega_ below.
-    for (const auto& kv : meshToGroup)
+    for (const auto& kv : cs.meshToGroup)
     {
         const auto& subs = kv.first->GetSubmeshes();
         const size_t slots = std::max<size_t>(subs.size(), 1u);
-        for (size_t s = 0; s < slots && kv.second + s < staticGroups; ++s)
+        for (size_t s = 0; s < slots && kv.second + s < cs.staticGroups; ++s)
         {
             const std::uint32_t g = kv.second + static_cast<std::uint32_t>(s);
             if (s < subs.size())
@@ -937,11 +1016,11 @@ void GpuScene::Rebuild(Renderer* renderer,
     }
     for (size_t j = 0; j < giCasters_.size(); ++j)
     {
-        const std::uint32_t g = staticGroups + static_cast<std::uint32_t>(j);
+        const std::uint32_t g = cs.staticGroups + static_cast<std::uint32_t>(j);
         const GiCaster& gc = giCasters_[j];
         for (std::uint32_t c = 0; c < gc.count; ++c) { casterGroupId[gc.giBase + c] = g; casterMeta[gc.giBase + c] = (1u << kCasterMetaSlotShift) | kCasterMetaDynamic; } // each GI instance: own 1-slot object, dynamic
         groupCount[g] = gc.count;
-        groupIndexCount[g] = giGroupIndexCount[j];
+        groupIndexCount[g] = cs.giGroupIndexCount[j];
     }
     // Prefix-sum group caster counts -> each group's base slice offset within a view's region (sum
     // of counts == count_, so a group's visible run never overflows its slice). A GI group's base
@@ -1025,9 +1104,9 @@ void GpuScene::Rebuild(Renderer* renderer,
     for (std::uint32_t g = 0; g < numMeshGroups_; ++g)
     {
         const Mesh* m = (g < groupMesh_.size()) ? groupMesh_[g] : nullptr;
-        const bool isStatic = (m && g < staticGroups);
+        const bool isStatic = (m && g < cs.staticGroups);
         std::uint32_t sOrd = 0;
-        if (isStatic) { const auto it = meshToGroup.find(m); sOrd = (it != meshToGroup.end()) ? (g - it->second) : 0u; }
+        if (isStatic) { const auto it = cs.meshToGroup.find(m); sOrd = (it != cs.meshToGroup.end()) ? (g - it->second) : 0u; }
         for (std::uint32_t L = 0; L < render::kMaxShadowLods; ++L)
         {
             std::uint32_t lodRel = 0u, count = groupIndexCount[g]; // GI / no-LOD default = whole LOD0
@@ -1098,7 +1177,7 @@ void GpuScene::Rebuild(Renderer* renderer,
     draws_.groupMaskMd_.resize(numMeshGroups_, nullptr);
     draws_.hasMaskedGroups_ = draws_.maskedGroupCount_ > 0;
     BuildGBufferCommandOrder_(); // A6: groupGbuf_ and groupMesh_ are final here
-    if (maskedOverflow)
+    if (cs.maskedOverflow)
     {
         LOG_WARNING(logging::LogCategory::RenderShadow,
                     "masked shadow groups exceed the albedo table cap; excess groups cast solid shadows on the table path (the bindless path has no cap)");
@@ -1109,69 +1188,6 @@ void GpuScene::Rebuild(Renderer* renderer,
     {
         std::memcpy(draws_.groupMask_.Region(0), groupMaskCpu.data(), numMeshGroups_ * sizeof(DirectX::XMUINT2));
     }
-
-    BuildMegaLayout_(staticGroups); // R19.6b: the mega layout (Tessy's tables need its starts)
-    // Tessy N2: needs the mega-absolute starts the block above wrote.
-    tessyTables_.Build(meshPath, { .megaWanted = megaWanted_, .numMeshGroups = numMeshGroups_, .numStaticGroups = numStaticGroups_,
-                                   .groupMesh = groupMesh_, .groupLodMega = groupLodMega_, .dagBase = tessyDagBase_,
-                                   .glassOnly = [this](std::uint32_t g) { return g < groupGbuf_.size() && groupGbuf_[g].glassOnly; } });
-
-    // Per-(group,lod) mega ranges -> their SRV. Written LAST because the mega block above patches
-    // groupLodMega_ in place (absolute starts + base vertex). Static region 0: it only changes when
-    // the caster set is rebuilt, which is when this runs.
-    if (numMeshGroups_ > 0 &&
-        EnsureRing(renderer, groupLodMegaBuf_, groupLodMega_.size() / 4u,
-                   4 * sizeof(std::uint32_t), L"ShadowGpuData.GroupLodMega"))
-    {
-        if (std::uint8_t* dst = groupLodMegaBuf_.Region(0))
-        {
-            std::memcpy(dst, groupLodMega_.data(), groupLodMega_.size() * sizeof(std::uint32_t));
-        }
-    }
-    // The LOD tables are per-frame, but they must be VALID before the first RefreshCasterLods of
-    // the new caster set — a rebuild can land between two frames' refreshes. Neutral defaults:
-    // no chunk override, every caster at LOD0 (never coarser than any receiver for one frame).
-    groupLodOverride_.assign(std::max<size_t>(numMeshGroups_, 1), -1);
-    casterLod_.assign(std::max<std::uint32_t>(count_, 1u), render::kCasterLodExactBit); // EXACT LOD0 (see RefreshCasterLods)
-    UploadCasterLods(renderer);
-
-    // Prime ALL ring regions — after this a static scene re-uploads nothing.
-    if (casterCount > 0)
-    {
-        for (UINT f = 0; f < render::kFrameCount; ++f)
-        {
-            std::memcpy(instances_.Region(f), cpuInstances_.data(), casterCount * sizeof(render::InstancePerObject));
-            std::memcpy(bounds_.Region(f), cpuBounds_.data(), casterCount * sizeof(render::CasterBounds));
-        }
-    }
-
-    AllocateFrameBuffers_(renderer); // R19.6b: the cull's, the camera's and the unified buffers, their descriptors
-    validator_.Restart(); // re-validate after a caster-set change
-    // S7: a new caster set -- every cached local-light picture is stale. Not after a capacity-only rebuild: the casters
-    // draw what they drew, and the Lamps' capacity growth (two doublings while the camera turned) refilled every light.
-    if (!sameGeometry) { ++localStaticVersion_; }
-    // ...and every cached VSM page (ComputePageRenderDecisions: forceAll once). It used to follow from the caster-LOD
-    // table changing size, but a Cast Shadow switch keeps the mesh in the table (IsCaster) and only flips its bounds'
-    // verdict: the pages it should now darken -- or stop darkening -- would stay as cached.
-    casterLodsChanged_ = true;
-
-    char buf[352];
-    std::snprintf(buf, sizeof(buf),
-        "[ShadowGpuData] rebuilt: %u casters (%u static + %u GI in %zu objs%s), %u mesh-groups "
-        "(%u chunked of %u meshes; %u cast from local lights); %.2f KB instance + %.2f KB bounds x%u regions.\n",
-        count_, staticCount_, count_ - staticCount_, giCasters_.size(),
-        giCapped ? ", CAPPED" : "", numMeshGroups_, chunkedMeshes, static_cast<std::uint32_t>(meshToGroup.size()),
-        // NOT a cap on the group count any more (directional shadows have none) — it is how many
-        // groups the local-light per-page cull can still address. Printing it as "cap N" read like a
-        // hard limit the moment a level went past it.
-        (numMeshGroups_ < kMaxGroups) ? numMeshGroups_ : kMaxGroups,
-        (instances_.capacity * sizeof(render::InstancePerObject)) / 1024.0,
-        (bounds_.capacity * sizeof(render::CasterBounds)) / 1024.0,
-        render::kFrameCount);
-    // The group count is the number this whole feature is capped by (VSM_MAX_SETUP_GROUPS), so a
-    // re-bake's effect on the caster set can be READ (session log) rather than assumed.
-    logging::WriteRaw(logging::LogLevel::Info, logging::LogCategory::RenderShadow, buf);
-    logFramesRemaining_ = 5;
 }
 
 // R19.6b: Rebuild's mega-buffer layout stage (body unchanged). `staticGroups`: the groups below it are static (all LODs).
