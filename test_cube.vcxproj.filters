@@ -657,6 +657,15 @@
     <ClCompile Include="sources/app/ui/LogWindow.cpp">
       <Filter>sources\app\ui</Filter>
     </ClCompile>
+    <ClCompile Include="sources/app/ui/PlaySessionUi.cpp">
+      <Filter>sources\app\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/app/ui/PlayWorldUi.cpp">
+      <Filter>sources\app\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/app/ui/RaceUi.cpp">
+      <Filter>sources\app\ui</Filter>
+    </ClCompile>
     <ClCompile Include="sources/app/ui/ProfilerHud.cpp">
       <Filter>sources\app\ui</Filter>
     </ClCompile>
@@ -1638,6 +1647,9 @@
       <Filter>sources\app\game</Filter>
     </ClInclude>
     <ClInclude Include="sources/app/game/Race.h">
+      <Filter>sources\app\game</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/app/game/RaceText.h">
       <Filter>sources\app\game</Filter>
     </ClInclude>
     <ClInclude Include="sources/app/dist/Cook.h">

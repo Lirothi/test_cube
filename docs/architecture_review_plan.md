@@ -7170,12 +7170,26 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
   `WM_LBUTTONDOWN/UP`): `--play`, `wait:2,click,wait:2` — строка щелчка, чистое завершение. Контроль — защёлка не
   взводится: строки нет. Попутно: прежний путь через ImGui посланный щелчок тоже видел (кадр 643), так что заметка
   «posted mouse messages never reach ImGui» верна для положения курсора, а не для нажатий.
-  Осталось: **дифф 2** — отрисовка (`Race::DrawLabels / DrawBotCards / DrawResults`, `PlaySession::DrawUi /
-  DrawBoatCard`, `SpectatorSystem::OnDrawUi`, `RaceSystem::OnDrawUi`; 99 вызовов) в `app/ui/`. Определения переносятся
-  дословно, приёмом R8.3; помощники безымянного пространства `Race.cpp`, которыми пользуются и тик, и отрисовка
-  (`VesselName`, `LapText`, `kLabelSeconds`, `kMissSeconds`...), — сначала во внутренний заголовок `app/game`.
-  Структура данных HUD для этого не нужна: определения остаются членами своих классов, а включение идёт `app/ui` ->
-  `app/game`, как надо. **Дифф 3** — правило `check_layers.py`: `app/game` не включает `imgui.h`.
+  **Диффы 2 и 3 сделаны (2026-12-01): отрисовка — в `app/ui/`, правило — в `check_layers.py`.** Перенос дословный,
+  приёмом R8.3: определения остаются членами своих классов, включение идёт `app/ui` -> `app/game`, структура данных HUD
+  не понадобилась. `Race::DrawLabels / DrawBotCards / DrawResults` -> `app/ui/RaceUi.cpp` (53 вызова `ImGui::`, с
+  `kLabelSeconds`), `PlaySession::DrawBoatCard` -> `app/ui/PlaySessionUi.cpp` (21), `SpectatorSystem::OnDrawUi` ->
+  `app/ui/PlayWorldUi.cpp` (17). `PlaySession::DrawUi` и `RaceSystem::OnDrawUi` остались в `app/game`: ImGui в них
+  нет, они только зовут перенесённое. `LapText` нужен и строкам гонки, и окну итогов — он в `app/game/RaceText.h`.
+  `Race::BigText` (крупный текст отсчёта: его печатает HUD, а зовёт сама игра через `RaceSystem::BigText`) и
+  `kGoSeconds` остались в `Race.cpp`. Два комментария `PlaySession.cpp` больше не называют часы ImGui. В `app/game`
+  0 вызовов `ImGui::` и ни одного включения `imgui.h`.
+  Правило: в `check_layers.py` включение `"imgui.h"` / `"imgui_internal.h"` под `app/game/` — находка («ImGui in the
+  game half: <файл:строка> (draw it from app/ui/)»), она входит в код выхода. Случай самопроверки (`app/game` —
+  находка, `app/ui` и закомментированное включение — нет): PASS. Контроль — правило над файлами HEAD до переноса: три
+  находки (`Race.cpp`, `PlaySession.cpp`, `PlayWorld.cpp`).
+  Проверено: три конфигурации без предупреждений; `check_*.py` — 0; `--physics-gate` 19 из 19; `intent_regression` и
+  `inspector_regression` — PASS. Живьём: MCP `race_bots` (один круг, камера на лодке) в своём редакторе, базовый exe
+  (собран до переноса) против нового. Снимки — С интерфейсом: `clean` гасит весь ImGui, а перенесённое — ImGui целиком,
+  так что кадр HUD без окон этот перенос не видит. На отсчёте карточка бота «HARD small_yacht» совпала до пикселя
+  (0 из 9800), окно «Watching a boat» — на 0.04 % (у него полупрозрачный фон над сценой). После финиша окно «Race
+  results» в обоих с той же таблицей; у нового в ней ячейка пропущенных ворот «1 (+3.6 s)» (гонки ботов сами
+  расходятся от прогона к прогону). Цифра отсчёта (`BigText`) после возврата в `Race.cpp` на месте. Не покрыто: ничего.
 - **R18.5. 10.10.4 — `user_settings.json`** (тип B, шесть конфигураций). `app/settings/UserSettings.cpp` (якоря
   открыть): файл читается через `std::ifstream` (`:23`, мимо VFS, с пометкой `vfs-ok`) и разбирается целиком на каждый
   запрос секции; запись уже идёт через временный файл и `std::filesystem::rename` (`:87-105`). Дыра в другом: у двух

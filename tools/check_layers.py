@@ -17,6 +17,9 @@ A second rule (architecture plan R11, the editor's part of the frame): rendering
 in ONE file, rendering/core/EditorChannels.h -- `WITH_EDITOR` anywhere else under rendering/ is a finding. What follows
 from it is code every build compiles, switched by that file's constants (render::kObjectIdChannel, kSelectionOutline...).
 
+A third (architecture plan R18.4): the game half draws nothing -- an ImGui include ("imgui.h", "imgui_internal.h")
+under app/game/ is a finding; its windows and labels are app/ui's (RaceUi.cpp, PlaySessionUi.cpp, PlayWorldUi.cpp).
+
     python tools/check_layers.py              # check
     python tools/check_layers.py --update     # drop allowance lines whose include is gone (never adds one)
     python tools/check_layers.py --summary    # violations by row pair, allowed or not
@@ -94,6 +97,19 @@ ROOT_ROW = "(root)"  # pch.h / pch.cpp: platform headers only, outside the layer
 INCLUDE_RE = re.compile(r'^\s*#\s*include\s*"([^"]+)"')
 EDITOR_SWITCH_FILE = "rendering/core/EditorChannels.h"
 EDITOR_SWITCH_RE = re.compile(r"\bWITH_EDITOR\b")
+GAME_UI_RE = re.compile(r'^\s*#\s*include\s*"imgui(_internal)?\.h"')
+
+
+def game_ui_includes(files):
+    """`file:line` of every ImGui include under app/game/ (R18.4: the game half draws nothing)."""
+    found = []
+    for rel, lines in files.items():
+        if not rel.startswith("app/game/"):
+            continue
+        for n, line in enumerate(lines, 1):
+            if GAME_UI_RE.search(line):
+                found.append(f"{rel}:{n}")
+    return found
 
 
 def editor_switches(files):
@@ -320,6 +336,16 @@ def selftest():
     ok = got == ["rendering/scene/S.cpp:2"]
     print(f"  {'ok' if ok else 'FAIL':4s} WITH_EDITOR under rendering/ outside EditorChannels.h is a finding: {got}")
     failures += not ok
+    # R18.4: the game half includes no ImGui; app/ui may.
+    ui_files = {
+        "app/game/Race.cpp": ["#include \"app/game/Race.h\"", "#include \"imgui.h\""],
+        "app/game/PlayWorld.cpp": ["// #include \"imgui.h\" was here"],
+        "app/ui/RaceUi.cpp": ["#include \"imgui.h\""],
+    }
+    got = game_ui_includes(ui_files)
+    ok = got == ["app/game/Race.cpp:2"]
+    print(f"  {'ok' if ok else 'FAIL':4s} an ImGui include under app/game/ is a finding, app/ui's is not: {got}")
+    failures += not ok
     print(f"check_layers selftest: {'PASS' if failures == 0 else 'FAIL'} ({failures} failing)")
     return failures
 
@@ -345,7 +371,10 @@ def main(argv):
     switches = editor_switches(files)
     for where in switches:
         print(f"WITH_EDITOR outside {EDITOR_SWITCH_FILE}: {where} (switch on its constants instead)")
-    findings = len(new) + len(stale) + len(switches)
+    game_ui = game_ui_includes(files)
+    for where in game_ui:
+        print(f"ImGui in the game half: {where} (draw it from app/ui/)")
+    findings = len(new) + len(stale) + len(switches) + len(game_ui)
     print(f"check_layers: {findings} finding(s); {len(set(allowed))} allowed include(s) up or sideways")
     return findings
 
