@@ -431,7 +431,7 @@ void ParticleEmitterObject::RecordCompute(Renderer* renderer, ID3D12GraphicsComm
         renderer->UAVBarrier(cl, sorted_.Get());
     }
 
-    if (vfx::g_debugAliveLog && readbackPtr_)
+    if (readbackThisFrame_) // PrepareCompute's decision: registered with its two points
     {
         renderer->Transition(cl, deadCount_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
         cl->CopyBufferRegion(readback_.Get(), (frameCounter_ % kReadbackSlots) * 2u * sizeof(uint32_t),
@@ -465,8 +465,19 @@ bool ParticleEmitterObject::PrepareCompute(RenderGraphPassContext& ctx)
         ctx.Use(sorted_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     }
 
-    // Debug readback: dead-count round trip to COPY_SOURCE and back, each its own point.
-    if (vfx::g_debugAliveLog && readbackPtr_)
+    // Debug readback: dead-count round trip to COPY_SOURCE and back, each its own point. Two points an emitter, and the
+    // pass holds kResourceUsesPerPassBudget: every boat brings four spray emitters, so a race's seven hulls (28) used
+    // to run past it -- the uses past the budget were dropped by the compile (barriers never emitted), and since R18.8
+    // they are a Fatal. An emitter past what fits does without its readback this frame; the alive log is a sample.
+    readbackThisFrame_ = vfx::g_debugAliveLog && readbackPtr_ && ctx.usePoint &&
+                         *ctx.usePoint + 2u < kResourceUsesPerPassBudget;
+    if (vfx::g_debugAliveLog && readbackPtr_ && !readbackThisFrame_)
+    {
+        LOG_INFO_ONCE(logging::LogCategory::Vfx, "particle emitters: the alive-count readback skipped past {} barrier points "
+                      "of Main_ObjectCompute (an emitter needs two) -- those emitters log no alive count",
+                      kResourceUsesPerPassBudget);
+    }
+    if (readbackThisFrame_)
     {
         ctx.NextPoint();
         ctx.Use(deadCount_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);

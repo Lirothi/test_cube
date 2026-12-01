@@ -93,6 +93,9 @@ private:
     GpuResource sorted_;    // E2c: uint[maxParticles] back-to-front order
     Microsoft::WRL::ComPtr<ID3D12Resource> readback_;  // 4-slot ring of the dead counter
     const uint32_t* readbackPtr_ = nullptr;            // persistently mapped
+    // This frame's alive-count readback: decided in PrepareCompute (it takes two of the pass's barrier points, and
+    // the pass has kResourceUsesPerPassBudget), read by the body -- the two must agree (architecture plan R18.8).
+    bool readbackThisFrame_ = false;
 
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> cpuHeap_; // CPU-only staging descriptors
     D3D12_CPU_DESCRIPTOR_HANDLE particlesUav_{};

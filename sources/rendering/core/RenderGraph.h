@@ -69,6 +69,10 @@ struct ResourceUse {
 // 24 in turn was too small for Main_Transparent, whose driver alone performs 15 and whose
 // fan-out chunks each add two more.
 inline constexpr std::size_t kResourceUsesPerPassBudget = 48;
+// Architecture plan R18.8b: the comparator's per-pass log of what a body transitioned, sized on its own. Tied to the
+// budget above it overflowed every frame on Main_ObjectCompute: in Debug each particle emitter makes ~5 transitions
+// (its debug readback's round trip too), 12 of them on wind_test, and an overflowed pass is not compared at all.
+inline constexpr std::size_t kObservedTransitionsPerPass = 256;
 
 #include "core/diagnostics/BootProfile.h"
 
@@ -460,7 +464,7 @@ public:
         // Per-pass storage rather than one arena, because bodies run concurrently —
         // each pass writes only its own slot, so no synchronisation is needed.
         struct Observed {
-            Renderer::ObservedTransition entries[kResourceUsesPerPassBudget]{};
+            Renderer::ObservedTransition entries[kObservedTransitionsPerPass]{};
             std::atomic<std::uint32_t> count{ 0 }; // fan-out workers append concurrently
             bool ran = false; // the body executed (an early-out pass registers but does nothing)
             // The thread log the body installs. Lives HERE, not on RunPassBody's stack:
@@ -1453,7 +1457,7 @@ private:
             const auto& slice = prepare_->slices[i];
 
             if (obs.log.overflowed.load(std::memory_order_relaxed)) {
-                LogComparator(passes_[i].name, "observation buffer overflowed - raise kResourceUsesPerPassBudget",
+                LogComparator(passes_[i].name, "observation buffer overflowed - raise kObservedTransitionsPerPass",
                               nullptr, D3D12_RESOURCE_STATE_COMMON);
                 continue;
             }
