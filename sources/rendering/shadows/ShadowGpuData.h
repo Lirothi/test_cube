@@ -15,6 +15,7 @@
 #include "rhi/ResourceDeclarations.h"
 #include "rendering/renderables/InstanceTypes.h"
 #include "rendering/shadows/CascadeHzb.h"       // occlusion plan S5b: the cascade light-space pyramids
+#include "rendering/shadows/ShadowCullValidator.h" // R19.1: the cull validator's state
 #include "rendering/shadows/VirtualShadowMap.h" // vsm::kMaxMeshGroups (the per-group override table)
 #include "shaders/shared/shader_types.h"
 #include "shaders/shared/tessy_cluster.h" // TessyCluster's fields, once (R5.3)
@@ -1019,11 +1020,6 @@ private:
     bool gbufferIndirectFrame_ = false;           // Scene's decision for this frame
     std::uint32_t eligibleCasterCount_ = 0;
     std::uint32_t camListCount_ = 0;              // this frame's camera candidates (sum of vgCamCount_)
-    // Validation snapshot of the camera row (see PollValidation).
-    std::vector<std::uint32_t> valCam_;
-    std::vector<float> valFade_;
-    bool valCamOn_ = false;
-    std::uint32_t valCamGroups_ = 0;
     bool hzbCullThisFrame_ = false;              // PrepareCullPass's decision, for the S5b builders
     // The cull shaders' b1, filled by PrepareCullPass -- at BUILDER time, before the Main_CsmHzb
     // builder marks this frame's pyramids built. Filling it at record time read the mark of the
@@ -1037,8 +1033,6 @@ private:
     // weighted (a fading caster twice), [10] camera pass-B entries, [11] spare.
     std::array<std::uint32_t, 12> hzbStats_{};  // last polled counters
     static constexpr UINT kHzbStatsBytes = 12 * sizeof(std::uint32_t);
-    std::array<std::uint32_t, 12> valCounters_{}; // the counters at the validation frame's readback
-    bool valCamHzbOn_ = false;                    // S5: the validation frame deferred camera candidates
     void EnsureHzbStatsReadback(Renderer* renderer);
     bool HzbRingsValid() const
     {
@@ -1249,16 +1243,7 @@ private:
     Math::float3 localCamPos_ = Math::float3(0.0f, 0.0f, 0.0f); // S9e: SetLocalRadiusThreshold
     float localRadiusThresholdSq_ = 0.0f;
 
-    // Step 4 validation: deferred readback of the args region + a snapshot to compare against.
-    Microsoft::WRL::ComPtr<ID3D12Resource> valReadback_; // READBACK heap
-    std::vector<render::CasterBounds>      valBounds_;
-    std::vector<render::ShadowViewFrustum> valFrustums_;
-    std::uint32_t valCasters_ = 0, valViews_ = 0, valGroups_ = 0;
-    Math::float3 valLocalCamPos_ = Math::float3(0.0f, 0.0f, 0.0f); // S9e: the readback frame's threshold inputs
-    float valLocalRadiusSq_ = 0.0f;
-    std::uint32_t valGiFirst_ = 0;
-    std::uint64_t valFrame_ = 0;
-    int           valState_ = 0; // 0 = not started, 1 = readback pending, 2 = done
+    ShadowCullValidator validator_; // R19.1: the cull validator's state (PollValidation)
 
     // Authoritative current per-caster values (change-detection reference) + a per-entry
     // "frames remaining to propagate a change into all regions" counter (drives both the

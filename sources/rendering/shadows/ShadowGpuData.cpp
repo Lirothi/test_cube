@@ -1520,7 +1520,7 @@ void ShadowGpuData::Rebuild(Renderer* renderer,
     // Step 4: per-region UAVs for the cull outputs (depend on the just-decided sizes).
     RebuildCullDescriptors(renderer);
     RebuildUnifiedDescriptors(renderer); // Step 2: per-region SRVs onto the unified buffers
-    valState_ = 0; // re-validate after a caster-set change
+    validator_.valState_ = 0; // re-validate after a caster-set change
     // S7: a new caster set -- every cached local-light picture is stale. Not after a capacity-only rebuild: the casters
     // draw what they drew, and the Lamps' capacity growth (two doublings while the camera turned) refilled every light.
     if (!sameGeometry) { ++localStaticVersion_; }
@@ -2508,8 +2508,8 @@ void ShadowGpuData::RebuildUnifiedDescriptors(Renderer* renderer)
 void ShadowGpuData::EnsureReadback(Renderer* renderer, size_t bytes)
 {
     if (!renderer || !renderer->GetDevice() || bytes == 0) { return; }
-    if (valReadback_ && valReadback_->GetDesc().Width >= bytes) { return; }
-    valReadback_.Reset();
+    if (validator_.valReadback_ && validator_.valReadback_->GetDesc().Width >= bytes) { return; }
+    validator_.valReadback_.Reset();
 
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_READBACK;
@@ -2527,7 +2527,7 @@ void ShadowGpuData::EnsureReadback(Renderer* renderer, size_t bytes)
         &heap, D3D12_HEAP_FLAG_NONE, &desc,
         D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
         MemTag::ShadowGpuData, L"ShadowGpuData.ValidationReadback",
-        IID_PPV_ARGS(valReadback_.GetAddressOf()));
+        IID_PPV_ARGS(validator_.valReadback_.GetAddressOf()));
 }
 
 // pass-flow S7a: `WillUseUnifiedBuffers` and `WillRecordValidationReadback` are GONE. They existed
@@ -2581,7 +2581,7 @@ void ShadowGpuData::Reset()
     tessyVertsCpu_.clear();
     tessyTrisCpu_.clear();
     tessyGroupsWith_ = tessyGroupsTotal_ = 0;
-    valState_ = 0;
+    validator_.valState_ = 0;
     logFramesRemaining_ = 5;
     // S5b: the pyramids hold the OLD level's tiles; the next frames' culls treat every caster as
     // visible until a fresh build lands (two-pass makes even a stale pyramid safe, but there is no
@@ -2598,8 +2598,8 @@ void ShadowGpuData::Reset()
     eligibleCasterCount_ = 0;
     camListCount_ = 0;
     gbufferIndirectFrame_ = false;
-    valCamOn_ = false;
+    validator_.valCamOn_ = false;
     // S5: the pyramids are the renderer's and survive; the decision does not.
     camHzbThisFrame_ = false;
-    valCamHzbOn_ = false;
+    validator_.valCamHzbOn_ = false;
 }

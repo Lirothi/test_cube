@@ -92,10 +92,10 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
     if (!cullClearMat_ || !cullMat_) { return dec; }
     if (count_ == 0 || numMeshGroups_ == 0) { return dec; }
     // S9e: `--set shadow.cullValidate:1` -- the one-shot validation once more, at whatever the view is now.
-    if (render::g_shadowCullRevalidate && valState_ == 2)
+    if (render::g_shadowCullRevalidate && validator_.valState_ == 2)
     {
         render::g_shadowCullRevalidate = false;
-        valState_ = 0;
+        validator_.valState_ = 0;
     }
     // A6: this frame's GroupMask copy for the bindless masked PSO (heap indices change with
     // streaming swaps and fades). Main-thread builder, before any shadow pass records.
@@ -116,7 +116,7 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
     // proper is decided below with the same inputs; on the one frame the two could disagree
     // (readback allocation failed) the HZB stage merely sits out a frame.
     {
-        const bool readbackWanted = valState_ == 0 && !IsGiIndirectActive() &&
+        const bool readbackWanted = validator_.valState_ == 0 && !IsGiIndirectActive() &&
                                     ctx.renderer->GetTotalFrameNumber() > render::kFrameCount;
         dec.hzb = cascadeHzb_.Active() && HzbRingsValid() && cullPostMat_ != nullptr && !readbackWanted;
     }
@@ -169,7 +169,7 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
         localCompactViews_ = dec.localViews;
         // Local-light plan S7: the local views' static casters in their own rows, for the shadow cache. Never on the
         // validation-readback frame (decided the same way below): the CPU reference counts every caster in one row.
-        const bool readbackWanted = valState_ == 0 && !IsGiIndirectActive() &&
+        const bool readbackWanted = validator_.valState_ == 0 && !IsGiIndirectActive() &&
                                     ctx.renderer->GetTotalFrameNumber() > render::kFrameCount;
         dec.localSplit = dec.localCompact && render::g_localShadowCache && !readbackWanted &&
                          staticArgs_.Valid() && staticVisibleList_.Valid() && localStaticArgs_.Valid() &&
@@ -244,7 +244,7 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
     {
         EnsureTessyGBufferMaterials_(ctx.renderer);
         const bool filled = TessyReady() && FillTessyGBufferForFrame_(ctx.renderer);
-        const bool readbackWanted = valState_ == 0 && !IsGiIndirectActive() &&
+        const bool readbackWanted = validator_.valState_ == 0 && !IsGiIndirectActive() &&
                                     ctx.renderer->GetTotalFrameNumber() > render::kFrameCount;
         const bool wireframe = ctx.renderer->GetWireframeMode();
         const std::uint32_t rows = static_cast<std::uint32_t>(cmdRuns_.size());
@@ -449,39 +449,39 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
     // ALL of it happens here, not in the body: the readback buffer's allocation is what decides
     // whether the copy can run at all, and deciding that mid-record meant a declared COPY_SOURCE
     // point could go unemitted. The snapshot fields are cross-frame state, which the builder owns.
-    dec.readback = valState_ == 0 && !dec.giOn &&
+    dec.readback = validator_.valState_ == 0 && !dec.giOn &&
                    ctx.renderer->GetTotalFrameNumber() > render::kFrameCount;
     if (dec.readback)
     {
         // S4: the camera row rides behind the shadow rows in the same readback; S5: the counters
         // behind that (the deferred entries the camera row is short by).
         EnsureReadback(ctx.renderer, indirectArgs_.regionBytes + camArgs_.regionBytes + kHzbStatsBytes);
-        dec.readback = valReadback_ != nullptr;
+        dec.readback = validator_.valReadback_ != nullptr;
     }
     if (dec.readback)
     {
-        valBounds_ = cpuBounds_;
-        valFrustums_ = cpuViewFrustums_;
-        valLocalCamPos_ = dec.localCamPos; // S9e: the threshold the cull applies this frame
-        valLocalRadiusSq_ = dec.localRadiusSq;
-        valGiFirst_ = staticCount_;
+        validator_.valBounds_ = cpuBounds_;
+        validator_.valFrustums_ = cpuViewFrustums_;
+        validator_.valLocalCamPos_ = dec.localCamPos; // S9e: the threshold the cull applies this frame
+        validator_.valLocalRadiusSq_ = dec.localRadiusSq;
+        validator_.valGiFirst_ = staticCount_;
         // S4: the camera row's inputs of THIS frame -- eligibility, the occlusion/chunk skip and
         // the crossfade (a fading caster counts twice), so the CPU reference reproduces the
         // camera branch of shadow_cull_cs.hlsl exactly.
-        valCamOn_ = dec.gbuffer;
-        valCamHzbOn_ = dec.camHzb;
-        valCam_ = casterCamCpu_;
-        valFade_ = casterFadeCpu_;
-        valCamGroups_ = numVirtualGroups_;
-        valCasters_ = dec.giOn ? count_ : staticCount_;
-        valViews_ = activeViews_; // S9: the views this frame's cull walked
+        validator_.valCamOn_ = dec.gbuffer;
+        validator_.valCamHzbOn_ = dec.camHzb;
+        validator_.valCam_ = casterCamCpu_;
+        validator_.valFade_ = casterFadeCpu_;
+        validator_.valCamGroups_ = numVirtualGroups_;
+        validator_.valCasters_ = dec.giOn ? count_ : staticCount_;
+        validator_.valViews_ = activeViews_; // S9: the views this frame's cull walked
         // The args are laid out per VIRTUAL group (S3.6: real group * kMaxShadowLods + receiver
         // LOD), so a view's row is numVirtualGroups_ entries wide. Reading it as numMeshGroups_
         // (the pre-S3.6 layout) folded view v's LOD buckets into reader rows 4v..4v+3 and reported
         // every view as a mismatch -- which is what this validator did from S3.6 until 2026-09-03.
-        valGroups_ = numVirtualGroups_;
-        valFrame_ = ctx.renderer->GetTotalFrameNumber();
-        valState_ = 1;
+        validator_.valGroups_ = numVirtualGroups_;
+        validator_.valFrame_ = ctx.renderer->GetTotalFrameNumber();
+        validator_.valState_ = 1;
         ctx.NextPoint();
         dec.valCopy = ctx.usePoint ? *ctx.usePoint : 0u;
         ctx.Use(indirectArgs_.buffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -865,17 +865,17 @@ void ShadowGpuData::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl
     if (dec.readback)
     {
         renderer->EmitPoint(cl, dec.valCopy);
-        cl->CopyBufferRegion(valReadback_.Get(), 0, indirectArgs_.buffer.Get(),
+        cl->CopyBufferRegion(validator_.valReadback_.Get(), 0, indirectArgs_.buffer.Get(),
                              static_cast<UINT64>(f) * indirectArgs_.regionBytes, indirectArgs_.regionBytes);
         if (dec.gbuffer)
         {
-            cl->CopyBufferRegion(valReadback_.Get(), indirectArgs_.regionBytes, camArgs_.buffer.Get(),
+            cl->CopyBufferRegion(validator_.valReadback_.Get(), indirectArgs_.regionBytes, camArgs_.buffer.Get(),
                                  static_cast<UINT64>(f) * camArgs_.regionBytes, camArgs_.regionBytes);
         }
         // S5: the counters as the main cull left them -- [9] is what the camera row is short by.
         if (dec.camHzb)
         {
-            cl->CopyBufferRegion(valReadback_.Get(), indirectArgs_.regionBytes + camArgs_.regionBytes, deferredCount_.buffer.Get(),
+            cl->CopyBufferRegion(validator_.valReadback_.Get(), indirectArgs_.regionBytes + camArgs_.regionBytes, deferredCount_.buffer.Get(),
                                  static_cast<UINT64>(f) * deferredCount_.regionBytes, kHzbStatsBytes);
         }
     }

@@ -2312,6 +2312,9 @@
     <ClInclude Include="sources/rendering/renderables/InstancedDrawBatch.h">
       <Filter>sources\rendering\renderables</Filter>
     </ClInclude>
+    <ClInclude Include="sources/rendering/shadows/ShadowCullValidator.h">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClInclude>
     <ClInclude Include="sources/rendering/shadows/ShadowGpuData.h">
       <Filter>sources\rendering\shadows</Filter>
     </ClInclude>
