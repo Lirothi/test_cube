@@ -366,7 +366,7 @@ public:
     // The counters of frame N - kFrameCount, mapped when its fence has passed: per cascade,
     // casters the main cull deferred and casters pass B drew (the cut = the difference).
     void PollHzbStats(Renderer* renderer);
-    void PollTessyAtlasStats(Renderer* renderer); // Tessy N4: the atlas cull's counters, the same way
+    void PollTessyAtlasStats(Renderer* renderer); // Tessy N4: the atlas cull's counters, the same way (TessyAtlas::PollStats)
     // Those counters as last polled: [0] main rows', [1] S7 static rows', [2] the camera's (the cluster view, N5's
     // G-buffer pass A) meshlet records, [3] views (or camera runs) that did not fit, [4] clusters tested, [5] the camera
     // clusters last frame's pyramid hid (N5: deferred to pass B), [6] / [7] the camera runs' triangles / DAG clusters
@@ -814,21 +814,13 @@ private:
     UavRing localStaticArgs_;
     UavRing localStaticCounts_;
     bool localSplitFrame_ = false;
-    // ---- Tessy N4 (docs/tessy_plan.md): the atlas views' clusters ----
-    // Fixed sizes, one region a frame (the ring's rule), created with the cluster tables (UploadTessyTables_): the
-    // survivors' meshlet records, per (row set x view) {first record, records} and its DispatchMesh args, the counters.
-    // Four row sets: the main rows, S7's static rows, the camera's row (the cluster view, N5's G-buffer), the SDSM
-    // partitions' rows (tessy.sdsm).
-    static constexpr std::uint32_t kTessyAtlasRowSets = 4u;
-    static constexpr std::uint32_t kTessyAtlasRowSetCap = 131072u;      // records a row set
-    static constexpr std::uint32_t kTessyAtlasRecordCap = kTessyAtlasRowSets * kTessyAtlasRowSetCap; // a frame (8 MB)
-    static constexpr std::uint32_t kTessyAtlasRows = kTessyAtlasRowSets * render::kShadowViewCeiling;
-    // A frame's DispatchMesh args (12 bytes a row), rounded up to 16: a RAW view starts on 16 bytes, and three row sets
-    // of the ceiling's rows are not (the second frame's view removed the device at its creation). After them, N5's
-    // per-run counts for the classic merged commands (0 = the run was taken whole: skip its empty commands).
-    static constexpr UINT64 kTessyCamClassicCountOffset = (static_cast<UINT64>(kTessyAtlasRows) * 12u + 15u) & ~UINT64{ 15u };
-    static constexpr UINT64 kTessyAtlasArgsRegionBytes =
-        kTessyCamClassicCountOffset + ((static_cast<UINT64>(render::kShadowViewCeiling) * 4u + 15u) & ~UINT64{ 15u });
+    // ---- Tessy N4 (docs/tessy_plan.md): the atlas views' clusters -- the layout is TessyAtlas's (R19.2b) ----
+    static constexpr std::uint32_t kTessyAtlasRowSets = TessyAtlas::kTessyAtlasRowSets;
+    static constexpr std::uint32_t kTessyAtlasRowSetCap = TessyAtlas::kTessyAtlasRowSetCap;
+    static constexpr std::uint32_t kTessyAtlasRecordCap = TessyAtlas::kTessyAtlasRecordCap;
+    static constexpr std::uint32_t kTessyAtlasRows = TessyAtlas::kTessyAtlasRows;
+    static constexpr UINT64 kTessyCamClassicCountOffset = TessyAtlas::kTessyCamClassicCountOffset;
+    static constexpr UINT64 kTessyAtlasArgsRegionBytes = TessyAtlas::kTessyAtlasArgsRegionBytes;
     static constexpr std::uint32_t kTessyCameraRowSet = 2u;
     static constexpr std::uint32_t kTessySunRowSet = 3u;
     // A partition's virtual groups are shared out over this many 256-thread groups (vg % split), each with its own run and
@@ -848,7 +840,7 @@ private:
     static constexpr UINT kTessyAtlasDescriptorsPerFrame = TessyAtlas::kTessyAtlasDescriptorsPerFrame;
     static constexpr std::uint32_t kTessyCamDeferCap = TessyAtlas::kTessyCamDeferCap;
     TessyAtlas tessyAtlas_; // R19.2b: the atlas's buffers, heap, materials, the frame's decisions, the stats readback
-    D3D12_CPU_DESCRIPTOR_HANDLE TessyAtlasDescriptor(UINT frame, UINT slot) const;
+    D3D12_CPU_DESCRIPTOR_HANDLE TessyAtlasDescriptor(UINT frame, UINT slot) const { return tessyAtlas_.Descriptor(frame, slot); }
     std::shared_ptr<Material> tessyCameraPostMat_;      // tessy_camera_post_cs.hlsl: N5's pass B retest
     bool tessyCamHzbFrame_ = false;                     // PrepareCullPass's decision: Main_CamCullPost / GBufferB read it
     bool tessyCamDagFrame_ = false;                     // N7d: PrepareCullPass's decision (the readouts, the sun's cut)
@@ -882,7 +874,6 @@ private:
     bool FillTessyGBufferForFrame_(Renderer* renderer); // this frame's VgRun and the groups' SurfaceParams
     void RecordTessyGBufferDraws_(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB,
                                   bool wireframe, std::uint32_t rowFirst, std::uint32_t slices);
-    void EnsureTessyAtlasResources(Renderer* renderer);
     // `frustumSrv`: the SDSM row set's planes (SdsmShadows::FrustumSrv); the others read the frustum ring. `empty`: no
     // virtual group is read -- every view's run is written empty. `partitionSrv` / `sunTexels`: the SDSM row set's
     // partitions (their lightViewProj) and the tiles' content rect, for tessy.clusterCull (none: no test there).
@@ -891,7 +882,6 @@ private:
                               D3D12_CPU_DESCRIPTOR_HANDLE partitionSrv = {}, float sunTexels = 0.0f);
     void RecordTessySunCull_(Renderer* renderer, ID3D12GraphicsCommandList* cl, const DirectionalCullDecisions& dec, bool empty);
     static_assert(kTessyAtlasCounterBytes / 4u == 84u, "TessyAtlasStats() returns the whole counter buffer");
-    void EnsureTessyAtlasStatsReadback(Renderer* renderer);
     std::vector<std::uint8_t> casterWindy_;      // per caster: its object sways in the wind (base strength)
     std::vector<std::uint8_t> localDynamicPrev_; // per caster: last frame's movable bit (a change = a new static set)
     std::vector<std::uint32_t> casterLodUpload_; // the uploaded CasterLod (+ S7 movable bit), built in CPU memory

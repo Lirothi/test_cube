@@ -498,7 +498,7 @@ ShadowGpuData::CullDecisions ShadowGpuData::PrepareCullPass(RenderGraphPassConte
         ctx.Use(tessyAtlas_.tessyAtlasVisible_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         ctx.Use(tessyAtlas_.tessyAtlasInfo_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         ctx.Use(tessyAtlas_.tessyAtlasArgs_.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-        EnsureTessyAtlasStatsReadback(ctx.renderer);
+        tessyAtlas_.EnsureStatsReadback(ctx.renderer ? ctx.renderer->GetDevice() : nullptr);
         const UINT f = ctx.renderer->GetCurrentFrameIndex();
         dec.tessyAtlasStats = tessyAtlas_.tessyAtlasStatsReadback_ != nullptr && f < render::kFrameCount;
         if (dec.tessyAtlasStats)
@@ -975,7 +975,7 @@ ShadowGpuData::DirectionalCullDecisions ShadowGpuData::PrepareDirectionalCullPas
         ctx.Use(tessyAtlas_.tessyAtlasVisible_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         ctx.Use(tessyAtlas_.tessyAtlasInfo_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         ctx.Use(tessyAtlas_.tessyAtlasArgs_.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-        EnsureTessyAtlasStatsReadback(ctx.renderer);
+        tessyAtlas_.EnsureStatsReadback(ctx.renderer ? ctx.renderer->GetDevice() : nullptr);
         const UINT f = ctx.renderer->GetCurrentFrameIndex();
         dec.tessySunStats = tessyAtlas_.tessyAtlasStatsReadback_ != nullptr;
         if (dec.tessySunStats)

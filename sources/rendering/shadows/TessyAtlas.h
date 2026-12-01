@@ -3,7 +3,8 @@
 // Architecture plan R19.2b (12.0, p. 6): the Tessy atlas (docs/tessy_plan.md N4, N5, N7e) as a type of its own, out of
 // ShadowGpuData (R19.0's table) -- the counter layout, the buffers the atlas kernel writes and the draws read, their
 // descriptor heap, the kernels' and the cluster view's materials, the frame's decisions and verdicts, the stats
-// readback. Diff 1 of 3: moved verbatim; ShadowGpuData's methods still reach the state as `tessyAtlas_.tessyX_`.
+// readback, and the methods that need only them. The state stays open (`tessyAtlas_.tessyX_`) while the culls, the camera
+// and the draws that bind it are ShadowGpuData's (R19.3-R19.5).
 
 #include <array>
 #include <cstdint>
@@ -19,6 +20,29 @@ class Material;
 class TessyAtlas
 {
 public:
+    // ---- Tessy N4 (docs/tessy_plan.md): the atlas views' clusters ----
+    // Fixed sizes, one region a frame (the ring's rule), created with the cluster tables (EnsureResources after
+    // TessyClusterTables::Upload): the
+    // survivors' meshlet records, per (row set x view) {first record, records} and its DispatchMesh args, the counters.
+    // Four row sets: the main rows, S7's static rows, the camera's row (the cluster view, N5's G-buffer), the SDSM
+    // partitions' rows (tessy.sdsm).
+    static constexpr std::uint32_t kTessyAtlasRowSets = 4u;
+    static constexpr std::uint32_t kTessyAtlasRowSetCap = 131072u;      // records a row set
+    static constexpr std::uint32_t kTessyAtlasRecordCap = kTessyAtlasRowSets * kTessyAtlasRowSetCap; // a frame (8 MB)
+    static constexpr std::uint32_t kTessyAtlasRows = kTessyAtlasRowSets * render::kShadowViewCeiling;
+    // A frame's DispatchMesh args (12 bytes a row), rounded up to 16: a RAW view starts on 16 bytes, and three row sets
+    // of the ceiling's rows are not (the second frame's view removed the device at its creation). After them, N5's
+    // per-run counts for the classic merged commands (0 = the run was taken whole: skip its empty commands).
+    static constexpr UINT64 kTessyCamClassicCountOffset = (static_cast<UINT64>(kTessyAtlasRows) * 12u + 15u) & ~UINT64{ 15u };
+    static constexpr UINT64 kTessyAtlasArgsRegionBytes =
+        kTessyCamClassicCountOffset + ((static_cast<UINT64>(render::kShadowViewCeiling) * 4u + 15u) & ~UINT64{ 15u });
+
+    // GPU-idle, once (after the cluster tables' upload): the buffers, fixed sizes, one region a frame, and their heap.
+    void EnsureResources(ID3D12Device* dev, ResourceDeclarations decls);
+    D3D12_CPU_DESCRIPTOR_HANDLE Descriptor(UINT frame, UINT slot) const;
+    void EnsureStatsReadback(ID3D12Device* dev);
+    void PollStats(std::uint64_t now); // the counters of frame now - kFrameCount, logged every 5 s
+
     // [0] [4] [8] claims of row sets 0-2, [12] not fit, [16] tested, [20] camera deferred, [24] [28] camera triangles / DAG
     // clusters; [32] [36] [40] [44] [48] the SDSM rows' claim, not fit, tested, triangles, clusters holding no sample
     // (tessy.clusterCull) -- a range of its own (descriptor 8 clears it in Main_SdsmCull, after the main cull and the
