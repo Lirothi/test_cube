@@ -134,6 +134,7 @@ constexpr Switch kSwitches[] = {
     { "--no-streamline", "", "no Streamline SDK at all (no slInit, no device proxy)", false, &parse::NoStreamline },
     { "--rt-force-as-fail", "", "fail the ray-tracing acceleration structure build on purpose (the fallback's test)", false },
     { "--rt-smoke", "", "a trivial BLAS/TLAS build instead of the app; verdict in rt_smoke.txt", false },
+    { "--user-settings-selftest", "=<file>,<section>,<count>", "writes of one settings section to a file of its own instead of the app (R18.5: two at once are the lock's gate)", false },
     { "--csm-readout", "", "dump the cascade fit table to the log on the first frame", false, &parse::CsmReadout },
     { "--sdsm-readout", "", "dump the SDSM partitions to the log", false, &parse::SdsmReadout },
     { "--vis-readout", "", "dump the per-view visibility counters", false, &parse::VisReadout },

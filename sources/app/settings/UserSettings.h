@@ -25,6 +25,12 @@ namespace settings
     inline constexpr int kUserSettingsVersion = 2;
 
     std::filesystem::path UserSettingsPath();
+    // --user-settings-selftest only (architecture plan R18.5): the file this process reads and writes instead of the
+    // user's, so a test of two writers never reaches the owner's.
+    void SetUserSettingsPathForSelfTest(const std::filesystem::path& file);
+    // --user-settings-selftest=<file>,<section>,<count>: `count` writes of `section` ({"n": i}) to `file`, then
+    // the file read back; its verdict in the log, the exit code 0 when every write landed and the last is there.
+    int RunUserSettingsSelfTest(const std::string& file, const std::string& section, int count);
     // A section as JSON text; "" when the file or the section is missing, or the file is not JSON.
     std::string ReadUserSection(const std::string& key);
     // The file exists and is not a JSON object (a Warning once; its sections read as missing).

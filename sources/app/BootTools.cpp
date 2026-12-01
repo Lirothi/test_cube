@@ -16,6 +16,7 @@
 #include "app/GpuRequirements.h"
 #include "app/Shipping.h"
 #include "app/BootParse.h"    // R3.2b: ExtractArgValue, the switches' parse
+#include "app/settings/UserSettings.h" // R18.5: --user-settings-selftest
 #include "app/BootSwitches.h"
 #include "core/settings/SettingsRegistry.h"
 #include "app/dist/Cook.h"
@@ -392,6 +393,19 @@ int RunHarnessTools(const char* lpCmdLine)
         // exit code 0 on PASS/SKIP, non-zero on FAIL.
         if (lpCmdLine && std::strstr(lpCmdLine, "--rt-smoke") != nullptr) {
             return RunRtSmoke(diag::LogPath("rt_smoke.txt").c_str());
+        }
+
+        // "--user-settings-selftest=<file>,<section>,<count>" (architecture plan R18.5): writes of one settings section to
+        // a file of its own instead of the app -- two of these at once on one file are the gate of its lock.
+        if (const std::string arg = ExtractArgValue(lpCmdLine, "--user-settings-selftest="); !arg.empty()) {
+            const std::size_t first = arg.find(',');
+            const std::size_t last = arg.rfind(',');
+            if (first == std::string::npos || last == first) {
+                LOG_ERROR(logging::LogCategory::App, "--user-settings-selftest wants <file>,<section>,<count>: {}", arg);
+                return 2;
+            }
+            return settings::RunUserSettingsSelfTest(arg.substr(0, first), arg.substr(first + 1, last - first - 1),
+                                                     std::atoi(arg.c_str() + last + 1));
         }
 
         // "--hzb-cull-selftest" (occlusion plan S2) runs the headless box -> HZB visibility self-test
