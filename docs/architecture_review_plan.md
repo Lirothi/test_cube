@@ -7524,8 +7524,12 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
     связующие методы, которые остались в `GpuScene_*.cpp`: `PrepareCullPass`, `RecordCull`, направленные и SDSM-отсечения,
     `RecordCamCullPost`, `RecordIndirectGBufferDraws`, `RecordIndirectShadowDraws`, `RecordTessyAtlasCull` и другие.
     Им нужны SRV экземпляров, границ, групп и LOD GpuScene, поэтому R19.1-R19.5 переносили только то, что этого не
-    требует. Адрес — новый подшаг **R19.7** ниже. Полный `--scene-stress-gbv` в конце R19 (В20) — только с разрешения
-    владельца перед запуском; на 2026-12-01 не запускался.
+    требует. Адрес — новый подшаг **R19.7** ниже.
+    **Полный `--scene-stress-gbv` в конце R19 (В20; запущен по слову владельца 2026-12-01).** Debug, копия exe на своём
+    рабочем столе, рядом ничего не собиралось: `--scene-stress-gbv=12 --gbv-selftest=1@Skybox` — «CLEAN after 12
+    iterations (602.4 s)». В логе одно сообщение GBV — `id=935` от инъекции в `Skybox`, то есть проходы GBV латал.
+    Валидатор — 2 PASS, MISMATCH и Fatal нет, «thread roles: clean», «live objects at exit: none», чистое завершение
+    (12 мин всего). Mem tags — NOT JUDGED, как у любого прогона короче 150 итераций (их судит Release-стресс R19.1-R19.6).
   - **R19.7 — связующие методы в свои типы** (добавлено 2026-12-01 по итогу R19.6; L). `GpuScene` даёт свои SRV и
     счётчики узким интерфейсом (`const GpuScene&` или запись входов). Тела `Prepare*`/`Record*` переезжают в `ShadowCull`,
     `CameraIndirectGBuffer`, `IndirectShadowDraws`, `TessyAtlas` тем же приёмом (12.0, п. 6); пересылки `GpuScene`
