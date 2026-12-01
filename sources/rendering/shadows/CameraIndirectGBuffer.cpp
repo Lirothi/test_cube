@@ -3,46 +3,22 @@
 // ShadowGpuData's definition into ShadowGpuData_Camera.cpp; R19.3 made the camera's G-buffer a type of its own.)
 #include "rendering/shadows/CameraIndirectGBuffer.h"
 
-#include "core/logging/Log.h"
-#include "core/profiling/ProfilerScopes.h"
-#include "core/profiling/Profiler.h"
-#include "core/task/TaskSystem.h"
 #include <algorithm>
-#include <array>
-#include <atomic>
-#include <cfloat>
-#include <cmath>
-#include <cstdio>
+#include <chrono>
 #include <cstring>
-#include <optional>
-#include <string>
-#include <unordered_map>
+#include <utility>
 #include <vector>
-#include "core/math/Frustum.h"
-#include "materials/MaterialData.h" // C2: per-slot alphaMask/alphaCutoff/albedo for masked shadows
+#include "core/logging/Log.h"
+#include "materials/Material.h"          // Material, MaterialManager
+#include "materials/MaterialData.h"
+#include "rendering/core/ComputeDispatch.h"   // RecordComputeDispatch
+#include "rendering/core/RasterSettings.h"    // render::g_rasterBindless
 #include "rendering/core/Renderer.h"
-#include "rendering/core/GpuIdlePoint.h" // R8.1: UpdateForFrame's rebuild waits through the frame's one idle point
-#include "rendering/core/RenderGraph.h" // PrepareCullPass takes a RenderGraphPassContext&
-#include "rendering/core/ComputeDispatch.h"
-#include "rhi/CommandListBindState.h" // A6: the merged draws bypass the bind cache
-#include "rendering/core/RasterSettings.h"       // A6: raster.bindless gates the merged path
-#include "rhi/Device.h"       // GbvEnabled: GBV takes the per-group path (id=1044)
-#include "rhi/GpuAlloc.h"
-#include "rhi/DeferredRelease.h"      // R16.9: an outgrown ring, the old mega buffers
-#include <chrono>                                // A6: the throttled readout
+#include "rendering/meshes/LodSelect.h"       // render::kMaxShadowLods
 #include "rendering/meshes/Mesh.h"
-#include "rendering/meshes/LodSelect.h" // render::g_shadowLodBias + ShadowTierBaseLod (per-view LOD)
-#include "rendering/shadows/VirtualShadowMap.h" // vsm::kNumCascades / kNumClipmapLevels (view tiers)
-#include "rendering/lighting/LightManager.h"
-#include "rendering/renderables/GBufferRenderable.h" // C2: per-slot MaterialData accessor
-#include "rendering/renderables/RenderableObject.h"
-#include "rendering/renderables/IInstanceable.h"
-#include "rendering/renderables/InstanceTypes.h" // Tessy N5: MaterialSurfaceParamsGpu by mesh group
-#include "rendering/shadows/ShadowSettings.h"
-#include "rendering/shadows/TessySettings.h" // Tessy N4: tessy::g_atlas
-#include "rendering/wind/WindState.h" // W8: g_windFadeStart/End (distance-fade mover re-check)
-#include "shaders/shared/shadow_cull.h" // ShadowCullCB's fields, once (R5.3)
-#include "shaders/shared/tessy_atlas_cull.h" // AtlasCullCB's fields, once (R5.3)
+#include "rendering/renderables/InstanceTypes.h" // render::MaterialSurfaceParamsGpu
+#include "rhi/Device.h"                       // rhi::Device::GbvEnabled
+#include "rhi/RenderContext.h"
 
 void CameraIndirectGBuffer::SetCameraHzb(const CameraHzbParams& params, ID3D12Resource* prevHzb, D3D12_CPU_DESCRIPTOR_HANDLE prevHzbSrv,
                                          ID3D12Resource* curHzb, D3D12_CPU_DESCRIPTOR_HANDLE curHzbSrv)
