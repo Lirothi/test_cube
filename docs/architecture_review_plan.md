@@ -6769,6 +6769,16 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
   сверки). Запустить собранную папку со своим `--user-dir`, `--shot=<png> --shot-delay=8`. Готово: в сессионном логе
   Shipping нет строк `[DEBUG]` и `[TRACE]`, есть `session end: clean shutdown`, кадр посмотрен. Контрольная ветка есть в
   сверке: до правки лог Shipping держал `[DEBUG][vfs] vfs: not found`.
+  **Сделано (2026-12-01) — сверкой, до того как писался этот шаг.** Запуск уже был: абзац «Сделано (2026-11-30): пороги
+  логирования в Shipping» в конце сверки 11.2 (`3d9cdbd2`) — сборка с ключом на дереве с правкой `Log.cpp`, в рабочей
+  папке той сессии (`dist_run2`), `dist/` и `dist_symbols/` — 60 записей, 0 изменений, `x64\Cook` и `x64\Shipping`
+  пересобраны без ключа. Нового запуска нет: код после `3d9cdbd2` не менялся (`53d77c6f`, `da1cefb9`, `b7240472` — план
+  и `tools/plan_status.py`). Перепроверены артефакты, не отчёт: лог `session_20261130_190701_64472_shipping.log` — 0
+  `[DEBUG]`, 0 `[TRACE]`, 0 Error и Fatal, 282 `[INFO]`, `boot: test_cube 0.1.0 -- data/levels/wind_test.json (play)`,
+  `session end: clean shutdown ... dropped=0`; контроль — тот же запуск с `--log-level=debug`
+  (`session_20261130_190727_71940_shipping.log`): 706 `[DEBUG]`, из них 7 `[DEBUG][physics]` и 10 `[DEBUG][vfs]` — строки в коде
+  есть, их не пускает порог. Кадр `first.png` посмотрен: пляж wind_test, 15:00, окно первой настройки графики
+  («measuring High...»). Не покрыто: ничего.
 - **R17.3. Игрок у штурвала в Debug** (тип D и аудит). Не покрыто с R6 и R13.5: камера у штурвала живьём не снималась.
   Свой редактор Debug на отдельном столе и своём порту: `--editor --level=data/levels/wind_test.json
   --mcp-port=<свободный> --rt-audit=120`; через MCP `play`, затем за руль по дороге скриптов (`player.test*`,
