@@ -26,6 +26,7 @@ $b=[IO.File]::ReadAllBytes((Resolve-Path $f).Path);$lf=0;$cr=0;for($i=0;$i -lt $
   also Shipping, Development and Cook. `/p:TcThreadChecks=true` compiles the thread-role checks into Release_Editor
   (`TC_THREAD_CHECKS=1`; `--thread-check-selftest` proves them on); switching it rebuilds the configuration whole.
 - Before a commit: `python tools/check_logging.py`, `check_render_knobs.py`, `check_gpu_alloc.py`, `check_file_io.py`,
+  `check_queue.py` (`ExecuteCommandLists` only in `sources/rhi/`; else `// rhi-ok: <why>`),
   `check_threads.py` (a `.detach()` says where its exceptions are caught: `// detached-ok: <where>`; a
   `CreateThread`/`_beginthreadex` start: `// thread-ok: <where>`), `check_layers.py` (an include goes only down the
   layers of `docs/architecture_review_plan.md` section 4; today's exceptions are `tools/arch_layers_allow.txt`, which

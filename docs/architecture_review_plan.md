@@ -6671,6 +6671,7 @@ sha256 до и после равны, `dist/` и `dist_symbols/` репозит�
 
 ```
 python tools/check_logging.py ; python tools/check_render_knobs.py ; python tools/check_gpu_alloc.py ; python tools/check_file_io.py
+python tools/check_queue.py
 python tools/check_shaders.py
 python tools/dist/check_gate.py
 x64\Release\test_cube.exe --physics-gate
@@ -6997,6 +6998,14 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
   только комментарии).
   Исправлено 2026-11-30 по отзыву исполняющей сессии: прежний текст велел перевести самопроверки на RHI и проверить
   `frame.rhiThread` 1 и 0 — у них нет ни `Renderer`, ни потока RHI.
+  **Сделано (2026-12-01).** Новый `tools/check_queue.py` (не правило в `check_gpu_alloc.py`: тот о памяти):
+  `ExecuteCommandLists(` вне `sources/rhi/` — находка, если строка не говорит `// rhi-ok: <почему>`; текст комментариев
+  не считается; `--selftest` — пять посаженных строк (вызов, вызов в `//` и в `/* */`, вызов с причиной, пометка без
+  причины). Контроль — само дерево до пометок: две находки, `RtSmoke.cpp:140` и `HzbCullSelfTest.cpp:620`; после
+  пометок «its own device and queue (--rt-smoke / --hzb-cull-selftest runs instead of the app)» — 0; самопроверка 5 из
+  5. Строка скрипта — в `AGENTS.md` (Before a commit) и в 11.5. Самопроверки работают как до (изменились только
+  комментарии): `--hzb-cull-selftest` — «PASS 21 cases, gpu == cpu mirror», `--rt-smoke` — `rt_smoke.txt` «PASS
+  tier=12». Вызовов в `sources/rhi/` — четыре, все на дороге RHI. Не покрыто: ничего.
 - **R18.3. 10.2.10 — заначка контекстов потока.** `rendering/core/RenderContextPool.cpp:33-40`: `ResetForFrame` пуст,
   вызов `TrimTLS(8)` закомментирован, `TrimTLS` никто не зовёт — до 64 контекстов оседают в `thread_local` каждого
   рабочего потока. Измерить на `--scene-stress=150` (`--memreport`, счётчик контекстов по потокам). Заначка стоит на

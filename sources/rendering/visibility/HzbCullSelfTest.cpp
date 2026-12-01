@@ -617,7 +617,7 @@ int RunHzbCullSelfTest()
     cl->Close();
     {
         ID3D12CommandList* lists[] = { cl.Get() };
-        queue->ExecuteCommandLists(1, lists);
+        queue->ExecuteCommandLists(1, lists); // rhi-ok: its own device and queue (--hzb-cull-selftest runs instead of the app)
         queue->Signal(fence.Get(), 1);
         if (fence->GetCompletedValue() < 1)
         {

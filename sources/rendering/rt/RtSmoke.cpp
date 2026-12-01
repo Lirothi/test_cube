@@ -137,7 +137,7 @@ int RunRtSmoke(const char* outPath)
     UINT64 fenceValue = 0;
     auto submitAndWait = [&]() {
         ID3D12CommandList* lists[] = { cl4.Get() };
-        queue->ExecuteCommandLists(1, lists);
+        queue->ExecuteCommandLists(1, lists); // rhi-ok: its own device and queue (--rt-smoke runs instead of the app)
         const UINT64 value = ++fenceValue;
         queue->Signal(fence.Get(), value);
         if (fence->GetCompletedValue() < value) {
