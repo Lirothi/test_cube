@@ -9,6 +9,9 @@ that drives it to zero or watches it. Read-only; prints to stdout.
     python tools/arch_metrics.py                       # everything (a few seconds)
     python tools/arch_metrics.py --mechanic <commit>.. # what a commit touched, by subfolder (section 9.4)
     python tools/arch_metrics.py --root <tree>         # another tree, e.g. `git archive <commit> | tar -x -C <tree>`
+    python tools/arch_metrics.py --fields rendering/shadows/ShadowGpuData.h ShadowGpuData
+                                                       # a class's fields by the .cpp files that read and write them
+                                                       # (R19.0, R20.0: where a class is cut into types)
 
 The include graph and the layer table are tools/check_layers.py's.
 """
@@ -337,6 +340,160 @@ def function_range(code, name):
     return None
 
 
+FUNCTION_HEAD_RE = re.compile(r"\)\s*((const|noexcept|override|final)\s*)*(->\s*[\w:<>,\*&\s]+)?$")
+WRITE_AFTER_RE = re.compile(r"^\s*(\[[^\]]*\]\s*)*((\.|->)\w+\s*(\[[^\]]*\]\s*)*)*"
+                            r"(=(?!=)|\+=|-=|\*=|/=|\|=|&=|\^=|<<=|>>=|\+\+|--|"
+                            r"(\.|->)(push_back|emplace_back|emplace|clear|resize|reserve|assign|insert|erase|reset|Reset|"
+                            r"fill|swap|pop_back|Attach|ReleaseAndGetAddressOf|GetAddressOf|Release)\s*\()")
+WRITE_BEFORE_RE = re.compile(r"(\+\+|--|(?<![&\w)\]])&|std::swap\(|std::exchange\()\s*$")
+
+
+def strip_nested(text, open_ch, close_ch):
+    """`text` with every balanced open_ch..close_ch group removed, innermost first."""
+    rx = re.compile(re.escape(open_ch) + r"[^" + re.escape(open_ch + close_ch) + r"]*" + re.escape(close_ch))
+    while True:
+        stripped = rx.sub(" ", text)
+        if stripped == text:
+            return text
+        text = stripped
+
+
+def class_fields(code, cls):
+    """[(name, line index, access)] of the data members a class declares at column 0 directly (not its nested structs'
+    and not static or constexpr ones)."""
+    start = next((i for i, l in enumerate(code) if re.match(r"^class\s+" + cls + r"\b", l) and ";" not in l), None)
+    if start is None:
+        return []
+    end = next((i for i in range(start + 1, len(code)) if code[i].startswith("};")), len(code) - 1)
+    fields = []
+    depth = 0
+    stmt = ""
+    stmt_line = start
+    access = "private"
+    for i in range(start, end + 1):
+        for ch in LITERAL_RE.sub('""', code[i]):
+            if ch == "{":
+                depth += 1
+                if depth >= 2:
+                    stmt += ch
+                continue
+            if ch == "}":
+                depth -= 1
+                if depth >= 1:
+                    stmt += ch
+                if depth == 1 and FUNCTION_HEAD_RE.search(stmt[:stmt.find("{")].strip()):
+                    stmt = ""  # an inline method's body ended
+                continue
+            if depth == 1 and ch == ";":
+                fields += [(name, stmt_line, access) for name in declared_names(stmt)]
+                stmt = ""
+            elif depth == 1 and ch == ":" and stmt.strip() in ("public", "private", "protected"):
+                access = stmt.strip()
+                stmt = ""
+            elif depth >= 1:
+                if not stmt.strip():
+                    stmt_line = i
+                stmt += ch
+        stmt += " "
+    return fields
+
+
+def declared_names(stmt):
+    """The member names a class-scope declaration statement declares ([] for a method, a type, a static, a using)."""
+    s = stmt.strip()
+    if not s or re.match(r"(using|typedef|friend|static|template|struct|class|enum|union|constexpr|inline\s+static)\b", s):
+        return []
+    s = strip_nested(strip_nested(strip_nested(s, "<", ">"), "{", "}"), "[", "]")
+    if "(" in s.split("=")[0]:
+        return []  # a method
+    s = strip_nested(s, "(", ")")  # an initialiser's call: `x_ = float3(0, 0, 0)` is one name
+    names = []
+    for part in s.split(","):
+        part = re.sub(r":\s*\d+\s*$", "", part.split("=")[0]).strip()  # a bit-field's width, an initialiser
+        m = re.search(r"(\w+)\s*$", part)
+        if m and not m.group(1)[0].isdigit() and not re.fullmatch(r"(const|volatile|mutable|unsigned|signed|int|float|bool|char|long|short|double)", m.group(1)):
+            names.append(m.group(1))
+    return names
+
+
+def method_at(code, cls):
+    """[method name or None] per line: the `cls::method` whose definition a line lies in (approximate: a definition at
+    column 0 runs until the next one)."""
+    head = re.compile(r"^[^\s#/].*\b" + cls + r"::(~?\w+)\s*\(")
+    other = re.compile(r"^[^\s#/}{]")
+    owner = []
+    current = None
+    for line in code:
+        m = head.match(line)
+        if m:
+            current = m.group(1)
+        elif other.match(line) and not line.startswith(("namespace", "static_assert")):
+            current = None if "(" in line and ";" not in line else current
+        owner.append(current)
+    return owner
+
+
+def field_uses(tree, header_rel, cls):
+    """(files, {file: short name}, [(field, declaration line, access, {file: (reads, writes, {method})})]) of a class
+    declared in `header_rel`: the header and every .cpp defining one of its methods. A write is an assignment, ++/--,
+    a mutating container call or the address taken (a regex: an order of magnitude)."""
+    code = tree.code[header_rel]
+    fields = class_fields(code, cls)
+    defines = re.compile(r"^[^\s#/].*\b" + cls + r"::~?\w+\s*\(")  # a definition at column 0, not a call
+    files = [header_rel] + sorted(rel for rel in tree.code if rel.endswith(".cpp")
+                                  and any(defines.search(l) for l in tree.code[rel]))
+    short = {rel: rel.split("/")[-1].replace(cls, "").replace(".cpp", "").strip("_") or "(main)" for rel in files}
+    short[header_rel] = "(header)"
+    owners = {rel: method_at(tree.code[rel], cls) for rel in files}
+    rows = []
+    for name, line, access in fields:
+        rx = re.compile(r"(?<![\w.>:])" + re.escape(name) + r"\b")
+        use = {}
+        for rel in files:
+            r = w = 0
+            methods = set()
+            for k, text in enumerate(tree.code[rel]):
+                if rel == header_rel and k == line:
+                    continue  # its declaration
+                text = LITERAL_RE.sub('""', text)
+                for m in rx.finditer(text):
+                    if WRITE_AFTER_RE.match(text[m.end():]) or WRITE_BEFORE_RE.search(text[:m.start()]):
+                        w += 1
+                    else:
+                        r += 1
+                    methods.add(owners[rel][k] or "?")
+            if r or w:
+                use[rel] = (r, w, methods)
+        rows.append((name, line, access, use))
+    return files, short, rows
+
+
+def print_fields(tree, header_rel, cls):
+    """Architecture plan R19.0 / R20.0 (12.0, p. 6): every field of `cls`, the files that read and write it, and the
+    methods there -- the boundary of the types a class is cut into."""
+    if header_rel not in tree.code:
+        print(f"arch_metrics: no {header_rel} under sources/")
+        return 1
+    files, short, rows = field_uses(tree, header_rel, cls)
+    section(f"Fields of {cls} ({len(rows)}) by the files that read (r) and write (w) them")
+    print("  files: " + ", ".join(f"{short[rel]} = {rel}" for rel in files))
+    groups = collections.defaultdict(list)
+    for row in rows:
+        cpp = [rel for rel in row[3] if rel != header_rel]
+        groups[len(cpp)].append(row)
+    for n in sorted(groups):
+        title = {0: "in no .cpp (the header's inline methods, or unused)", 1: "in one .cpp"}.get(n, f"in {n} .cpp files")
+        print(f"\n  -- {title}: {len(groups[n])}")
+        for name, line, access, use in sorted(groups[n], key=lambda r: ([short[x] for x in r[3]], r[0])):
+            where = "  ".join(f"{short[rel]} r{r}w{w}" for rel, (r, w, _) in use.items())
+            methods = sorted({m for rel, (_, _, ms) in use.items() if rel != header_rel for m in ms})
+            note = "" if name.endswith("_") else "  (no trailing _: counts may hold other names)"
+            print(f"    {name:34s} {access[:4]} :{line + 1:<5d} {where}{note}")
+            if n >= 2:
+                print(f"      methods: {', '.join(methods)}")
+    return 0
+
+
 def print_counters(tree):
     section("5. Counters of section 11 (the step that moves each)")
     rows = []
@@ -450,6 +607,11 @@ def main(argv):
     if argv and argv[0] == "--mechanic":
         mechanic(argv[1:])
         return 0
+    if argv and argv[0] == "--fields":
+        if len(argv) != 3:
+            print("usage: arch_metrics.py --fields <header under sources/> <class>")
+            return 2
+        return print_fields(Tree(REPO), argv[1], argv[2])
     started = time.perf_counter()
     root = REPO
     if "--root" in argv:

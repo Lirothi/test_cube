@@ -7231,6 +7231,53 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
   - **R19.0 — таблица полей.** Скрипт: поле → в каких из шести файлов R8.3 оно читается и пишется. Таблица в «Сделано»:
     поля одного файла, двух, общие. Это и есть граница типов; у поля, общего для отсечения и отрисовки, назвать
     владельца — второй получает `const&`.
+    **Сделано (2026-12-01).** Инструмент — `python tools/arch_metrics.py --fields <заголовок> <класс>`: каждое поле
+    класса, файлы, которые его читают (r) и пишут (w), и методы там. Запись — присваивание, `++`/`--`, меняющий вызов
+    контейнера, взятый адрес; это регулярное выражение, то есть порядок величины. Тем же инструментом делается R20.0
+    (`VirtualShadowMap` — 181 поле). Разбор полей сверен грубым сканом (каждое `имя_` на отступе класса): оба дают 261
+    поле (план считал ~256: строка `a_, b_` — одна).
+    Таблица по файлам R8.3, кроме главного `ShadowGpuData.cpp`:
+    - только главный — 43;
+    - один файл — 116 (Cull 42, Tessy 33, Draw 27, Camera 13, Validation 1);
+    - два — 80 (Camera+Cull 27, Cull+Validation 16, Cull+Draw 14, Cull+Tessy 13, Draw+Tessy 7, Camera+Tessy 3);
+    - три — 18 (Camera+Cull+Tessy 9, Cull+Draw+Tessy 6, Camera+Draw+Tessy 2, Camera+Cull+Validation 1);
+    - четыре — 4.
+    Главный файл трогает почти каждое поле: `Rebuild` создаёт, `Reset` чистит, `EnsureShaderResources` заводит
+    материалы. Это переезжает вместе с полем в его тип (свой `Reset`, свой этап `Rebuild`, R19.6), поэтому владелец
+    определяется по смыслу поля (семейство имён), а не по файлу. Типы, сколько полей у каждого и сколько он читает
+    чужих (`const&`):
+    - **Validator** (R19.1) — 17 полей: `val*`. Читает `indirectArgs_` (Cull) и `camArgs_` (Camera).
+    - **Tessy** (R19.2) — 54: `tessy*` таблиц, DAG и атласа, плюс `tessyCamDeferred_` и `tessyCameraCullMat_` (их
+      заводит и пишет атлас). Читает 12 полей GpuScene (группы, мега-буфер), 7 Camera, 6 Cull (виды, списки) и 5 Draw.
+    - **Camera** (R19.3) — 44: `cam*`, `cmd*`, `gbuffer*`, `tessyGbuf*`, `tessyCam*`, `tessyRun*`, `tessyVgRun*`,
+      `vgCamCount_`, `perGroupVgCam_`. Читает 7 полей Cull, 7 GpuScene и 5 Tessy.
+    - **Draw** (R19.4) — 32: `drawTable*`, `groupMask*`, `indirectShadow*Mat_`, `masked*`, `localCompact*`,
+      `localSplitFrame_`, `tessyAtlasFrame_`, `tessyAtlasMesh*Mat_`. Читает 16 полей GpuScene, 11 Cull и 1 Tessy.
+    - **Cull** (R19.5) — 40: `cull*`, `indirectArgs*`, `indirectCounts_`, списки видимых, `local(Static)Args/Counts_`,
+      `deferred*`, `hzb*` (с `hzbStats*`: это статистика отсечений и теней, и камеры), `cascadeHzb_`,
+      `cullCastersThisFrame_`, виды (`*ViewFrustum*`, `*ViewDag_`, `*ViewRect_`). Читает 30 полей Camera, 23 Tessy, 20
+      GpuScene, 16 Validator и 7 Draw.
+    - **GpuScene** (R19.6) — 74: экземпляры, границы, группы мешей, LOD, мега-буфер, ветер, подвижные локальных
+      теней, флаги сборки.
+    Граница видна в двух местах:
+    1. **`PrepareCullPass` — точка взвода кадра.** Он пишет кадровые метки чужих проходов: 15 полей Validator (снимок
+       для сверки), 12 Camera (`tessyGbufRows_`, `tessyCamSplit_`, `cmdMerge_`...), 9 Tessy (`tessySunFrame_`,
+       `tessyViewMode_`...) и 4 Draw. Метка — поле прохода, который её читает. В разрезе каждая группа меток становится
+       одним вызовом в тип-владелец за кадр (`Arm`), а не записью в чужое поле.
+    2. **`EnsureMegaBuffer`** лежит в `_Draw.cpp`, а заводит мега-буфер, который читают и Cull, и Tessy. В R19.4 он
+       переезжает в GpuScene.
+    Владельцы полей, общих для отсечения и отрисовки (Cull+Draw — 14 полей и ещё 10 вместе с Tessy):
+    - выходы отсечения — `indirectArgs_`, `indirectArgsB_`, `visibleList_`, `visibleListB_`, `staticVisibleList_`,
+      `localArgs_`, `localCounts_`, `localStaticArgs_`, `localStaticCounts_`, `cullUav_`, `cpuViewRect_`: владелец
+      Cull, Draw получает `const&`;
+    - материалы и таблицы отрисовки (`localCompactMat_`, `tessyAtlasMesh*Mat_`, `drawTable*`): владелец Draw, Cull
+      только проверяет, заведены ли они (`const&`);
+    - метки `localSplitFrame_`, `localCompactFrame_`, `localCompactViews_`, `tessyAtlasFrame_`: владелец Draw, ставит
+      их `PrepareCullPass` (п. 1);
+    - геометрия и счёт (`instances_`, `count_`, `num*Groups_`, `groupMesh_`, `mega*`): владелец GpuScene, обоим
+      `const&`.
+    Самая толстая связь — Cull читает 30 полей Camera: общий проход отсечения пишет и списки камеры. По R19.3 они
+    уходят к Camera, а отсечение получает их одной структурой привязок. Не покрыто: ничего.
   - **R19.1 — валидатор отсечения** (`ShadowGpuData_Validation.cpp`, 261 строка): самый малый и отдельный, на нём
     отработать приём 12.0, п. 6.
   - **R19.2 — таблицы и проходы Tessy** (`_Tessy.cpp`, 772). **R19.3 — косвенный G-буфер камеры** (`_Camera.cpp`, 636):
