@@ -6972,6 +6972,19 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
   Добавлено R18.0 (10.2.7): та же функция на потоке окна доставляет посланные сообщения, как `RhiQueue::WaitFor`
   (`MsgWaitForMultipleObjectsEx(..., QS_SENDMESSAGE, 0)` и `PeekMessageW(PM_NOREMOVE | PM_QS_SENDMESSAGE)`; посланные
   в очередь остаются насосу цикла).
+  **Сделано (2026-12-01).** Ожидание вынесено из безымянного пространства `FrameScheduler.cpp` в
+  `rhi/FenceWait.h/.cpp`: `rhi::WaitFenceReached(fence, evt, target, sliceMs, onSlice)`. Цикл: значение достигнуто —
+  выход; иначе `MsgWaitForMultipleObjectsEx(QS_SENDMESSAGE)`; пробуждение без значения — `SetEventOnCompletion(target)`
+  заново и ждать дальше; посланное сообщение — `PeekMessageW(PM_NOREMOVE | PM_QS_SENDMESSAGE)`; истёкший ломтик — отчёт
+  о зависании (`onSlice`, прежнее тело `WaitFenceOrReport` без изменений, внутри лямбды); `WAIT_FAILED` — выход, как
+  раньше. `WaitFenceOrReport` теперь зовёт его (дифф `FrameScheduler.cpp` — 6 строк). Гейт — `tools/profiler_regression`,
+  случай `FenceWaitReachesItsValue` на WARP: событие взведено для 1, ожидание 2, другой поток сначала шлёт окну
+  ждущего потока `SendMessageTimeout(WM_NULL, 2 с)`, через 300 мс — сигнал 2. С правкой: «returned after 306 ms at
+  value 2; the sent message delivered after 0 ms», PASS. Контроли (scratchpad `ctl_fencewait.ps1`, файл возвращён
+  побайтно): без перепроверки — «returned after 0 ms at value 1», FAIL; `WaitForSingleObject` вместо `MsgWait...` —
+  «the sent message NOT delivered after 2002 ms», FAIL (ожидание значения при этом проходит). Debug, Release_Editor и
+  Release собраны без предупреждений; живые прогоны R17.7 после правки (Release и Debug с GBV) ждут кадр уже через
+  неё. Не покрыто: ничего.
 - **R18.2. 10.2.9 — подача списков мимо RHI: правило в скрипте.** `rendering/rt/RtSmoke.cpp:140` и
   `rendering/visibility/HzbCullSelfTest.cpp:620` зовут `queue->ExecuteCommandLists` сами, и по праву: обе самопроверки
   запускаются вместо приложения (`app/BootTools.cpp:392` и `:399`), создают своё устройство (`D3D12CreateDevice`,

@@ -1,6 +1,9 @@
 #include "core/profiling/Profiler.h"
 #include "core/logging/Log.h"
+#include "rhi/FenceWait.h" // R18.1
 #include <d3d12sdklayers.h>
+#include <chrono>
+#include <thread>
 #include <dxgi1_6.h>
 #include <atomic>
 #include <barrier>
@@ -395,6 +398,49 @@ void GpuTests(Profiler& p) {
     }
     Check(findings == 0, "D3D12 debug layer + GBV: no warnings or errors");
 }
+
+// Architecture plan R18.1 (review 10.2.5 and 10.2.7): rhi::WaitFenceReached, the frame scheduler's wait, on WARP.
+// (1) A wake of the shared event that another value set does not end the wait: the event is set for 1, the wait is
+// for 2, a thread signals 2 after 300 ms. (2) While it waits, a message another thread SENDS to this thread's window is
+// delivered (DXGI does that from Present): the sender's SendMessageTimeout returns at once, not at its 2 s timeout.
+void FenceWaitReachesItsValue() {
+    ComPtr<IDXGIFactory4> factory;
+    Hr(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory)));
+    ComPtr<IDXGIAdapter> warp;
+    Hr(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp)));
+    ComPtr<ID3D12Device> device;
+    Hr(D3D12CreateDevice(warp.Get(), D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&device)));
+    ComPtr<ID3D12Fence> fence;
+    Hr(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence)));
+    HANDLE evt = CreateEventW(nullptr, FALSE, FALSE, nullptr); // auto-reset, as FrameScheduler's
+    HWND window = CreateWindowExW(0, L"STATIC", L"fence wait", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, nullptr, nullptr);
+
+    Hr(fence->SetEventOnCompletion(1, evt)); // another wait's registration, already met: the event is set
+    Hr(fence->Signal(1));
+    Hr(fence->SetEventOnCompletion(2, evt)); // this wait's own
+    double sendMs = -1.0;
+    BOOL delivered = FALSE;
+    std::thread other([&] {
+        const auto s0 = std::chrono::steady_clock::now();
+        DWORD_PTR result = 0;
+        delivered = SendMessageTimeoutW(window, WM_NULL, 0, 0, SMTO_NORMAL, 2000, &result) != 0;
+        sendMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - s0).count();
+        Sleep(300);
+        fence->Signal(2);
+    });
+    const auto t0 = std::chrono::steady_clock::now();
+    int slices = 0;
+    rhi::WaitFenceReached(fence.Get(), evt, 2, 5000, [&] { ++slices; });
+    const double waitedMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const UINT64 reached = fence->GetCompletedValue();
+    other.join();
+    DestroyWindow(window);
+    CloseHandle(evt);
+    LOG_INFO(logging::LogCategory::Profiling, "fence wait: returned after {:.0f} ms at value {} ({} slices); the sent message "
+             "{} after {:.0f} ms", waitedMs, reached, slices, delivered ? "delivered" : "NOT delivered", sendMs);
+    Check(reached >= 2 && waitedMs >= 250.0 && slices == 0, "a wake set for another value does not end a fence wait (R18.1)");
+    Check(delivered && sendMs >= 0.0 && sendMs < 1000.0, "a fence wait delivers a message sent to its thread's window (R18.1)");
+}
 }
 
 int main() {
@@ -416,6 +462,7 @@ int main() {
         TraceStopsAtItsLimit(profiler);
         TracesKeepTheNewestTen(profiler);
         GpuTests(profiler);
+        FenceWaitReachesItsValue();
         ProfilerTestAccess::FlushWriter(profiler);
         TaskSystem::Get().Stop();
     } catch (const std::exception& e) {

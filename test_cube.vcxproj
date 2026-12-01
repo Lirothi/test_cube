@@ -538,6 +538,7 @@
     <ClCompile Include="sources/rendering/core/RenderContextPool.cpp" />
     <ClCompile Include="sources/rendering/core/DlssHandler.cpp" />
     <ClCompile Include="sources/rhi/FrameScheduler.cpp" />
+    <ClCompile Include="sources/rhi/FenceWait.cpp" />
     <ClCompile Include="sources/rhi/DeferredRelease.cpp" />
     <ClCompile Include="sources/rhi/Device.cpp" />
     <ClCompile Include="sources/rendering/core/GbvPassFilter.cpp" />
@@ -922,6 +923,7 @@
     <ClInclude Include="sources/rendering/core/DirectPassInputs.h" />
     <ClInclude Include="sources/rhi/MemGates.h" />
     <ClInclude Include="sources/rhi/FrameScheduler.h" />
+    <ClInclude Include="sources/rhi/FenceWait.h" />
     <ClInclude Include="sources/rhi/DeferredRelease.h" />
     <ClInclude Include="sources/rhi/Device.h" />
     <ClInclude Include="sources/rendering/core/GbvPassFilter.h" />

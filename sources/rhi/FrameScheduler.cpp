@@ -1,4 +1,5 @@
 #include "rhi/FrameScheduler.h"
+#include "rhi/FenceWait.h" // R18.1
 
 #include "core/Helpers.h"
 #include "core/profiling/Profiler.h"
@@ -30,11 +31,11 @@ void WaitFenceOrReport(ID3D12Fence* fence, HANDLE evt, UINT64 target, const char
 {
     static bool s_reported = false;
     constexpr DWORD kSliceMs = 4000;
-    for (;;)
+    // R18.1: the wait itself (the value re-checked after a wake, the sent messages delivered) is
+    // rhi::WaitFenceReached; a slice that expires lands here.
+    rhi::WaitFenceReached(fence, evt, target, kSliceMs, [&]
     {
-        const DWORD r = WaitForSingleObject(evt, kSliceMs);
-        if (r != WAIT_TIMEOUT) { return; }
-        if (s_reported) { continue; }
+        if (s_reported) { return; }
         s_reported = true;
         diag::ArtifactFile f("fence_stall.log", diag::ArtifactMode::Append);
         if (f)
@@ -87,7 +88,7 @@ void WaitFenceOrReport(ID3D12Fence* fence, HANDLE evt, UINT64 target, const char
                              : ((e.signalValue > (e.compute ? doneCmp : doneGfx)) ? "   (signal pending)" : ""));
             }
         }
-    }
+    });
 }
 } // namespace
 

@@ -40,6 +40,7 @@
     <ClCompile Include="..\sources\core\diagnostics\CrashHandler.cpp" />
     <ClCompile Include="..\sources\core\diagnostics\InvariantFailure.cpp" />
     <ClCompile Include="..\sources\rhi\GpuAlloc.cpp" />
+    <ClCompile Include="..\sources\rhi\FenceWait.cpp" />
     <ClCompile Include="..\sources\rendering\core\GpuProfiler.cpp" />
     <ClCompile Include="..\sources\rhi\TextureCreate.cpp" />
     <ClCompile Include="..\sources\rhi\BarrierTranslation.cpp" />

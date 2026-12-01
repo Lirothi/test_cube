@@ -1023,6 +1023,9 @@
     <ClCompile Include="sources/rhi/FrameScheduler.cpp">
       <Filter>sources\rhi</Filter>
     </ClCompile>
+    <ClCompile Include="sources/rhi/FenceWait.cpp">
+      <Filter>sources\rhi</Filter>
+    </ClCompile>
     <ClCompile Include="sources/rhi/DeferredRelease.cpp">
       <Filter>sources\rhi</Filter>
     </ClCompile>
@@ -2103,6 +2106,9 @@
       <Filter>sources\rhi</Filter>
     </ClInclude>
     <ClInclude Include="sources/rhi/FrameScheduler.h">
+      <Filter>sources\rhi</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/rhi/FenceWait.h">
       <Filter>sources\rhi</Filter>
     </ClInclude>
     <ClInclude Include="sources/rhi/DeferredRelease.h">
