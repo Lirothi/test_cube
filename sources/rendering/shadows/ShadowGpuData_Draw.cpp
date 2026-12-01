@@ -379,5 +379,9 @@ void ShadowGpuData::EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsCommandLi
         }
     }
     megaReady_ = true;
-    UploadTessyTables_(renderer, cl);
+    if (tessyTables_.Upload(renderer->GetDevice(), renderer->Declarations(), cl,
+                            { .ready = megaReady_, .vb = megaVB_.Get(), .vbBytes = megaVBBytes_, .ib = megaIB_.Get(), .ibBytes = megaIBBytes_ }))
+    {
+        EnsureTessyAtlasResources(renderer); // N4: once, fixed sizes
+    }
 }

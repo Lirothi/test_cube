@@ -646,7 +646,7 @@ public:
     using TessyMeshlet = TessyClusterTables::TessyMeshlet;
     using TessyClusterLod = TessyClusterTables::TessyClusterLod;
     // The tables, the mega buffers they index and their SRVs exist (a level with clusters, mega ready).
-    bool TessyReady() const { return tessyTables_.tessyReady_ && megaReady_; }
+    bool TessyReady() const { return tessyTables_.Ready() && megaReady_; }
     D3D12_CPU_DESCRIPTOR_HANDLE TessyClusterSrv() const { return TessySrv(0); }      // StructuredBuffer<TessyCluster>
     D3D12_CPU_DESCRIPTOR_HANDLE TessyVgSrv() const { return TessySrv(1); }           // StructuredBuffer<uint2> per virtual group
     D3D12_CPU_DESCRIPTOR_HANDLE MegaVertexRawSrv() const { return TessySrv(2); }     // ByteAddressBuffer
@@ -661,13 +661,13 @@ public:
     D3D12_CPU_DESCRIPTOR_HANDLE TessyDagGroupSrv() const { return TessySrv(8); }     // StructuredBuffer<uint4> per mesh group
     D3D12_CPU_DESCRIPTOR_HANDLE TessyDagLevelSrv() const { return TessySrv(9); }     // StructuredBuffer<uint4>
     D3D12_CPU_DESCRIPTOR_HANDLE TessyDagSphereSrv() const { return TessySrv(10); }   // StructuredBuffer<float4> per mesh group
-    std::uint32_t TessyDagGroups() const { return tessyTables_.tessyDagGroups_; }
-    std::uint32_t TessyDagClusters() const { return tessyTables_.tessyDagClusters_; }
-    std::uint32_t TessyClusterCount() const { return static_cast<std::uint32_t>(tessyTables_.tessyClusterCpu_.size()); }
+    std::uint32_t TessyDagGroups() const { return tessyTables_.DagGroups(); }
+    std::uint32_t TessyDagClusters() const { return tessyTables_.DagClusters(); }
+    std::uint32_t TessyClusterCount() const { return tessyTables_.ClusterCount(); }
     // Static caster groups drawn through clusters / all static caster groups (the "who is on which path" counter).
-    std::uint32_t TessyGroupsWithClusters() const { return tessyTables_.tessyGroupsWith_; }
-    std::uint32_t TessyGroupsTotal() const { return tessyTables_.tessyGroupsTotal_; }
-    std::uint64_t TessyBytes() const { return tessyTables_.tessyBytes_; }
+    std::uint32_t TessyGroupsWithClusters() const { return tessyTables_.GroupsWith(); }
+    std::uint32_t TessyGroupsTotal() const { return tessyTables_.GroupsTotal(); }
+    std::uint64_t TessyBytes() const { return tessyTables_.Bytes(); }
 
 private:
     // The unified instance buffer's read (and resting) state: the shadow / G-buffer vertex shaders and the culls read it, and
@@ -1172,9 +1172,8 @@ private:
     // N7: `dag` = the mesh's cluster DAG index buffer follows its LODs ([LOD0|LOD1|...|DAG]).
     struct MegaCopy { const Mesh* mesh = nullptr; UINT vbBytes = 0; UINT lodCount = 1; bool dag = false; };
     std::vector<MegaCopy> megaCopy_;
-    // Tessy N2: the CPU tables (BuildTessyTables_, after the mega layout) and their GPU homes (EnsureMegaBuffer).
-    void BuildTessyTables_(const std::unordered_map<const Mesh*, std::string>& meshPath);
-    void UploadTessyTables_(Renderer* renderer, ID3D12GraphicsCommandList* cl);
+    // Tessy N2: the CPU tables (tessyTables_.Build, after the mega layout) and their GPU homes (Upload, EnsureMegaBuffer).
+    std::unordered_map<const Mesh*, std::uint32_t> tessyDagBase_; // N7: a mesh's DAG IB in the mega IB (indices)
     D3D12_CPU_DESCRIPTOR_HANDLE TessySrv(UINT slot) const;
     TessyClusterTables tessyTables_; // R19.2a: the cluster tables, their GPU copies, upload and SRV heap
     UINT megaVBBytes_ = 0, megaIBBytes_ = 0, megaStride_ = 0;

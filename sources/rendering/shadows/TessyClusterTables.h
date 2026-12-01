@@ -1,11 +1,12 @@
 #pragma once
 
 // Architecture plan R19.2a (12.0, p. 6): Tessy's cluster tables (docs/tessy_plan.md N2, N6, N7) as a type of their own,
-// out of ShadowGpuData (R19.0's table) -- the records, the CPU tables BuildTessyTables_ fills beside the mega layout,
-// their GPU copies, the upload and the CPU heap of their SRVs. Diff 1 of 3: the records and the state, moved verbatim;
-// ShadowGpuData's methods still reach the state as `tessyTables_.tessyX_`.
+// out of ShadowGpuData (R19.0's table) -- the records, the CPU tables Build fills beside the mega layout, their GPU
+// copies, Upload and the CPU heap of their SRVs. ShadowGpuData holds one (`tessyTables_`) and forwards its Tessy* API.
 
 #include <cstdint>
+#include <functional>
+#include <string>
 #include <unordered_map>
 #include <vector>
 #include <DirectXMath.h>
@@ -22,6 +23,51 @@ class Mesh;
 class TessyClusterTables
 {
 public:
+    // What Build reads of the GPU scene: Rebuild's mega layout, just written.
+    struct BuildInputs
+    {
+        bool megaWanted;
+        std::uint32_t numMeshGroups;
+        std::uint32_t numStaticGroups;
+        const std::vector<const Mesh*>& groupMesh;                     // mesh-group id -> Mesh*
+        const std::vector<std::uint32_t>& groupLodMega;                // per virtual group, 4 uints: the mega LOD starts
+        const std::unordered_map<const Mesh*, std::uint32_t>& dagBase; // N7: a mesh's DAG IB in the mega IB (indices)
+        const std::function<bool(std::uint32_t)>& glassOnly;           // a static group that draws nothing anyway
+    };
+    // The mega buffers the tables index; their SRVs sit in the tables' heap (slots 2, 3).
+    struct MegaBuffers
+    {
+        bool ready;
+        ID3D12Resource* vb;
+        UINT vbBytes;
+        ID3D12Resource* ib;
+        UINT ibBytes;
+    };
+
+    void Build(const std::unordered_map<const Mesh*, std::string>& meshPath, const BuildInputs& in);
+    // GPU-idle (EnsureMegaBuffer's contract): the tables into DEFAULT-heap buffers, copied on `cl`, and their SRVs.
+    // True when they are up -- the caller then creates what hangs off them (the atlas resources).
+    bool Upload(ID3D12Device* dev, ResourceDeclarations decls, ID3D12GraphicsCommandList* cl, const MegaBuffers& mega);
+    D3D12_CPU_DESCRIPTOR_HANDLE Srv(UINT slot) const;
+    void Invalidate() { tessyReady_ = false; } // the mega buffers are being rebuilt: the tables follow (Upload)
+    void Reset()                               // a level unload: the CPU tables go (the GPU copies stay until replaced)
+    {
+        tessyReady_ = false;
+        tessyClusterCpu_.clear();
+        tessyVgCpu_.clear();
+        tessyMeshletsCpu_.clear();
+        tessyVertsCpu_.clear();
+        tessyTrisCpu_.clear();
+        tessyGroupsWith_ = tessyGroupsTotal_ = 0;
+    }
+    bool Ready() const { return tessyReady_; }
+    std::uint32_t DagGroups() const { return tessyDagGroups_; }
+    std::uint32_t DagClusters() const { return tessyDagClusters_; }
+    std::uint32_t ClusterCount() const { return static_cast<std::uint32_t>(tessyClusterCpu_.size()); }
+    std::uint32_t GroupsWith() const { return tessyGroupsWith_; }
+    std::uint32_t GroupsTotal() const { return tessyGroupsTotal_; }
+    std::uint64_t Bytes() const { return tessyBytes_; }
+
     struct TessyCluster
     {
         // shaders/shared/tessy_cluster.h (architecture plan R5.3): the fields, once for HLSL and C++.
@@ -44,6 +90,7 @@ public:
     };
     static_assert(sizeof(TessyClusterLod) == 48, "TessyClusterLod layout");
 
+private:
     std::vector<TessyCluster> tessyClusterCpu_;
     std::vector<DirectX::XMUINT2> tessyVgCpu_;    // per virtual group {first cluster, count}
     std::vector<TessyMeshlet> tessyMeshletsCpu_;  // N6: the clusters' meshlets (Mesh::ClusterLocalTables)
@@ -53,7 +100,6 @@ public:
     std::vector<DirectX::XMUINT4> tessyDagGroupCpu_;   // N7: per mesh group
     std::vector<DirectX::XMUINT4> tessyDagLevelCpu_;   // N7
     std::vector<DirectX::XMFLOAT4> tessyDagSphereCpu_; // N7e: per mesh group, around its DAG's spheres (object space)
-    std::unordered_map<const Mesh*, std::uint32_t> tessyDagBase_; // N7: a mesh's DAG IB in the mega IB (indices)
     std::uint32_t tessyDagGroups_ = 0, tessyDagClusters_ = 0;
     GpuResource tessyClusterLod_;
     GpuResource tessyDagGroup_;
