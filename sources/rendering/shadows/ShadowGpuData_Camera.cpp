@@ -59,7 +59,7 @@ ShadowGpuData::CamCullPostDecisions ShadowGpuData::PrepareCamCullPostPass(Render
     ctx.Use(camGbuf_.camArgsB_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.Use(camGbuf_.camVisibleListB_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.Use(camGbuf_.camDeferred_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ctx.Use(cull_.deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.Use(camGbuf_.camHzbCur_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     // A6: pass B's merged commands -- the decision RecordCamCullPost (expand) and the G-buffer B
     // pass (draws) both read.
@@ -94,15 +94,15 @@ ShadowGpuData::CamCullPostDecisions ShadowGpuData::PrepareCamCullPostPass(Render
         ctx.Use(tessyAtlas_.tessyAtlasArgs_.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     }
     EnsureHzbStatsReadback(ctx.renderer);
-    dec.stats = hzbStatsReadback_ != nullptr;
+    dec.stats = cull_.hzbStatsReadback_ != nullptr;
     if (dec.stats)
     {
-        ctx.Use(deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-        hzbStatsFrame_[f] = ctx.renderer->GetTotalFrameNumber(); // cross-frame state: the builder's
+        ctx.Use(cull_.deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+        cull_.hzbStatsFrame_[f] = ctx.renderer->GetTotalFrameNumber(); // cross-frame state: the builder's
     }
     ctx.NextPoint();
     dec.restore = ctx.usePoint ? *ctx.usePoint : 0u;
-    if (dec.stats) { ctx.Use(deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
+    if (dec.stats) { ctx.Use(cull_.deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
     return dec;
 }
 
@@ -110,7 +110,7 @@ void ShadowGpuData::RecordCamCullPost(Renderer* renderer, ID3D12GraphicsCommandL
 {
     if (!renderer || !cl || !dec.active) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
-    const std::uint32_t numCasters = cullCastersThisFrame_;
+    const std::uint32_t numCasters = cull_.cullCastersThisFrame_;
     const std::uint32_t numGroups = numVirtualGroups_;
 
     renderer->EmitPoint(cl, dec.base);
@@ -131,8 +131,8 @@ void ShadowGpuData::RecordCamCullPost(Renderer* renderer, ID3D12GraphicsCommandL
             rc.cbv[1] = cb1.gpu;
             rc.srvTable[0] = renderer->StageSrvUavTable({ BoundsReadSrv(f), casterGroup_.Srv(0), camGbuf_.perGroupVgCam_.Srv(f), CasterLodSrv(f),
                                                           casterFade_.Srv(f), camGbuf_.camHzbCurSrv_ }).gpu;
-            rc.uavTable[0] = renderer->StageSrvUavTable({ cullUav_[10 * render::kFrameCount + f], cullUav_[11 * render::kFrameCount + f],
-                                                          cullUav_[9 * render::kFrameCount + f], cullUav_[4 * render::kFrameCount + f] }).gpu;
+            rc.uavTable[0] = renderer->StageSrvUavTable({ cull_.cullUav_[10 * render::kFrameCount + f], cull_.cullUav_[11 * render::kFrameCount + f],
+                                                          cull_.cullUav_[9 * render::kFrameCount + f], cull_.cullUav_[4 * render::kFrameCount + f] }).gpu;
             rc.samplerTable[0] = D3D12_GPU_DESCRIPTOR_HANDLE{};
             camGbuf_.camCullPostMat_->Bind(cl, rc);
             // numthreads(8, 8, 1), x walks the deferred list: at most one entry per caster, and the
@@ -183,8 +183,8 @@ void ShadowGpuData::RecordCamCullPost(Renderer* renderer, ID3D12GraphicsCommandL
     renderer->EmitPoint(cl, dec.consume);
     if (dec.stats)
     {
-        cl->CopyBufferRegion(hzbStatsReadback_.Get(), static_cast<UINT64>(f) * kHzbStatsBytes,
-                             deferredCount_.buffer.Get(), static_cast<UINT64>(f) * deferredCount_.regionBytes, kHzbStatsBytes);
+        cl->CopyBufferRegion(cull_.hzbStatsReadback_.Get(), static_cast<UINT64>(f) * kHzbStatsBytes,
+                             cull_.deferredCount_.buffer.Get(), static_cast<UINT64>(f) * cull_.deferredCount_.regionBytes, kHzbStatsBytes);
     }
     renderer->EmitPoint(cl, dec.restore);
 }
@@ -192,7 +192,7 @@ void ShadowGpuData::RecordCamCullPost(Renderer* renderer, ID3D12GraphicsCommandL
 bool ShadowGpuData::GBufferIndirectReady() const
 {
     return eligibleCasterCount_ > 0 && camGbuf_.camArgs_.Valid() && camGbuf_.camVisibleList_.Valid() &&
-           cullMat_ && cullClearMat_ && numVirtualGroups_ > 0 && IndirectDrawReady();
+           cull_.cullMat_ && cull_.cullClearMat_ && numVirtualGroups_ > 0 && IndirectDrawReady();
 }
 
 bool ShadowGpuData::RecordIndirectGBufferDraws(Renderer* renderer, ID3D12GraphicsCommandList* cl,

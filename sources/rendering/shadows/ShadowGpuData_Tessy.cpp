@@ -62,14 +62,14 @@ void ShadowGpuData::RecordTessySunCull_(Renderer* renderer, ID3D12GraphicsComman
                                          0, nullptr);
         renderer->UAVBarrier(cl, tessyAtlas_.tessyAtlasCounter_.Get());
     }
-    renderer->UAVBarrier(cl, visibleList_.buffer.Get()); // the re-cull's appends, read by the kernel
+    renderer->UAVBarrier(cl, cull_.visibleList_.buffer.Get()); // the re-cull's appends, read by the kernel
     CullDecisions sun{};
     sun.localViews = dec.views;
     for (int i = 0; i < 4; ++i) { sun.tessyWind0[i] = dec.tessyWind0[i]; sun.tessyWind1[i] = dec.tessyWind1[i]; }
     sun.tessyAtlasDag = dec.tessySunDag; // the camera's cut (RecordTessyAtlasCull: kFlagCameraCut)
     for (int i = 0; i < 4; ++i) { sun.tessyDagCam[i] = dec.tessyDagCam[i]; }
     RecordTessyAtlasCull(renderer, cl, sun, kTessySunRowSet, dec.planeSrv, empty, dec.partitionSrv, dec.tileTexels);
-    renderer->UAVBarrier(cl, indirectArgs_.buffer.Get());
+    renderer->UAVBarrier(cl, cull_.indirectArgs_.buffer.Get());
     renderer->UAVBarrier(cl, tessyAtlas_.tessyAtlasVisible_.Get());
     renderer->UAVBarrier(cl, tessyAtlas_.tessyAtlasArgs_.Get());
 }
@@ -228,7 +228,7 @@ void ShadowGpuData::RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsComma
     // the cluster view (it culls nothing).
     const bool rectCull = tessy::g_clusterCull && (sun ? (partitionSrv.ptr != 0 && sunTexels > 0.0f)
                                                        : camera ? (byRun && camGbuf_.camHzbParams_.gCamViewRect[2] > 0)
-                                                                : viewRect_.Valid());
+                                                                : cull_.viewRect_.Valid());
     if (rectCull) { c.gFlags |= kFlagRectCull; }
     c.gRectSize.x = c.gRectSize.y = sun ? sunTexels : 0.0f;
     c.gRectCountAt = sun ? kTessySunCounterOffset + 16u : kTessyRectCulledOffset;
@@ -259,18 +259,18 @@ void ShadowGpuData::RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsComma
     rc.cbv[1] = cb1.gpu;
     // A volatile table has no holes: the placeholders the cull uses where a frame has no pyramid / no run table.
     const D3D12_CPU_DESCRIPTOR_HANDLE prevHzb = (camHzb && camGbuf_.camHzbPrevSrv_.ptr != 0) ? camGbuf_.camHzbPrevSrv_ : renderer->GetDeferredForFrame().shadowSRV;
-    rc.srvTable[0] = renderer->StageSrvUavTable({ InstanceReadSrv(f), sun ? frustumSrv : viewFrustums_.Srv(f), TessyClusterSrv(), TessyVgSrv(), GroupLodMegaSrv(),
+    rc.srvTable[0] = renderer->StageSrvUavTable({ InstanceReadSrv(f), sun ? frustumSrv : cull_.viewFrustums_.Srv(f), TessyClusterSrv(), TessyVgSrv(), GroupLodMegaSrv(),
                                                   camGbuf_.tessyVgRun_.Valid() ? camGbuf_.tessyVgRun_.Srv(f) : TessyVgSrv(), // read by the camera's runs alone
                                                   prevHzb, TessyClusterLodSrv(), TessyDagGroupSrv(), CasterLodSrv(f),
                                                   TessyDagLevelSrv(), TessyDagSphereSrv(),
-                                                  viewDag_.Valid() ? viewDag_.Srv(f) : TessyDagSphereSrv(), // N7e: t12
+                                                  cull_.viewDag_.Valid() ? cull_.viewDag_.Srv(f) : TessyDagSphereSrv(), // N7e: t12
                                                   // t13: the runs' command order, read by the camera's runs alone
                                                   camGbuf_.tessyRunCmds_.Valid() ? camGbuf_.tessyRunCmds_.Srv(f) : TessyVgSrv(),
                                                   // t14 / t15: tessy.clusterCull's matrices -- the partitions (the sun's
                                                   // row set), the lamps' views (placeholders where unread)
                                                   partitionSrv.ptr != 0 ? partitionSrv : TessyVgSrv(),
-                                                  viewRect_.Valid() ? viewRect_.Srv(f) : TessyVgSrv() }).gpu;
-    rc.uavTable[0] = renderer->StageSrvUavTable({ cullUav_[kArgsSet[rowSet] * render::kFrameCount + f], cullUav_[kListSet[rowSet] * render::kFrameCount + f],
+                                                  cull_.viewRect_.Valid() ? cull_.viewRect_.Srv(f) : TessyVgSrv() }).gpu;
+    rc.uavTable[0] = renderer->StageSrvUavTable({ cull_.cullUav_[kArgsSet[rowSet] * render::kFrameCount + f], cull_.cullUav_[kListSet[rowSet] * render::kFrameCount + f],
                                                   TessyAtlasDescriptor(f, 0u), TessyAtlasDescriptor(f, 1u), TessyAtlasDescriptor(f, 2u),
                                                   TessyAtlasDescriptor(f, 3u), TessyAtlasDescriptor(f, 6u) }).gpu;
     rc.samplerTable[0] = D3D12_GPU_DESCRIPTOR_HANDLE{};

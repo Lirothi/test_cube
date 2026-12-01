@@ -57,7 +57,7 @@ bool ShadowGpuData::IndirectDrawReady() const
 {
     return draws_.indirectShadowMat_ && draws_.indirectShadowMat_->GetPipelineState() &&
            count_ > 0 && numMeshGroups_ > 0 && !groupMesh_.empty() &&
-           indirectArgs_.Valid() && visibleList_.Valid() && instances_.Valid();
+           cull_.indirectArgs_.Valid() && cull_.visibleList_.Valid() && instances_.Valid();
 }
 
 bool ShadowGpuData::RecordIndirectShadowDraws(Renderer* renderer, ID3D12GraphicsCommandList* cl,
@@ -73,9 +73,9 @@ bool ShadowGpuData::RecordIndirectShadowDraws(Renderer* renderer, ID3D12Graphics
     ID3D12CommandSignature* sig = renderer->RhiDevice().DrawIndexedCommandSignature();
     if (!sig) { return false; }
     // S5b: pass B's pair has cascade rows only, laid out exactly like the main pair's first rows.
-    if (passB && (viewSlot >= render::CascadeHzb::kCascades || !indirectArgsB_.Valid() || !visibleListB_.Valid())) { return false; }
-    const UavRing& args = passB ? indirectArgsB_ : indirectArgs_;
-    const UavRing& list = passB ? visibleListB_ : visibleList_;
+    if (passB && (viewSlot >= render::CascadeHzb::kCascades || !cull_.indirectArgsB_.Valid() || !cull_.visibleListB_.Valid())) { return false; }
+    const UavRing& args = passB ? cull_.indirectArgsB_ : cull_.indirectArgs_;
+    const UavRing& list = passB ? cull_.visibleListB_ : cull_.visibleList_;
 
     // Bind the depth-only indirect PSO + root args: b1 = light viewProj, t0 = instance buffer
     // SRV for this frame's region. C2: with masked groups present, the masked PSO also reads
@@ -113,7 +113,7 @@ bool ShadowGpuData::RecordIndirectShadowDraws(Renderer* renderer, ID3D12Graphics
 
     // Slot 1 = this frame's visible-list region as a per-instance stream; each draw's
     // StartInstanceLocation (baked by the cull) offsets into it.
-    const UavRing& visible = staticRows ? staticVisibleList_ : list; // S7: the static rows' own list
+    const UavRing& visible = staticRows ? cull_.staticVisibleList_ : list; // S7: the static rows' own list
     D3D12_VERTEX_BUFFER_VIEW visVBV{};
     visVBV.BufferLocation = visible.buffer->GetGPUVirtualAddress() +
                             static_cast<UINT64>(f) * visible.regionBytes;
@@ -138,8 +138,8 @@ bool ShadowGpuData::RecordIndirectShadowDraws(Renderer* renderer, ID3D12Graphics
         ibv.Format = megaIndexFormat_;
         cl->IASetIndexBuffer(&ibv);
         const std::uint32_t local = viewSlot - render::kShadowViewCascades;
-        const UavRing& cargs = staticRows ? localStaticArgs_ : localArgs_;     // S7
-        const UavRing& ccounts = staticRows ? localStaticCounts_ : localCounts_;
+        const UavRing& cargs = staticRows ? cull_.localStaticArgs_ : cull_.localArgs_;     // S7
+        const UavRing& ccounts = staticRows ? cull_.localStaticCounts_ : cull_.localCounts_;
         renderer->ExecuteIndirect(cl, sig, numVirtualGroups_, cargs.buffer.Get(),
             static_cast<UINT64>(f) * cargs.regionBytes +
                 static_cast<UINT64>(local) * numVirtualGroups_ * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS),
@@ -161,7 +161,7 @@ bool ShadowGpuData::RecordIndirectShadowDraws(Renderer* renderer, ID3D12Graphics
                 tctx.srvTable[0] = table;
                 const std::uint32_t row = (staticRows ? render::kShadowViewCeiling : 0u) + local;
                 // The mesh shader's triangle cull on the view's viewport (the face / spot rectangle, UpdateViewFrustums).
-                const float texels = viewSlot < cpuViewRect_.size() ? cpuViewRect_[viewSlot].size.x : 0.0f;
+                const float texels = viewSlot < cull_.cpuViewRect_.size() ? cull_.cpuViewRect_[viewSlot].size.x : 0.0f;
                 std::uint32_t texelBits;
                 std::memcpy(&texelBits, &texels, sizeof(texelBits));
                 tctx.constants[0] = { row, texels > 0.0f ? (tessy::g_vsmMsCull & 1u) : 0u, texelBits, texelBits };

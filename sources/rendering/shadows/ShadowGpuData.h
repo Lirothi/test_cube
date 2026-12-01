@@ -21,6 +21,7 @@
 #include "rendering/shadows/TessyAtlas.h"          // R19.2b: the Tessy atlas
 #include "rendering/shadows/CameraIndirectGBuffer.h" // R19.3: the camera's indirect G-buffer
 #include "rendering/shadows/IndirectShadowDraws.h"   // R19.4: the shadow draws
+#include "rendering/shadows/ShadowCull.h"            // R19.5: the per-frame culls
 #include "rendering/shadows/VirtualShadowMap.h" // vsm::kMaxMeshGroups (the per-group override table)
 #include "shaders/shared/shader_types.h"
 
@@ -85,26 +86,26 @@ public:
     // (threshold x LODDistanceFactor)^2, 0 = off. Once per frame from Scene, before the cull records.
     void SetLocalRadiusThreshold(const Math::float3& camPos, float thresholdSq)
     {
-        localCamPos_ = camPos;
-        localRadiusThresholdSq_ = thresholdSq;
+        cull_.localCamPos_ = camPos;
+        cull_.localRadiusThresholdSq_ = thresholdSq;
     }
     // One bit per cull view slot (render::kShadowViewCeiling of them, whole uint4s: shadow_cull_cs reads it as
     // uint4 gWindRigid[]).
-    using ViewMask = std::array<std::uint32_t, ((render::kShadowViewCeiling + 127u) / 128u) * 4u>;
+    using ViewMask = ShadowCull::ViewMask; // R19.5
     // render::g_localShadowWindRange: the local views whose light is past the range this frame -- their wind-only
     // casters are static for them (cached, drawn rigid). Once per frame from Scene, before the cull records.
-    void SetLocalWindRigid(const ViewMask& mask) { localWindRigid_ = mask; }
+    void SetLocalWindRigid(const ViewMask& mask) { cull_.localWindRigid_ = mask; }
     // Local-light plan S7 x Tessy N4: the local views that DRAW their static rows this frame (a cache miss fills the
     // pool, an uncached view draws them itself; a hit copies them in). The atlas cluster cull skips the rest's static
     // rows -- on a still frame nearly every view hits, and those rows held three quarters of its records.
-    void SetLocalStaticDrawn(const ViewMask& mask) { localStaticDrawn_ = mask; }
+    void SetLocalStaticDrawn(const ViewMask& mask) { cull_.localStaticDrawn_ = mask; }
     // Local-light shadow plan S9: how many cull views this frame actually uses -- VSM's whole prefix
     // (render::kVsmShadowViews) and, past it, up to the last occupied extra spot / point-face slot. The
     // clear and the cull walk only these (each view costs its row of args plus one frustum test per
     // caster); a slot past it is never drawn from. Clamped to [kVsmShadowViews, the rows the last Rebuild made].
     // Plan S9e: BuiltViewCount() -- render::MaxShadowViews() at that Rebuild; a capacity growth rebuilds.
     void SetActiveViewCount(std::uint32_t views);
-    std::uint32_t ActiveViewCount() const { return activeViews_; }
+    std::uint32_t ActiveViewCount() const { return cull_.activeViews_; }
     std::uint32_t BuiltViewCount() const { return builtViews_; }
 
     // Rung 0 / Step 4: record the GPU cull for this frame — a clear dispatch (init the per-
@@ -134,7 +135,7 @@ public:
         // Occlusion plan S5: ...and tests them against last frame's camera pyramid, deferring
         // the hidden ones (the previous pyramid was valid; the three S5 passes run).
         bool camHzb = false;
-        // Local-light plan S6a: the atlas local views' rows are compacted after the cull (localArgs_ / localCounts_)
+        // Local-light plan S6a: the atlas local views' rows are compacted after the cull (cull_.localArgs_ / cull_.localCounts_)
         // for one ExecuteIndirect per view; `localViews` = how many views from render::kShadowViewCascades.
         bool localCompact = false;
         std::uint32_t localViews = 0;
@@ -267,7 +268,7 @@ public:
     std::uint32_t CountCpuTailCasters(const std::vector<std::unique_ptr<RenderableObjectBase>>& objects) const;
     // Decided by PrepareCullPass; the S5b passes' builders read it (builders run serially, in
     // schedule order, so the cull's decision is final by the time they ask).
-    bool CascadeHzbCullThisFrame() const { return hzbCullThisFrame_; }
+    bool CascadeHzbCullThisFrame() const { return cull_.hzbCullThisFrame_; }
 
     // ---- Occlusion plan S4: the camera's indirect G-buffer -------------------------------------
     // The registry already holds every shadow caster's record (world, material params per submesh
@@ -305,7 +306,7 @@ public:
     bool FillGBufferCommandsForFrame(Renderer* renderer) { return camGbuf_.FillCommandsForFrame(renderer, groupGbuf_); }
     void RecordGBufferCommandExpand(Renderer* renderer, ID3D12GraphicsCommandList* cl, bool passB)
     {
-        camGbuf_.RecordCommandExpand(renderer, cl, passB, cullUav_.data());
+        camGbuf_.RecordCommandExpand(renderer, cl, passB, cull_.cullUav_.data());
     }
     // NO `InvalidateGroupMaterials()` HERE ANY MORE, and do not bring it back. It set a flag that
     // made the next UpdateForFrame run Rebuild -- which clears `megaReady_` with nothing to put it
@@ -344,9 +345,9 @@ public:
     CamCullPostDecisions PrepareCamCullPostPass(RenderGraphPassContext& ctx);
     void RecordCamCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl, const CamCullPostDecisions& dec);
     // The readout: this frame's deferred (weighted) and pass-B entries of frame N - kFrameCount.
-    std::uint32_t CamHzbDeferred() const { return hzbStats_[9]; }
-    std::uint32_t CamHzbDrawnB() const { return hzbStats_[10]; }
-    render::CascadeHzb& CascadeHzbRef() { return cascadeHzb_; }
+    std::uint32_t CamHzbDeferred() const { return cull_.hzbStats_[9]; }
+    std::uint32_t CamHzbDrawnB() const { return cull_.hzbStats_[10]; }
+    render::CascadeHzb& CascadeHzbRef() { return cull_.cascadeHzb_; }
     // Once per frame from Scene, after UpdateCascades and UpdateViewFrustums: this frame's
     // cascade light view-projections (forward-Z), whether the knob + mode want the test, and
     // the tile content size the pyramids are built over. Creates the pyramids on first use.
@@ -390,8 +391,8 @@ public:
     // Draws the camera row's records in colour into the bound scene colour + depth (Main_DebugDraw). `viewCB` = the
     // camera's G-buffer PerView (BuildGBufferViewCB). False when the view is off this frame.
     bool RecordTessyView(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB);
-    std::uint32_t HzbDeferred(unsigned c) const { return c < render::CascadeHzb::kCascades ? hzbStats_[c] : 0u; }
-    std::uint32_t HzbDrawnB(unsigned c) const { return c < render::CascadeHzb::kCascades ? hzbStats_[render::CascadeHzb::kCascades + c] : 0u; }
+    std::uint32_t HzbDeferred(unsigned c) const { return c < render::CascadeHzb::kCascades ? cull_.hzbStats_[c] : 0u; }
+    std::uint32_t HzbDrawnB(unsigned c) const { return c < render::CascadeHzb::kCascades ? cull_.hzbStats_[render::CascadeHzb::kCascades + c] : 0u; }
 
     // Step 4 (temporary): once, a few frames after the cull first runs, read back the GPU
     // InstanceCounts and compare per-view totals against a CPU frustum cull of the same
@@ -474,7 +475,7 @@ public:
     // Preserve that content-change signal through the next UpdateForFrame so VSM does not keep
     // cached pages rendered with the old alpha mask.
     void ForceContentRefreshNextFrame() { forceContentRefresh_ = true; }
-    std::uint32_t ViewFrustumCount() const { return viewFrustumCount_; }
+    std::uint32_t ViewFrustumCount() const { return cull_.viewFrustumCount_; }
     std::uint32_t MeshGroupCount() const { return numMeshGroups_; }
 
     // The shadow LOD curve the current caster tables were built with. Scene compares both values to
@@ -540,12 +541,12 @@ public:
     // compute (UAV) and consumed by ExecuteIndirect (Step 6) / the indirect VS (Step 5).
     // DEFAULT-heap, kFrameCount-region rings; unused (no descriptors) until Step 4. Region f
     // occupies [f*RegionBytes, (f+1)*RegionBytes). Getters return null / 0 until Rebuild.
-    ID3D12Resource* IndirectArgsBuffer() const { return indirectArgs_.buffer.Get(); }     // D3D12_DRAW_INDEXED_ARGUMENTS[view*group]
-    ID3D12Resource* VisibleListBuffer() const { return visibleList_.buffer.Get(); }       // uint32 caster ids
-    ID3D12Resource* IndirectCountsBuffer() const { return indirectCounts_.buffer.Get(); } // uint32 per-view draw count
-    size_t IndirectArgsRegionBytes() const { return indirectArgs_.regionBytes; }
-    size_t VisibleListRegionBytes() const { return visibleList_.regionBytes; }
-    size_t IndirectCountsRegionBytes() const { return indirectCounts_.regionBytes; }
+    ID3D12Resource* IndirectArgsBuffer() const { return cull_.indirectArgs_.buffer.Get(); }     // D3D12_DRAW_INDEXED_ARGUMENTS[view*group]
+    ID3D12Resource* VisibleListBuffer() const { return cull_.visibleList_.buffer.Get(); }       // uint32 caster ids
+    ID3D12Resource* IndirectCountsBuffer() const { return cull_.indirectCounts_.buffer.Get(); } // uint32 per-view draw count
+    size_t IndirectArgsRegionBytes() const { return cull_.indirectArgs_.regionBytes; }
+    size_t VisibleListRegionBytes() const { return cull_.visibleList_.regionBytes; }
+    size_t IndirectCountsRegionBytes() const { return cull_.indirectCounts_.regionBytes; }
 
     // The depth-only indirect shadow PSO (Step 5); the ExecuteIndirect draws bind it in Step 6.
     // Null until the shader resources are created (first RecordCull). C2: when the caster set
@@ -578,7 +579,7 @@ public:
 
     // Barrier plan step 4/5: create the cull + indirect-draw PSOs once per frame BEFORE the
     // graph runs. RecordCull used to do this itself, which meant PrepareCullPass ran while
-    // giScatterMat_ still did not exist: IsGiIndirectActive() read false, the GI buffers went
+    // cull_.giScatterMat_ still did not exist: IsGiIndirectActive() read false, the GI buffers went
     // unregistered, and then the body created the material and transitioned them anyway.
     // The comparator caught exactly that as two MISSING lines.
     void EnsureShaderResources(Renderer* renderer);
@@ -731,7 +732,7 @@ public:
     // Camera position captured by RefreshCasterLods this frame — the VSM wind falloff's
     // origin (gWindFade). Lives here because this class already receives the camera each
     // frame and VirtualShadowMap does not.
-    const DirectX::XMFLOAT3& LastCameraPos() const { return lastCameraPos_; }
+    const DirectX::XMFLOAT3& LastCameraPos() const { return cull_.lastCameraPos_; }
 
     bool ConsumeCasterLodsChanged()
     {
@@ -752,9 +753,7 @@ private:
 
     Ring instances_;     // per-caster InstancePerObject
     Ring bounds_;        // per-caster CasterBounds
-    Ring viewFrustums_;  // per-view ShadowViewFrustum
-    Ring viewDag_;       // Tessy N7e: per view {eye, texels per unit at distance 1 / tessy.lodShadowTexels} (0 = no DAG cut)
-    Ring viewRect_;      // Tessy: per view TessyViewRectGpu (tessy_atlas_cull_cs ViewRects: tessy.clusterCull on the lamps)
+    ShadowCull cull_; // R19.5: the per-frame culls -- views, outputs, cascade HZB, UAV table, kernels, decisions
     Ring casterGroup_;   // per-caster mesh-group id (uint); static, region 0 only
     Ring casterMeta_;    // per-caster meta (uint: bit0=dynamic, bits1+=object slot count on its FIRST slot); static, region 0 only
     Ring perGroup_;      // per-group {base, indexCount, startIndex, 0} (uint4); static, region 0 only
@@ -767,23 +766,10 @@ private:
     std::vector<std::uint32_t> casterGroupCpu_; // caster -> REAL group id (Rebuild's mapping, kept)
                          // static, region 0. Seeds the cull-clear args with each view's LOD (Legacy + Rung0).
 
-    UavRing indirectArgs_;   // per (view, mesh-group) D3D12_DRAW_INDEXED_ARGUMENTS
-    UavRing visibleList_;    // per (view, mesh-group) visible caster ids (uint32)
-    UavRing indirectCounts_; // per view draw count (uint32)
-    // Local-light plan S6a: per atlas local view (slot - kShadowViewCascades) its non-empty records, pointed at the
-    // mega VB/IB, and their count (both rest INDIRECT_ARGUMENT). Decided per frame by PrepareCullPass (main thread).
-    UavRing localArgs_;
-    UavRing localCounts_;
     void RecordLocalArgsCompact(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t views, bool staticRows)
     {
-        draws_.RecordLocalArgsCompact(renderer, cl, views, staticRows, numVirtualGroups_, GroupLodMegaSrv(), cullUav_.data());
+        draws_.RecordLocalArgsCompact(renderer, cl, views, staticRows, numVirtualGroups_, GroupLodMegaSrv(), cull_.cullUav_.data());
     }
-    // Local-light plan S7: on a split frame the cull writes a local view's STATIC casters here (row = slot -
-    // kShadowViewCascades, the same layout as the main pair), compacted like the main rows into localStatic*.
-    UavRing staticArgs_;
-    UavRing staticVisibleList_;
-    UavRing localStaticArgs_;
-    UavRing localStaticCounts_;
     // ---- Tessy N4 (docs/tessy_plan.md): the atlas views' clusters -- the layout is TessyAtlas's (R19.2b) ----
     static constexpr std::uint32_t kTessyAtlasRowSets = TessyAtlas::kTessyAtlasRowSets;
     static constexpr std::uint32_t kTessyAtlasRowSetCap = TessyAtlas::kTessyAtlasRowSetCap;
@@ -834,16 +820,6 @@ private:
     std::uint32_t localStaticVersion_ = 0;
     float atlasDagKey_ = 0.0f; // Tessy N7e: the atlases' DAG cut as last cached (texels; 0 = off) -- a change bumps the version
 
-    // Occlusion plan S5b (cascade light-space HZB cull). Per cascade: the casters the main cull
-    // deferred (last frame's pyramid hid them), the 8 counters ([c] deferred, [4 + c] drawn by
-    // pass B), and pass B's own args + visible list -- cascade rows only, the same per-row layout
-    // as the main pair so RecordIndirectShadowDraws draws either.
-    UavRing deferredList_;
-    UavRing deferredCount_;
-    UavRing indirectArgsB_;
-    UavRing visibleListB_;
-    render::CascadeHzb cascadeHzb_;
-    std::shared_ptr<Material> cullPostMat_;      // shadow_cull_post_cs.hlsl
 
     // Occlusion plan S4 (the camera's indirect G-buffer). Per static group: the MaterialData
     // (textures + surface params) and the indirect PSO of the FIRST object that defined the group;
@@ -863,24 +839,12 @@ private:
         camGbuf_.RecordStats(passB, mergedCalls, mergedCmds, perGroupDraws);
     }
     std::uint32_t eligibleCasterCount_ = 0;
-    bool hzbCullThisFrame_ = false;              // PrepareCullPass's decision, for the S5b builders
-    // The cull shaders' b1, filled by PrepareCullPass -- at BUILDER time, before the Main_CsmHzb
-    // builder marks this frame's pyramids built. Filling it at record time read the mark of the
-    // same frame and never saw a valid previous pyramid (measured: hzbDef 0 on every frame).
-    render::CascadeHzb::GpuParams hzbParams_{};
-    std::uint32_t hzbPrevValidMask_ = ~0u;       // last logged mask (a state-change event)
-    std::uint32_t cullCastersThisFrame_ = 0;     // the visible/deferred lists' per-view stride this frame
-    Microsoft::WRL::ComPtr<ID3D12Resource> hzbStatsReadback_; // READBACK, kFrameCount x 8 uints
-    std::array<std::uint64_t, render::kFrameCount> hzbStatsFrame_{};
-    // [0..4) cascade deferred, [4..8) cascade pass B, [8] camera deferred entries, [9] the same
-    // weighted (a fading caster twice), [10] camera pass-B entries, [11] spare.
-    std::array<std::uint32_t, 12> hzbStats_{};  // last polled counters
     static constexpr UINT kHzbStatsBytes = 12 * sizeof(std::uint32_t);
     static_assert(kHzbStatsBytes == ShadowCullValidator::kCountersBytes, "the validation readback holds the counters");
     void EnsureHzbStatsReadback(Renderer* renderer);
     bool HzbRingsValid() const
     {
-        return deferredList_.Valid() && deferredCount_.Valid() && indirectArgsB_.Valid() && visibleListB_.Valid();
+        return cull_.deferredList_.Valid() && cull_.deferredCount_.Valid() && cull_.indirectArgsB_.Valid() && cull_.visibleListB_.Valid();
     }
 
     // GI→VSM (Step 2/4): DEFAULT-heap mirrors of instances_/bounds_ (kFrameCount regions x count_).
@@ -893,22 +857,10 @@ private:
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> unifiedSrvHeap_;
     std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 4 * render::kFrameCount> unifiedDescr_{};
 
-    // Non-shader-visible UAVs for the cull outputs, one per ring region:
-    // [0..kFrameCount)=args (RAW), [kFrameCount..2k)=visibleList, [2k..3k)=counts,
-    // S5b: [3k..4k)=deferredList, [4k..5k)=deferredCount, [5k..6k)=argsB (RAW), [6k..7k)=visibleListB,
-    // S4: [7k..8k)=camArgs (RAW), [8k..9k)=camVisibleList,
-    // S5: [9k..10k)=camDeferred, [10k..11k)=camArgsB (RAW), [11k..12k)=camVisibleListB.
-    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> cullUavHeap_;
-    // A6: 12 = camGbuf_.camCmds_ RAW, 13 = camGbuf_.camCmdsB_ RAW; S6a: 14 localArgs_, 15 localCounts_; S7: 16 staticArgs_ RAW,
-    // 17 staticVisibleList_, 18 localStaticArgs_, 19 localStaticCounts_.
-    static constexpr std::size_t kCullUavSets = 20;
-    std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kCullUavSets * render::kFrameCount> cullUav_{};
+    static constexpr std::size_t kCullUavSets = ShadowCull::kCullUavSets; // R19.5
 
-    std::shared_ptr<Material> cullClearMat_;     // shadow_cull_clear_cs.hlsl
-    std::shared_ptr<Material> cullMat_;          // shadow_cull_cs.hlsl
     IndirectShadowDraws draws_; // R19.4: the shadow draws' PSOs, group masks, draw tables and the frame's decisions
 
-    std::shared_ptr<Material> giScatterMat_;     // shadow_gi_scatter_cs.hlsl (Step 4)
     bool shaderResourcesTried_ = false;          // one-shot creation attempt (avoid re-log on failure)
 
     bool hasWindCasters_ = false; // W5: any caster with windStrength > 0 (see HasWindCasters)
@@ -930,8 +882,6 @@ private:
     // Rebuild's meta, kept so UpdateForFrame can re-publish it with this frame's mover bits ORed in.
     std::vector<std::uint32_t> cpuCasterMeta_;
     bool          forceContentRefresh_ = false; // editor rebuild changed material/geometry content
-    std::uint32_t viewFrustumCount_ = 0; // fixed shadow-view slot count
-    std::uint32_t activeViews_ = render::kVsmShadowViews; // S9: the views the clear / cull walk this frame
     std::uint32_t builtViews_ = 0; // S9e: render::MaxShadowViews() when the per-view rows were last made (Rebuild)
     std::uint32_t numMeshGroups_ = 0;    // distinct caster meshes (indirect-buffer sizing)
 
@@ -978,7 +928,6 @@ private:
     std::vector<std::uint32_t> casterLod_;
     std::vector<std::uint32_t> casterLodPrev_; // last frame's table (change detection)
     bool casterLodsChanged_ = false;           // see ConsumeCasterLodsChanged
-    DirectX::XMFLOAT3 lastCameraPos_{};        // see LastCameraPos
     // GPU homes for the tables above. Mega is static (region 0, written at Rebuild); the override
     // and per-caster tables are per-frame (region f, rewritten by RefreshCasterLods).
     Ring groupLodMegaBuf_;
@@ -1008,18 +957,9 @@ private:
     int builtClipmapTierShift_ = 0; // ClipmapTierShift() snapshot
     std::uint32_t numStaticGroups_ = 0; // count of static submesh groups (the rest are GI, always LOD0)
 
-    std::vector<render::ShadowViewFrustum> cpuViewFrustums_; // CPU mirror (validation)
-    std::vector<DirectX::XMFLOAT4> cpuViewDag_;              // Tessy N7e: viewDag_'s, built here and copied once
-    // Tessy: a lamp view's atlas matrix and viewport (texels; 0 = no test), tessy_atlas_cull_cs TessyViewRect's twin. The
-    // atlas draws read the size back for their mesh shader's triangle cull (RecordIndirectShadowDraws).
-    struct TessyViewRectGpu { DirectX::XMFLOAT4X4 viewProj; DirectX::XMFLOAT4 size; };
-    std::vector<TessyViewRectGpu> cpuViewRect_;
-    ViewMask localWindRigid_{}; // SetLocalWindRigid
-    ViewMask localStaticDrawn_{}; // SetLocalStaticDrawn
+    using TessyViewRectGpu = ShadowCull::TessyViewRectGpu; // R19.5
     std::vector<std::uint32_t> localMovables_; // CollectLocalMovables: static-region casters movable this frame
     bool localMovableGi_ = false;              // ...and whether GI casters exist (no CPU bounds: always "touches")
-    Math::float3 localCamPos_ = Math::float3(0.0f, 0.0f, 0.0f); // S9e: SetLocalRadiusThreshold
-    float localRadiusThresholdSq_ = 0.0f;
 
     ShadowCullValidator validator_; // R19.1: the cull validator's state (PollValidation)
 
