@@ -58,9 +58,9 @@ void ShadowGpuData::RecordTessySunCull_(Renderer* renderer, ID3D12GraphicsComman
     {
         const UINT zero[4] = { 0u, 0u, 0u, 0u };
         const D3D12_CPU_DESCRIPTOR_HANDLE counterUav = TessyAtlasDescriptor(f, 8u);
-        cl->ClearUnorderedAccessViewUint(renderer->StageSrvUavTable({ counterUav }).gpu, counterUav, tessyAtlasCounter_.Get(), zero,
+        cl->ClearUnorderedAccessViewUint(renderer->StageSrvUavTable({ counterUav }).gpu, counterUav, tessyAtlas_.tessyAtlasCounter_.Get(), zero,
                                          0, nullptr);
-        renderer->UAVBarrier(cl, tessyAtlasCounter_.Get());
+        renderer->UAVBarrier(cl, tessyAtlas_.tessyAtlasCounter_.Get());
     }
     renderer->UAVBarrier(cl, visibleList_.buffer.Get()); // the re-cull's appends, read by the kernel
     CullDecisions sun{};
@@ -70,14 +70,14 @@ void ShadowGpuData::RecordTessySunCull_(Renderer* renderer, ID3D12GraphicsComman
     for (int i = 0; i < 4; ++i) { sun.tessyDagCam[i] = dec.tessyDagCam[i]; }
     RecordTessyAtlasCull(renderer, cl, sun, kTessySunRowSet, dec.planeSrv, empty, dec.partitionSrv, dec.tileTexels);
     renderer->UAVBarrier(cl, indirectArgs_.buffer.Get());
-    renderer->UAVBarrier(cl, tessyAtlasVisible_.Get());
-    renderer->UAVBarrier(cl, tessyAtlasArgs_.Get());
+    renderer->UAVBarrier(cl, tessyAtlas_.tessyAtlasVisible_.Get());
+    renderer->UAVBarrier(cl, tessyAtlas_.tessyAtlasArgs_.Get());
 }
 
 void ShadowGpuData::RecordTessySunDraw(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t partition,
                                        D3D12_GPU_VIRTUAL_ADDRESS viewCB)
 {
-    if (!tessySunFrame_ || !renderer || !cl || viewCB == 0 || partition >= render::kShadowViewCeiling) { return; }
+    if (!tessyAtlas_.tessySunFrame_ || !renderer || !cl || viewCB == 0 || partition >= render::kShadowViewCeiling) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
     Material* const tm = MaskedShadowsActive() ? tessyAtlasMeshMaskedMat_.get() : tessyAtlasMeshMat_.get();
     ID3D12CommandSignature* const meshSig = renderer->RhiDevice().DispatchMeshCommandSignature();
@@ -97,14 +97,14 @@ void ShadowGpuData::RecordTessySunDraw(Renderer* renderer, ID3D12GraphicsCommand
         const std::uint32_t row = kTessySunRowSet * render::kShadowViewCeiling + partition * kTessySunSplit + s;
         ctx.constants[0] = { row, tessy::g_vsmMsCull & 1u, texelBits, texelBits };
         tm->Bind(cl, ctx, false);
-        renderer->ExecuteIndirect(cl, meshSig, 1, tessyAtlasArgs_.Get(),
+        renderer->ExecuteIndirect(cl, meshSig, 1, tessyAtlas_.tessyAtlasArgs_.Get(),
             static_cast<UINT64>(f) * kTessyAtlasArgsRegionBytes + static_cast<UINT64>(row) * 12u, nullptr, 0);
     }
 }
 
 void ShadowGpuData::EnsureTessyAtlasStatsReadback(Renderer* renderer)
 {
-    if (tessyAtlasStatsReadback_ || !renderer || !renderer->GetDevice()) { return; }
+    if (tessyAtlas_.tessyAtlasStatsReadback_ || !renderer || !renderer->GetDevice()) { return; }
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_READBACK;
     D3D12_RESOURCE_DESC desc{};
@@ -118,38 +118,38 @@ void ShadowGpuData::EnsureTessyAtlasStatsReadback(Renderer* renderer)
     desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
     if (FAILED(gpu::CreateCommittedResource(renderer->GetDevice(), &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST,
                                             nullptr, MemTag::ShadowTessy, L"Tessy.AtlasStatsReadback",
-                                            IID_PPV_ARGS(tessyAtlasStatsReadback_.GetAddressOf()))))
+                                            IID_PPV_ARGS(tessyAtlas_.tessyAtlasStatsReadback_.GetAddressOf()))))
     {
-        tessyAtlasStatsReadback_.Reset();
+        tessyAtlas_.tessyAtlasStatsReadback_.Reset();
         return;
     }
-    tessyAtlasStatsFrame_.fill(0);
+    tessyAtlas_.tessyAtlasStatsFrame_.fill(0);
 }
 
 void ShadowGpuData::PollTessyAtlasStats(Renderer* renderer)
 {
     // As PollHzbStats: the slot of frame N - kFrameCount, whose fence passed in this frame's BeginFrame.
-    if (!tessyAtlasStatsReadback_ || !renderer) { return; }
+    if (!tessyAtlas_.tessyAtlasStatsReadback_ || !renderer) { return; }
     const std::uint64_t now = renderer->GetTotalFrameNumber();
     if (now < render::kFrameCount) { return; }
     const std::uint64_t want = now - render::kFrameCount;
     for (UINT s = 0; s < render::kFrameCount; ++s)
     {
-        if (tessyAtlasStatsFrame_[s] != want || want == 0) { continue; }
+        if (tessyAtlas_.tessyAtlasStatsFrame_[s] != want || want == 0) { continue; }
         const D3D12_RANGE range{ s * kTessyAtlasCounterBytes, (s + 1u) * kTessyAtlasCounterBytes };
         void* mapped = nullptr;
-        if (FAILED(tessyAtlasStatsReadback_->Map(0, &range, &mapped)) || !mapped) { return; }
-        std::memcpy(tessyAtlasStats_.data(), static_cast<const std::uint8_t*>(mapped) + s * kTessyAtlasCounterBytes, kTessyAtlasCounterBytes);
+        if (FAILED(tessyAtlas_.tessyAtlasStatsReadback_->Map(0, &range, &mapped)) || !mapped) { return; }
+        std::memcpy(tessyAtlas_.tessyAtlasStats_.data(), static_cast<const std::uint8_t*>(mapped) + s * kTessyAtlasCounterBytes, kTessyAtlasCounterBytes);
         const D3D12_RANGE noWrite{ 0, 0 };
-        tessyAtlasStatsReadback_->Unmap(0, &noWrite);
-        tessyAtlasStatsFrame_[s] = 0;
+        tessyAtlas_.tessyAtlasStatsReadback_->Unmap(0, &noWrite);
+        tessyAtlas_.tessyAtlasStatsFrame_[s] = 0;
         LOG_INFO_THROTTLED(std::chrono::seconds(5), logging::LogCategory::RenderShadow,
                            "tessy.atlas: {} + {} meshlet records, camera {} (cap {} a row set), {} views did not fit, "
                            "{} clusters tested, {} camera clusters deferred to pass B, camera pass A {} triangles ({} DAG clusters); "
                            "sdsm {} meshlet records, {} runs did not fit, {} clusters tested, {} triangles",
-                           tessyAtlasStats_[0], tessyAtlasStats_[1], tessyAtlasStats_[2], kTessyAtlasRowSetCap, tessyAtlasStats_[3],
-                           tessyAtlasStats_[4], tessyAtlasStats_[5], tessyAtlasStats_[6], tessyAtlasStats_[7],
-                           tessyAtlasStats_[8], tessyAtlasStats_[9], tessyAtlasStats_[10], tessyAtlasStats_[11]);
+                           tessyAtlas_.tessyAtlasStats_[0], tessyAtlas_.tessyAtlasStats_[1], tessyAtlas_.tessyAtlasStats_[2], kTessyAtlasRowSetCap, tessyAtlas_.tessyAtlasStats_[3],
+                           tessyAtlas_.tessyAtlasStats_[4], tessyAtlas_.tessyAtlasStats_[5], tessyAtlas_.tessyAtlasStats_[6], tessyAtlas_.tessyAtlasStats_[7],
+                           tessyAtlas_.tessyAtlasStats_[8], tessyAtlas_.tessyAtlasStats_[9], tessyAtlas_.tessyAtlasStats_[10], tessyAtlas_.tessyAtlasStats_[11]);
         return;
     }
 }
@@ -159,7 +159,7 @@ void ShadowGpuData::PollTessyAtlasStats(Renderer* renderer)
 // [3] counters RAW UAV, [4] records SRV, [5] view info SRV.
 void ShadowGpuData::EnsureTessyAtlasResources(Renderer* renderer)
 {
-    if (!renderer || tessyAtlasHeap_) { return; }
+    if (!renderer || tessyAtlas_.tessyAtlasHeap_) { return; }
     ID3D12Device* dev = renderer->GetDevice();
     const UINT64 recordBytes = static_cast<UINT64>(kTessyAtlasRecordCap) * 16u;
     const UINT64 infoBytes = static_cast<UINT64>(kTessyAtlasRows) * 8u;
@@ -187,23 +187,23 @@ void ShadowGpuData::EnsureTessyAtlasResources(Renderer* renderer)
         return true;
     };
     const UINT64 deferBytes = static_cast<UINT64>(kTessyCamDeferCap) * 16u;
-    if (!make(recordBytes, L"Tessy.AtlasVisible", tessyAtlasVisible_) || !make(infoBytes, L"Tessy.AtlasViewInfo", tessyAtlasInfo_) ||
-        !make(argsBytes, L"Tessy.AtlasArgs", tessyAtlasArgs_) || !make(counterBytes, L"Tessy.AtlasCounters", tessyAtlasCounter_) ||
-        !make(deferBytes, L"Tessy.CamDeferred", tessyCamDeferred_))
+    if (!make(recordBytes, L"Tessy.AtlasVisible", tessyAtlas_.tessyAtlasVisible_) || !make(infoBytes, L"Tessy.AtlasViewInfo", tessyAtlas_.tessyAtlasInfo_) ||
+        !make(argsBytes, L"Tessy.AtlasArgs", tessyAtlas_.tessyAtlasArgs_) || !make(counterBytes, L"Tessy.AtlasCounters", tessyAtlas_.tessyAtlasCounter_) ||
+        !make(deferBytes, L"Tessy.CamDeferred", tessyAtlas_.tessyCamDeferred_))
     {
         LOG_ERROR(logging::LogCategory::RenderShadow, "tessy: the atlas cluster buffers could not be allocated (tessy.atlas off)");
-        tessyAtlasVisible_.Reset(); tessyAtlasInfo_.Reset(); tessyAtlasArgs_.Reset(); tessyAtlasCounter_.Reset(); tessyCamDeferred_.Reset();
+        tessyAtlas_.tessyAtlasVisible_.Reset(); tessyAtlas_.tessyAtlasInfo_.Reset(); tessyAtlas_.tessyAtlasArgs_.Reset(); tessyAtlas_.tessyAtlasCounter_.Reset(); tessyAtlas_.tessyCamDeferred_.Reset();
         return;
     }
     D3D12_DESCRIPTOR_HEAP_DESC hd{};
     hd.NumDescriptors = kTessyAtlasDescriptorsPerFrame * render::kFrameCount;
     hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    if (FAILED(gpu::CreateDescriptorHeap(dev, &hd, MemTag::ShadowTessy, L"Tessy.AtlasHeap", IID_PPV_ARGS(tessyAtlasHeap_.GetAddressOf()))))
+    if (FAILED(gpu::CreateDescriptorHeap(dev, &hd, MemTag::ShadowTessy, L"Tessy.AtlasHeap", IID_PPV_ARGS(tessyAtlas_.tessyAtlasHeap_.GetAddressOf()))))
     {
-        tessyAtlasHeap_.Reset();
+        tessyAtlas_.tessyAtlasHeap_.Reset();
         return;
     }
-    tessyAtlasIncr_ = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    tessyAtlas_.tessyAtlasIncr_ = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     for (UINT f = 0; f < render::kFrameCount; ++f)
     {
         const auto uav = [&](UINT slot, ID3D12Resource* res, UINT64 regionBytes, UINT stride)
@@ -237,14 +237,14 @@ void ShadowGpuData::EnsureTessyAtlasResources(Renderer* renderer)
             sd.Buffer.NumElements = static_cast<UINT>(regionBytes / stride);
             dev->CreateShaderResourceView(res, &sd, TessyAtlasDescriptor(f, slot));
         };
-        uav(0u, tessyAtlasVisible_.Get(), recordBytes, 16u);
-        uav(1u, tessyAtlasInfo_.Get(), infoBytes, 8u);
-        uav(2u, tessyAtlasArgs_.Get(), argsBytes, 0u);
-        uav(3u, tessyAtlasCounter_.Get(), counterBytes, 0u);
-        srv(4u, tessyAtlasVisible_.Get(), recordBytes, 16u);
-        srv(5u, tessyAtlasInfo_.Get(), infoBytes, 8u);
-        uav(6u, tessyCamDeferred_.Get(), deferBytes, 16u);
-        srv(7u, tessyCamDeferred_.Get(), deferBytes, 16u);
+        uav(0u, tessyAtlas_.tessyAtlasVisible_.Get(), recordBytes, 16u);
+        uav(1u, tessyAtlas_.tessyAtlasInfo_.Get(), infoBytes, 8u);
+        uav(2u, tessyAtlas_.tessyAtlasArgs_.Get(), argsBytes, 0u);
+        uav(3u, tessyAtlas_.tessyAtlasCounter_.Get(), counterBytes, 0u);
+        srv(4u, tessyAtlas_.tessyAtlasVisible_.Get(), recordBytes, 16u);
+        srv(5u, tessyAtlas_.tessyAtlasInfo_.Get(), infoBytes, 8u);
+        uav(6u, tessyAtlas_.tessyCamDeferred_.Get(), deferBytes, 16u);
+        srv(7u, tessyAtlas_.tessyCamDeferred_.Get(), deferBytes, 16u);
         {
             // tessy.sdsm: the SDSM rows' counters alone (Main_SdsmCull clears them; a RAW view starts on 16 bytes).
             static_assert(kTessySunCounterOffset % 16u == 0u && kTessyAtlasCounterBytes % 16u == 0u &&
@@ -255,15 +255,15 @@ void ShadowGpuData::EnsureTessyAtlasResources(Renderer* renderer)
             ud.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
             ud.Buffer.FirstElement = (f * counterBytes + kTessySunCounterOffset) / 4u;
             ud.Buffer.NumElements = kTessySunCounterBytes / 4u;
-            dev->CreateUnorderedAccessView(tessyAtlasCounter_.Get(), nullptr, &ud, TessyAtlasDescriptor(f, 8u));
+            dev->CreateUnorderedAccessView(tessyAtlas_.tessyAtlasCounter_.Get(), nullptr, &ud, TessyAtlasDescriptor(f, 8u));
         }
     }
 }
 
 D3D12_CPU_DESCRIPTOR_HANDLE ShadowGpuData::TessyAtlasDescriptor(UINT frame, UINT slot) const
 {
-    D3D12_CPU_DESCRIPTOR_HANDLE h = tessyAtlasHeap_->GetCPUDescriptorHandleForHeapStart();
-    h.ptr += static_cast<SIZE_T>(frame * kTessyAtlasDescriptorsPerFrame + slot) * tessyAtlasIncr_;
+    D3D12_CPU_DESCRIPTOR_HANDLE h = tessyAtlas_.tessyAtlasHeap_->GetCPUDescriptorHandleForHeapStart();
+    h.ptr += static_cast<SIZE_T>(frame * kTessyAtlasDescriptorsPerFrame + slot) * tessyAtlas_.tessyAtlasIncr_;
     return h;
 }
 
@@ -274,7 +274,7 @@ D3D12_GPU_DESCRIPTOR_HANDLE ShadowGpuData::TessyAtlasDrawTable(Renderer* rendere
 {
     std::lock_guard<std::mutex> lock(drawTablesMutex_);
     const std::uint64_t frame = renderer->GetTotalFrameNumber();
-    if (tessyAtlasTableFrame_ != frame)
+    if (tessyAtlas_.tessyAtlasTableFrame_ != frame)
     {
         std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 25> tbl{};
         size_t n = 0;
@@ -290,19 +290,19 @@ D3D12_GPU_DESCRIPTOR_HANDLE ShadowGpuData::TessyAtlasDrawTable(Renderer* rendere
         {
             for (std::uint32_t a = 0; a < maskedAlbedoCount_ && n < tbl.size(); ++a) { tbl[n++] = maskedAlbedoSrvs_[a]; }
         }
-        tessyAtlasTable_ = renderer->StageSrvUavTable(tbl, n).gpu;
-        tessyAtlasTableFrame_ = frame;
+        tessyAtlas_.tessyAtlasTable_ = renderer->StageSrvUavTable(tbl, n).gpu;
+        tessyAtlas_.tessyAtlasTableFrame_ = frame;
     }
-    return tessyAtlasTable_;
+    return tessyAtlas_.tessyAtlasTable_;
 }
 
 // Tessy's cluster view: the camera row's records (row set 2), one colour per cluster or meshlet, into the scene colour
 // and depth Main_DebugDraw bound (reversed-Z, read only). b0's bit 31 picks meshlets.
 bool ShadowGpuData::RecordTessyView(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB)
 {
-    if (!tessyViewFrame_ || !renderer || !cl || viewCB == 0) { return false; }
+    if (!tessyAtlas_.tessyViewFrame_ || !renderer || !cl || viewCB == 0) { return false; }
     const UINT f = renderer->GetCurrentFrameIndex();
-    Material* const m = MaskedShadowsActive() ? tessyViewMaskedMat_.get() : tessyViewMat_.get();
+    Material* const m = MaskedShadowsActive() ? tessyAtlas_.tessyViewMaskedMat_.get() : tessyAtlas_.tessyViewMat_.get();
     ID3D12CommandSignature* const meshSig = renderer->RhiDevice().DispatchMeshCommandSignature();
     if (f >= render::kFrameCount || !m || !meshSig) { return false; }
     const D3D12_GPU_DESCRIPTOR_HANDLE table = TessyAtlasDrawTable(renderer, f);
@@ -315,9 +315,9 @@ bool ShadowGpuData::RecordTessyView(Renderer* renderer, ID3D12GraphicsCommandLis
     for (std::uint32_t r = 0; r < rows; ++r)
     {
         const std::uint32_t row = kTessyCameraRowSet * render::kShadowViewCeiling + r;
-        ctx.constants[0] = { row | (tessyViewMode_ == 2u ? 0x80000000u : tessyViewMode_ == 3u ? 0x40000000u : 0u), 0u, 0u, 0u };
+        ctx.constants[0] = { row | (tessyAtlas_.tessyViewMode_ == 2u ? 0x80000000u : tessyAtlas_.tessyViewMode_ == 3u ? 0x40000000u : 0u), 0u, 0u, 0u };
         m->Bind(cl, ctx, false);
-        renderer->ExecuteIndirect(cl, meshSig, 1, tessyAtlasArgs_.Get(),
+        renderer->ExecuteIndirect(cl, meshSig, 1, tessyAtlas_.tessyAtlasArgs_.Get(),
             static_cast<UINT64>(f) * kTessyAtlasArgsRegionBytes + static_cast<UINT64>(row) * 12u, nullptr, 0);
     }
     return true;
@@ -377,7 +377,7 @@ void ShadowGpuData::RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsComma
     c.gWindPad = std::min(tessy::g_vsmWindPad, 2u);
     c.gClassicCountOffset = static_cast<std::uint32_t>(kTessyCamClassicCountOffset); // by run: the classic runs' counts
     c.gFlags = !camera ? 0u : byRun ? (kFlagClusterId | kFlagByRun) : (kFlagKeepRows | kFlagNoCull | kFlagClusterId);
-    if (camera && tessyViewFrame_ && tessyViewMode_ == 3u) { c.gFlags |= kFlagLevelId; } // the cluster view's "Levels"
+    if (camera && tessyAtlas_.tessyViewFrame_ && tessyAtlas_.tessyViewMode_ == 3u) { c.gFlags |= kFlagLevelId; } // the cluster view's "Levels"
     // The camera's records in the classic draw's order (tessy_atlas_cull_cs Sweep: coplanar surfaces of two meshes must
     // resolve their depth tie the same way every frame); a shadow row writes depth alone and keeps the atomics.
     if (camera && tessy::g_ordered) { c.gFlags |= kFlagOrdered; }
@@ -407,7 +407,7 @@ void ShadowGpuData::RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsComma
     hzb.gCamHzbOn = camHzb ? 1u : 0u;
     // The camera's runs are a handful of groups with thousands of tests each: the 1024-thread twin. (The SDSM partitions
     // are split instead -- 16 groups a partition, each a slice of its virtual groups.)
-    Material* const kernel = (camera && tessyCameraCullMat_) ? tessyCameraCullMat_.get() : tessyAtlasCullMat_.get();
+    Material* const kernel = (camera && tessyAtlas_.tessyCameraCullMat_) ? tessyAtlas_.tessyCameraCullMat_.get() : tessyAtlas_.tessyAtlasCullMat_.get();
     auto cb0 = renderer->GetFrameResource()->AllocDynamic(static_cast<UINT>(sizeof(AtlasCullCB)), render::kConstantBufferAlignment);
     auto cb1 = renderer->GetFrameResource()->AllocDynamic(static_cast<UINT>(sizeof(CameraHzbParams)), render::kConstantBufferAlignment);
     if (!cb0.cpu || !cb1.cpu || !kernel) { return; }

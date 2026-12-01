@@ -2321,6 +2321,9 @@
     <ClInclude Include="sources/rendering/shadows/TessyClusterTables.h">
       <Filter>sources\rendering\shadows</Filter>
     </ClInclude>
+    <ClInclude Include="sources/rendering/shadows/TessyAtlas.h">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClInclude>
     <ClInclude Include="sources/rendering/shadows/ShadowGpuData.h">
       <Filter>sources\rendering\shadows</Filter>
     </ClInclude>

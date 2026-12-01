@@ -254,7 +254,7 @@ bool ShadowGpuData::RecordIndirectShadowDraws(Renderer* renderer, ID3D12Graphics
                 std::memcpy(&texelBits, &texels, sizeof(texelBits));
                 tctx.constants[0] = { row, texels > 0.0f ? (tessy::g_vsmMsCull & 1u) : 0u, texelBits, texelBits };
                 (tml ? tml : tm)->Bind(cl, tctx, false);
-                renderer->ExecuteIndirect(cl, meshSig, 1, tessyAtlasArgs_.Get(),
+                renderer->ExecuteIndirect(cl, meshSig, 1, tessyAtlas_.tessyAtlasArgs_.Get(),
                     static_cast<UINT64>(f) * kTessyAtlasArgsRegionBytes + static_cast<UINT64>(row) * 12u, nullptr, 0);
             }
         }

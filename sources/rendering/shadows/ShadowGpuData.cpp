@@ -2140,19 +2140,19 @@ void ShadowGpuData::EnsureShaderResources(Renderer* renderer)
             Material::ComputeDesc cd{};
             cd.shaderFile = L"shaders/tessy_atlas_cull_cs.hlsl";
             cd.csEntry = "CSMain";
-            tessyAtlasCullMat_ = mm->GetOrCreateCompute(renderer, cd);
-            if (!tessyAtlasCullMat_ || !tessyAtlasCullMat_->GetPipelineState())
+            tessyAtlas_.tessyAtlasCullMat_ = mm->GetOrCreateCompute(renderer, cd);
+            if (!tessyAtlas_.tessyAtlasCullMat_ || !tessyAtlas_.tessyAtlasCullMat_->GetPipelineState())
             {
                 LOG_ERROR(logging::LogCategory::RenderShadow, "tessy_atlas_cull_cs.hlsl did not build a PSO (tessy.atlas off)");
-                tessyAtlasCullMat_.reset();
+                tessyAtlas_.tessyAtlasCullMat_.reset();
             }
             // The camera row's twin: a handful of groups (the G-buffer's PSO runs), thousands of tests each.
             cd.defines.emplace_back("TESSY_CULL_THREADS", "1024");
-            tessyCameraCullMat_ = mm->GetOrCreateCompute(renderer, cd);
-            if (!tessyCameraCullMat_ || !tessyCameraCullMat_->GetPipelineState())
+            tessyAtlas_.tessyCameraCullMat_ = mm->GetOrCreateCompute(renderer, cd);
+            if (!tessyAtlas_.tessyCameraCullMat_ || !tessyAtlas_.tessyCameraCullMat_->GetPipelineState())
             {
                 LOG_WARNING(logging::LogCategory::RenderShadow, "tessy_atlas_cull_cs.hlsl (1024 threads) did not build a PSO: the camera row takes the 256-thread kernel");
-                tessyCameraCullMat_.reset();
+                tessyAtlas_.tessyCameraCullMat_.reset();
             }
             // N5: the camera clusters' post pass (the two-pass HZB occlusion's retest).
             Material::ComputeDesc pd{};
@@ -2206,19 +2206,19 @@ void ShadowGpuData::EnsureShaderResources(Renderer* renderer)
             gd.raster.CullMode = D3D12_CULL_MODE_BACK;
             gd.raster.DepthBias = 16;
             gd.raster.SlopeScaledDepthBias = 1.0f;
-            tessyViewMat_ = mm->GetOrCreateGraphics(renderer, gd);
-            if (!tessyViewMat_ || !tessyViewMat_->GetPipelineState())
+            tessyAtlas_.tessyViewMat_ = mm->GetOrCreateGraphics(renderer, gd);
+            if (!tessyAtlas_.tessyViewMat_ || !tessyAtlas_.tessyViewMat_->GetPipelineState())
             {
                 LOG_ERROR(logging::LogCategory::RenderShadow, "TESSY_VIEW mesh shader PSO FAILED (no cluster view)");
-                tessyViewMat_.reset();
+                tessyAtlas_.tessyViewMat_.reset();
             }
             gd.defines.emplace_back("SHADOW_MASKED", "1");
             gd.raster.CullMode = D3D12_CULL_MODE_NONE;
-            tessyViewMaskedMat_ = mm->GetOrCreateGraphics(renderer, gd);
-            if (!tessyViewMaskedMat_ || !tessyViewMaskedMat_->GetPipelineState())
+            tessyAtlas_.tessyViewMaskedMat_ = mm->GetOrCreateGraphics(renderer, gd);
+            if (!tessyAtlas_.tessyViewMaskedMat_ || !tessyAtlas_.tessyViewMaskedMat_->GetPipelineState())
             {
                 LOG_ERROR(logging::LogCategory::RenderShadow, "TESSY_VIEW masked mesh shader PSO FAILED (no cluster view)");
-                tessyViewMaskedMat_.reset();
+                tessyAtlas_.tessyViewMaskedMat_.reset();
             }
             gd.msEntry = nullptr;
         }
