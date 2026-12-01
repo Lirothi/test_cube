@@ -227,6 +227,7 @@ bool OceanSimulation::SaveConfig(const std::wstring& path) const
     if (target.is_relative())
     {
         const std::filesystem::path saved = vfs::WritablePath(vfs::Writable::Saved, vfs::Narrow(target.generic_wstring()));
+        if (saved.empty()) { return false; } // refused, and said so (R18.7): a path outside the game's folders
         std::error_code ec;
         std::filesystem::create_directories(saved.parent_path(), ec);
         return SaveOceanSimulationConfigToFile(saved.wstring(), config_);

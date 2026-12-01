@@ -153,6 +153,7 @@ namespace game
         // The user's file: where the game keeps what it learns (dev: the same path under the repo root).
         std::error_code ec;
         const std::filesystem::path target = vfs::WritablePath(vfs::Writable::Saved, path_);
+        if (target.empty()) { return false; } // refused, and said so (R18.7): a path outside the game's folders
         std::filesystem::create_directories(target.parent_path(), ec);
         const std::filesystem::path temp = std::filesystem::path(target).concat(L".tmp");
         {

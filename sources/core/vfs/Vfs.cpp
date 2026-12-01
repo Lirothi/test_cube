@@ -980,6 +980,15 @@ namespace vfs
     std::filesystem::path WritablePath(Writable kind, std::string_view relative)
     {
         const std::string rel = Normalise(std::string(relative));
+        // Architecture plan R18.7 (review 10.4.7): a writable path stays in its folder. Normalise folds every ".." it can;
+        // one left in front climbs out of the content root (dev) or the user folder, and an absolute one replaces the
+        // folder altogether (std::filesystem's operator/). Both are refused: an Error and an empty path, which every
+        // caller takes as a write that cannot happen.
+        if (rel == ".." || rel.rfind("../", 0) == 0 || (!rel.empty() && rel[0] == '/') || (rel.size() >= 2 && rel[1] == ':'))
+        {
+            LOG_ERROR(logging::LogCategory::Vfs, "vfs: refused a writable path outside its folder: \"{}\"", std::string(relative));
+            return {};
+        }
         const std::filesystem::path& user = UserDirectory();
         if (user.empty())
         {

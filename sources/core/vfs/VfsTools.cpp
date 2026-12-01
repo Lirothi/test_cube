@@ -764,6 +764,19 @@ namespace vfs
                 }
             }
 
+            // Architecture plan R18.7 (review 10.4.7): a writable path never leaves its folder -- a leading ".." (one
+            // Normalise cannot fold), a ".." above data/ and an absolute or rooted path are refused (an empty path and an
+            // Error); an inner ".." folds as before.
+            {
+                t.Expect(!WritablePath(Writable::Saved, "data/ocean/x.json").empty(), "a writable path under data/ is given");
+                t.Expect(WritablePath(Writable::Saved, "../../outside.json").empty(), "a writable path with a leading .. is refused");
+                t.Expect(WritablePath(Writable::Saved, "data/../../outside.json").empty(), "a writable path climbing above data/ is refused");
+                t.Expect(WritablePath(Writable::Settings, "C:/Windows/outside.json").empty(), "an absolute writable path is refused");
+                t.Expect(WritablePath(Writable::Cache, "/outside").empty(), "a rooted writable path is refused");
+                t.Expect(WritablePath(Writable::Saved, "data/a/../b.json") == WritablePath(Writable::Saved, "data/b.json"),
+                         "an inner .. of a writable path folds");
+            }
+
             std::filesystem::remove_all(root, ec);
             if (t.failures == 0)
             {
