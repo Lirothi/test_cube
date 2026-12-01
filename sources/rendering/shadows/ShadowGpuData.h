@@ -20,6 +20,7 @@
 #include "rendering/shadows/TessyClusterTables.h"  // R19.2a: Tessy's cluster tables
 #include "rendering/shadows/TessyAtlas.h"          // R19.2b: the Tessy atlas
 #include "rendering/shadows/CameraIndirectGBuffer.h" // R19.3: the camera's indirect G-buffer
+#include "rendering/shadows/IndirectShadowDraws.h"   // R19.4: the shadow draws
 #include "rendering/shadows/VirtualShadowMap.h" // vsm::kMaxMeshGroups (the per-group override table)
 #include "shaders/shared/shader_types.h"
 
@@ -422,7 +423,7 @@ public:
                                    bool passB = false, bool staticRows = false, bool linearDepth = false);
     // S7: this frame the cull put the local views' static casters into their own rows (decided by PrepareCullPass on
     // the main thread: the cache on, S6a's compaction on, not the validation-readback frame).
-    bool LocalSplitFrame() const { return localSplitFrame_; }
+    bool LocalSplitFrame() const { return draws_.localSplitFrame_; }
     // S7: bumped whenever the static caster set changes (a rebuild, a caster changing side) -- the cache's staleness key.
     std::uint32_t LocalStaticVersion() const { return localStaticVersion_; }
     // Local-light plan S7, the direct read: the casters movable for EVERY local light this frame -- IsDynamicCaster, moved
@@ -584,16 +585,16 @@ public:
 
     // C2: masked-shadow bindings for the indirect draw call sites. When active, srvTable[0] must
     // carry {instances, casterGroup, groupMask} and srvTable[3] the masked albedo table.
-    static constexpr std::uint32_t kMaxMaskedGroups = 16; // matches gMaskAlbedo[16] in shadow_indirect_csm.hlsl
+    static constexpr std::uint32_t kMaxMaskedGroups = IndirectShadowDraws::kMaxMaskedGroups; // R19.4
     bool MaskedShadowsActive() const;
     // A6: the masked PSOs are GBUFFER_BINDLESS permutations: GroupMask.x is the albedo's slot in the
     // shared heap (rewritten into region f every frame, RefreshGroupMaskForFrame), there is no
     // albedo table and no 16-group cap. Call sites stage srvTable[3] only when this is false.
     bool MaskedShadowsBindless() const;
     void RefreshGroupMaskForFrame(Renderer* renderer);
-    D3D12_CPU_DESCRIPTOR_HANDLE GroupMaskSrv() const { return groupMask_.Srv(groupMaskRegion_); }
-    const std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kMaxMaskedGroups>& MaskedAlbedoSrvs() const { return maskedAlbedoSrvs_; }
-    std::uint32_t MaskedAlbedoCount() const { return maskedAlbedoCount_; }
+    D3D12_CPU_DESCRIPTOR_HANDLE GroupMaskSrv() const { return draws_.groupMask_.Srv(draws_.groupMaskRegion_); }
+    const std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kMaxMaskedGroups>& MaskedAlbedoSrvs() const { return draws_.maskedAlbedoSrvs_; }
+    std::uint32_t MaskedAlbedoCount() const { return draws_.maskedAlbedoCount_; }
 
     // Rung 2 / Step 22: mesh-group id -> Mesh* (VB/IB for the per-page indirect draws, reusing this
     // frame's per-view cull output). Empty until Rebuild.
@@ -764,7 +765,6 @@ private:
     Ring perGroupVg_;                        // per virtual group, PER FRAME
     std::uint32_t numVirtualGroups_ = 0;     // numMeshGroups_ * render::kMaxShadowLods
     std::vector<std::uint32_t> casterGroupCpu_; // caster -> REAL group id (Rebuild's mapping, kept)
-    std::vector<std::uint32_t> vgCasterCount_;  // per virtual group, this frame (0 => skip the draw)
                          // static, region 0. Seeds the cull-clear args with each view's LOD (Legacy + Rung0).
 
     UavRing indirectArgs_;   // per (view, mesh-group) D3D12_DRAW_INDEXED_ARGUMENTS
@@ -774,9 +774,6 @@ private:
     // mega VB/IB, and their count (both rest INDIRECT_ARGUMENT). Decided per frame by PrepareCullPass (main thread).
     UavRing localArgs_;
     UavRing localCounts_;
-    std::shared_ptr<Material> localCompactMat_;   // shadow_args_compact_cs.hlsl
-    bool localCompactFrame_ = false;
-    std::uint32_t localCompactViews_ = 0;
     void RecordLocalArgsCompact(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t views, bool staticRows);
     // Local-light plan S7: on a split frame the cull writes a local view's STATIC casters here (row = slot -
     // kShadowViewCascades, the same layout as the main pair), compacted like the main rows into localStatic*.
@@ -784,7 +781,6 @@ private:
     UavRing staticVisibleList_;
     UavRing localStaticArgs_;
     UavRing localStaticCounts_;
-    bool localSplitFrame_ = false;
     // ---- Tessy N4 (docs/tessy_plan.md): the atlas views' clusters -- the layout is TessyAtlas's (R19.2b) ----
     static constexpr std::uint32_t kTessyAtlasRowSets = TessyAtlas::kTessyAtlasRowSets;
     static constexpr std::uint32_t kTessyAtlasRowSetCap = TessyAtlas::kTessyAtlasRowSetCap;
@@ -813,9 +809,6 @@ private:
     TessyAtlas tessyAtlas_; // R19.2b: the atlas's buffers, heap, materials, the frame's decisions, the stats readback
     D3D12_CPU_DESCRIPTOR_HANDLE TessyAtlasDescriptor(UINT frame, UINT slot) const { return tessyAtlas_.Descriptor(frame, slot); }
     CameraIndirectGBuffer camGbuf_; // R19.3: the camera's indirect G-buffer -- its rows, HZB, merged commands, Tessy twins
-    std::shared_ptr<Material> tessyAtlasMeshMat_;       // shadow_indirect_csm.hlsl TESSY_ATLAS_MS (+ linear twins)
-    std::shared_ptr<Material> tessyAtlasMeshMaskedMat_;
-    bool tessyAtlasFrame_ = false;                      // PrepareCullPass's decision, read by the draws (workers)
     D3D12_GPU_DESCRIPTOR_HANDLE TessyAtlasDrawTable(Renderer* renderer, UINT f); // stages tessyAtlas_.tessyAtlasTable_ once a frame
     void EnsureTessyGBufferMaterials_(Renderer* renderer) { camGbuf_.EnsureTessyMaterials(renderer, numVirtualGroups_); }
     bool FillTessyGBufferForFrame_(Renderer* renderer) // this frame's VgRun and the groups' SurfaceParams
@@ -910,51 +903,11 @@ private:
 
     std::shared_ptr<Material> cullClearMat_;     // shadow_cull_clear_cs.hlsl
     std::shared_ptr<Material> cullMat_;          // shadow_cull_cs.hlsl
-    std::shared_ptr<Material> indirectShadowMat_; // shadow_indirect_csm.hlsl (Step 5; used in Step 6)
-    std::shared_ptr<Material> indirectShadowMaskedMat_; // C2: SHADOW_MASKED=1 variant (alpha-tested groups)
-    // VSM single-draw page render: VSM_PAGE=1 permutations (page id unpacked from the caster id,
-    // projection from an SRV, page borders via SV_ClipDistance). Optional — a failure just keeps the
-    // per-page loop. Used ONLY by VirtualShadowMap::RecordPageRender, never by the Legacy path.
-    std::shared_ptr<Material> indirectShadowPageMat_;
-    std::shared_ptr<Material> indirectShadowPageMaskedMat_;
-    std::shared_ptr<Material> indirectShadowTessyMat_;       // Tessy N3: VSM_TESSY
-    std::shared_ptr<Material> indirectShadowTessyMaskedMat_;
-    std::shared_ptr<Material> indirectShadowTessyMeshMat_;       // Tessy N6: VSM_TESSY_MS, MSMain
-    std::shared_ptr<Material> indirectShadowTessyMeshMaskedMat_;
+    IndirectShadowDraws draws_; // R19.4: the shadow draws' PSOs, group masks, draw tables and the frame's decisions
 
-    // Pool-format (D32) twins of the plain/masked pair, for the VSM per-page LOOP fallback only.
-    std::shared_ptr<Material> indirectShadowPoolMat_;
-    std::shared_ptr<Material> indirectShadowPoolMaskedMat_;
     std::shared_ptr<Material> giScatterMat_;     // shadow_gi_scatter_cs.hlsl (Step 4)
     bool shaderResourcesTried_ = false;          // one-shot creation attempt (avoid re-log on failure)
 
-    // C2: per-group mask data — groupMask_ holds uint2 {albedo slot (~0 = opaque), asuint(cutoff)}
-    // per mesh-group (region 0, static after Rebuild); maskedAlbedoSrvs_ are the masked groups'
-    // albedo SRV CPU handles, staged into the masked PSO's t3 table by the draw call sites. The
-    // handles point into MaterialData-owned descriptors — Rebuild refreshes them, Reset drops them
-    // (they dangle across a level unload, same contract as groupMesh_).
-    Ring groupMask_;
-    std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kMaxMaskedGroups> maskedAlbedoSrvs_{};
-    std::uint32_t maskedAlbedoCount_ = 0;
-    // RecordIndirectShadowDraws' SRV tables (instances + caster groups + group mask, the albedo table), staged into the
-    // frame's descriptor ring ONCE a frame and shared by every shadow view: they are the same for all of them. Staged
-    // per view, 128 shadowed points + 32 spots (814 views) took ~2.4k of the ring's 4096 and overflowed it -- a crash
-    // the moment a level switched its lamps on (owner, 2026-10-27). Keyed by the renderer's total frame number (the
-    // ring is reset per frame) and by `drawTablesGeneration_`, which Rebuild and Reset bump. Views record in parallel.
-    std::mutex drawTablesMutex_;
-    std::uint64_t drawTablesFrame_ = ~0ull;
-    std::uint64_t drawTablesStagedGeneration_ = ~0ull;
-    std::uint64_t drawTablesGeneration_ = 0;
-    D3D12_GPU_DESCRIPTOR_HANDLE drawTable0_{};
-    D3D12_GPU_DESCRIPTOR_HANDLE drawTable3_{};
-    bool hasMaskedGroups_ = false;
-    // A6: the per-group mask as built (x = table slot), the masked groups' MaterialData (null =
-    // opaque) and the region GroupMaskSrv() serves: 0 = the static table-path copy, f = this
-    // frame's bindless copy (x = heap index).
-    std::vector<DirectX::XMUINT2> groupMaskCpu_;
-    std::vector<const MaterialData*> groupMaskMd_;
-    std::uint32_t maskedGroupCount_ = 0; // every masked group, cap or not
-    UINT groupMaskRegion_ = 0;
     bool hasWindCasters_ = false; // W5: any caster with windStrength > 0 (see HasWindCasters)
     float windSpeedK_ = 0.0f;     // WindSpeedBound's / WindOffsetBound's per-caster factors, the largest (Rebuild)
     float windOffsetK_ = 0.0f;

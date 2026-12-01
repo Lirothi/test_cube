@@ -2339,6 +2339,9 @@
     <ClInclude Include="sources/rendering/shadows/CameraIndirectGBuffer.h">
       <Filter>sources\rendering\shadows</Filter>
     </ClInclude>
+    <ClInclude Include="sources/rendering/shadows/IndirectShadowDraws.h">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClInclude>
     <ClInclude Include="sources/rendering/shadows/ShadowGpuData.h">
       <Filter>sources\rendering\shadows</Filter>
     </ClInclude>

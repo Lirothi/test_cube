@@ -49,7 +49,7 @@
 // early-outs for opaque groups); falls back to the null-PS PSO otherwise or when it failed.
 Material* ShadowGpuData::IndirectShadowMaterial() const
 {
-    return MaskedShadowsActive() ? indirectShadowMaskedMat_.get() : indirectShadowMat_.get();
+    return MaskedShadowsActive() ? draws_.indirectShadowMaskedMat_.get() : draws_.indirectShadowMat_.get();
 }
 
 // S15: SDSM draws with the LEGACY atlas PSOs -- its per-partition projection arrives as the b1
@@ -63,66 +63,66 @@ bool ShadowGpuData::SdsmDrawReady() const
 // Same masked-selection rule, pool-format (D32) twins — the VSM per-page loop draws into the pool.
 Material* ShadowGpuData::IndirectShadowPoolMaterial() const
 {
-    return MaskedShadowsActive() ? indirectShadowPoolMaskedMat_.get() : indirectShadowPoolMat_.get();
+    return MaskedShadowsActive() ? draws_.indirectShadowPoolMaskedMat_.get() : draws_.indirectShadowPoolMat_.get();
 }
 
 Material* ShadowGpuData::IndirectShadowTessyMaterial() const
 {
-    return MaskedShadowsActive() ? indirectShadowTessyMaskedMat_.get() : indirectShadowTessyMat_.get();
+    return MaskedShadowsActive() ? draws_.indirectShadowTessyMaskedMat_.get() : draws_.indirectShadowTessyMat_.get();
 }
 
 Material* ShadowGpuData::IndirectShadowTessyMeshMaterial() const
 {
-    return MaskedShadowsActive() ? indirectShadowTessyMeshMaskedMat_.get() : indirectShadowTessyMeshMat_.get();
+    return MaskedShadowsActive() ? draws_.indirectShadowTessyMeshMaskedMat_.get() : draws_.indirectShadowTessyMeshMat_.get();
 }
 
 Material* ShadowGpuData::IndirectShadowPageMaterial() const
 {
-    return MaskedShadowsActive() ? indirectShadowPageMaskedMat_.get() : indirectShadowPageMat_.get();
+    return MaskedShadowsActive() ? draws_.indirectShadowPageMaskedMat_.get() : draws_.indirectShadowPageMat_.get();
 }
 
 bool ShadowGpuData::MaskedShadowsActive() const
 {
-    if (!hasMaskedGroups_ || !indirectShadowMaskedMat_ || !indirectShadowMaskedMat_->GetPipelineState()) { return false; }
+    if (!draws_.hasMaskedGroups_ || !draws_.indirectShadowMaskedMat_ || !draws_.indirectShadowMaskedMat_->GetPipelineState()) { return false; }
     // A6: the table PSO can only serve the first kMaxMaskedGroups masked groups; the bindless one
     // serves them all by heap index.
-    return MaskedShadowsBindless() ? maskedGroupCount_ > 0 : maskedAlbedoCount_ > 0;
+    return MaskedShadowsBindless() ? draws_.maskedGroupCount_ > 0 : draws_.maskedAlbedoCount_ > 0;
 }
 
 bool ShadowGpuData::MaskedShadowsBindless() const
 {
-    return indirectShadowMaskedMat_ && indirectShadowMaskedMat_->IsBindless();
+    return draws_.indirectShadowMaskedMat_ && draws_.indirectShadowMaskedMat_->IsBindless();
 }
 
 void ShadowGpuData::RefreshGroupMaskForFrame(Renderer* renderer)
 {
-    groupMaskRegion_ = 0; // the static table-path copy, written at Rebuild
-    if (!renderer || !MaskedShadowsBindless() || !groupMask_.Valid() || numMeshGroups_ == 0 ||
-        groupMaskCpu_.size() < numMeshGroups_ || groupMaskMd_.size() < numMeshGroups_)
+    draws_.groupMaskRegion_ = 0; // the static table-path copy, written at Rebuild
+    if (!renderer || !MaskedShadowsBindless() || !draws_.groupMask_.Valid() || numMeshGroups_ == 0 ||
+        draws_.groupMaskCpu_.size() < numMeshGroups_ || draws_.groupMaskMd_.size() < numMeshGroups_)
     {
         return;
     }
     const UINT f = renderer->GetCurrentFrameIndex();
     if (f >= render::kFrameCount) { return; }
-    auto* dst = reinterpret_cast<DirectX::XMUINT2*>(groupMask_.Region(f));
+    auto* dst = reinterpret_cast<DirectX::XMUINT2*>(draws_.groupMask_.Region(f));
     if (!dst) { return; }
     for (std::uint32_t g = 0; g < numMeshGroups_; ++g)
     {
-        DirectX::XMUINT2 gm = groupMaskCpu_[g];
-        if (const MaterialData* md = groupMaskMd_[g])
+        DirectX::XMUINT2 gm = draws_.groupMaskCpu_[g];
+        if (const MaterialData* md = draws_.groupMaskMd_[g])
         {
             const std::uint32_t index = md->albedo.BindlessIndex();
             gm.x = index != render::BindlessHeap::kInvalidIndex ? index : 0xFFFFFFFFu; // no slot = casts solid
         }
         dst[g] = gm;
     }
-    groupMaskRegion_ = f;
+    draws_.groupMaskRegion_ = f;
 }
 
 void ShadowGpuData::RecordLocalArgsCompact(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t views,
                                            bool staticRows)
 {
-    if (!renderer || !cl || views == 0u || !localCompactMat_) { return; }
+    if (!renderer || !cl || views == 0u || !draws_.localCompactMat_) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
     if (f >= render::kFrameCount) { return; }
     struct CompactCB { std::uint32_t numGroups, firstView, numViews, pad; };
@@ -132,7 +132,7 @@ void ShadowGpuData::RecordLocalArgsCompact(Renderer* renderer, ID3D12GraphicsCom
     const std::size_t outArgs = staticRows ? 18u : 14u;
     const std::size_t outCounts = staticRows ? 19u : 15u;
     // One 64-thread group per view: the helper divides both extents by its 8x8 group.
-    RecordComputeDispatch(renderer, cl, localCompactMat_.get(), static_cast<UINT>(sizeof(CompactCB)),
+    RecordComputeDispatch(renderer, cl, draws_.localCompactMat_.get(), static_cast<UINT>(sizeof(CompactCB)),
         [c](std::uint8_t* dst) { std::memcpy(dst, &c, sizeof(c)); },
         { GroupLodMegaSrv() },
         { cullUav_[src * render::kFrameCount + f], cullUav_[outArgs * render::kFrameCount + f],
@@ -143,7 +143,7 @@ void ShadowGpuData::RecordLocalArgsCompact(Renderer* renderer, ID3D12GraphicsCom
 
 bool ShadowGpuData::IndirectDrawReady() const
 {
-    return indirectShadowMat_ && indirectShadowMat_->GetPipelineState() &&
+    return draws_.indirectShadowMat_ && draws_.indirectShadowMat_->GetPipelineState() &&
            count_ > 0 && numMeshGroups_ > 0 && !groupMesh_.empty() &&
            indirectArgs_.Valid() && visibleList_.Valid() && instances_.Valid();
 }
@@ -154,8 +154,8 @@ bool ShadowGpuData::RecordIndirectShadowDraws(Renderer* renderer, ID3D12Graphics
 {
     if (!renderer || !cl || !IndirectDrawReady()) { return false; }
     // S7: the static rows exist only on a split frame, only for the compacted local views.
-    if (staticRows && (passB || !localSplitFrame_ || !localCompactFrame_ || viewSlot < render::kShadowViewCascades ||
-                       viewSlot - render::kShadowViewCascades >= localCompactViews_)) { return false; }
+    if (staticRows && (passB || !draws_.localSplitFrame_ || !draws_.localCompactFrame_ || viewSlot < render::kShadowViewCascades ||
+                       viewSlot - render::kShadowViewCascades >= draws_.localCompactViews_)) { return false; }
     const UINT f = renderer->GetCurrentFrameIndex();
     if (f >= render::kFrameCount) { return false; }
     ID3D12CommandSignature* sig = renderer->RhiDevice().DrawIndexedCommandSignature();
@@ -172,27 +172,27 @@ bool ShadowGpuData::RecordIndirectShadowDraws(Renderer* renderer, ID3D12Graphics
     RenderContext& ctx = ctxHandle.ref();
     ctx.cbv[1] = viewCB;
     {
-        // Once a frame for every view (drawTablesMutex_ says why).
-        std::lock_guard<std::mutex> lock(drawTablesMutex_);
+        // Once a frame for every view (draws_.drawTablesMutex_ says why).
+        std::lock_guard<std::mutex> lock(draws_.drawTablesMutex_);
         const std::uint64_t frame = renderer->GetTotalFrameNumber();
-        if (drawTablesFrame_ != frame || drawTablesStagedGeneration_ != drawTablesGeneration_)
+        if (draws_.drawTablesFrame_ != frame || draws_.drawTablesStagedGeneration_ != draws_.drawTablesGeneration_)
         {
-            drawTable3_ = {};
+            draws_.drawTable3_ = {};
             if (MaskedShadowsActive())
             {
-                drawTable0_ = renderer->StageSrvUavTable({ InstanceReadSrv(f), CasterGroupSrv(), GroupMaskSrv() }).gpu;
+                draws_.drawTable0_ = renderer->StageSrvUavTable({ InstanceReadSrv(f), CasterGroupSrv(), GroupMaskSrv() }).gpu;
                 // A6: the bindless masked PSO has no albedo table -- GroupMask.x is the heap index.
-                if (!MaskedShadowsBindless()) { drawTable3_ = renderer->StageSrvUavTable(maskedAlbedoSrvs_, maskedAlbedoCount_).gpu; }
+                if (!MaskedShadowsBindless()) { draws_.drawTable3_ = renderer->StageSrvUavTable(draws_.maskedAlbedoSrvs_, draws_.maskedAlbedoCount_).gpu; }
             }
             else
             {
-                drawTable0_ = renderer->StageSrvUavTable({ InstanceReadSrv(f) }).gpu; // unified copy (Step 2), else ring
+                draws_.drawTable0_ = renderer->StageSrvUavTable({ InstanceReadSrv(f) }).gpu; // unified copy (Step 2), else ring
             }
-            drawTablesFrame_ = frame;
-            drawTablesStagedGeneration_ = drawTablesGeneration_;
+            draws_.drawTablesFrame_ = frame;
+            draws_.drawTablesStagedGeneration_ = draws_.drawTablesGeneration_;
         }
-        ctx.srvTable[0] = drawTable0_;
-        if (drawTable3_.ptr != 0) { ctx.srvTable[3] = drawTable3_; }
+        ctx.srvTable[0] = draws_.drawTable0_;
+        if (draws_.drawTable3_.ptr != 0) { ctx.srvTable[3] = draws_.drawTable3_; }
     }
     Material* const mat = IndirectShadowMaterial();
     Material* const linear = linearDepth ? mat->LinearDepthVariant() : nullptr; // plan S4
@@ -212,8 +212,8 @@ bool ShadowGpuData::RecordIndirectShadowDraws(Renderer* renderer, ID3D12Graphics
     // Local-light plan S6a: an atlas local view whose rows were compacted this frame (PrepareCullPass decided it on
     // the main thread) is ONE ExecuteIndirect over its non-empty records, the mega VB/IB bound once -- not a bind and
     // a draw per mesh group that had a caster anywhere in the scene.
-    if (!passB && localCompactFrame_ && viewSlot >= render::kShadowViewCascades &&
-        viewSlot - render::kShadowViewCascades < localCompactViews_)
+    if (!passB && draws_.localCompactFrame_ && viewSlot >= render::kShadowViewCascades &&
+        viewSlot - render::kShadowViewCascades < draws_.localCompactViews_)
     {
         D3D12_VERTEX_BUFFER_VIEW vbv{};
         vbv.BufferLocation = megaVB_.Get()->GetGPUVirtualAddress();
@@ -235,9 +235,9 @@ bool ShadowGpuData::RecordIndirectShadowDraws(Renderer* renderer, ID3D12Graphics
             static_cast<UINT64>(f) * ccounts.regionBytes + static_cast<UINT64>(local) * sizeof(std::uint32_t));
         // Tessy N4: the records tessy_atlas_cull_cs took out of these rows, as this view's surviving meshlets -- one
         // DispatchMesh, the same target, the view's own PerView; b0 names the view's run (row set x view).
-        if (tessyAtlasFrame_)
+        if (draws_.tessyAtlasFrame_)
         {
-            Material* const tm = MaskedShadowsActive() ? tessyAtlasMeshMaskedMat_.get() : tessyAtlasMeshMat_.get();
+            Material* const tm = MaskedShadowsActive() ? draws_.tessyAtlasMeshMaskedMat_.get() : draws_.tessyAtlasMeshMat_.get();
             Material* const tml = (tm && linearDepth) ? tm->LinearDepthVariant() : nullptr;
             ID3D12CommandSignature* const meshSig = renderer->RhiDevice().DispatchMeshCommandSignature();
             if (tm && meshSig && (!linearDepth || tml))
@@ -270,7 +270,7 @@ bool ShadowGpuData::RecordIndirectShadowDraws(Renderer* renderer, ID3D12Graphics
     // straddle two LODs cost a second draw.
     for (std::uint32_t vg = 0; vg < numVirtualGroups_; ++vg)
     {
-        if (vg < vgCasterCount_.size() && vgCasterCount_[vg] == 0u) { continue; }
+        if (vg < draws_.vgCasterCount_.size() && draws_.vgCasterCount_[vg] == 0u) { continue; }
         const std::uint32_t g = vg / render::kMaxShadowLods;
         const std::uint32_t vgLod = vg % render::kMaxShadowLods;
         const Mesh* mesh = (g < groupMesh_.size()) ? groupMesh_[g] : nullptr;

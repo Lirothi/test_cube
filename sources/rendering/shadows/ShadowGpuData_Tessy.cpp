@@ -79,7 +79,7 @@ void ShadowGpuData::RecordTessySunDraw(Renderer* renderer, ID3D12GraphicsCommand
 {
     if (!tessyAtlas_.tessySunFrame_ || !renderer || !cl || viewCB == 0 || partition >= render::kShadowViewCeiling) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
-    Material* const tm = MaskedShadowsActive() ? tessyAtlasMeshMaskedMat_.get() : tessyAtlasMeshMat_.get();
+    Material* const tm = MaskedShadowsActive() ? draws_.tessyAtlasMeshMaskedMat_.get() : draws_.tessyAtlasMeshMat_.get();
     ID3D12CommandSignature* const meshSig = renderer->RhiDevice().DispatchMeshCommandSignature();
     if (f >= render::kFrameCount || !tm || !meshSig) { return; }
     GPU_SCOPE(cl, ProfilerScopes::kTessySunDraw);
@@ -107,12 +107,12 @@ void ShadowGpuData::PollTessyAtlasStats(Renderer* renderer)
     if (renderer) { tessyAtlas_.PollStats(renderer->GetTotalFrameNumber()); }
 }
 
-// The cluster draws' table (TESSY_ATLAS_MS, TESSY_VIEW), staged once a frame for every view under drawTablesMutex_ (the
+// The cluster draws' table (TESSY_ATLAS_MS, TESSY_VIEW), staged once a frame for every view under draws_.drawTablesMutex_ (the
 // views record on workers in parallel): Instances (+ CasterGroup, GroupMask), the records, the mega VB, the meshlet
 // tables, the runs (+ the masked albedos on the table path).
 D3D12_GPU_DESCRIPTOR_HANDLE ShadowGpuData::TessyAtlasDrawTable(Renderer* renderer, UINT f)
 {
-    std::lock_guard<std::mutex> lock(drawTablesMutex_);
+    std::lock_guard<std::mutex> lock(draws_.drawTablesMutex_);
     const std::uint64_t frame = renderer->GetTotalFrameNumber();
     if (tessyAtlas_.tessyAtlasTableFrame_ != frame)
     {
@@ -128,7 +128,7 @@ D3D12_GPU_DESCRIPTOR_HANDLE ShadowGpuData::TessyAtlasDrawTable(Renderer* rendere
         tbl[n++] = TessyAtlasDescriptor(f, 5u);
         if (MaskedShadowsActive() && !MaskedShadowsBindless())
         {
-            for (std::uint32_t a = 0; a < maskedAlbedoCount_ && n < tbl.size(); ++a) { tbl[n++] = maskedAlbedoSrvs_[a]; }
+            for (std::uint32_t a = 0; a < draws_.maskedAlbedoCount_ && n < tbl.size(); ++a) { tbl[n++] = draws_.maskedAlbedoSrvs_[a]; }
         }
         tessyAtlas_.tessyAtlasTable_ = renderer->StageSrvUavTable(tbl, n).gpu;
         tessyAtlas_.tessyAtlasTableFrame_ = frame;

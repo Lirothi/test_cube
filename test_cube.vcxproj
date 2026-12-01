@@ -1026,6 +1026,7 @@
     <ClInclude Include="sources/rendering/renderables/RenderableObjectBase.h" />
     <ClInclude Include="sources/rendering/shadows/ShadowCullValidator.h" />
     <ClInclude Include="sources/rendering/shadows/ShadowGpuData.h" />
+    <ClInclude Include="sources/rendering/shadows/IndirectShadowDraws.h" />
     <ClInclude Include="sources/rendering/shadows/CameraIndirectGBuffer.h" />
     <ClInclude Include="sources/rendering/shadows/FrameRings.h" />
     <ClInclude Include="sources/rendering/shadows/TessyAtlas.h" />
