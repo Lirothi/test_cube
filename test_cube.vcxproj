@@ -613,6 +613,7 @@
     <ClCompile Include="sources/rendering/shadows/TessyClusterTables.cpp" />
     <ClCompile Include="sources/rendering/shadows/TessyAtlas.cpp" />
     <ClCompile Include="sources/rendering/shadows/FrameRings.cpp" />
+    <ClCompile Include="sources/rendering/shadows/CameraIndirectGBuffer.cpp" />
     <ClCompile Include="sources/rendering/shadows/ShadowCullValidator.cpp" />
     <ClCompile Include="sources/rendering/shadows/ShadowViewPlanner.cpp" />
     <ClCompile Include="sources/rendering/shadows/CascadeHzb.cpp" />

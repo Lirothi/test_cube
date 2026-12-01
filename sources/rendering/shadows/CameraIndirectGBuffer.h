@@ -2,8 +2,9 @@
 
 // Architecture plan R19.3 (12.0, p. 6): the camera's indirect G-buffer (occlusion plan S4, S5, A6; Tessy N5) as a type of its
 // own, out of ShadowGpuData (R19.0's table: cam*, cmd*, gbuffer*, tessyGbuf*, tessyCam*...) -- the camera row's lists and
-// args, its two-pass HZB occlusion, the merged commands, the Tessy twins, the frame's decisions. Diff 1 of 3: moved
-// verbatim; ShadowGpuData's methods still reach the state as `camGbuf_.x_`.
+// args, its two-pass HZB occlusion, the merged commands, the Tessy twins, the frame's decisions -- and the methods that
+// need only them (and a few GPU-scene inputs). The state stays open (`camGbuf_.x_`) while the culls and the draws that
+// bind it (PrepareCullPass, RecordCamCullPost, RecordIndirectGBufferDraws...) are ShadowGpuData's (R19.5, R19.6).
 
 #include <array>
 #include <cstdint>
@@ -18,12 +19,23 @@
 
 class Material;
 class MaterialData;
+class Mesh;
+class Renderer;
 
 class CameraIndirectGBuffer
 {
 public:
     using Ring = render::FrameRing;
     using UavRing = render::FrameUavRing;
+
+    // Occlusion plan S4: per static group the MaterialData (textures + surface params) and the indirect PSO of the FIRST
+    // object that defined the group (ShadowGpuData::groupGbuf_, filled by Rebuild).
+    struct GroupGbuf
+    {
+        MaterialData* md = nullptr;
+        Material* mat = nullptr;
+        bool glassOnly = false; // a glass-only material slot: index count 0 in every draw (Rebuild)
+    };
 
     // Mirrors CameraHzbCB (b2 of shadow_cull_cs.hlsl, b1 of cam_cull_post_cs.hlsl).
     struct CameraHzbParams
@@ -100,4 +112,18 @@ public:
     std::uint32_t cmdCountFrame_ = 0;
     bool gbufferIndirectFrame_ = false;           // Scene's decision for this frame
     std::uint32_t camListCount_ = 0;              // this frame's camera candidates (sum of vgCamCount_)
+
+    void SetCameraHzb(const CameraHzbParams& params, ID3D12Resource* prevHzb, D3D12_CPU_DESCRIPTOR_HANDLE prevHzbSrv,
+                      ID3D12Resource* curHzb, D3D12_CPU_DESCRIPTOR_HANDLE curHzbSrv);
+    // Tessy N5: each merged run's mesh shader twin; this frame's VgRun and the groups' SurfaceParams.
+    void EnsureTessyMaterials(Renderer* renderer, std::uint32_t numVirtualGroups);
+    bool FillTessyForFrame(Renderer* renderer, std::uint32_t numVirtualGroups, std::uint32_t numStaticGroups,
+                           const std::vector<GroupGbuf>& groupGbuf);
+    // A6: the merged command order (Rebuild), the frame's static part, the expand kernel (`cullUav`: the cull's UAV table,
+    // kCullUavSets x kFrameCount), the throttled stats line.
+    void BuildCommandOrder(std::uint32_t numVirtualGroups, std::uint32_t numStaticGroups, const std::vector<GroupGbuf>& groupGbuf,
+                           const std::vector<const Mesh*>& groupMesh);
+    bool FillCommandsForFrame(Renderer* renderer, const std::vector<GroupGbuf>& groupGbuf);
+    void RecordCommandExpand(Renderer* renderer, ID3D12GraphicsCommandList* cl, bool passB, const D3D12_CPU_DESCRIPTOR_HANDLE* cullUav);
+    void RecordStats(bool passB, std::uint32_t mergedCalls, std::uint32_t mergedCmds, std::uint32_t perGroupDraws) const;
 };

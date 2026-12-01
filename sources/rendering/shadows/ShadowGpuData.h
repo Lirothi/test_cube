@@ -301,8 +301,11 @@ public:
     // and a kernel pairs it with the cull's draw counts (RecordGBufferCommandExpand, after the camera
     // cull for pass A and after the camera post cull for pass B). Groups the merged path cannot take
     // (table PSOs, textureless materials) keep the per-group ExecuteIndirect.
-    bool FillGBufferCommandsForFrame(Renderer* renderer);
-    void RecordGBufferCommandExpand(Renderer* renderer, ID3D12GraphicsCommandList* cl, bool passB);
+    bool FillGBufferCommandsForFrame(Renderer* renderer) { return camGbuf_.FillCommandsForFrame(renderer, groupGbuf_); }
+    void RecordGBufferCommandExpand(Renderer* renderer, ID3D12GraphicsCommandList* cl, bool passB)
+    {
+        camGbuf_.RecordCommandExpand(renderer, cl, passB, cullUav_.data());
+    }
     // NO `InvalidateGroupMaterials()` HERE ANY MORE, and do not bring it back. It set a flag that
     // made the next UpdateForFrame run Rebuild -- which clears `megaReady_` with nothing to put it
     // back, dropping the VSM page render onto its per-page loop for the rest of the session. Its
@@ -318,7 +321,10 @@ public:
     // the validity of the previous pyramid and the two pyramids' resources (prev = the previous
     // frame slot's, current = this frame's, rebuilt after pass A by Main_HzbA).
     void SetCameraHzb(const CameraHzbParams& params, ID3D12Resource* prevHzb, D3D12_CPU_DESCRIPTOR_HANDLE prevHzbSrv,
-                      ID3D12Resource* curHzb, D3D12_CPU_DESCRIPTOR_HANDLE curHzbSrv);
+                      ID3D12Resource* curHzb, D3D12_CPU_DESCRIPTOR_HANDLE curHzbSrv)
+    {
+        camGbuf_.SetCameraHzb(params, prevHzb, prevHzbSrv, curHzb, curHzbSrv);
+    }
     // Decided by PrepareCullPass: the main cull deferred against the previous pyramid this frame,
     // so Main_HzbA / Main_CamCullPost / Main_GBufferB run.
     bool CamHzbThisFrame() const { return camGbuf_.camHzbThisFrame_; }
@@ -811,8 +817,11 @@ private:
     std::shared_ptr<Material> tessyAtlasMeshMaskedMat_;
     bool tessyAtlasFrame_ = false;                      // PrepareCullPass's decision, read by the draws (workers)
     D3D12_GPU_DESCRIPTOR_HANDLE TessyAtlasDrawTable(Renderer* renderer, UINT f); // stages tessyAtlas_.tessyAtlasTable_ once a frame
-    void EnsureTessyGBufferMaterials_(Renderer* renderer);
-    bool FillTessyGBufferForFrame_(Renderer* renderer); // this frame's VgRun and the groups' SurfaceParams
+    void EnsureTessyGBufferMaterials_(Renderer* renderer) { camGbuf_.EnsureTessyMaterials(renderer, numVirtualGroups_); }
+    bool FillTessyGBufferForFrame_(Renderer* renderer) // this frame's VgRun and the groups' SurfaceParams
+    {
+        return camGbuf_.FillTessyForFrame(renderer, numVirtualGroups_, numStaticGroups_, groupGbuf_);
+    }
     void RecordTessyGBufferDraws_(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB,
                                   bool wireframe, std::uint32_t rowFirst, std::uint32_t slices);
     // `frustumSrv`: the SDSM row set's planes (SdsmShadows::FrustumSrv); the others read the frustum ring. `empty`: no
@@ -843,12 +852,7 @@ private:
     // Occlusion plan S4 (the camera's indirect G-buffer). Per static group: the MaterialData
     // (textures + surface params) and the indirect PSO of the FIRST object that defined the group;
     // an object whose slots all match is eligible (casterEligible_, and stamped on the object).
-    struct GroupGbuf
-    {
-        MaterialData* md = nullptr;
-        Material* mat = nullptr;
-        bool glassOnly = false; // a glass-only material slot: index count 0 in every draw (Rebuild)
-    };
+    using GroupGbuf = CameraIndirectGBuffer::GroupGbuf; // R19.3: the record is the camera's; the table stays the GPU scene's
     std::vector<GroupGbuf> groupGbuf_;
     std::vector<std::uint8_t> casterEligible_;    // per caster id (static after Rebuild)
     std::vector<std::uint32_t> casterCamCpu_;     // per caster per frame: bit0 eligible, bit1 skip (occluded / chunk masked)
@@ -856,9 +860,12 @@ private:
     Ring casterCam_;                              // per frame uint, region f
     Ring casterFade_;                             // per frame float, region f
     using GBufferCmdRun = CameraIndirectGBuffer::GBufferCmdRun; // R19.3
-    void BuildGBufferCommandOrder_();
+    void BuildGBufferCommandOrder_() { camGbuf_.BuildCommandOrder(numVirtualGroups_, numStaticGroups_, groupGbuf_, groupMesh_); }
     void RecordIndirectGBufferStats_(bool passB, std::uint32_t mergedCalls, std::uint32_t mergedCmds,
-                                     std::uint32_t perGroupDraws) const;
+                                     std::uint32_t perGroupDraws) const
+    {
+        camGbuf_.RecordStats(passB, mergedCalls, mergedCmds, perGroupDraws);
+    }
     std::uint32_t eligibleCasterCount_ = 0;
     bool hzbCullThisFrame_ = false;              // PrepareCullPass's decision, for the S5b builders
     // The cull shaders' b1, filled by PrepareCullPass -- at BUILDER time, before the Main_CsmHzb
