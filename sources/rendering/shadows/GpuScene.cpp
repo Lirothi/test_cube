@@ -1110,6 +1110,73 @@ void GpuScene::Rebuild(Renderer* renderer,
         std::memcpy(draws_.groupMask_.Region(0), groupMaskCpu.data(), numMeshGroups_ * sizeof(DirectX::XMUINT2));
     }
 
+    BuildMegaLayout_(staticGroups); // R19.6b: the mega layout (Tessy's tables need its starts)
+    // Tessy N2: needs the mega-absolute starts the block above wrote.
+    tessyTables_.Build(meshPath, { .megaWanted = megaWanted_, .numMeshGroups = numMeshGroups_, .numStaticGroups = numStaticGroups_,
+                                   .groupMesh = groupMesh_, .groupLodMega = groupLodMega_, .dagBase = tessyDagBase_,
+                                   .glassOnly = [this](std::uint32_t g) { return g < groupGbuf_.size() && groupGbuf_[g].glassOnly; } });
+
+    // Per-(group,lod) mega ranges -> their SRV. Written LAST because the mega block above patches
+    // groupLodMega_ in place (absolute starts + base vertex). Static region 0: it only changes when
+    // the caster set is rebuilt, which is when this runs.
+    if (numMeshGroups_ > 0 &&
+        EnsureRing(renderer, groupLodMegaBuf_, groupLodMega_.size() / 4u,
+                   4 * sizeof(std::uint32_t), L"ShadowGpuData.GroupLodMega"))
+    {
+        if (std::uint8_t* dst = groupLodMegaBuf_.Region(0))
+        {
+            std::memcpy(dst, groupLodMega_.data(), groupLodMega_.size() * sizeof(std::uint32_t));
+        }
+    }
+    // The LOD tables are per-frame, but they must be VALID before the first RefreshCasterLods of
+    // the new caster set — a rebuild can land between two frames' refreshes. Neutral defaults:
+    // no chunk override, every caster at LOD0 (never coarser than any receiver for one frame).
+    groupLodOverride_.assign(std::max<size_t>(numMeshGroups_, 1), -1);
+    casterLod_.assign(std::max<std::uint32_t>(count_, 1u), render::kCasterLodExactBit); // EXACT LOD0 (see RefreshCasterLods)
+    UploadCasterLods(renderer);
+
+    // Prime ALL ring regions — after this a static scene re-uploads nothing.
+    if (casterCount > 0)
+    {
+        for (UINT f = 0; f < render::kFrameCount; ++f)
+        {
+            std::memcpy(instances_.Region(f), cpuInstances_.data(), casterCount * sizeof(render::InstancePerObject));
+            std::memcpy(bounds_.Region(f), cpuBounds_.data(), casterCount * sizeof(render::CasterBounds));
+        }
+    }
+
+    AllocateFrameBuffers_(renderer); // R19.6b: the cull's, the camera's and the unified buffers, their descriptors
+    validator_.Restart(); // re-validate after a caster-set change
+    // S7: a new caster set -- every cached local-light picture is stale. Not after a capacity-only rebuild: the casters
+    // draw what they drew, and the Lamps' capacity growth (two doublings while the camera turned) refilled every light.
+    if (!sameGeometry) { ++localStaticVersion_; }
+    // ...and every cached VSM page (ComputePageRenderDecisions: forceAll once). It used to follow from the caster-LOD
+    // table changing size, but a Cast Shadow switch keeps the mesh in the table (IsCaster) and only flips its bounds'
+    // verdict: the pages it should now darken -- or stop darkening -- would stay as cached.
+    casterLodsChanged_ = true;
+
+    char buf[352];
+    std::snprintf(buf, sizeof(buf),
+        "[ShadowGpuData] rebuilt: %u casters (%u static + %u GI in %zu objs%s), %u mesh-groups "
+        "(%u chunked of %u meshes; %u cast from local lights); %.2f KB instance + %.2f KB bounds x%u regions.\n",
+        count_, staticCount_, count_ - staticCount_, giCasters_.size(),
+        giCapped ? ", CAPPED" : "", numMeshGroups_, chunkedMeshes, static_cast<std::uint32_t>(meshToGroup.size()),
+        // NOT a cap on the group count any more (directional shadows have none) — it is how many
+        // groups the local-light per-page cull can still address. Printing it as "cap N" read like a
+        // hard limit the moment a level went past it.
+        (numMeshGroups_ < kMaxGroups) ? numMeshGroups_ : kMaxGroups,
+        (instances_.capacity * sizeof(render::InstancePerObject)) / 1024.0,
+        (bounds_.capacity * sizeof(render::CasterBounds)) / 1024.0,
+        render::kFrameCount);
+    // The group count is the number this whole feature is capped by (VSM_MAX_SETUP_GROUPS), so a
+    // re-bake's effect on the caster set can be READ (session log) rather than assumed.
+    logging::WriteRaw(logging::LogLevel::Info, logging::LogCategory::RenderShadow, buf);
+    logFramesRemaining_ = 5;
+}
+
+// R19.6b: Rebuild's mega-buffer layout stage (body unchanged). `staticGroups`: the groups below it are static (all LODs).
+void GpuScene::BuildMegaLayout_(std::uint32_t staticGroups)
+{
     // Rung 2 mega-buffer layout: concatenate all group meshes into one VB + one IB so the VSM
     // per-page render binds geometry once + issues a single ExecuteIndirect(maxCount=groups) per
     // page. Only when every group shares a vertex stride + R32 index format (the MeshManager/PNTUV
@@ -1221,40 +1288,11 @@ void GpuScene::Rebuild(Renderer* renderer,
             megaCopy_.clear();
         }
     }
-    // Tessy N2: needs the mega-absolute starts the block above wrote.
-    tessyTables_.Build(meshPath, { .megaWanted = megaWanted_, .numMeshGroups = numMeshGroups_, .numStaticGroups = numStaticGroups_,
-                                   .groupMesh = groupMesh_, .groupLodMega = groupLodMega_, .dagBase = tessyDagBase_,
-                                   .glassOnly = [this](std::uint32_t g) { return g < groupGbuf_.size() && groupGbuf_[g].glassOnly; } });
+}
 
-    // Per-(group,lod) mega ranges -> their SRV. Written LAST because the mega block above patches
-    // groupLodMega_ in place (absolute starts + base vertex). Static region 0: it only changes when
-    // the caster set is rebuilt, which is when this runs.
-    if (numMeshGroups_ > 0 &&
-        EnsureRing(renderer, groupLodMegaBuf_, groupLodMega_.size() / 4u,
-                   4 * sizeof(std::uint32_t), L"ShadowGpuData.GroupLodMega"))
-    {
-        if (std::uint8_t* dst = groupLodMegaBuf_.Region(0))
-        {
-            std::memcpy(dst, groupLodMega_.data(), groupLodMega_.size() * sizeof(std::uint32_t));
-        }
-    }
-    // The LOD tables are per-frame, but they must be VALID before the first RefreshCasterLods of
-    // the new caster set — a rebuild can land between two frames' refreshes. Neutral defaults:
-    // no chunk override, every caster at LOD0 (never coarser than any receiver for one frame).
-    groupLodOverride_.assign(std::max<size_t>(numMeshGroups_, 1), -1);
-    casterLod_.assign(std::max<std::uint32_t>(count_, 1u), render::kCasterLodExactBit); // EXACT LOD0 (see RefreshCasterLods)
-    UploadCasterLods(renderer);
-
-    // Prime ALL ring regions — after this a static scene re-uploads nothing.
-    if (casterCount > 0)
-    {
-        for (UINT f = 0; f < render::kFrameCount; ++f)
-        {
-            std::memcpy(instances_.Region(f), cpuInstances_.data(), casterCount * sizeof(render::InstancePerObject));
-            std::memcpy(bounds_.Region(f), cpuBounds_.data(), casterCount * sizeof(render::CasterBounds));
-        }
-    }
-
+// R19.6b: Rebuild's GPU-driven buffer stage (body unchanged) -- sized by the caster set it just built.
+void GpuScene::AllocateFrameBuffers_(Renderer* renderer)
+{
     // Step 3: allocate the GPU-driven indirect-execution buffers, sized per (view, mesh-group).
     // Worst case: every caster visible in every view (visible list) and one draw per
     // (view, mesh-group) (args), one draw count per view. Still unused (no descriptors).
@@ -1328,32 +1366,6 @@ void GpuScene::Rebuild(Renderer* renderer,
     // Step 4: per-region UAVs for the cull outputs (depend on the just-decided sizes).
     RebuildCullDescriptors(renderer);
     RebuildUnifiedDescriptors(renderer); // Step 2: per-region SRVs onto the unified buffers
-    validator_.Restart(); // re-validate after a caster-set change
-    // S7: a new caster set -- every cached local-light picture is stale. Not after a capacity-only rebuild: the casters
-    // draw what they drew, and the Lamps' capacity growth (two doublings while the camera turned) refilled every light.
-    if (!sameGeometry) { ++localStaticVersion_; }
-    // ...and every cached VSM page (ComputePageRenderDecisions: forceAll once). It used to follow from the caster-LOD
-    // table changing size, but a Cast Shadow switch keeps the mesh in the table (IsCaster) and only flips its bounds'
-    // verdict: the pages it should now darken -- or stop darkening -- would stay as cached.
-    casterLodsChanged_ = true;
-
-    char buf[352];
-    std::snprintf(buf, sizeof(buf),
-        "[ShadowGpuData] rebuilt: %u casters (%u static + %u GI in %zu objs%s), %u mesh-groups "
-        "(%u chunked of %u meshes; %u cast from local lights); %.2f KB instance + %.2f KB bounds x%u regions.\n",
-        count_, staticCount_, count_ - staticCount_, giCasters_.size(),
-        giCapped ? ", CAPPED" : "", numMeshGroups_, chunkedMeshes, static_cast<std::uint32_t>(meshToGroup.size()),
-        // NOT a cap on the group count any more (directional shadows have none) — it is how many
-        // groups the local-light per-page cull can still address. Printing it as "cap N" read like a
-        // hard limit the moment a level went past it.
-        (numMeshGroups_ < kMaxGroups) ? numMeshGroups_ : kMaxGroups,
-        (instances_.capacity * sizeof(render::InstancePerObject)) / 1024.0,
-        (bounds_.capacity * sizeof(render::CasterBounds)) / 1024.0,
-        render::kFrameCount);
-    // The group count is the number this whole feature is capped by (VSM_MAX_SETUP_GROUPS), so a
-    // re-bake's effect on the caster set can be READ (session log) rather than assumed.
-    logging::WriteRaw(logging::LogLevel::Info, logging::LogCategory::RenderShadow, buf);
-    logFramesRemaining_ = 5;
 }
 
 std::uint32_t GpuScene::UpdateForFrame(Renderer* renderer,

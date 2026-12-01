@@ -744,6 +744,9 @@ private:
     void UploadCasterLods(Renderer* renderer);
 
 
+    // R19.6b: Rebuild's stages.
+    void BuildMegaLayout_(std::uint32_t staticGroups);
+    void AllocateFrameBuffers_(Renderer* renderer);
     void RebuildCullDescriptors(Renderer* renderer);        // per-region UAVs for args/visible/counts
     void RebuildUnifiedDescriptors(Renderer* renderer);     // per-region SRVs for the unified instance/bounds buffers
 
