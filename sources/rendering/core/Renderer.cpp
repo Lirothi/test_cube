@@ -150,6 +150,7 @@ void Renderer::Shutdown()
     // R16.1: the GPU is idle -- what still waits for its frame goes now, and what the teardown below retires goes at once.
     render::deferred::Shutdown();
     render::UnregisterMemoryProvider(&g_retireProviderKey);
+    render::UnregisterMemoryProvider(&services_->contexts);           // R18.3
     render::StopDeviceRemovalWatch();
     render::ShutdownUploadRingCheck(); // --upload-ring-check: its readback released, its verdict logged
 
@@ -375,6 +376,12 @@ void Renderer::InitD3D12(HWND window, UINT width, UINT height) {
     // R16.1: what the deferred-release service holds, on the mem: line.
     render::RegisterMemoryProvider("retire", &render::deferred::WaitingBytes, &g_retireProviderKey,
                                    &render::deferred::WaitingCount);
+    // R18.3: the render contexts ever made -- the shared list plus every thread's stash (up to 64 each).
+    render::RegisterMemoryProvider("render.ctx",
+        [](const void* self) -> std::uint64_t
+        { return static_cast<std::uint64_t>(static_cast<const RenderContextPool*>(self)->Created() * sizeof(RenderContext)); },
+        &services_->contexts,
+        [](const void* self) -> std::uint64_t { return static_cast<const RenderContextPool*>(self)->Created(); });
 
     // Texture streaming A2: registry + IO worker; the upload ring is created on first use.
     textureStreaming_ = std::make_unique<streaming::TextureStreaming>();
@@ -883,7 +890,6 @@ void Renderer::BeginFrame() {
         textureStreaming_->OnFrameBegin(this, frame_.FrameNumber());
     }
 
-    services_->contexts.ResetForFrame();
     services_->debugDraw.BeginFrame();
     imgui_->BeginRenderFrame();
 

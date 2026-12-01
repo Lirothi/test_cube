@@ -2,6 +2,8 @@
 #include "rhi/RenderContext.h"
 #include <vector>
 #include <mutex>
+#include <atomic>
+#include <cstddef>
 #include <memory>
 #include <utility>
 
@@ -37,13 +39,17 @@ public:
 
 public:
     Handle Acquire();
-    void ResetForFrame();
-    void TrimTLS(size_t keepPerThread = 8);
+    // Architecture plan R18.3: every context ever made (the shared list, the threads' stashes and those in use) -- the
+    // `render.ctx` row of the mem: line.
+    std::size_t Created() const { return created_.load(std::memory_order_relaxed); }
 
 private:
     friend class Handle;
     void Release(RenderContext* c);
 
+    // A thread keeps up to kTLSCap released contexts without a lock and the rest go to the shared list -- a bound
+    // nothing trims, because it is small: 49 contexts in all (~16 KB) through --scene-stress=150, flat from its
+    // first seconds (architecture plan R18.3, the mem: line's render.ctx row).
     static constexpr size_t kTLSCap = 64;
 
     struct TLS {
@@ -54,4 +60,5 @@ private:
     std::mutex mtx_;
     std::vector<RenderContext*> free_;
     std::vector<std::unique_ptr<RenderContext>> all_;
+    std::atomic<std::size_t> created_{ 0 };
 };
