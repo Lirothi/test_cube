@@ -2755,17 +2755,27 @@ void TestRaceCourseAndBot(const EditorActionContext& actionCtx)
             const int version = memory.Version();
             for (int i = 0; i < 60; ++i) { memory.LearnTurn(10.0f, 1.0f / 65.2f, 1.0f / 60.0f); }
             Check(memory.Version() == version, "a map that hardly moves keeps its version (the line is not rebuilt for it)");
-            const std::string file = (std::filesystem::temp_directory_path() / "test_cube_bot_memory_check.json").string();
-            std::filesystem::remove(file);
+            // R18.7: a writable path stays in its folder, so the file goes where a game's own would -- into a user folder
+            // of this check's (the Shipping road, <user>/saved/<rel>) -- and an absolute path is refused.
+            const std::filesystem::path user = std::filesystem::temp_directory_path() / ("tc_bot_memory_" + std::to_string(::GetCurrentProcessId()));
+            std::error_code ec;
+            std::filesystem::remove_all(user, ec);
+            vfs::SetUserDirectory(user);
             game::BotMemory saved;
-            saved.Load(file); // nothing there: its path, nothing in it
+            saved.Load("bot_memory_check.json"); // nothing there: its path, nothing in it
             for (int i = 0; i < 300; ++i) { saved.LearnTurn(10.0f, 1.0f / 65.0f, 1.0f / 60.0f); }
             Check(saved.Dirty() && saved.Save() && !saved.Dirty(), "written");
+            game::BotMemory outside;
+            outside.Load((user / "outside.json").string());
+            for (int i = 0; i < 300; ++i) { outside.LearnTurn(10.0f, 1.0f / 65.0f, 1.0f / 60.0f); }
+            Check(!outside.Save() && !std::filesystem::exists(user / "outside.json"), "an absolute path is refused (R18.7), nothing written");
+            vfs::SetUserDirectory({});
+            const std::string file = (user / "saved" / "bot_memory_check.json").string();
             game::BotMemory read;
             float readCurvature = 0.0f;
             Check(read.Load(file) && read.TurnTrust(10.0f, &readCurvature) > 0.99f && std::fabs(readCurvature - 1.0f / 65.0f) < 1e-5f,
                   "read back the same: " + read.Describe());
-            std::filesystem::remove(file);
+            std::filesystem::remove_all(user, ec);
         }
         // ---- what the bot sees (RacePlanner): a path from the boat through the next gates, the fastest its boat can sail ----
         {
