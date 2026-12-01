@@ -26,6 +26,8 @@ void InputManager::NewFrame() {
     mouseDX_ = pendingDX_;
     mouseDY_ = pendingDY_;
     mouseWheelDelta_ = pendingWheel_;
+    lButtonPressed_ = pendingLButtonPressed_;
+    pendingLButtonPressed_ = false;
     pendingDX_ = 0;
     pendingDY_ = 0;
     pendingWheel_ = 0;
@@ -109,7 +111,7 @@ void InputManager::OnWndProc(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) 
             keyDown_[vk] = 0;
             break;
         }
-        case WM_LBUTTONDOWN: { lButtonDown_ = true;  break; }
+        case WM_LBUTTONDOWN: { lButtonDown_ = true; pendingLButtonPressed_ = true; break; }
         case WM_LBUTTONUP: { lButtonDown_ = false; break; }
         case WM_MBUTTONDOWN: { mButtonDown_ = true;  break; }
         case WM_MBUTTONUP: { mButtonDown_ = false; break; }

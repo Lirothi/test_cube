@@ -77,6 +77,9 @@ public:
     int  MouseWheelDelta() const { return mouseWheelDelta_; }
     bool IsRButtonDown() const { return rButtonDown_; }
     bool IsLButtonDown() const { return lButtonDown_; }
+    // The left button went down since the last frame (latched by NewFrame, as the keys' presses): a click for the game
+    // half without asking the UI library (architecture plan R18.4).
+    bool WasLButtonPressed() const { return lButtonPressed_; }
     bool IsMButtonDown() const { return mButtonDown_; }
 
     // Mouse capture (confine + cursor)
@@ -111,6 +114,8 @@ private:
     std::array<uint8_t, 256> pendingReleased_{};
 
     bool lButtonDown_ = false;
+    bool lButtonPressed_ = false;        // this frame's (NewFrame)
+    bool pendingLButtonPressed_ = false; // since the last NewFrame
     bool mButtonDown_ = false;
     bool rButtonDown_ = false;
 

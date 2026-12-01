@@ -19,6 +19,7 @@ A step of --keys is
   a key or chord     E, F1, Escape, Space, W, ... or Shift+F1: pressed together, let go together;
   hold:<key>:<s>     a key held that long (D held 1 s walks right);
   wait:<s>           a longer wait;
+  click              a left click (WM_LBUTTONDOWN / UP) in the client area;
   set:<name>:<v>[;<name>:<v>]   with --mcp-port, MCP set_settings -- what a script says in place of the keys
                      (player.testInteract:1 = the action of E, through the keys' own channel since R12.3);
   read:player        with --mcp-port, MCP get_readouts: prints the player's feet.
@@ -70,6 +71,7 @@ user32.MapVirtualKeyW.argtypes = [wintypes.UINT, wintypes.UINT]
 WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 user32.EnumDesktopWindows.argtypes = [wintypes.HANDLE, WNDENUMPROC, wintypes.LPARAM]
 WM_KEYDOWN, WM_KEYUP, WM_CLOSE = 0x0100, 0x0101, 0x0010
+WM_LBUTTONDOWN, WM_LBUTTONUP = 0x0201, 0x0202
 
 
 def find_window(desktop, pid):
@@ -144,7 +146,7 @@ def main():
             return 2
         if kind == "hold":
             step = step.split(":")[1]
-        elif kind in ("wait", "set", "read"):
+        elif kind in ("wait", "set", "read", "click"):
             continue
         unknown = [k for k in step.split("+") if k not in VK]
         if unknown:
@@ -216,6 +218,13 @@ def main():
                 m = re.search(r'"player":\{[^}]*"feet":\[([^\]]*)\]', text)
                 print(f"helm_keys: {time.time() - t0:6.2f} s  read player feet {m.group(1) if m else '(none)'}")
                 continue
+            elif kind == "click":
+                # A left click in the client area, the way WndProc gets a real one (R18.4: the game reads it through
+                # InputManager; the UI library reads the real cursor and never sees a posted one).
+                user32.PostMessageW(hwnd, WM_LBUTTONDOWN, 1, (300 << 16) | 400)
+                time.sleep(0.15)
+                user32.PostMessageW(hwnd, WM_LBUTTONUP, 0, (300 << 16) | 400)
+                print(f"helm_keys: {time.time() - t0:6.2f} s  click")
             elif kind == "hold":
                 key, seconds = rest.split(":")
                 post_key(hwnd, VK[key], False)

@@ -7161,6 +7161,21 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
   сессии); отрисовка — перенос в `app/ui/`, игра отдаёт данные HUD структурой; правило в `check_layers.py` — `app/game`
   не включает `imgui.h`. Готово: `grep -c "ImGui::" sources/app/game/*.cpp` даёт 0; `check_layers.py` 0; гонка ботов
   (MCP `race_bots`) и её HUD те же (кадр до и после на полу шума); `--physics-gate` 19 из 19.
+  **Дифф 1 сделан (2026-12-01): часы и ввод.** Часы уже свои (`SessionClock`, R13.2; `ImGui::GetTime` остался только в
+  комментариях). Ввод: щелчок, который возвращает мышь игре, читался `ImGui::IsMouseClicked` — теперь
+  `InputManager::WasLButtonPressed()` (нажатие левой кнопки, защёлкнутое `NewFrame`, как нажатия клавиш; нажатие
+  приходит в `InputManager` только когда мышь не нужна интерфейсу — то же условие `!uiCapturingMouse`), и строка Info
+  «play: a click gives the mouse back to the game». `ImGui::IsKeyPressed` (Enter в окне итогов гонки) — это ввод
+  самого окна и уходит с отрисовкой (дифф 2). Гейт — `tools/helm_keys.py` с новым шагом `click` (посланные
+  `WM_LBUTTONDOWN/UP`): `--play`, `wait:2,click,wait:2` — строка щелчка, чистое завершение. Контроль — защёлка не
+  взводится: строки нет. Попутно: прежний путь через ImGui посланный щелчок тоже видел (кадр 643), так что заметка
+  «posted mouse messages never reach ImGui» верна для положения курсора, а не для нажатий.
+  Осталось: **дифф 2** — отрисовка (`Race::DrawLabels / DrawBotCards / DrawResults`, `PlaySession::DrawUi /
+  DrawBoatCard`, `SpectatorSystem::OnDrawUi`, `RaceSystem::OnDrawUi`; 99 вызовов) в `app/ui/`. Определения переносятся
+  дословно, приёмом R8.3; помощники безымянного пространства `Race.cpp`, которыми пользуются и тик, и отрисовка
+  (`VesselName`, `LapText`, `kLabelSeconds`, `kMissSeconds`...), — сначала во внутренний заголовок `app/game`.
+  Структура данных HUD для этого не нужна: определения остаются членами своих классов, а включение идёт `app/ui` ->
+  `app/game`, как надо. **Дифф 3** — правило `check_layers.py`: `app/game` не включает `imgui.h`.
 - **R18.5. 10.10.4 — `user_settings.json`** (тип B, шесть конфигураций). `app/settings/UserSettings.cpp` (якоря
   открыть): файл читается через `std::ifstream` (`:23`, мимо VFS, с пометкой `vfs-ok`) и разбирается целиком на каждый
   запрос секции; запись уже идёт через временный файл и `std::filesystem::rename` (`:87-105`). Дыра в другом: у двух

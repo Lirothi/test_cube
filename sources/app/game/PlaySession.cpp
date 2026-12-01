@@ -152,7 +152,11 @@ void PlaySession::Tick(InputManager& input, Scene& scene, float deltaTime, bool 
 {
     // The window lost the focus: InputManager has let the mouse go, and it stays free until a click brings it back.
     if (mouseTaken_ && !input.IsMouseCaptured()) { mouseFree_ = true; }
-    if (mouseFree_ && !uiWantsCursor && !uiCapturingMouse && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) { mouseFree_ = false; }
+    if (mouseFree_ && !uiWantsCursor && !uiCapturingMouse && input.WasLButtonPressed())
+    {
+        mouseFree_ = false; // R18.4: the click through InputManager, not the UI library
+        LOG_INFO(logging::LogCategory::App, "play: a click gives the mouse back to the game");
+    }
     const bool controls = !mouseFree_ && !uiWantsCursor;
     // On foot with the camera on a bot's boat the mouse stays free: it is the spectator panel's (game::SpectatorSystem::OnDrawUi).
     const bool watching = !controlled_ && world_.race.WatchedVessel() != nullptr;
