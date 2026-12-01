@@ -6818,6 +6818,30 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
   плечо — та же копия с целым путём неба: проходы те же, разница между плечами только в кубе.
   Исправлено 2026-11-30 по отзыву исполняющей сессии: прежний текст брал «тот же список на уровне с небом» за контроль,
   а это не показывает, что проходы шли; вопрос о пути уровня снят.
+  **Сделано (2026-12-01).** Найдено до запуска: на wind_test включено процедурное окружение неба, и
+  `Skybox::EnvironmentSrv()` (`rendering/lighting/Skybox.h:46`) отдаёт захват атмосферы, а не файловый куб — битый
+  путь к файлу неба там ничего не меняет для `RTTrace` (слот 5 сцены, `SceneRenderer_Reflections.cpp:404`) и
+  `GlassReflections` (`GlassPassSrvs.cpp:51`). Окружение снимается только при `sky.mode` 0, `sky.environmentLighting` 0
+  или отказе атмосферы (`SkyAtmosphere.cpp:638-641`), поэтому оба плеча шли с `--set=render.reflectionSource:3;
+  sky.environmentLighting:0` (RT-отражения — `decisions_.rtReflect`, `SceneRenderer_Reflections.cpp:1467`). Копии
+  (scratchpad `r174_levels.py`): `wind_test_sky.json` — побайтно `data/levels/wind_test.json`; `wind_test_nosky.json` —
+  `skybox.texture` = `textures/r174_no_such_sky/no_such_sky.dds`, файла нет. Вид «ванная» из 11.3, `--wind-freeze=5
+  --no-streamline`.
+  - **Проходы идут** (Release, `--profdump`): на обеих копиях `Pass_RTTrace` и `Pass_GlassReflections` — `usages:1`
+    и в строках CPU, и в строках GPU (без неба: GPU 0.401 и 0.052 мс; с небом: 0.446 и 0.049 мс), `Pass_GlassReflGbuffer`
+    тоже. Лог копии без неба: `cubemap failed to read: textures/r174_no_such_sky/no_such_sky.dds` и `skybox: the sky
+    file was not loaded ...: this level has no file sky -- its readers get a null cube (Skybox.cpp:207)` — два Error,
+    ожидаемых; копия с небом — 0 Error.
+  - **GBV** (Debug, та же поза и тот же `--set`, `--gbv --gbv-passes=RTTrace,GlassReflections,Skybox
+    --gbv-selftest=1@Skybox`): «shader patching (GUARDED_VALIDATION) ONLY on the command lists of 3 pass(es)», первая
+    запись списков под патчем — `RTTrace` 4.9 / 4.1 с, `GlassReflections` 5.0 / 4.2 с (без неба / с небом): эти
+    списки валидировались. В обоих логах ровно одна строка валидации — `ERROR id=935` от инъекции в `Skybox`
+    («injected an unbound-root-argument draw into command list 'Skybox'»), `live objects at exit: none -- only the
+    device, held by the report's own debug interfaces`, `session end: clean shutdown`, выход 0; без неба Error,
+    кроме этих, — только два про отказ неба.
+  Null-куб в трассировке отражений и в отражениях стекла валидатор не задевает. Не покрыто: ничего. Попутно:
+  `--profdump=` не снимал кавычки с пути (путь в кавычках или с пробелом молча ломал дамп: «profiler overlay dump
+  FAILED» и пустой замер) — исправлено отдельным коммитом вместе с `--stress-level=` и `--cloud-*=`.
 - **R17.5. Настоящий `llama-server`** (после В14; «Не покрыто» под M9 и M10, ключ `--chat`). По разделу «Local model
   server» `AGENTS.md`: `-ngl 0`, `--load-mode mmap`, без `--mlock`, здоровый сервер переиспользовать, убить в том же
   ходе и проверить, что его нет. Проверить четыре вещи, каждую со списком PID до и после: запрос из Command Bar доходит
