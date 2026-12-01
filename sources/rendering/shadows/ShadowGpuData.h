@@ -397,7 +397,7 @@ public:
     // InstanceCounts and compare per-view totals against a CPU frustum cull of the same
     // snapshot; log PASS/FAIL. Pure CPU + deferred (uses the natural per-frame fence), so no
     // mid-frame stall. Call once per frame (main thread) from Scene::Render.
-    void PollValidation(Renderer* renderer);
+    void PollValidation(Renderer* renderer) { validator_.Poll(renderer, indirectArgs_.regionBytes, camArgs_.regionBytes); }
 
     // Step 6: true when the indirect shadow draw path can run (PSO + buffers + group meshes
     // ready, casters present). The shadow passes gate the ExecuteIndirect path on this.
@@ -794,7 +794,6 @@ private:
 
     void RebuildCullDescriptors(Renderer* renderer);        // per-region UAVs for args/visible/counts
     void RebuildUnifiedDescriptors(Renderer* renderer);     // per-region SRVs for the unified instance/bounds buffers
-    void EnsureReadback(Renderer* renderer, size_t bytes);  // validation readback buffer (READBACK heap)
 
     Ring instances_;     // per-caster InstancePerObject
     Ring bounds_;        // per-caster CasterBounds
@@ -1033,6 +1032,7 @@ private:
     // weighted (a fading caster twice), [10] camera pass-B entries, [11] spare.
     std::array<std::uint32_t, 12> hzbStats_{};  // last polled counters
     static constexpr UINT kHzbStatsBytes = 12 * sizeof(std::uint32_t);
+    static_assert(kHzbStatsBytes == ShadowCullValidator::kCountersBytes, "the validation readback holds the counters");
     void EnsureHzbStatsReadback(Renderer* renderer);
     bool HzbRingsValid() const
     {

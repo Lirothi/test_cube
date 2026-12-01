@@ -1,7 +1,6 @@
-// ShadowGpuData: the cull validator -- PollValidation and the CPU tests it holds the GPU's rows to.
-// (Architecture plan R8.3: the class's definition split by responsibility, bodies unchanged; the GPU scene itself is
-// ShadowGpuData.cpp.)
-#include "rendering/shadows/ShadowGpuData.h"
+// ShadowCullValidator: the cull validator -- Poll and the CPU tests it holds the GPU's rows to. (Architecture plan R8.3
+// split it out of ShadowGpuData's definition as ShadowGpuData_Validation.cpp; R19.1 made it a type of its own.)
+#include "rendering/shadows/ShadowCullValidator.h"
 
 #include "core/logging/Log.h"
 #include "core/profiling/ProfilerScopes.h"
@@ -93,74 +92,74 @@ bool CpuLightBoundsPass(const DirectX::XMFLOAT4& sphere, const DirectX::XMFLOAT4
 }
 } // namespace
 
-void ShadowGpuData::PollValidation(Renderer* renderer)
+void ShadowCullValidator::Poll(Renderer* renderer, std::size_t argsRegionBytes, std::size_t camRegionBytes)
 {
-    if (validator_.valState_ != 1 || !renderer || !validator_.valReadback_) { return; }
+    if (valState_ != 1 || !renderer || !valReadback_) { return; }
     // Wait until the fence for the readback frame has surely passed (BeginFrame waits on the
     // slot's fence kFrameCount frames later), so the copy has completed on the GPU.
-    if (renderer->GetTotalFrameNumber() < validator_.valFrame_ + render::kFrameCount) { return; }
+    if (renderer->GetTotalFrameNumber() < valFrame_ + render::kFrameCount) { return; }
 
-    const size_t argBytes = static_cast<size_t>(validator_.valViews_) * validator_.valGroups_ * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS);
-    const size_t camBytes = validator_.valCamOn_ ? static_cast<size_t>(validator_.valCamGroups_) * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) : 0u;
-    D3D12_RANGE readRange{ 0, indirectArgs_.regionBytes + (validator_.valCamHzbOn_ ? camArgs_.regionBytes + kHzbStatsBytes : camBytes) };
+    const size_t argBytes = static_cast<size_t>(valViews_) * valGroups_ * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS);
+    const size_t camBytes = valCamOn_ ? static_cast<size_t>(valCamGroups_) * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) : 0u;
+    D3D12_RANGE readRange{ 0, argsRegionBytes + (valCamHzbOn_ ? camRegionBytes + kCountersBytes : camBytes) };
     void* mapped = nullptr;
-    if (FAILED(validator_.valReadback_->Map(0, &readRange, &mapped)) || !mapped)
+    if (FAILED(valReadback_->Map(0, &readRange, &mapped)) || !mapped)
     {
-        validator_.valState_ = 2;
+        valState_ = 2;
         return;
     }
     const auto* args = reinterpret_cast<const D3D12_DRAW_INDEXED_ARGUMENTS*>(mapped);
 
-    std::vector<std::uint32_t> gpuTotal(validator_.valViews_, 0);
-    for (std::uint32_t v = 0; v < validator_.valViews_; ++v)
+    std::vector<std::uint32_t> gpuTotal(valViews_, 0);
+    for (std::uint32_t v = 0; v < valViews_; ++v)
     {
-        for (std::uint32_t g = 0; g < validator_.valGroups_; ++g)
+        for (std::uint32_t g = 0; g < valGroups_; ++g)
         {
-            gpuTotal[v] += args[v * validator_.valGroups_ + g].InstanceCount;
+            gpuTotal[v] += args[v * valGroups_ + g].InstanceCount;
         }
     }
     // S4: the camera row sits behind the shadow rows (its own region, copied at that offset).
     std::uint32_t gpuCam = 0;
-    if (validator_.valCamOn_)
+    if (valCamOn_)
     {
         const auto* camArgs = reinterpret_cast<const D3D12_DRAW_INDEXED_ARGUMENTS*>(
-            static_cast<const std::uint8_t*>(mapped) + indirectArgs_.regionBytes);
-        for (std::uint32_t g = 0; g < validator_.valCamGroups_; ++g) { gpuCam += camArgs[g].InstanceCount; }
+            static_cast<const std::uint8_t*>(mapped) + argsRegionBytes);
+        for (std::uint32_t g = 0; g < valCamGroups_; ++g) { gpuCam += camArgs[g].InstanceCount; }
     }
     // S5: the entries the main cull deferred instead of emitting, with pass A's weight -- the
     // camera row is EXACTLY those short of the frustum reference (the post pass's verdicts are
     // not part of the check: they depend on this frame's depth, which the CPU cannot mirror).
     std::uint32_t gpuCamDeferred = 0;
-    if (validator_.valCamHzbOn_)
+    if (valCamHzbOn_)
     {
-        std::memcpy(validator_.valCounters_.data(), static_cast<const std::uint8_t*>(mapped) + indirectArgs_.regionBytes + camArgs_.regionBytes, kHzbStatsBytes);
-        gpuCamDeferred = validator_.valCounters_[9];
+        std::memcpy(valCounters_.data(), static_cast<const std::uint8_t*>(mapped) + argsRegionBytes + camRegionBytes, kCountersBytes);
+        gpuCamDeferred = valCounters_[9];
     }
     const D3D12_RANGE noWrite{ 0, 0 };
-    validator_.valReadback_->Unmap(0, &noWrite);
+    valReadback_->Unmap(0, &noWrite);
     (void)argBytes;
 
     // CPU per-view totals from the snapshot (same positive-vertex test as shadow_cull_cs.hlsl).
     std::uint32_t mismatchViews = 0, firstView = 0, firstCpu = 0, firstGpu = 0;
     std::uint64_t localStages[3] = {}, localDrawn = 0; // S9e: local caster draws after the frustum, bounds, hull; final
     std::string mismatchList;
-    for (std::uint32_t v = 0; v < validator_.valViews_; ++v)
+    for (std::uint32_t v = 0; v < valViews_; ++v)
     {
-        const render::ShadowViewFrustum& vf = validator_.valFrustums_[v];
+        const render::ShadowViewFrustum& vf = valFrustums_[v];
         const bool localView = render::IsLocalShadowView(v);
         std::uint32_t cpu = 0;
-        for (std::uint32_t c = 0; c < validator_.valCasters_; ++c)
+        for (std::uint32_t c = 0; c < valCasters_; ++c)
         {
-            const render::CasterBounds& b = validator_.valBounds_[c];
+            const render::CasterBounds& b = valBounds_[c];
             if (b.halfExtents.w != 0.0f) { continue; } // Cast Shadow off: the camera's only (FillBounds)
             bool visible;
             if (localView)
             {
                 // S9e: the validation frame never splits, so every caster takes the hull and the threshold too. The
                 // stages are counted for the verdict line (what each test removed at this view).
-                const float dx = b.center.x - validator_.valLocalCamPos_.x, dy = b.center.y - validator_.valLocalCamPos_.y, dz = b.center.z - validator_.valLocalCamPos_.z;
-                const bool tiny = validator_.valLocalRadiusSq_ > 0.0f && c < validator_.valGiFirst_ &&
-                                  b.center.w * b.center.w <= validator_.valLocalRadiusSq_ * (dx * dx + dy * dy + dz * dz);
+                const float dx = b.center.x - valLocalCamPos_.x, dy = b.center.y - valLocalCamPos_.y, dz = b.center.z - valLocalCamPos_.z;
+                const bool tiny = valLocalRadiusSq_ > 0.0f && c < valGiFirst_ &&
+                                  b.center.w * b.center.w <= valLocalRadiusSq_ * (dx * dx + dy * dy + dz * dz);
                 visible = CpuPlanesPass(vf, 0u, render::kLocalViewFrustumPlanes, b);
                 if (visible) { ++localStages[0]; }
                 visible = visible &&
@@ -198,13 +197,13 @@ void ShadowGpuData::PollValidation(Renderer* renderer)
     // CPU twin of the camera branch in shadow_cull_cs.hlsl.
     std::uint32_t cpuCam = 0;
     bool camMismatch = false;
-    if (validator_.valCamOn_ && validator_.valFrustums_.size() > render::MaxShadowViews())
+    if (valCamOn_ && valFrustums_.size() > render::MaxShadowViews())
     {
-        const render::ShadowViewFrustum& vf = validator_.valFrustums_[render::MaxShadowViews()];
-        for (std::uint32_t c = 0; c < validator_.valCasters_ && c < validator_.valCam_.size(); ++c)
+        const render::ShadowViewFrustum& vf = valFrustums_[render::MaxShadowViews()];
+        for (std::uint32_t c = 0; c < valCasters_ && c < valCam_.size(); ++c)
         {
-            if ((validator_.valCam_[c] & 3u) != 1u) { continue; }
-            const render::CasterBounds& b = validator_.valBounds_[c];
+            if ((valCam_[c] & 3u) != 1u) { continue; }
+            const render::CasterBounds& b = valBounds_[c];
             bool visible = true;
             for (int i = 0; i < static_cast<int>(render::kShadowViewPlanes); ++i)
             {
@@ -215,7 +214,7 @@ void ShadowGpuData::PollValidation(Renderer* renderer)
             }
             if (!visible) { continue; }
             ++cpuCam;
-            if (c < validator_.valFade_.size() && validator_.valFade_[c] > 0.0f) { ++cpuCam; }
+            if (c < valFade_.size() && valFade_[c] > 0.0f) { ++cpuCam; }
         }
         camMismatch = cpuCam != gpuCam + gpuCamDeferred;
     }
@@ -223,24 +222,24 @@ void ShadowGpuData::PollValidation(Renderer* renderer)
     char buf[512];
     if (mismatchViews == 0 && !camMismatch)
     {
-        if (validator_.valCamOn_)
+        if (valCamOn_)
         {
             std::snprintf(buf, sizeof(buf),
                 "[ShadowGpuData] cull validation PASS: %u views + camera match CPU (%u casters, %u groups; camera %u + %u deferred).\n",
-                validator_.valViews_, validator_.valCasters_, validator_.valGroups_, gpuCam, gpuCamDeferred);
+                valViews_, valCasters_, valGroups_, gpuCam, gpuCamDeferred);
         }
         else
         {
             std::snprintf(buf, sizeof(buf),
                 "[ShadowGpuData] cull validation PASS: %u views match CPU (%u casters, %u groups).\n",
-                validator_.valViews_, validator_.valCasters_, validator_.valGroups_);
+                valViews_, valCasters_, valGroups_);
         }
     }
     else
     {
         std::snprintf(buf, sizeof(buf),
             "[ShadowGpuData] cull validation MISMATCH: %u/%u views differ (first view %u: cpu=%u gpu=%u).%s%s cam cpu=%u/gpu=%u+%u deferred\n",
-            mismatchViews, validator_.valViews_, firstView, firstCpu, firstGpu, mismatchList.c_str(),
+            mismatchViews, valViews_, firstView, firstCpu, firstGpu, mismatchList.c_str(),
             camMismatch ? " CAMERA row differs:" : "", cpuCam, gpuCam, gpuCamDeferred);
         mismatchViews = std::max(mismatchViews, camMismatch ? 1u : 0u);
     }
@@ -256,5 +255,49 @@ void ShadowGpuData::PollValidation(Renderer* renderer)
                  "camera hull, {} above the radius threshold",
                  localStages[0], localStages[1], localStages[2], localDrawn);
     }
-    validator_.valState_ = 2;
+    valState_ = 2;
+}
+
+void ShadowCullValidator::EnsureReadback(Renderer* renderer, size_t bytes)
+{
+    if (!renderer || !renderer->GetDevice() || bytes == 0) { return; }
+    if (valReadback_ && valReadback_->GetDesc().Width >= bytes) { return; }
+    valReadback_.Reset();
+
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC desc{};
+    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    desc.Width = bytes;
+    desc.Height = 1;
+    desc.DepthOrArraySize = 1;
+    desc.MipLevels = 1;
+    desc.Format = DXGI_FORMAT_UNKNOWN;
+    desc.SampleDesc.Count = 1;
+    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    desc.Flags = D3D12_RESOURCE_FLAG_NONE;
+    gpu::CreateCommittedResource(renderer->GetDevice(),
+        &heap, D3D12_HEAP_FLAG_NONE, &desc,
+        D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+        MemTag::ShadowGpuData, L"ShadowGpuData.ValidationReadback",
+        IID_PPV_ARGS(valReadback_.GetAddressOf()));
+}
+
+void ShadowCullValidator::Arm(const Inputs& in)
+{
+    valBounds_ = in.bounds;
+    valFrustums_ = in.frustums;
+    valLocalCamPos_ = in.localCamPos;
+    valLocalRadiusSq_ = in.localRadiusSq;
+    valGiFirst_ = in.giFirst;
+    valCamOn_ = in.camOn;
+    valCamHzbOn_ = in.camHzbOn;
+    valCam_ = in.cam;
+    valFade_ = in.fade;
+    valCamGroups_ = in.camGroups;
+    valCasters_ = in.casters;
+    valViews_ = in.views;
+    valGroups_ = in.groups;
+    valFrame_ = in.frame;
+    valState_ = 1;
 }

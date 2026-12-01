@@ -1227,7 +1227,7 @@
     <ClCompile Include="sources/rendering/shadows/ShadowGpuData_Tessy.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
-    <ClCompile Include="sources/rendering/shadows/ShadowGpuData_Validation.cpp">
+    <ClCompile Include="sources/rendering/shadows/ShadowCullValidator.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
     <ClCompile Include="sources/rendering/shadows/ShadowViewPlanner.cpp">

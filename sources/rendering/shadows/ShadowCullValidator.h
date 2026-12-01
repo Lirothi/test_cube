@@ -1,11 +1,12 @@
 #pragma once
 
 // Architecture plan R19.1 (12.0, p. 6): the cull validator -- the one-shot check that holds the GPU cull's rows to a CPU
-// cull of the same snapshot (ShadowGpuData::PollValidation) -- as a type of its own. Diff 1 of 3: its state, moved
-// verbatim out of ShadowGpuData (R19.0's table: the val* fields); ShadowGpuData's methods still reach it as
-// `validator_.valX_`.
+// cull of the same snapshot -- as a type of its own, out of ShadowGpuData (R19.0's table: the val* fields). The cull arms
+// it on the validation frame (PrepareCullPass: Arm; RecordCull copies the rows into Readback()), Poll reads them
+// kFrameCount frames later and logs the verdict.
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 #include <vector>
 #include <d3d12.h>
@@ -14,15 +15,61 @@
 #include "core/math/Math.h"                      // Math::float3
 #include "rendering/renderables/InstanceTypes.h" // render::CasterBounds, render::ShadowViewFrustum
 
+class Renderer;
+
 class ShadowCullValidator
 {
 public:
+    // The counters the readback holds behind the rows (ShadowGpuData::kHzbStatsBytes; [9] is what the camera row is
+    // short by).
+    using Counters = std::array<std::uint32_t, 12>;
+    static constexpr UINT kCountersBytes = sizeof(Counters);
+
+    // The cull's inputs on the validation frame, copied so a CPU cull of the same snapshot can be compared against this
+    // frame's args kFrameCount frames later.
+    struct Inputs
+    {
+        const std::vector<render::CasterBounds>& bounds;
+        const std::vector<render::ShadowViewFrustum>& frustums;
+        Math::float3 localCamPos; // S9e: the threshold the cull applies this frame
+        float localRadiusSq;
+        std::uint32_t giFirst;
+        // S4: the camera row's inputs of THIS frame -- eligibility, the occlusion/chunk skip and the crossfade (a
+        // fading caster counts twice), so the CPU reference reproduces the camera branch of shadow_cull_cs.hlsl exactly.
+        bool camOn;
+        bool camHzbOn;
+        const std::vector<std::uint32_t>& cam;
+        const std::vector<float>& fade;
+        std::uint32_t camGroups;
+        std::uint32_t casters;
+        std::uint32_t views; // S9: the views this frame's cull walked
+        std::uint32_t groups;
+        std::uint64_t frame;
+    };
+
+    bool Idle() const { return valState_ == 0; } // nothing armed: this frame may be the validation frame
+    bool Done() const { return valState_ == 2; }
+    void Restart() { valState_ = 0; }             // check again: a new caster set, shadow.cullValidate
+    void Reset()                                  // a level unload
+    {
+        valState_ = 0;
+        valCamOn_ = false;
+        valCamHzbOn_ = false;
+    }
+    void EnsureReadback(Renderer* renderer, size_t bytes); // validation readback buffer (READBACK heap)
+    ID3D12Resource* Readback() const { return valReadback_.Get(); }
+    void Arm(const Inputs& in);
+    // Once the readback frame's fence surely passed: the GPU's rows against the CPU cull of the snapshot, the verdict
+    // logged. argsRegionBytes / camRegionBytes: the shadow rows' and the camera row's regions (the readback's layout).
+    void Poll(Renderer* renderer, std::size_t argsRegionBytes, std::size_t camRegionBytes);
+
+private:
     // Validation snapshot of the camera row (see PollValidation).
     std::vector<std::uint32_t> valCam_;
     std::vector<float> valFade_;
     bool valCamOn_ = false;
     std::uint32_t valCamGroups_ = 0;
-    std::array<std::uint32_t, 12> valCounters_{}; // the counters at the validation frame's readback
+    Counters valCounters_{};                      // the counters at the validation frame's readback
     bool valCamHzbOn_ = false;                    // S5: the validation frame deferred camera candidates
 
     // Step 4 validation: deferred readback of the args region + a snapshot to compare against.

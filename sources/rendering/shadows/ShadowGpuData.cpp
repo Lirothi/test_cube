@@ -1,8 +1,8 @@
 // ShadowGpuData: the engine's GPU scene -- the casters' instances, bounds and mesh groups, their LODs, the per-frame
 // rebuild and update, the views' frustums, the descriptors. Architecture plan R8.3 split the class's definition by
 // responsibility (bodies unchanged): the culls are ShadowGpuData_Cull.cpp, the camera's indirect G-buffer
-// ShadowGpuData_Camera.cpp, the shadow draws ShadowGpuData_Draw.cpp, Tessy ShadowGpuData_Tessy.cpp, the cull validator
-// ShadowGpuData_Validation.cpp.
+// ShadowGpuData_Camera.cpp, the shadow draws ShadowGpuData_Draw.cpp, Tessy ShadowGpuData_Tessy.cpp; the cull validator
+// is a type of its own since R19.1 (ShadowCullValidator.cpp).
 #include "rendering/shadows/ShadowGpuData.h"
 #include "core/logging/Log.h"
 #include "core/profiling/ProfilerScopes.h"
@@ -1520,7 +1520,7 @@ void ShadowGpuData::Rebuild(Renderer* renderer,
     // Step 4: per-region UAVs for the cull outputs (depend on the just-decided sizes).
     RebuildCullDescriptors(renderer);
     RebuildUnifiedDescriptors(renderer); // Step 2: per-region SRVs onto the unified buffers
-    validator_.valState_ = 0; // re-validate after a caster-set change
+    validator_.Restart(); // re-validate after a caster-set change
     // S7: a new caster set -- every cached local-light picture is stale. Not after a capacity-only rebuild: the casters
     // draw what they drew, and the Lamps' capacity growth (two doublings while the camera turned) refilled every light.
     if (!sameGeometry) { ++localStaticVersion_; }
@@ -2505,31 +2505,6 @@ void ShadowGpuData::RebuildUnifiedDescriptors(Renderer* renderer)
     }
 }
 
-void ShadowGpuData::EnsureReadback(Renderer* renderer, size_t bytes)
-{
-    if (!renderer || !renderer->GetDevice() || bytes == 0) { return; }
-    if (validator_.valReadback_ && validator_.valReadback_->GetDesc().Width >= bytes) { return; }
-    validator_.valReadback_.Reset();
-
-    D3D12_HEAP_PROPERTIES heap{};
-    heap.Type = D3D12_HEAP_TYPE_READBACK;
-    D3D12_RESOURCE_DESC desc{};
-    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    desc.Width = bytes;
-    desc.Height = 1;
-    desc.DepthOrArraySize = 1;
-    desc.MipLevels = 1;
-    desc.Format = DXGI_FORMAT_UNKNOWN;
-    desc.SampleDesc.Count = 1;
-    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-    desc.Flags = D3D12_RESOURCE_FLAG_NONE;
-    gpu::CreateCommittedResource(renderer->GetDevice(),
-        &heap, D3D12_HEAP_FLAG_NONE, &desc,
-        D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
-        MemTag::ShadowGpuData, L"ShadowGpuData.ValidationReadback",
-        IID_PPV_ARGS(validator_.valReadback_.GetAddressOf()));
-}
-
 // pass-flow S7a: `WillUseUnifiedBuffers` and `WillRecordValidationReadback` are GONE. They existed
 // only so a Prepare and a Record could not disagree about what this frame does; PrepareCullPass now
 // decides both inline and hands the answers to RecordCull in CullDecisions, so there is nothing
@@ -2581,7 +2556,7 @@ void ShadowGpuData::Reset()
     tessyVertsCpu_.clear();
     tessyTrisCpu_.clear();
     tessyGroupsWith_ = tessyGroupsTotal_ = 0;
-    validator_.valState_ = 0;
+    validator_.Reset(); // R19.1: the check, its camera row and its deferred entries
     logFramesRemaining_ = 5;
     // S5b: the pyramids hold the OLD level's tiles; the next frames' culls treat every caster as
     // visible until a fresh build lands (two-pass makes even a stale pyramid safe, but there is no
@@ -2598,8 +2573,6 @@ void ShadowGpuData::Reset()
     eligibleCasterCount_ = 0;
     camListCount_ = 0;
     gbufferIndirectFrame_ = false;
-    validator_.valCamOn_ = false;
     // S5: the pyramids are the renderer's and survive; the decision does not.
     camHzbThisFrame_ = false;
-    validator_.valCamHzbOn_ = false;
 }
