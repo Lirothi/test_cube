@@ -3,7 +3,8 @@
 // Architecture plan R19.5 (12.0, p. 6): the per-frame culls as a type of their own, out of ShadowGpuData (R19.0's table:
 // cull*, indirectArgs*, the visible lists, local(Static)Args/Counts_, deferred*, hzb*, cascadeHzb_, the views) -- the views'
 // rings and CPU mirrors, the cull outputs, the cascade HZB pass B and its stats, the UAV table, the kernels' materials,
-// the frame's decisions. Diff 1 of 3: moved verbatim; ShadowGpuData's methods still reach the state as `cull_.x_`.
+// the frame's decisions -- and the methods that need only them. The state stays open (`cull_.x_`) while the main culls
+// that bind the GPU scene (PrepareCullPass, RecordCull, the directional and SDSM culls) are ShadowGpuData's (R19.6).
 
 #include <array>
 #include <cstddef>
@@ -21,12 +22,47 @@
 #include "rendering/shadows/FrameRings.h"        // render::FrameRing / FrameUavRing
 
 class Material;
+class Renderer;
+struct RenderGraphPassContext;
 
 class ShadowCull
 {
 public:
     using Ring = render::FrameRing;
     using UavRing = render::FrameUavRing;
+
+    struct CullPostDecisions
+    {
+        bool active = false;
+        bool stats = false;
+        std::uint32_t base = 0;     // pass-B args/list + deferred -> UAV (already, from the main cull)
+        std::uint32_t consume = 0;  // args -> INDIRECT_ARGUMENT, list -> vertex stream, counters -> COPY_SOURCE
+        std::uint32_t restore = 0;  // counters -> UAV (their canonical)
+    };
+
+    struct SdsmHzbState
+    {
+        bool on = false;                 // the pyramids exist and the test should run this frame
+        std::uint32_t prevValid[4] = { 0u, 0u, 0u, 0u };
+        std::int32_t viewRect[4] = { 0, 0, 0, 0 };
+        std::uint32_t hzbSize[2] = { 0u, 0u };
+    };
+
+    static constexpr UINT kHzbStatsBytes = 12 * sizeof(std::uint32_t);
+
+    // Occlusion plan S5b: the post culls' builders (Main_ShadowCullPost, its SDSM twin -- `hzbCB` the analyze pass's
+    // CascadeHzbCB), the cascade pyramids' views for the frame (`indirectReady`: the shadow draws can run), the stats.
+    CullPostDecisions PrepareCullPostPass(RenderGraphPassContext& ctx);
+    CullPostDecisions PrepareSdsmCullPostPass(RenderGraphPassContext& ctx, D3D12_GPU_VIRTUAL_ADDRESS hzbCB);
+    void SetCascadeHzbViews(Renderer* renderer, const Math::mat4* lightViewProj, std::uint64_t frameNumber, bool wantOn,
+                            UINT contentRes, bool indirectReady);
+    SdsmHzbState SetSdsmHzbViews(Renderer* renderer, std::uint64_t frameNumber, bool wantOn, UINT contentRes, bool indirectReady);
+    void EnsureHzbStatsReadback(ID3D12Device* dev);
+    void PollHzbStats(std::uint64_t now); // the counters of frame now - kFrameCount
+    bool HzbRingsValid() const
+    {
+        return deferredList_.Valid() && deferredCount_.Valid() && indirectArgsB_.Valid() && visibleListB_.Valid();
+    }
 
     using ViewMask = std::array<std::uint32_t, ((render::kShadowViewCeiling + 127u) / 128u) * 4u>;
     // Tessy: a lamp view's atlas matrix and viewport (texels; 0 = no test), tessy_atlas_cull_cs TessyViewRect's twin. The

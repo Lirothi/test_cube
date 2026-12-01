@@ -191,15 +191,8 @@ public:
     // cascade pyramids from pass A's tiles): the deferred casters against THIS frame's pyramids
     // -> pass-B args + visible list, consumed by Main_CSMPost. Same builder/record contract as
     // the main cull. `stats` = this frame's counters are copied out for the readout.
-    struct CullPostDecisions
-    {
-        bool active = false;
-        bool stats = false;
-        std::uint32_t base = 0;     // pass-B args/list + deferred -> UAV (already, from the main cull)
-        std::uint32_t consume = 0;  // args -> INDIRECT_ARGUMENT, list -> vertex stream, counters -> COPY_SOURCE
-        std::uint32_t restore = 0;  // counters -> UAV (their canonical)
-    };
-    CullPostDecisions PrepareCullPostPass(RenderGraphPassContext& ctx);
+    using CullPostDecisions = ShadowCull::CullPostDecisions; // R19.5
+    CullPostDecisions PrepareCullPostPass(RenderGraphPassContext& ctx) { return cull_.PrepareCullPostPass(ctx); }
     void RecordCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl, const CullPostDecisions& dec);
 
     // ---- S15 (SDSM): the DIRECTIONAL re-cull -------------------------------------------------
@@ -258,7 +251,10 @@ public:
     // The SDSM twin of PrepareCullPostPass: the deferred casters retested against THIS frame's
     // pyramids. Identical machinery; the only difference is that the matrices come from the
     // GPU-written CB rather than from CascadeHzb's CPU history.
-    CullPostDecisions PrepareSdsmCullPostPass(RenderGraphPassContext& ctx, D3D12_GPU_VIRTUAL_ADDRESS hzbCB);
+    CullPostDecisions PrepareSdsmCullPostPass(RenderGraphPassContext& ctx, D3D12_GPU_VIRTUAL_ADDRESS hzbCB)
+    {
+        return cull_.PrepareSdsmCullPostPass(ctx, hzbCB);
+    }
     void RecordSdsmCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl,
                             const CullPostDecisions& dec, D3D12_GPU_VIRTUAL_ADDRESS hzbCB);
     // S15 readout: GPU-instanced casters the GI fold did NOT take this frame. In Legacy they are
@@ -352,18 +348,18 @@ public:
     // cascade light view-projections (forward-Z), whether the knob + mode want the test, and
     // the tile content size the pyramids are built over. Creates the pyramids on first use.
     void SetCascadeHzbViews(Renderer* renderer, const Math::mat4* lightViewProj, std::uint64_t frameNumber,
-                            bool wantOn, UINT contentRes);
+                            bool wantOn, UINT contentRes)
+    {
+        cull_.SetCascadeHzbViews(renderer, lightViewProj, frameNumber, wantOn, contentRes, IndirectDrawReady());
+    }
     // S15: the SDSM twin. Same pyramids, same residency, same PrevValid bookkeeping -- but the
     // matrices are the analyze pass's, not the CPU's. Returns what the analyze has to put in the
     // CascadeHzbCB block it writes, so the two cannot disagree about whether the test is on.
-    struct SdsmHzbState
+    using SdsmHzbState = ShadowCull::SdsmHzbState; // R19.5
+    SdsmHzbState SetSdsmHzbViews(Renderer* renderer, std::uint64_t frameNumber, bool wantOn, UINT contentRes)
     {
-        bool on = false;                 // the pyramids exist and the test should run this frame
-        std::uint32_t prevValid[4] = { 0u, 0u, 0u, 0u };
-        std::int32_t viewRect[4] = { 0, 0, 0, 0 };
-        std::uint32_t hzbSize[2] = { 0u, 0u };
-    };
-    SdsmHzbState SetSdsmHzbViews(Renderer* renderer, std::uint64_t frameNumber, bool wantOn, UINT contentRes);
+        return cull_.SetSdsmHzbViews(renderer, frameNumber, wantOn, contentRes, IndirectDrawReady());
+    }
     // The counters of frame N - kFrameCount, mapped when its fence has passed: per cascade,
     // casters the main cull deferred and casters pass B drew (the cut = the difference).
     void PollHzbStats(Renderer* renderer);
@@ -839,13 +835,10 @@ private:
         camGbuf_.RecordStats(passB, mergedCalls, mergedCmds, perGroupDraws);
     }
     std::uint32_t eligibleCasterCount_ = 0;
-    static constexpr UINT kHzbStatsBytes = 12 * sizeof(std::uint32_t);
+    static constexpr UINT kHzbStatsBytes = ShadowCull::kHzbStatsBytes; // R19.5
     static_assert(kHzbStatsBytes == ShadowCullValidator::kCountersBytes, "the validation readback holds the counters");
     void EnsureHzbStatsReadback(Renderer* renderer);
-    bool HzbRingsValid() const
-    {
-        return cull_.deferredList_.Valid() && cull_.deferredCount_.Valid() && cull_.indirectArgsB_.Valid() && cull_.visibleListB_.Valid();
-    }
+    bool HzbRingsValid() const { return cull_.HzbRingsValid(); }
 
     // GI→VSM (Step 2/4): DEFAULT-heap mirrors of instances_/bounds_ (kFrameCount regions x count_).
     // RecordCull copies the upload ring's static region into these each frame and (Step 4) scatters

@@ -615,6 +615,7 @@
     <ClCompile Include="sources/rendering/shadows/FrameRings.cpp" />
     <ClCompile Include="sources/rendering/shadows/CameraIndirectGBuffer.cpp" />
     <ClCompile Include="sources/rendering/shadows/IndirectShadowDraws.cpp" />
+    <ClCompile Include="sources/rendering/shadows/ShadowCull.cpp" />
     <ClCompile Include="sources/rendering/shadows/ShadowCullValidator.cpp" />
     <ClCompile Include="sources/rendering/shadows/ShadowViewPlanner.cpp" />
     <ClCompile Include="sources/rendering/shadows/CascadeHzb.cpp" />

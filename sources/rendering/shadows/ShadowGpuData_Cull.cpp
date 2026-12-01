@@ -987,44 +987,6 @@ ShadowGpuData::DirectionalCullDecisions ShadowGpuData::PrepareDirectionalCullPas
     return dec;
 }
 
-ShadowGpuData::CullPostDecisions ShadowGpuData::PrepareSdsmCullPostPass(RenderGraphPassContext& ctx,
-                                                                        D3D12_GPU_VIRTUAL_ADDRESS hzbCB)
-{
-    // The Legacy twin's gate, minus `cull_.cascadeHzb_.Active()` (which is CascadeHzb's own CPU matrix
-    // history -- SDSM has none, its matrices live in `hzbCB`).
-    CullPostDecisions dec{};
-    if (!cull_.hzbCullThisFrame_ || hzbCB == 0 || !cull_.cullPostMat_ || !HzbRingsValid() || !cull_.cascadeHzb_.Ready()) { return dec; }
-    if (ctx.renderer == nullptr || ctx.renderer->GetCurrentFrameIndex() >= render::kFrameCount) { return dec; }
-    const UINT f = ctx.renderer->GetCurrentFrameIndex();
-    dec.active = true;
-
-    dec.base = ctx.usePoint ? *ctx.usePoint : 0u;
-    ctx.Use(cull_.indirectArgsB_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(cull_.visibleListB_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(cull_.deferredList_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(cull_.deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    for (unsigned c = 0; c < render::CascadeHzb::kCascades; ++c)
-    {
-        ctx.Use(cull_.cascadeHzb_.Pyramid(c), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    }
-
-    ctx.NextPoint();
-    dec.consume = ctx.usePoint ? *ctx.usePoint : 0u;
-    ctx.Use(cull_.indirectArgsB_.buffer.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-    ctx.Use(cull_.visibleListB_.buffer.Get(), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
-    EnsureHzbStatsReadback(ctx.renderer);
-    dec.stats = cull_.hzbStatsReadback_ != nullptr;
-    if (dec.stats)
-    {
-        ctx.Use(cull_.deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-        cull_.hzbStatsFrame_[f] = ctx.renderer->GetTotalFrameNumber();
-    }
-    ctx.NextPoint();
-    dec.restore = ctx.usePoint ? *ctx.usePoint : 0u;
-    if (dec.stats) { ctx.Use(cull_.deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
-    return dec;
-}
-
 void ShadowGpuData::RecordSdsmCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl,
                                        const CullPostDecisions& dec, D3D12_GPU_VIRTUAL_ADDRESS hzbCB)
 {
@@ -1214,44 +1176,6 @@ std::uint32_t ShadowGpuData::CountCpuTailCasters(
     return n;
 }
 
-ShadowGpuData::CullPostDecisions ShadowGpuData::PrepareCullPostPass(RenderGraphPassContext& ctx)
-{
-    CullPostDecisions dec{};
-    if (!cull_.hzbCullThisFrame_ || !cull_.cullPostMat_ || !HzbRingsValid() || !cull_.cascadeHzb_.Ready()) { return dec; }
-    if (ctx.renderer == nullptr || ctx.renderer->GetCurrentFrameIndex() >= render::kFrameCount) { return dec; }
-    const UINT f = ctx.renderer->GetCurrentFrameIndex();
-    dec.active = true;
-
-    // Where the main cull left them; declared again so the point is complete on its own.
-    dec.base = ctx.usePoint ? *ctx.usePoint : 0u;
-    ctx.Use(cull_.indirectArgsB_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(cull_.visibleListB_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(cull_.deferredList_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(cull_.deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    for (unsigned c = 0; c < render::CascadeHzb::kCascades; ++c)
-    {
-        ctx.Use(cull_.cascadeHzb_.Pyramid(c), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    }
-
-    // Pass B consumes the args + list exactly as the main pair; the counters go out to the
-    // readout (a 32-byte copy) and back to their resting state.
-    ctx.NextPoint();
-    dec.consume = ctx.usePoint ? *ctx.usePoint : 0u;
-    ctx.Use(cull_.indirectArgsB_.buffer.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-    ctx.Use(cull_.visibleListB_.buffer.Get(), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
-    EnsureHzbStatsReadback(ctx.renderer);
-    dec.stats = cull_.hzbStatsReadback_ != nullptr;
-    if (dec.stats)
-    {
-        ctx.Use(cull_.deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-        cull_.hzbStatsFrame_[f] = ctx.renderer->GetTotalFrameNumber(); // cross-frame state: the builder's
-    }
-    ctx.NextPoint();
-    dec.restore = ctx.usePoint ? *ctx.usePoint : 0u;
-    if (dec.stats) { ctx.Use(cull_.deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
-    return dec;
-}
-
 void ShadowGpuData::RecordCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl, const CullPostDecisions& dec)
 {
     if (!renderer || !cl || !dec.active) { return; }
@@ -1299,82 +1223,13 @@ void ShadowGpuData::RecordCullPost(Renderer* renderer, ID3D12GraphicsCommandList
     renderer->EmitPoint(cl, dec.restore);
 }
 
+// R19.5: the stats readback is ShadowCull's; these two keep the old names for the passes that still call them.
 void ShadowGpuData::EnsureHzbStatsReadback(Renderer* renderer)
 {
-    if (cull_.hzbStatsReadback_ || !renderer || !renderer->GetDevice()) { return; }
-    D3D12_HEAP_PROPERTIES heap{};
-    heap.Type = D3D12_HEAP_TYPE_READBACK;
-    D3D12_RESOURCE_DESC desc{};
-    desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-    desc.Width = static_cast<UINT64>(kHzbStatsBytes) * render::kFrameCount;
-    desc.Height = 1;
-    desc.DepthOrArraySize = 1;
-    desc.MipLevels = 1;
-    desc.Format = DXGI_FORMAT_UNKNOWN;
-    desc.SampleDesc.Count = 1;
-    desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-    if (FAILED(gpu::CreateCommittedResource(renderer->GetDevice(), &heap, D3D12_HEAP_FLAG_NONE, &desc, D3D12_RESOURCE_STATE_COPY_DEST,
-                                            nullptr, MemTag::ShadowGpuData, L"ShadowGpuData.HzbStatsReadback",
-                                            IID_PPV_ARGS(cull_.hzbStatsReadback_.GetAddressOf()))))
-    {
-        cull_.hzbStatsReadback_.Reset();
-        return;
-    }
-    cull_.hzbStatsFrame_.fill(0);
+    cull_.EnsureHzbStatsReadback(renderer ? renderer->GetDevice() : nullptr);
 }
 
 void ShadowGpuData::PollHzbStats(Renderer* renderer)
 {
-    // The slot of frame N - kFrameCount: its fence passed in this frame's BeginFrame.
-    if (!cull_.hzbStatsReadback_ || !renderer) { return; }
-    const std::uint64_t now = renderer->GetTotalFrameNumber();
-    if (now < render::kFrameCount) { return; }
-    const std::uint64_t want = now - render::kFrameCount;
-    for (UINT s = 0; s < render::kFrameCount; ++s)
-    {
-        if (cull_.hzbStatsFrame_[s] != want || want == 0) { continue; }
-        const UINT64 begin = static_cast<UINT64>(s) * kHzbStatsBytes;
-        const D3D12_RANGE range{ begin, begin + kHzbStatsBytes };
-        void* mapped = nullptr;
-        if (FAILED(cull_.hzbStatsReadback_->Map(0, &range, &mapped)) || !mapped) { return; }
-        std::memcpy(cull_.hzbStats_.data(), static_cast<const std::uint8_t*>(mapped) + begin, kHzbStatsBytes);
-        const D3D12_RANGE noWrite{ 0, 0 };
-        cull_.hzbStatsReadback_->Unmap(0, &noWrite);
-        cull_.hzbStatsFrame_[s] = 0;
-        return;
-    }
-}
-
-void ShadowGpuData::SetCascadeHzbViews(Renderer* renderer, const Math::mat4* lightViewProj, std::uint64_t frameNumber,
-                                       bool wantOn, UINT contentRes)
-{
-    const bool ready = wantOn && renderer && cull_.cascadeHzb_.EnsureResources(renderer, contentRes);
-    cull_.cascadeHzb_.SetFrameViews(lightViewProj, frameNumber, ready && IndirectDrawReady() && HzbRingsValid());
-}
-
-ShadowGpuData::SdsmHzbState ShadowGpuData::SetSdsmHzbViews(Renderer* renderer, std::uint64_t frameNumber,
-                                                            bool wantOn, UINT contentRes)
-{
-    SdsmHzbState s{};
-    const bool ready = wantOn && renderer && cull_.cascadeHzb_.EnsureResources(renderer, contentRes);
-    const bool on = ready && IndirectDrawReady() && HzbRingsValid();
-    cull_.cascadeHzb_.SetFrameExternalViews(frameNumber, on);
-    s.on = on && cull_.cascadeHzb_.Active();
-    if (!s.on) { return s; }
-    // The rows FillParams would have produced, minus the matrices (the analyze has those).
-    // Half the content: hzb_cull.hlsli derives mip-0 texels as view pixels >> 1, and mip 0 is a
-    // quarter of the tile -- CascadeHzb::EnsureResources' own arithmetic, not a second guess.
-    for (unsigned c = 0; c < render::CascadeHzb::kCascades; ++c)
-    {
-        s.prevValid[c] = cull_.cascadeHzb_.PrevValid(c) ? 1u : 0u;
-    }
-    render::CascadeHzb::GpuParams p{};
-    cull_.cascadeHzb_.FillParams(p, true);
-    s.viewRect[0] = p.gHzbViewRect[0];
-    s.viewRect[1] = p.gHzbViewRect[1];
-    s.viewRect[2] = p.gHzbViewRect[2];
-    s.viewRect[3] = p.gHzbViewRect[3];
-    s.hzbSize[0] = p.gHzbSize.x;
-    s.hzbSize[1] = p.gHzbSize.y;
-    return s;
+    if (renderer) { cull_.PollHzbStats(renderer->GetTotalFrameNumber()); }
 }
