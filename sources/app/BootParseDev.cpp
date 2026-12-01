@@ -145,11 +145,8 @@ void ApplyGbvPassesArg(const char* cmd)
     // Above the scene-stress branch, so a GBV churn can exercise the same uploads.
 void WidePathArg(const char* lpCmdLine, const char* name, std::wstring& out)
 {
-    const char* flag = lpCmdLine ? std::strstr(lpCmdLine, name) : nullptr;
-    if (!flag) { return; }
-    const char* p = flag + std::strlen(name);
-    std::string path;
-    while (*p && !std::isspace(static_cast<unsigned char>(*p))) { path.push_back(*p); ++p; }
+    if (!lpCmdLine || !std::strstr(lpCmdLine, name)) { return; }
+    const std::string path = ExtractArgValue(lpCmdLine, name); // quoted or not, as --shot
     const int count = MultiByteToWideChar(CP_ACP, 0, path.c_str(), static_cast<int>(path.size()), nullptr, 0);
     out.assign(static_cast<size_t>(std::max(count, 0)), L'\0');
     if (count > 0) {
@@ -613,9 +610,8 @@ void SceneStress(const char* lpCmdLine)
             if (roughnessEdits || skyEdits) { Boot().frame.levelPath = "data/levels/wind_test.json"; }
             // "--stress-level=<path>": a fourth level in the switch rotation (plan S9e: one with many shadowed lights),
             // and the one the run boots into -- so the churn starts on it (a reload, then every switch, leaves it).
-            if (const char* extra = std::strstr(lpCmdLine, "--stress-level=")) {
-                const char* p = extra + std::strlen("--stress-level=");
-                while (*p && !std::isspace(static_cast<unsigned char>(*p))) { Boot().harness.sceneStressExtraLevel.push_back(*p); ++p; }
+            if (std::strstr(lpCmdLine, "--stress-level=")) {
+                Boot().harness.sceneStressExtraLevel = ExtractArgValue(lpCmdLine, "--stress-level="); // quoted or not
                 if (!roughnessEdits && !skyEdits) { Boot().frame.levelPath = Boot().harness.sceneStressExtraLevel; }
             }
             // The stress harness is a diagnostic run by definition, so the per-frame buckets are

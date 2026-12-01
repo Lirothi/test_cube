@@ -250,11 +250,10 @@ void CamPose(const char* cmd)
 // "--vsm-resident" flips g_residentIterOnly on. All read the globals in VirtualShadowMap.h.
 void ProfDump(const char* cmd)
 {
-    if (const char* flag = std::strstr(cmd, "--profdump=")) {
-        const char* p = flag + std::strlen("--profdump=");
-        std::string path;
-        while (*p && !std::isspace(static_cast<unsigned char>(*p))) { path.push_back(*p); ++p; }
-        Boot().frame.profDumpPath = path;
+    if (std::strstr(cmd, "--profdump=")) {
+        // A quoted path, a space in it, as --shot / --level take one (it kept its quotes and stopped at the space:
+        // the dump failed to open and the run measured nothing).
+        Boot().frame.profDumpPath = ExtractArgValue(cmd, "--profdump=");
     }
 }
 
