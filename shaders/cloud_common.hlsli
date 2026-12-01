@@ -150,7 +150,8 @@ float CloudPhase(float cosTheta)
 // Dynamic Sky runs 2: its third octave is occluded by msOcclusion^2 (0.25 at 0.5), so sunlight reaches
 // the base of a dense cloud in the sun's colour -- what keeps their undersides grey instead of
 // sky-blue (owner, 2026-10-12: "низ облаков темный очень"). An unlit octave scatters exactly 0.
-#define CLOUD_MS_COUNT 3
+#include "shared/capacities.h" // R18.9: the capacities C++ sizes by too, one record
+#define CLOUD_MS_COUNT TC_CLOUD_MS_COUNT
 
 struct CloudMedia
 {

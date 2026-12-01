@@ -39,8 +39,9 @@
 // column passes. Only the image's rows are written back (`writeLimit`): nothing reads the pad's. (3)
 // Rows back, only the image's. The resolve reads the image's rectangle and nothing else.
 
+#include "shared/capacities.h" // R18.9: the capacities C++ sizes by too, one record
 #ifndef BLOOM_FFT_MAX_LENGTH
-#define BLOOM_FFT_MAX_LENGTH 2048
+#define BLOOM_FFT_MAX_LENGTH TC_BLOOM_FFT_MAX_LENGTH
 #endif
 
 // Two complex numbers per texel: .xy = R + iG, .zw = B + i0.

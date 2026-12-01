@@ -23,7 +23,8 @@ static const uint VSM_INVALID = 0xFFFFFFFFu; // "no owner" sentinel (matches vsm
     "DescriptorTable(SRV(t0, numDescriptors=14, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), " \
     "DescriptorTable(UAV(u0, numDescriptors=9, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE))"
 
-#define VSM_MAX_SETUP_GROUPS 64 // matches kMaxMegaGroups in ShadowGpuData::Rebuild
+#include "shared/capacities.h" // R18.9: the capacities C++ sizes by too, one record
+#define VSM_MAX_SETUP_GROUPS TC_VSM_MAX_SETUP_GROUPS // vsm::kMaxMeshGroups caps the mesh groups by it
 // Plan S10a: from C++ (Material.cpp EngineShaderDefines) -- render::kMaxShadowLods.
 #define KMAX_SHADOW_LODS TC_MAX_SHADOW_LODS
 #define VSM_SETUP_LANES  8      // == numthreads y; threads per page that share the per-group loop

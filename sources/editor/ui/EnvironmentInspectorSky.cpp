@@ -292,9 +292,9 @@ void EnvironmentInspector::DrawVolumetricCloud()
                   "direction. Lower makes the extra light more even.");
     {
         int octaves = static_cast<int>(jsonfield::Value(tgt(), "msOctaves", 2u));
-        if (ImGui::SliderInt("Multi-scatter Octaves", &octaves, 0, 2))
+        if (ImGui::SliderInt("Multi-scatter Octaves", &octaves, 0, static_cast<int>(kCloudMaxMsOctaves)))
         {
-            nlohmann::json after = withField("msOctaves", static_cast<unsigned>(std::clamp(octaves, 0, 2)));
+            nlohmann::json after = withField("msOctaves", static_cast<unsigned>(std::clamp(octaves, 0, static_cast<int>(kCloudMaxMsOctaves))));
             executeChange(std::move(after), historyLabel);
         }
     }

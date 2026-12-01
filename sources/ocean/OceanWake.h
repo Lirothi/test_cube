@@ -1,4 +1,5 @@
 #pragma once
+#include "shaders/shared/capacities.h" // R18.9: the capacities HLSL sizes by too, one record
 
 // A boat's wake (2026-11-07, owner: "the yacht's wave disturbance; the reference is Crest", docs/ref/crest).
 //
@@ -176,11 +177,11 @@ public:
     float FrontLongestLit() const { return frontLongestLit_.load(std::memory_order_relaxed); }
 
 private:
-    static constexpr std::uint32_t kMaxHulls = 16u;
-    // The breaking bow waves: MAX_FRONTS / MAX_FRONT_POINTS of ocean_wake_cs.hlsl -- MUST MATCH.
-    static constexpr std::uint32_t kMaxFronts = 8u;
-    static constexpr std::uint32_t kMaxFrontPoints = 128u;
-    static constexpr std::uint32_t kFrontPiece = 16u; // points a piece of a front (FRONT_PIECE): each has its own box
+    static constexpr std::uint32_t kMaxHulls = TC_OCEAN_WAKE_MAX_HULLS; // R18.9: shaders/shared/capacities.h
+    // The breaking bow waves: ocean_wake_cs.hlsl reads the same records.
+    static constexpr std::uint32_t kMaxFronts = TC_OCEAN_WAKE_MAX_FRONTS;
+    static constexpr std::uint32_t kMaxFrontPoints = TC_OCEAN_WAKE_MAX_FRONT_POINTS;
+    static constexpr std::uint32_t kFrontPiece = TC_OCEAN_WAKE_FRONT_PIECE; // points a piece of a front: each has its own box
     static constexpr std::uint32_t kMaxFootprints = 16u;
     static constexpr float kSnapTexels = 8.0f;
     static constexpr float kLingerSeconds = 30.0f; // a wake outlives its boat this long, then the field is let go

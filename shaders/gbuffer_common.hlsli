@@ -13,8 +13,9 @@
 // Per-instance payload (Step 4 auto-instancing). Same field layout as PerObject so the
 // shading math is shared; arrayed and indexed by SV_InstanceID. The explicit pad makes
 // the C++/HLSL offsets match (metalRough at 144, texOffsScale at 160 — cbuffer rules).
+#include "shared/capacities.h" // R18.9: the capacities C++ sizes by too, one record
 #ifndef GBUFFER_MAX_INSTANCES
-#define GBUFFER_MAX_INSTANCES 256
+#define GBUFFER_MAX_INSTANCES TC_GBUFFER_MAX_INSTANCES
 #endif
 struct InstancePerObject
 {

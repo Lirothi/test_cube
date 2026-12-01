@@ -1,4 +1,5 @@
 #pragma once
+#include "shaders/shared/capacities.h" // R18.9: the capacities HLSL sizes by too, one record
 
 // Nearshore surf simulation (docs/ocean_surf_sim_plan.md).
 //
@@ -150,7 +151,7 @@ private:
     static constexpr int kMaxSubsteps = 4;
     // S2: disturbance slots, GPU-resident (the Spawn kernel writes them from the SDF; the CPU
     // only round-robins an index). 8 concurrent segments is plenty at seconds-long lifetimes.
-    static constexpr UINT kMaxSpawners = 8u;
+    static constexpr UINT kMaxSpawners = TC_OCEAN_SURF_MAX_SPAWNERS; // R18.9: shaders/shared/capacities.h
     static constexpr UINT kSpawnerStride = 32u; // float4 posDir + float4 params
 
     GpuResource wave_[2];

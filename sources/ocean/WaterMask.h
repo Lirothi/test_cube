@@ -1,4 +1,5 @@
 #pragma once
+#include "shaders/shared/capacities.h" // R18.9: the capacities HLSL sizes by too, one record
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -81,7 +82,7 @@ struct WaterMaskInstance
 // the room every field's columns together have on the GPU (OceanRenderable's buffer, in float4, one a cell), the room of the
 // lids (vertices, indices), the widest opening in a rim that is closed before the depressions fill (m: a walkthrough from
 // the cockpit to the platform), and a lid's raster: kWaterMaskLidSub pixels a cell side (small_yacht: 1 cm).
-constexpr std::uint32_t kWaterMaskMaxHulls = 4u;
+constexpr std::uint32_t kWaterMaskMaxHulls = TC_WATER_MASK_MAX_HULLS; // R18.9: shaders/shared/capacities.h
 constexpr std::uint32_t kWaterMaskCellsAlong = 256u;
 constexpr std::uint32_t kWaterMaskMaxCells = 1u << 18;
 constexpr std::uint32_t kWaterMaskLidMaxVertices = 1u << 17;

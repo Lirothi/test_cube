@@ -18,7 +18,8 @@
 // Spawner slots hold WORLD positions, so a window re-anchor does not disturb them.
 #define OCEAN_SURF_SIM_RS "CBV(b0), DescriptorTable(SRV(t0, numDescriptors=3, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), DescriptorTable(UAV(u0, numDescriptors=5, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), StaticSampler(s0, filter=FILTER_MIN_MAG_LINEAR_MIP_POINT, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP), StaticSampler(s1, filter=FILTER_MIN_MAG_LINEAR_MIP_POINT, addressU=TEXTURE_ADDRESS_WRAP, addressV=TEXTURE_ADDRESS_WRAP)"
 
-#define MAX_SPAWNERS 8u
+#include "shared/capacities.h" // R18.9: the capacities C++ sizes by too, one record
+#define MAX_SPAWNERS ((uint)TC_OCEAN_SURF_MAX_SPAWNERS)
 
 cbuffer SurfSimCB : register(b0)
 {

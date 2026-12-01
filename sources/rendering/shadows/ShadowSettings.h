@@ -1,4 +1,5 @@
 #pragma once
+#include "shaders/shared/capacities.h" // R18.9: the capacities HLSL sizes by too, one record
 
 #include <cstdint>
 #include "core/threading/Knob.h" // game thread plan G5: knobs with a game twin
@@ -552,7 +553,7 @@ namespace sdsm
 {
     // How many partitions are computed and rendered. The atlas is the Legacy 2x2 grid, so 4 is
     // both the default and the cap until S17 makes the count dynamic.
-    inline constexpr std::uint32_t kMaxPartitions = 4u;
+    inline constexpr std::uint32_t kMaxPartitions = TC_SDSM_MAX_PARTITIONS; // R18.9: shaders/shared/capacities.h
     inline std::uint32_t g_partitions = 4u;
     inline std::uint32_t g_partitions_game = 4u;
     inline const bool g_partitions_knob = ::knob::Register(g_partitions_game, g_partitions, "render::sdsm::g_partitions");

@@ -66,7 +66,7 @@ const SettingDesc kCloudRows[] = {
                [](SettingContext& c, float value) { Clouds(c).shadowMap = value != 0.0f; return true; },
                [](SettingContext& c, float& out) { out = AsFloat(c.scene.VolumetricCloudRef().shadowMap); return true; }),
     TC_SETTING("cloud.msOctaves", Int, SettingLevelOwned | SettingScalable | SettingCostNextFrame,
-               [](SettingContext& c, float value) { Clouds(c).msOctaves = static_cast<std::uint32_t>(std::clamp(value, 0.0f, 2.0f)); return true; },
+               [](SettingContext& c, float value) { Clouds(c).msOctaves = static_cast<std::uint32_t>(std::clamp(value, 0.0f, static_cast<float>(kCloudMaxMsOctaves))); return true; },
                [](SettingContext& c, float& out) { out = AsFloat(c.scene.VolumetricCloudRef().msOctaves); return true; }),
     TC_SETTING("cloud.viewSampleCountMax", Int, SettingLevelOwned | SettingScalable | SettingCostNextFrame,
                [](SettingContext& c, float value) { Clouds(c).viewSampleCountMax = static_cast<std::uint32_t>(std::clamp(value, 4.0f, 768.0f)); return true; },

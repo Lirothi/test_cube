@@ -1,4 +1,5 @@
 #pragma once
+#include "shaders/shared/capacities.h" // R18.9: the capacities HLSL sizes by too, one record
 #include <DirectXMath.h>
 #include <cstdint>
 #include "core/threading/Knob.h" // game thread plan G5: knobs with a game twin
@@ -134,9 +135,9 @@ struct LocalViewCull
     float rectTexels = 0.0f;
 };
 
-// Must equal GBUFFER_MAX_INSTANCES in shaders/gbuffer_common.hlsli. Runs larger than this
-// are split across multiple instanced draws.
-inline constexpr uint32_t kMaxInstancesPerDraw = 256;
+// GBUFFER_MAX_INSTANCES of shaders/gbuffer_common.hlsli: one record, shaders/shared/capacities.h (R18.9). Runs
+// larger than this are split across multiple instanced draws.
+inline constexpr uint32_t kMaxInstancesPerDraw = TC_GBUFFER_MAX_INSTANCES;
 
 // Minimum visible run length worth instancing; shorter runs stay per-object.
 inline constexpr uint32_t kInstancingThreshold = 8;

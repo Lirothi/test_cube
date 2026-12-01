@@ -167,7 +167,8 @@ SamplerState AnisotropicWrapSampler : TC_REGISTER(s, OCEAN_S_ANISO_WRAP);
 // nearest crossings of every pixel (water_mask_lid.hlsl, t30): with the hull's walls they close its basins, so the water is
 // inside where the crossings in front of it, counted from the camera's own place, are odd. The hulls' rows and their
 // columns (t28, water_mask_columns.hlsli) are the PLAN, only for ocean.waterMask:3.
-#define WATER_MASK_MAX_HULLS 4
+#include "shared/capacities.h" // R18.9: the capacities C++ sizes by too, one record
+#define WATER_MASK_MAX_HULLS TC_WATER_MASK_MAX_HULLS
 #include "shared/ocean_water_mask.h" // WaterMaskCB's fields, once for HLSL and C++ (architecture plan R5.3)
 cbuffer WaterMaskCB : TC_REGISTER(b, OCEAN_B_WATER_MASK)
 {

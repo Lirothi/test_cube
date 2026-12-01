@@ -9,6 +9,7 @@
 // both methods): P8C-2l and P8C-2m were both a point moving or vanishing under a gate, and this
 // step is not the place to re-earn those lessons.
 
+#include "shaders/shared/capacities.h" // R18.9: the capacities HLSL sizes by too, one record
 #include "rendering/post/BloomRenderer.h"
 #include "rendering/core/RenderStats.h"
 #include "core/vfs/Vfs.h"
@@ -1758,7 +1759,7 @@ void BloomRenderer::Convolve(Renderer* renderer, ID3D12GraphicsCommandList* cl,
     // One thread per element PAIR -- the shape bloom_fft_cs declares (kBloomFftThreads a group). A transform
     // (mode 0) packs as many lines a group as fill it; the multiply (mode 1) is one group per ROW; the fused
     // columns (mode 3) as many column pairs as fill it.
-    constexpr UINT kFftThreads = 1024u; // bloom_fft_cs.hlsl BLOOM_FFT_MAX_LENGTH / 2
+    constexpr UINT kFftThreads = TC_BLOOM_FFT_MAX_LENGTH / 2u; // bloom_fft_cs.hlsl's group (R18.9: one record)
     const auto fftDispatch = [&](const BloomFftConstants& c,
                                  D3D12_CPU_DESCRIPTOR_HANDLE srcUav,
                                  D3D12_CPU_DESCRIPTOR_HANDLE kernelUav,

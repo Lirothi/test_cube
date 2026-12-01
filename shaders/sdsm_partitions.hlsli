@@ -15,7 +15,8 @@
 // Mirrors render::sdsm::kMaxPartitions. A LITERAL, never a constant-buffer value: it is the bound
 // of every [unroll]ed partition loop and of the groupshared arrays, and a loop bound read from a
 // CB is exactly the shape that produces silent GPU undefined behaviour.
-#define SDSM_MAX_PARTITIONS 4
+#include "shared/capacities.h" // R18.9: the capacities C++ sizes by too, one record
+#define SDSM_MAX_PARTITIONS TC_SDSM_MAX_PARTITIONS
 
 // `mReduceTileDim` and the two block shapes (render::sdsm::kReduceTileDim / kZBoundsBlockDim /
 // kBoundsBlockX / kBoundsBlockY). Literals for the same reason.

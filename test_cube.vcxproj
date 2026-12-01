@@ -1083,6 +1083,7 @@
     <None Include="shaders\shared\hzb_selftest_result.h" />
     <None Include="shaders\shared\ocean_slots.h" />
     <None Include="shaders\shared\ocean_wake.h" />
+    <None Include="shaders\shared\capacities.h" />
     <None Include="shaders\shared\ocean_water_mask.h" />
     <None Include="shaders\shared\reflection_glossy.h" />
     <None Include="shaders\shared\reflection_pyramid.h" />

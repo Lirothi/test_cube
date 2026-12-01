@@ -1,4 +1,5 @@
 #pragma once
+#include "shaders/shared/capacities.h" // R18.9: the capacities HLSL sizes by too, one record
 
 #include <cstdint>
 #include "core/threading/Knob.h" // game thread plan G5: knobs with a game twin
@@ -14,6 +15,10 @@
 // Units are UE's: the layer in kilometres above the planet, extinction per METRE, distances in km.
 // Where a value is UE's default it says so; where it is ours (the density model is not a
 // transcription -- UE's is a material graph) it says that too.
+// R18.9: the extra scattering octaves the shader has room for (cloud_common.hlsli CloudMedia: TC_CLOUD_MS_COUNT
+// octaves, single scattering among them) -- every clamp of msOctaves reads this.
+inline constexpr std::uint32_t kCloudMaxMsOctaves = TC_CLOUD_MS_COUNT - 1;
+
 struct VolumetricCloudSettings
 {
     bool enabled = false;
@@ -91,7 +96,7 @@ struct VolumetricCloudSettings
     float msEccentricity = 0.4f;    // UE ConstMultiScatteringEclipse
     // UE MultiScatteringApproximationOctaveCount: extra octaves beyond single scattering, 0..2. UDS run
     // 2, which carries the sun's light deeper into a dense cloud (lighter, sun-coloured undersides).
-    std::uint32_t msOctaves = 2u;
+    std::uint32_t msOctaves = 2u; // up to kCloudMaxMsOctaves
     float skyLightBottomOcclusion = 0.0f; // UE SkyLightCloudBottomOcclusion: the sky's light fades out towards the layer's bottom (UDS: none)
     // Scales the sky's light on the clouds (the distant sky light, the only light in their shadowed
     // parts besides multi-scattering): higher = lighter AND bluer shadows, since that light is the

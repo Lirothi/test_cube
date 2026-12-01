@@ -7060,6 +7060,26 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
 - **R18.9. 10.7.4 — ёмкости C++ и HLSL — одна запись** (S-M, тип A). Каждая из одиннадцати: либо в `shaders/shared/*.h`
   (как R5), либо `static_assert` в C++ против её двойника, либо пометка, что двойника нет. Гейт: `check_shaders.py` 0,
   DXIL тронутых шейдеров побайтно тот же (приём R5.3).
+  **Сделано (2026-12-01).** Новый `shaders/shared/capacities.h` — простые целые без суффикса, как они стояли в шейдерах
+  (суффикс `u` превратил бы знаковое сравнение в беззнаковое и поменял DXIL). Из него читают обе стороны:
+  | ёмкость | HLSL | C++ |
+  |---|---|---|
+  | `TC_BLOOM_FFT_MAX_LENGTH` 2048 | `bloom_fft_cs.hlsl` | `BloomRenderer.cpp` `kFftThreads` = / 2 (был литерал 1024) |
+  | `TC_OCEAN_SURF_MAX_SPAWNERS` 8 | `ocean_surf_sim_cs.hlsl` (`(uint)`, как прежнее `8u`) | `OceanSurfSim::kMaxSpawners` |
+  | `TC_OCEAN_WAKE_MAX_HULLS` 16, `_MAX_FRONTS` 8, `_MAX_FRONT_POINTS` 128, `_FRONT_PIECE` 16 | `ocean_wake_cs.hlsl` | `OceanWake::kMaxHulls / kMaxFronts / kMaxFrontPoints / kFrontPiece` |
+  | `TC_WATER_MASK_MAX_HULLS` 4 | `ocean_surface_surf_sim.hlsli` | `ocean::kWaterMaskMaxHulls` |
+  | `TC_VSM_MAX_SETUP_GROUPS` 64 | `vsm_page_setup_cs.hlsl` (комментарий называл исчезнувший `kMaxMegaGroups`) | `vsm::kMaxMeshGroups` |
+  | `TC_GBUFFER_MAX_INSTANCES` 256 | `gbuffer_common.hlsli` | `kMaxInstancesPerDraw` (`InstanceTypes.h`) |
+  | `TC_SDSM_MAX_PARTITIONS` 4 | `sdsm_partitions.hlsli` | `render::sdsm::kMaxPartitions` |
+  | `TC_CLOUD_MS_COUNT` 3 | `cloud_common.hlsli` | новый `kCloudMaxMsOctaves` = 3 - 1 — им зажимают `msOctaves` все три места, где стояло «2» (`VolumetricCloud.cpp`, строка `cloud.msOctaves`, Inspector) |
+
+  Двенадцатая, `FRONT_PIECE`, нашлась по пути («MUST MATCH» в обоих комментариях). Двойника нет у
+  `SSR_BLUR_TAP_COUNT` (выбор ядра размытия, 3 или 5, внутри шейдера, C++ его не знает) — оставлен. Гейт — снимок DXIL
+  (scratchpad `dxil_snapshot.py`: все перестановки `check_shaders` и записи кука, dxc с определениями движка, sha256
+  объекта): до и после — 424 из 424 те же. Контроль: `TC_OCEAN_WAKE_MAX_FRONTS` 8 -> 9 — три перестановки
+  `ocean_wake_cs.hlsl` (Compose, Pack, Step) другие, то есть снимок видит изменение. `check_shaders.py` 330/330,
+  `check_layers.py` 0; заголовок в `test_cube.vcxproj` и `.filters`; Debug, Release_Editor, Release собраны. Не
+  покрыто: ничего.
 - **R18.1. 10.2.5 — ожидание забора перепроверяет значение** (тип C). `rhi/FrameScheduler.cpp:26-36`:
   `WaitFenceOrReport` выходит по любому срабатыванию события (`if (r != WAIT_TIMEOUT) { return; }`), а событие общее для
   `WaitForFrame` и `WaitForGpuIdle`. После срабатывания сверять `fence->GetCompletedValue() >= target`; если меньше —

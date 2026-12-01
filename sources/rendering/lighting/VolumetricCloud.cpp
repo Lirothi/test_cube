@@ -676,7 +676,7 @@ VolumetricCloudConstants VolumetricCloud::MakeConstants(const FrameInputs& in) c
     const float overcast = CloudOvercastAmount(s);
     c.cloudFormation[2] = std::clamp(s.macroVariation, 0.0f, 1.0f) * (1.0f - overcast);
     c.cloudFormation[3] = 1.0f / std::max(s.macroTileKm, 0.1f);
-    c.cloudLighting[0] = static_cast<float>(std::min(s.msOctaves, 2u));
+    c.cloudLighting[0] = static_cast<float>(std::min(s.msOctaves, kCloudMaxMsOctaves));
     c.cloudLighting[1] = std::isfinite(s.skyLightIntensity) ? std::clamp(s.skyLightIntensity, 0.0f, 10.0f) : 1.0f;
     c.cloudLighting[2] = std::isfinite(s.diffuseLight) ? std::clamp(s.diffuseLight, 0.0f, 10.0f) : 0.25f;
     c.cloudLighting[3] = overcast;

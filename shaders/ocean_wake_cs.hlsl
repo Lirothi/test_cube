@@ -22,11 +22,12 @@
 // The window is square, world-axis-aligned, no v flip: worldXZ = centre + (coord + 0.5 - N/2) * texel.
 #define OCEAN_WAKE_RS "CBV(b0), DescriptorTable(SRV(t0, numDescriptors=2, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), DescriptorTable(UAV(u0, numDescriptors=7, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), StaticSampler(s0, filter=FILTER_MIN_MAG_LINEAR_MIP_POINT, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP)"
 
-#define MAX_HULLS 16
-// The breaking bow waves' fronts: OceanWake::kMaxFronts / kMaxFrontPoints -- MUST MATCH.
-#define MAX_FRONTS 8
-#define MAX_FRONT_POINTS 128
-#define FRONT_PIECE 16 // segments a piece of a front, each with its own box (OceanWake::kFrontPiece -- MUST MATCH)
+#include "shared/capacities.h" // R18.9: the capacities C++ sizes by too, one record
+#define MAX_HULLS TC_OCEAN_WAKE_MAX_HULLS
+// The breaking bow waves' fronts: OceanWake reads the same records (kMaxFronts / kMaxFrontPoints / kFrontPiece).
+#define MAX_FRONTS TC_OCEAN_WAKE_MAX_FRONTS
+#define MAX_FRONT_POINTS TC_OCEAN_WAKE_MAX_FRONT_POINTS
+#define FRONT_PIECE TC_OCEAN_WAKE_FRONT_PIECE // segments a piece of a front, each with its own box
 #define FRONT_PIECES (MAX_FRONT_POINTS / FRONT_PIECE)
 // The breaker's band across its front, in half widths: its toe ahead of the line (outward, sharp) and its tail behind
 // (OceanWake.cpp kFrontToe / kFrontTail -- MUST MATCH).

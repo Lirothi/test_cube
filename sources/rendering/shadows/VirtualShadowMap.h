@@ -1,4 +1,5 @@
 #pragma once
+#include "shaders/shared/capacities.h" // R18.9: the capacities HLSL sizes by too, one record
 
 #include <algorithm>
 #include <cstring> // WriteViewData's memcpy
@@ -213,7 +214,7 @@ namespace vsm
     // the budget while the user picks a chunk grid), and VSM_MAX_SETUP_GROUPS in
     // vsm_page_setup_cs.hlsl — the one copy that cannot include this header, so keep it in step by
     // hand. Removing the local-light cap too is S5 in docs/vsm_group_cap_removal_plan.md.
-    inline constexpr std::uint32_t kMaxMeshGroups = 64;
+    inline constexpr std::uint32_t kMaxMeshGroups = TC_VSM_MAX_SETUP_GROUPS; // R18.9: shaders/shared/capacities.h
 
     // Page-table entry packing (a single uint per virtual page). Unused until Step 20 fills it.
     //   bit 31      : resident (1 = mapped to a physical page)

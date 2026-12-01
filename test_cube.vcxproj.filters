@@ -2543,6 +2543,9 @@
     <None Include="shaders\shared\ocean_wake.h">
       <Filter>shaders\shared</Filter>
     </None>
+    <None Include="shaders\shared\capacities.h">
+      <Filter>shaders\shared</Filter>
+    </None>
     <None Include="shaders\shared\ocean_water_mask.h">
       <Filter>shaders\shared</Filter>
     </None>
