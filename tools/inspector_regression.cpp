@@ -495,7 +495,9 @@ void TestCollisionTab()
 // and nothing else; a label nobody drew is refused with the list of what was; a button another window covers is
 // refused and NOT pressed when the tool may not bring its window forward (the control: the same click with the window
 // brought forward presses it); a right-click opens a context menu whose items the answer names, and a click there picks
-// one; ctrl+z reaches ImGui with its modifier and a bare z without; typed text reaches the input the click activated.
+// one; ctrl+z reaches ImGui with its modifier and a bare z without; typed text reaches the input the click activated;
+// a row scrolled out of its child is refused until the wheel brings it in; a nested tree node in a window as narrow as
+// the Content Browser's Sources is clicked on its label (selected), not on the arrow its row's middle falls on.
 // A window is named by its title (an unsaved edit's " *" aside) or its ### id, as the editor's "Level Editor *###LevelEditor".
 void TestMcpUiDrivesImGui()
 {
@@ -503,6 +505,8 @@ void TestMcpUiDrivesImGui()
     mcpui::Install();
     int pressedA = 0, pressedCovered = 0, coverPressed = 0, menuPicked = 0, ctrlZ = 0, bareZ = 0;
     char name[64] = {};
+    int rowPressed[40] = {};
+    int innerSelected = 0, innerToggled = 0;
     ImVec2 coveredMin(0, 0), coveredMax(0, 0);
     const auto frame = [&]
     {
@@ -521,6 +525,31 @@ void TestMcpUiDrivesImGui()
         coveredMin = ImGui::GetItemRectMin();
         coveredMax = ImGui::GetItemRectMax();
         ImGui::InputText("Name", name, sizeof(name));
+        ImGui::BeginChild("##rows", ImVec2(220.0f, 100.0f), true); // forty rows, four in view
+        for (int row = 0; row < 40; ++row)
+        {
+            if (ImGui::Button(("Row " + std::to_string(row)).c_str())) { ++rowPressed[row]; }
+        }
+        ImGui::EndChild();
+        // A folder tree as narrow as the Content Browser's Sources: the middle of the nested node's row is its arrow.
+        const ImGuiStyle& style = ImGui::GetStyle();
+        const float arrowMiddle = style.IndentSpacing + (ImGui::GetFontSize() + style.FramePadding.x * 2.0f) * 0.5f;
+        ImGui::SameLine();
+        ImGui::BeginChild("##tree", ImVec2(arrowMiddle * 2.0f + style.WindowPadding.x * 2.0f, 100.0f), true);
+        if (ImGui::TreeNodeEx("Outer", ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanFullWidth))
+        {
+            const bool innerOpen = ImGui::TreeNodeEx("Inner", ImGuiTreeNodeFlags_OpenOnArrow |
+                ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanFullWidth);
+            if (ImGui::IsItemToggledOpen()) { ++innerToggled; }
+            else if (ImGui::IsItemClicked()) { ++innerSelected; }
+            if (innerOpen)
+            {
+                ImGui::TreeNodeEx("Leaf", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen);
+                ImGui::TreePop();
+            }
+            ImGui::TreePop();
+        }
+        ImGui::EndChild();
         if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) { ++(ImGui::GetIO().KeyCtrl ? ctrlZ : bareZ); }
         ImGui::End();
         ImGui::SetNextWindowPos(ImVec2(coveredMin.x - 20, coveredMin.y - 10), ImGuiCond_Always);
@@ -576,7 +605,23 @@ void TestMcpUiDrivesImGui()
     drive({ { "action", "type" }, { "text", "abc" } });
     Check(std::string(name) == "abc", std::string("typed text reaches the input the click activated: ") + name);
     drive({ { "action", "key" }, { "keys", "enter" } });
-    std::puts("PASS: R21.3 MCP ui drives ImGui: click by label, a covered button refused and not pressed, context menu, chord, typing");
+
+    // A row scrolled out of its child window is no item to click; the wheel over a row in view brings it in.
+    const editormcp::ToolResult hidden = drive({ { "action", "click" }, { "label", "Row 39" } });
+    Check(hidden.isError && rowPressed[39] == 0, "a row scrolled out of view is refused: " + hidden.text.substr(0, 160));
+    const editormcp::ToolResult scrolled = drive({ { "action", "scroll" }, { "label", "Row 0" }, { "wheel", -40.0 } });
+    Check(!scrolled.isError && scrolled.text.find("Row 39") != std::string::npos && rowPressed[0] == 0,
+        "scroll turns the wheel over a row and names the rows in view then, pressing none: " + scrolled.text.substr(0, 300));
+    const editormcp::ToolResult reached = drive({ { "action", "click" }, { "label", "Row 39" } });
+    Check(!reached.isError && rowPressed[39] == 1, "the row scrolled into view is clicked: " + reached.text.substr(0, 160));
+
+    // A nested tree node is clicked on its label, as a person clicks a folder: selected, not toggled by its arrow.
+    const editormcp::ToolResult inner = drive({ { "action", "click" }, { "label", "Inner" } });
+    Check(!inner.isError && innerSelected == 1 && innerToggled == 0,
+        "a nested tree node in a narrow window is clicked on its label, not its arrow (selected " + std::to_string(innerSelected) +
+        ", toggled " + std::to_string(innerToggled) + "): " + inner.text.substr(0, 160));
+    std::puts("PASS: R21.3 MCP ui drives ImGui: click by label, a covered button refused and not pressed, context menu, chord, "
+              "typing, a row scrolled into view, a nested tree node on its label");
 }
 
 void TestOutlinerGroupToggle(EditorContext& ctx)

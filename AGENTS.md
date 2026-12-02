@@ -137,8 +137,8 @@ check: extend MCP first (the owner stopped a ~1 h series of one-exe-a-frame shot
   `get_settings`, `reset_settings`, `get_readouts`, `get_profile`, `get_memory`, `thumbnails`, `play`/`stop`,
   `race_bots`, `developer_controls {tab}` (Developer Controls on that tab, `--dev-tab`'s road; no tab closes it),
   `model {action: status|ask|run|stop}` (the Command Bar's local model: a phrase down the box, Run, "Stop server"),
-  `build_dist`, `ui {action: items|click|hover|key|type}` (the editor's ImGui as a person drives it: an item by its
-  label in a window -- a menu, a context menu, a modal, a tab, a hotkey; a covered item is refused, nothing pressed;
+  `build_dist`, `ui {action: items|click|hover|scroll|key|type}` (the editor's ImGui as a person drives it: an item by
+  its label in a window -- a menu, a context menu, a modal, a tab, a hotkey; a covered item is refused, nothing pressed;
   Save and Ctrl+S fall under `save_level`'s rule). In Play, `run_action`, `undo`, `save_level` and `import_asset` are
   refused; `open_level` refuses over unsaved edits unless `discardChanges` (the owner's call).
 - `set_settings` (the `--set` names) is TRANSIENT; `reset_settings` undoes it -- every name it changed back to its value

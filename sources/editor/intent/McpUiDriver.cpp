@@ -40,6 +40,9 @@ namespace
         std::string label;       // as the widget was given it ("Delete##asset"); empty = no label reported
         bool visible = false;    // inside its window's clip rect
         bool popup = false;      // drawn in a popup, a menu or a tooltip
+        bool openable = false;   // a tree node or a header: its arrow toggles it
+        bool vertical = true;    // laid out in a column (not a menu bar)
+        float labelX = 0.0f;     // past the arrow an openable row starts with at its indent: where its label is
     };
 
     struct Job
@@ -49,12 +52,12 @@ namespace
         std::atomic<bool> abandoned{ false };
     };
 
-    enum class Phase { Find, Move, Press, Release, Settle, Hold, KeyDown, KeyUp, Type, Report };
+    enum class Phase { Find, Move, Press, Release, Settle, Hold, Wheel, KeyDown, KeyUp, Type, Report };
 
     struct Active
     {
         std::shared_ptr<Job> job;
-        std::string action;      // items | click | hover | key | type
+        std::string action;      // items | click | hover | scroll | key | type
         Phase phase = Phase::Find;
         int frames = 0;
         Item target;
@@ -63,6 +66,7 @@ namespace
         int clicksLeft = 1;
         int moveTries = 0;
         int holdFrames = 0;
+        float wheel = -5.0f;     // scroll: the mouse wheel's notches, ImGui's sign (> 0 = up)
         bool park = true;
         bool focus = true;
         ImGuiKey key = ImGuiKey_None;
@@ -105,11 +109,15 @@ namespace
             item.visible = bb.Overlaps(window->ClipRect);
             item.clipped.ClipWith(window->ClipRect);
             item.popup = (root->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_ChildMenu)) != 0;
+            item.vertical = window->DC.LayoutType == ImGuiLayoutType_Vertical;
+            // ItemAdd follows ItemSize: the cursor is back at the line's indent, where a tree node's arrow starts.
+            const ImGuiStyle& style = GImGui->Style;
+            item.labelX = window->DC.CursorPos.x + GImGui->FontSize + style.FramePadding.x * 3.0f + style.TouchExtraPadding.x + 2.0f;
         }
         g_frameItems.push_back(std::move(item));
     }
 
-    void OnItemInfo(ImGuiID id, const char* label, int)
+    void OnItemInfo(ImGuiID id, const char* label, int flags)
     {
         if (!g_collecting || !label)
         {
@@ -121,6 +129,7 @@ namespace
             if (it->id == id)
             {
                 it->label = label;
+                it->openable = (flags & ImGuiItemStatusFlags_Openable) != 0;
                 return;
             }
         }
@@ -176,6 +185,19 @@ namespace
         }
         // A child window ("Content Browser/##assetView_1A2B3C4D") under the one named by its full name.
         return item.window.rfind(window + "/", 0) == 0;
+    }
+
+    // Where a person clicks an item: its middle -- but an openable row on its label, past the arrow that toggles it. A
+    // tree node's row spans its window, and in a narrow one (the Content Browser's Sources) the middle of a nested
+    // folder's row is its arrow: the click opened the node instead of the folder.
+    ImVec2 AimPoint(const Item& item)
+    {
+        ImVec2 at = item.clipped.GetCenter();
+        if (item.openable && item.vertical && !item.popup && at.x < item.labelX)
+        {
+            at.x = std::min(item.labelX, item.clipped.Max.x - 1.0f);
+        }
+        return at;
     }
 
     json ItemJson(const Item& item)
@@ -371,7 +393,7 @@ namespace
         a.action = jsonfield::Get(arguments, "action", "");
         a.park = jsonfield::Get(arguments, "park", true);
         a.focus = jsonfield::Get(arguments, "focus", true);
-        if (a.action == "items" || a.action == "click" || a.action == "hover")
+        if (a.action == "items" || a.action == "click" || a.action == "hover" || a.action == "scroll")
         {
             if (a.action != "items" && jsonfield::Get(arguments, "label", "").empty())
             {
@@ -382,6 +404,7 @@ namespace
             a.button = button == "right" ? ImGuiMouseButton_Right : button == "middle" ? ImGuiMouseButton_Middle : ImGuiMouseButton_Left;
             a.clicksLeft = jsonfield::Get(arguments, "double", false) ? 2 : 1;
             a.holdFrames = std::clamp(jsonfield::Get(arguments, "frames", 40), 1, kMaxFrames - 60);
+            a.wheel = std::clamp(static_cast<float>(jsonfield::Get(arguments, "wheel", -5.0)), -200.0f, 200.0f);
             a.phase = Phase::Find;
         }
         else if (a.action == "key")
@@ -408,7 +431,7 @@ namespace
         }
         else
         {
-            Finish({ { "error", "unknown action \"" + a.action + "\": items, click, hover, key or type" } }, true);
+            Finish({ { "error", "unknown action \"" + a.action + "\": items, click, hover, scroll, key or type" } }, true);
         }
     }
 } // namespace
@@ -518,6 +541,10 @@ void BeforeNewFrame()
             io.AddMousePosEvent(a.at.x, a.at.y);
             io.AddMouseButtonEvent(a.button, false);
             break;
+        case Phase::Wheel: // ImGui may hold a wheel behind a move in the same frame: Settle gives it the next one
+            io.AddMousePosEvent(a.at.x, a.at.y);
+            io.AddMouseWheelEvent(0.0f, a.wheel);
+            break;
         case Phase::KeyDown:
             AddMods(io, a.mods, true);
             io.AddKeyEvent(a.key, true);
@@ -591,7 +618,7 @@ void BeforeRender()
                      { "target", ItemJson(a.target) } }, true);
             return;
         }
-        a.at = a.target.clipped.GetCenter();
+        a.at = AimPoint(a.target);
         if (a.focus && !a.target.popup)
         {
             if (ImGuiWindow* window = ImGui::FindWindowByName(a.target.window.c_str()))
@@ -612,12 +639,13 @@ void BeforeRender()
                 a.target.rect = item.rect;
                 a.target.clipped = item.clipped;
                 a.target.visible = item.visible;
+                a.target.labelX = item.labelX;
             }
         }
-        const ImVec2 center = a.target.clipped.GetCenter();
-        if ((std::fabs(center.x - a.at.x) > 0.5f || std::fabs(center.y - a.at.y) > 0.5f) && a.moveTries < 4)
+        const ImVec2 aim = AimPoint(a.target);
+        if ((std::fabs(aim.x - a.at.x) > 0.5f || std::fabs(aim.y - a.at.y) > 0.5f) && a.moveTries < 4)
         {
-            a.at = center;
+            a.at = aim;
             ++a.moveTries;
             return;
         }
@@ -629,7 +657,7 @@ void BeforeRender()
                      { "underMouse", FrameState(g_frameItems) } }, true);
             return;
         }
-        a.phase = a.action == "hover" ? Phase::Hold : Phase::Press;
+        a.phase = a.action == "hover" ? Phase::Hold : a.action == "scroll" ? Phase::Wheel : Phase::Press;
         return;
     }
     case Phase::Press:
@@ -648,6 +676,9 @@ void BeforeRender()
         }
         Finish({ { "hovered", a.target.label }, { "window", a.target.window },
                  { "at", { std::lround(a.at.x), std::lround(a.at.y) } }, { "state", FrameState(g_frameItems) } }, false);
+        return;
+    case Phase::Wheel:
+        a.phase = Phase::Settle;
         return;
     case Phase::KeyDown:
         a.phase = Phase::KeyUp;
@@ -673,6 +704,22 @@ void BeforeRender()
                 }
             }
             answer["popupItems"] = popupItems;
+        }
+        else if (a.action == "scroll")
+        {
+            // What the scrolled window shows now: the labelled items in its visible part, in drawing order.
+            json visibleItems = json::array();
+            for (const Item& item : g_frameItems)
+            {
+                if (item.window == a.target.window && item.visible && !item.label.empty() && visibleItems.size() < 80)
+                {
+                    visibleItems.push_back(item.label);
+                }
+            }
+            answer["scrolled"] = a.target.label;
+            answer["window"] = a.target.window;
+            answer["wheel"] = a.wheel;
+            answer["visibleItems"] = visibleItems;
         }
         else if (a.action == "key")
         {
