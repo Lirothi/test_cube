@@ -378,6 +378,18 @@
     <ClCompile Include="sources/editor/EditorController.cpp">
       <Filter>sources\editor</Filter>
     </ClCompile>
+    <ClCompile Include="sources/editor/EditorControllerState.cpp">
+      <Filter>sources\editor</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/editor/EditorControllerLevels.cpp">
+      <Filter>sources\editor</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/editor/EditorControllerMenus.cpp">
+      <Filter>sources\editor</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/editor/EditorControllerPanels.cpp">
+      <Filter>sources\editor</Filter>
+    </ClCompile>
     <ClCompile Include="sources/editor/EditorLevelPath.cpp">
       <Filter>sources\editor</Filter>
     </ClCompile>
@@ -1527,6 +1539,9 @@
       <Filter>sources\editor\ui</Filter>
     </ClInclude>
     <ClInclude Include="sources/editor/EditorController.h">
+      <Filter>sources\editor</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/editor/EditorControllerInternal.h">
       <Filter>sources\editor</Filter>
     </ClInclude>
     <ClInclude Include="sources/editor/EditorLevelPath.h">

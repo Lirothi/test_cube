@@ -316,6 +316,10 @@
     <ClCompile Include="sources/app/ui/GameSettingsMenu.cpp" />
     <ClCompile Include="sources/app/AppController.cpp" />
     <ClCompile Include="sources/editor/EditorController.cpp" />
+    <ClCompile Include="sources/editor/EditorControllerState.cpp" />
+    <ClCompile Include="sources/editor/EditorControllerLevels.cpp" />
+    <ClCompile Include="sources/editor/EditorControllerMenus.cpp" />
+    <ClCompile Include="sources/editor/EditorControllerPanels.cpp" />
     <ClCompile Include="sources/editor/EditorLevelPath.cpp" />
     <ClCompile Include="sources/editor/EditorExtensionRegistry.cpp" />
     <ClCompile Include="sources/editor/EditorHotkeys.cpp" />
@@ -753,6 +757,7 @@
     <ClInclude Include="sources/editor/ui/CommandBarPanel.h" />
     <ClInclude Include="sources/editor/ui/ImGuiTextInput.h" />
     <ClInclude Include="sources/editor/EditorController.h" />
+    <ClInclude Include="sources/editor/EditorControllerInternal.h" />
     <ClInclude Include="sources/editor/EditorLevelPath.h" />
     <ClInclude Include="sources/editor/EditorExtensionRegistry.h" />
     <ClInclude Include="sources/editor/EditorHotkeys.h" />
