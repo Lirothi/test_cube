@@ -1,35 +1,20 @@
-// VirtualShadowMap: the page table -- the allocation pass, the clipmap's pan, the views' remap, the distant lights,
-// the dynamic resolution.
+// VirtualShadowMap: the page table -- the allocation pass, the dynamic resolution; and the forwards that hand the
+// per-light cache (VsmLightCache.cpp: the clipmap's pan, the views' remap, the distant lights) the view count and
+// whether the remap pass can run.
 // (Architecture plan R8.4: the class's definition split by responsibility, bodies unchanged; the pool and its resources
-// are VirtualShadowMap.cpp.)
+// are VirtualShadowMap.cpp. R20.2a: the cache's plans moved out.)
 #include "rendering/shadows/VirtualShadowMap.h"
 
-#include "rendering/core/RenderStats.h"
-#include "core/logging/Log.h"
-#include "rhi/TextureCreate.h"
-#include "rhi/GpuAlloc.h"
-#include <bit>
+#include <algorithm>
+#include <cmath>
 #include <cstdint>
-#include <cstdio>
 #include <cstring>
-#include "core/profiling/Profiler.h"
-#include "core/profiling/ProfilerScopes.h" // GPU_SCOPE(kVsmPageSetup): per-page cull sub-scope
+#include "core/logging/Log.h" // the pool overflow's warning
 #include "rendering/core/Renderer.h"
-#include "rendering/core/RenderGraph.h" // PrepareRequestPass takes a RenderGraphPassContext&
-#include "rendering/core/ComputeDispatch.h"
-#include "rendering/shadows/GpuScene.h"
-#include "rendering/meshes/Mesh.h"
-#include "rendering/meshes/LodSelect.h" // render::kMaxShadowLods (per-view shadow LOD table)
-#include "rendering/shadows/ShadowSettings.h"
-#include "rendering/shadows/TessySettings.h" // Tessy N3: tessy::g_vsm
-#include "core/diagnostics/ArtifactWriter.h" // logs/vsm_pages.log (g_logPageStats file mirror)
-#include <chrono>
-#include "rendering/wind/WindState.h" // W5: wind params copied into each page's shadow view CB
-#include "shaders/shared/shader_types.h"
-#include "shaders/shared/vsm_scatter.h" // ScatterCB's fields, once (R5.3)
-#include "shaders/shared/vsm_water_mask.h" // WaterMaskCB's fields, once (R5.3)
+#include "rendering/core/ComputeDispatch.h" // the allocation kernels' dispatches
+#include "materials/Material.h" // the kernels' PSOs (RemapReady)
+#include "shaders/shared/shader_types.h" // HLSL's type names, for the shared CB below
 #include "shaders/shared/vsm_propagate.h" // PropagateCB's fields, once (R5.3)
-#include "materials/Texture2D.h"
 
 void VirtualShadowMap::RecordPageAllocate(Renderer* renderer, ID3D12GraphicsCommandList* cl,
                                           const PageRequestPoints& pts,
