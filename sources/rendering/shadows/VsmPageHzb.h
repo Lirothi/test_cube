@@ -3,8 +3,11 @@
 // Architecture plan R20.3b (12.0, p. 6): the VSM pages' light-space two-pass HZB occlusion (occlusion plan S5b.2) as
 // a type of its own, out of VirtualShadowMap (R20.0's table) -- the pool pyramid, the deferred pairs and the
 // counters, pass B's counts / args / compaction counter, their views, the build and the post-cull kernels, the
-// cross-frame validity and the counters' readback. The state stays open (`hzb_.x_`) while the methods that bind it
-// are VirtualShadowMap's (R20.3b diff 2 moves them).
+// cross-frame validity and the counters' readback.
+// R20.3b diff 2: the methods that need only this moved in, bodies verbatim; what they bind of VirtualShadowMap's (its
+// pool's, owners' and dirty bits' views, the page table's, pass A's counts, the page list) comes in by argument.
+// Pass B's setup and draw stay VirtualShadowMap's (its setup kernel, its page draw) and read pass B's buffers by
+// the accessors.
 
 #include <array>
 #include <cstdint>
@@ -14,8 +17,12 @@
 
 #include "rendering/core/RenderConstants.h" // render::kFrameCount
 #include "rhi/ResourceDeclarations.h"       // GpuResource
+#include "rendering/shadows/VsmPageRenderDecisions.h"
 
 class Material;
+class Renderer;
+class GpuScene;
+struct RenderGraphPassContext;
 
 class VsmPageHzb
 {
@@ -25,6 +32,85 @@ public:
     // 64 -> 1 chain per 128-texel page, storing 1 - z with a min reduction (vsm_hzb_build_cs.hlsl).
     // Persistent like the pool: a cached page's region still describes its cached depth.
     static constexpr std::uint32_t kHzbMips = 7;
+
+    // Creation and release (VirtualShadowMap's EnsureRenderResources / EnsureShaderResources / ReleaseResources call
+    // them): Create is one non-shader-visible heap of 16 descriptors and the buffers sized like their pass-A twins;
+    // CreateShaders the pyramid's build and the post cull (optional, both); KernelsReady = both built, else
+    // VirtualShadowMap logs it and drops them (DropKernels).
+    void Create(Renderer* renderer, std::uint32_t groups, std::uint32_t casters); // was VirtualShadowMap::EnsureHzbResources
+    void CreateShaders(Renderer* renderer);
+    bool KernelsReady() const;
+    void DropKernels();
+    void Release();
+    // A level switch, a flush of the page cache (VirtualShadowMap::InvalidateAllPages): the pyramid describes nothing,
+    // the next render builds it whole.
+    void Invalidate() { hzbInvalidate_ = true; }
+
+    // The frame's decisions: Decide fills ComputePageRenderDecisions' hzb / hzbPrevValid / hzbFull (after the scatter's
+    // and the single draw's) -- `poolViewsReady` = VirtualShadowMap's pool, dirty bits and owners have their views,
+    // `prevViewVpValid` = it kept last frame's matrices. SetThisFrame is the builder's commit of d.hzb, LogVerdict an
+    // event per change of the verdict, Stamp this render's frame with the pyramid's build and its counters' slot.
+    void Decide(VsmPageRenderDecisions& d, GpuScene* gpuScene, bool poolViewsReady, bool prevViewVpValid) const;
+    void SetThisFrame(bool on) { hzbThisFrame_ = on; }
+    void LogVerdict(const VsmPageRenderDecisions& d, Renderer* renderer, GpuScene* gpuScene);
+    void Stamp(const VsmPageRenderDecisions& d, Renderer* renderer);
+    // The pass's declarations: at its first point (the scatter's), and the points after pass A's draw (build, post,
+    // pass B's setup, pass B, the counters' restore) with VirtualShadowMap's pool, dirty bits and page list.
+    struct PassResources
+    {
+        ID3D12Resource* pagePool = nullptr;
+        ID3D12Resource* perPageDirty = nullptr;
+        ID3D12Resource* pageVisibleList = nullptr;
+    };
+    void UseAtBase(const VsmPageRenderDecisions& d, RenderGraphPassContext& ctx) const;
+    void UseAfterDraw(VsmPageRenderDecisions& d, RenderGraphPassContext& ctx, const PassResources& in) const;
+
+    // The record after pass A's single draw: the pyramid from the pages pass A rendered, the deferred pairs against it
+    // (the survivors appended after pass A's list entries and counted for pass B), and after pass B the counters out
+    // to the readback. Pass B's setup and draw are VirtualShadowMap's. `f` = this frame's slot.
+    struct BuildInputs
+    {
+        D3D12_CPU_DESCRIPTOR_HANDLE poolSrv{};
+        D3D12_CPU_DESCRIPTOR_HANDLE physOwnerSrv{};
+        D3D12_CPU_DESCRIPTOR_HANDLE perPageDirtySrv{};
+    };
+    struct PostInputs
+    {
+        D3D12_CPU_DESCRIPTOR_HANDLE pageTableSrv{};       // this frame's mapping
+        D3D12_CPU_DESCRIPTOR_HANDLE pageGroupCountSrv{};  // pass A's counts
+        D3D12_CPU_DESCRIPTOR_HANDLE perPageDirtySrv{};    // the pages drawn this frame
+        D3D12_CPU_DESCRIPTOR_HANDLE pageVisibleListUav{}; // the shared per-page slices
+        ID3D12Resource* pageVisibleList = nullptr;
+    };
+    void RecordBuild(Renderer* renderer, ID3D12GraphicsCommandList* cl, const VsmPageRenderDecisions& dec,
+                     const BuildInputs& in);
+    void RecordPost(Renderer* renderer, ID3D12GraphicsCommandList* cl, GpuScene* gpuScene, const VsmPageRenderDecisions& dec,
+                    UINT f, D3D12_CPU_DESCRIPTOR_HANDLE viewsSrv, const PostInputs& in);
+    void RecordReadback(ID3D12GraphicsCommandList* cl, UINT f);
+    // The counters of frame `want` (= now - kFrameCount), once their slot's fence passed.
+    void Poll(std::uint64_t want);
+
+    // [0] (caster, page) pairs the scatter deferred, [1] pairs pass B drew, [2] pairs past the list (drawn in A).
+    const std::array<std::uint32_t, 4>& Stats() const { return hzbStats_; }
+    bool ThisFrame() const { return hzbThisFrame_; }
+    std::uint64_t LastRenderFrame() const { return lastRenderFrame_; }
+    // What the scatter, pass B's setup and pass B bind.
+    std::uint32_t DeferredCap() const { return deferredCap_; }
+    D3D12_CPU_DESCRIPTOR_HANDLE Srv() const { return hzbSrv_; }
+    D3D12_CPU_DESCRIPTOR_HANDLE DeferredPairsUav() const { return deferredPairsUav_; }
+    D3D12_CPU_DESCRIPTOR_HANDLE CountersUav() const { return hzbCountersUav_; }
+    D3D12_CPU_DESCRIPTOR_HANDLE GroupCountBUav() const { return pageGroupCountBUav_; }
+    D3D12_CPU_DESCRIPTOR_HANDLE GroupCountBSrv() const { return pageGroupCountBSrv_; }
+    D3D12_CPU_DESCRIPTOR_HANDLE DrawArgsBUav() const { return pageDrawArgsBUav_; }
+    D3D12_CPU_DESCRIPTOR_HANDLE ArgCountBUav() const { return pageArgCountBUav_; }
+    ID3D12Resource* Counters() const { return hzbCounters_.Get(); }
+    ID3D12Resource* GroupCountB() const { return pageGroupCountB_.Get(); }
+    ID3D12Resource* DrawArgsB() const { return pageDrawArgsB_.Get(); }
+    ID3D12Resource* ArgCountB() const { return pageArgCountB_.Get(); }
+
+private:
+    bool groupsBSized_(GpuScene* gpuScene) const; // pass B's buffers fit the scene's mesh groups
+
     GpuResource vsmHzb_;
     GpuResource deferredPairs_;   // uint2[deferredCap_]: (leading caster slot, virtual page id)
     GpuResource hzbCounters_;     // uint[4]: deferred, drawn in B, overflow, pad

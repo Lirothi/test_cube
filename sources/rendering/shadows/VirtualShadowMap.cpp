@@ -273,31 +273,9 @@ void VirtualShadowMap::ReleaseResources()
     renderHeap_.Reset();
     renderGroups_ = 0;
     cachedRung0Args_ = nullptr;
-    // S5b.2: the pool pyramid and the pass-B set go with the pool.
-    hzb_.vsmHzb_.Reset();
-    hzb_.deferredPairs_.Reset();
-    hzb_.hzbCounters_.Reset();
-    hzb_.pageGroupCountB_.Reset();
-    hzb_.pageDrawArgsB_.Reset();
-    hzb_.pageArgCountB_.Reset();
+    // S5b.2: the pool pyramid and the pass-B set go with the pool (R20.3b: the HZB's).
+    hzb_.Release();
     tessy_.Release(); // Tessy N3: the cull's buffers go with the pool (R20.3a: the page Tessy's)
-    hzb_.hzbHeap_.Reset();
-    hzb_.hzbSrv_ = hzb_.deferredPairsUav_ = hzb_.deferredPairsSrv_ = hzb_.hzbCountersUav_ = {};
-    hzb_.pageGroupCountBUav_ = hzb_.pageGroupCountBSrv_ = hzb_.pageDrawArgsBUav_ = hzb_.pageArgCountBUav_ = {};
-    for (UINT m = 0; m < VsmPageHzb::kHzbMips; ++m) { hzb_.hzbMipUav_[m] = {}; }
-    hzb_.deferredCap_ = 0;
-    hzb_.scatterGroupsB_ = 0;
-    hzb_.hzbInvalidate_ = true;
-    hzb_.hzbThisFrame_ = false;
-    hzb_.lastRenderFrame_ = 0;
-    hzb_.hzbLastBuildFrame_ = 0;
-    for (UINT i = 0; i < render::kFrameCount; ++i)
-    {
-        hzb_.hzbReadback_[i].Reset();
-        hzb_.hzbReadbackPtr_[i] = nullptr;
-        hzb_.hzbReadbackFrame_[i] = 0;
-    }
-    hzb_.hzbStats_.fill(0);
 
     for (UINT i = 0; i < render::kFrameCount; ++i)
     {
@@ -343,10 +321,7 @@ void VirtualShadowMap::EnsureShaderResources(Renderer* renderer)
     // shader still culls those pages the brute-force way, so shadows stay correct (just slower).
     pageScatterClearMat_ = makeCompute(L"shaders/vsm_page_scatter_clear_cs.hlsl");
     pageScatterMat_      = makeCompute(L"shaders/vsm_page_scatter_cs.hlsl");
-    // Occlusion plan S5b.2: the pool pyramid + the deferred-pair post cull. Optional -- without
-    // them the scatter defers nothing and every page draws single-pass as before.
-    hzb_.hzbBuildMat_ = makeCompute(L"shaders/vsm_hzb_build_cs.hlsl");
-    hzb_.hzbPostMat_  = makeCompute(L"shaders/vsm_hzb_post_cs.hlsl");
+    hzb_.CreateShaders(renderer); // S5b.2: the pool pyramid, the deferred-pair post cull (R20.3b: the HZB's)
     tessy_.CreateShaders(renderer); // Tessy N3: the cluster cull, N6's DispatchMesh args (R20.3a: the page Tessy's)
 
     // Page cache: the gated depth-clear graphics PSO (depth-only, ALWAYS-write z=1.0, no vertex input;
@@ -388,11 +363,10 @@ void VirtualShadowMap::EnsureShaderResources(Renderer* renderer)
         LOG_ERROR(logging::LogCategory::RenderShadow, "VSM page-clear PSO creation FAILED (page cache off -> whole-pool clear)");
         pageClearMat_.reset();
     }
-    if (!ok(hzb_.hzbBuildMat_) || !ok(hzb_.hzbPostMat_))
+    if (!hzb_.KernelsReady())
     {
         LOG_ERROR(logging::LogCategory::RenderShadow, "VSM HZB build/post PSO creation FAILED (light-space two-pass occlusion off)");
-        hzb_.hzbBuildMat_.reset();
-        hzb_.hzbPostMat_.reset();
+        hzb_.DropKernels();
     }
 }
 
@@ -482,7 +456,7 @@ void VirtualShadowMap::EnsureRenderResources(Renderer* renderer, GpuScene* gpuSc
     if (!pageDrawArgs_ || !pageProj_ || !physOwnerPrev_ || !perPageDirty_ ||
         !pageGroupCount_ || !pageScatterDyn_) { return; }
     // S5b.2: the pool pyramid + the pass-B set (its own heap; failure just keeps the feature off).
-    EnsureHzbResources(renderer, groups, casters);
+    hzb_.Create(renderer, groups, casters);
     tessy_.Create(renderer); // Tessy N3: fixed sizes, its own heap; failure keeps tessy.vsm off
 
     // Resident-set readback ring (physOwner snapshots), persistently mapped.
@@ -644,173 +618,4 @@ void VirtualShadowMap::EnsureRenderResources(Renderer* renderer, GpuScene* gpuSc
     }
 
     cachedRung0Args_ = rung0Args;
-}
-
-// Occlusion plan S5b.2: the pool pyramid (R32_FLOAT, half the pool, 7 mips), last frame's page
-// table, the deferred (caster, page) pairs, the counters and pass B's counts/args/count buffer.
-// One non-shader-visible heap of 16 descriptors, staged per dispatch like everything else here.
-// Sized like their pass-A twins (groups, casters); the pairs list caps at 8 per caster -- past
-// that the scatter draws the pair in pass A (conservative) and counts the overflow.
-void VirtualShadowMap::EnsureHzbResources(Renderer* renderer, std::uint32_t groups, std::uint32_t casters)
-{
-    if (!renderer || !renderer->GetDevice()) { return; }
-    ID3D12Device* dev = renderer->GetDevice();
-    constexpr std::uint32_t kLods = render::kMaxShadowLods;
-    constexpr std::uint32_t argUints = sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) / 4;
-
-    bool rebuildHeap = !hzb_.hzbHeap_;
-    if (!hzb_.vsmHzb_)
-    {
-        D3D12_HEAP_PROPERTIES heap{};
-        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
-        D3D12_RESOURCE_DESC rd{};
-        rd.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
-        rd.Width = vsm::kPoolTexelsX / 2u;
-        rd.Height = vsm::kPoolTexelsY / 2u;
-        rd.DepthOrArraySize = 1;
-        rd.MipLevels = static_cast<UINT16>(VsmPageHzb::kHzbMips);
-        rd.Format = DXGI_FORMAT_R32_FLOAT;
-        rd.SampleDesc.Count = 1;
-        rd.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
-        rd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-        if (FAILED(gpu::CreateCommittedTexture(dev, heap, D3D12_HEAP_FLAG_NONE, rd,
-                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr, MemTag::ShadowVsm, L"VSM.Hzb", hzb_.vsmHzb_.GetAddressOfForCreate())) || !hzb_.vsmHzb_)
-        {
-            hzb_.vsmHzb_.Reset();
-            return;
-        }
-        hzb_.vsmHzb_.DeclareCreated(renderer->Declarations(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, L"VSM.Hzb");
-        hzb_.hzbInvalidate_ = true; // fresh texture: full build before anything trusts it
-        rebuildHeap = true;
-    }
-    const std::uint32_t wantCap = std::max<std::uint32_t>(1024u, 8u * (casters > 0u ? casters : 1u));
-    if (!hzb_.deferredPairs_ || wantCap > hzb_.deferredCap_)
-    {
-        hzb_.deferredPairs_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, wantCap * 2u, L"VSM.DeferredPairs"),
-                              D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
-        hzb_.deferredCap_ = hzb_.deferredPairs_ ? wantCap : 0u;
-        rebuildHeap = true;
-    }
-    if (!hzb_.hzbCounters_)
-    {
-        hzb_.hzbCounters_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, 4u, L"VSM.HzbCounters"),
-                            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
-        rebuildHeap = true;
-    }
-    if (!hzb_.pageGroupCountB_ || groups > hzb_.scatterGroupsB_)
-    {
-        hzb_.pageGroupCountB_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, vsm::kPoolPageCount * groups * kLods, L"VSM.PageGroupCountB"),
-                                D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
-        hzb_.pageDrawArgsB_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, vsm::kPoolPageCount * groups * kLods * argUints, L"VSM.PageDrawArgsB"),
-                              D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, nullptr);
-        hzb_.scatterGroupsB_ = (hzb_.pageGroupCountB_ && hzb_.pageDrawArgsB_) ? groups : 0u;
-        rebuildHeap = true;
-    }
-    if (!hzb_.pageArgCountB_)
-    {
-        hzb_.pageArgCountB_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, 4u, L"VSM.PageArgCountB"),
-                              D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
-        rebuildHeap = true;
-    }
-    if (!hzb_.vsmHzb_ || !hzb_.deferredPairs_ || !hzb_.hzbCounters_ || !hzb_.pageGroupCountB_ || !hzb_.pageDrawArgsB_ || !hzb_.pageArgCountB_) { return; }
-
-    if (!hzb_.hzbReadback_[0])
-    {
-        D3D12_HEAP_PROPERTIES rb{}; rb.Type = D3D12_HEAP_TYPE_READBACK;
-        D3D12_RESOURCE_DESC rd{};
-        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        rd.Width = 4u * sizeof(std::uint32_t);
-        rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
-        rd.Format = DXGI_FORMAT_UNKNOWN; rd.SampleDesc.Count = 1;
-        rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; rd.Flags = D3D12_RESOURCE_FLAG_NONE;
-        for (UINT i = 0; i < render::kFrameCount; ++i)
-        {
-            if (SUCCEEDED(gpu::CreateCommittedResource(dev, &rb, D3D12_HEAP_FLAG_NONE, &rd,
-                    D3D12_RESOURCE_STATE_COPY_DEST, nullptr, MemTag::ShadowVsm, L"VSM.HzbReadback", IID_PPV_ARGS(hzb_.hzbReadback_[i].GetAddressOf()))))
-            {
-                void* p = nullptr;
-                if (SUCCEEDED(hzb_.hzbReadback_[i]->Map(0, nullptr, &p))) { hzb_.hzbReadbackPtr_[i] = static_cast<const std::uint32_t*>(p); }
-            }
-            hzb_.hzbReadbackFrame_[i] = 0;
-        }
-    }
-
-    if (!rebuildHeap) { return; }
-    if (!hzb_.hzbHeap_)
-    {
-        D3D12_DESCRIPTOR_HEAP_DESC hd{};
-        hd.NumDescriptors = 16; // hzb SRV + 7 mip UAVs + a free slot + pairs UAV/SRV + counters UAV + countsB UAV/SRV + argsB UAV + argCountB UAV
-        hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-        hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-        if (FAILED(gpu::CreateDescriptorHeap(dev, &hd, MemTag::ShadowVsm, L"VSM.HzbHeap", IID_PPV_ARGS(hzb_.hzbHeap_.GetAddressOf()))) || !hzb_.hzbHeap_)
-        {
-            hzb_.hzbHeap_.Reset();
-            return;
-        }
-    }
-    const UINT incr = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    const D3D12_CPU_DESCRIPTOR_HANDLE base = hzb_.hzbHeap_->GetCPUDescriptorHandleForHeapStart();
-    auto slot = [&](UINT i) { return D3D12_CPU_DESCRIPTOR_HANDLE{ base.ptr + static_cast<SIZE_T>(i) * incr }; };
-    hzb_.hzbSrv_ = slot(0);
-    for (UINT m = 0; m < VsmPageHzb::kHzbMips; ++m) { hzb_.hzbMipUav_[m] = slot(1 + m); }
-    hzb_.deferredPairsUav_ = slot(9);
-    hzb_.deferredPairsSrv_ = slot(10);
-    hzb_.hzbCountersUav_ = slot(11);
-    hzb_.pageGroupCountBUav_ = slot(12);
-    hzb_.pageGroupCountBSrv_ = slot(13);
-    hzb_.pageDrawArgsBUav_ = slot(14);
-    hzb_.pageArgCountBUav_ = slot(15);
-
-    {
-        D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
-        sd.Format = DXGI_FORMAT_R32_FLOAT;
-        sd.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-        sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        sd.Texture2D.MipLevels = VsmPageHzb::kHzbMips;
-        dev->CreateShaderResourceView(hzb_.vsmHzb_.Get(), &sd, hzb_.hzbSrv_);
-        for (UINT m = 0; m < VsmPageHzb::kHzbMips; ++m)
-        {
-            D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-            ud.Format = DXGI_FORMAT_R32_FLOAT;
-            ud.ViewDimension = D3D12_UAV_DIMENSION_TEXTURE2D;
-            ud.Texture2D.MipSlice = m;
-            dev->CreateUnorderedAccessView(hzb_.vsmHzb_.Get(), nullptr, &ud, hzb_.hzbMipUav_[m]);
-        }
-    }
-    auto structuredSrv = [&](ID3D12Resource* res, UINT elems, UINT stride, D3D12_CPU_DESCRIPTOR_HANDLE h)
-    {
-        D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
-        sd.Format = DXGI_FORMAT_UNKNOWN;
-        sd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
-        sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        sd.Buffer.NumElements = elems;
-        sd.Buffer.StructureByteStride = stride;
-        dev->CreateShaderResourceView(res, &sd, h);
-    };
-    auto structuredUav = [&](ID3D12Resource* res, UINT elems, UINT stride, D3D12_CPU_DESCRIPTOR_HANDLE h)
-    {
-        D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-        ud.Format = DXGI_FORMAT_UNKNOWN;
-        ud.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-        ud.Buffer.NumElements = elems;
-        ud.Buffer.StructureByteStride = stride;
-        dev->CreateUnorderedAccessView(res, nullptr, &ud, h);
-    };
-    auto rawUav = [&](ID3D12Resource* res, D3D12_CPU_DESCRIPTOR_HANDLE h)
-    {
-        D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-        ud.Format = DXGI_FORMAT_R32_TYPELESS;
-        ud.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-        ud.Buffer.NumElements = static_cast<UINT>(res->GetDesc().Width / 4);
-        ud.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-        dev->CreateUnorderedAccessView(res, nullptr, &ud, h);
-    };
-    structuredUav(hzb_.deferredPairs_.Get(), hzb_.deferredCap_, 2u * sizeof(std::uint32_t), hzb_.deferredPairsUav_);
-    structuredSrv(hzb_.deferredPairs_.Get(), hzb_.deferredCap_, 2u * sizeof(std::uint32_t), hzb_.deferredPairsSrv_);
-    structuredUav(hzb_.hzbCounters_.Get(), 4u, sizeof(std::uint32_t), hzb_.hzbCountersUav_);
-    const UINT cntElems = static_cast<UINT>(hzb_.pageGroupCountB_->GetDesc().Width / sizeof(std::uint32_t));
-    structuredUav(hzb_.pageGroupCountB_.Get(), cntElems, sizeof(std::uint32_t), hzb_.pageGroupCountBUav_);
-    structuredSrv(hzb_.pageGroupCountB_.Get(), cntElems, sizeof(std::uint32_t), hzb_.pageGroupCountBSrv_);
-    rawUav(hzb_.pageDrawArgsB_.Get(), hzb_.pageDrawArgsBUav_);
-    rawUav(hzb_.pageArgCountB_.Get(), hzb_.pageArgCountBUav_);
 }

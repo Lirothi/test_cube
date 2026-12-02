@@ -107,13 +107,13 @@ public:
     // init (page table zeroed, all physical pages freed). Cross-level pool content is garbage:
     // the new level's views reuse the same view slots, so its virtual page ids collide with
     // resident entries whose depths were rendered under the OLD level's viewProj/casters.
-    void InvalidateAllPages() { allocator_.Invalidate(); hzb_.hzbInvalidate_ = true; }
+    void InvalidateAllPages() { allocator_.Invalidate(); hzb_.Invalidate(); }
 
     // S5b.2: the counters of frame N - kFrameCount -- [0] (caster, page) pairs the scatter
     // deferred, [1] pairs pass B drew, [2] pairs past the deferred-list capacity (drawn in A).
-    const std::array<std::uint32_t, 4>& HzbStats() const { return hzb_.hzbStats_; }
+    const std::array<std::uint32_t, 4>& HzbStats() const { return hzb_.Stats(); }
     void PollHzbStats(Renderer* renderer); // once per frame, main thread (the Tessy counters too)
-    bool HzbCullThisFrame() const { return hzb_.hzbThisFrame_; }
+    bool HzbCullThisFrame() const { return hzb_.ThisFrame(); }
     const TessyStats& GetTessyStats() const { return tessy_.Stats(); }
     // Why tessy.vsm is not drawing clusters this frame (empty when it is, or when the knob is off).
     const char* TessyOffReason() const { return tessy_.OffReason(); }
@@ -339,8 +339,6 @@ private:
     // R20.3b: the pages' light-space two-pass HZB occlusion (S5b.2) -- the pool pyramid, the deferred pairs, pass B's
     // buffers, the two kernels, the cross-frame validity and the counters' readback (VsmPageHzb.h).
     VsmPageHzb hzb_;
-    void EnsureHzbResources(Renderer* renderer, std::uint32_t groups, std::uint32_t casters);
-    bool groupsBSized_(GpuScene* gpuScene) const;
     // The pass-B chain after pass A's single draw (see the definition). `writeSetupCB` fills the
     // setup CB exactly as pass A did, with the pass-B flag.
     void RecordHzbPassB(Renderer* renderer, ID3D12GraphicsCommandList* cl, GpuScene* gpuScene,

@@ -66,32 +66,12 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::ComputePageRenderDecisio
                       gpuScene->PerGroupSrv().ptr != 0;
     d.scatterLocals = d.scatterActive && vsm::g_scatterLocalViews;
 
-    // S5b.2: the two-pass light occlusion needs the scatter (the test lives in it), the single
-    // draw (pass B is one more ExecuteIndirect over the B args), both PSOs and the whole B set.
-    d.hzb = vsm::g_hzbCull && d.scatterActive && d.singleDraw &&
-            hzb_.hzbBuildMat_ && hzb_.hzbBuildMat_->GetPipelineState() && hzb_.hzbPostMat_ && hzb_.hzbPostMat_->GetPipelineState() &&
-            hzb_.vsmHzb_ && hzb_.deferredPairs_ && hzb_.hzbCounters_ && hzb_.pageGroupCountB_ && hzb_.pageDrawArgsB_ &&
-            (!d.compactArgs || hzb_.pageArgCountB_) && hzb_.hzbSrv_.ptr != 0 && hzb_.hzbMipUav_[VsmPageHzb::kHzbMips - 1].ptr != 0 &&
-            hzb_.deferredPairsUav_.ptr != 0 && hzb_.deferredPairsSrv_.ptr != 0 &&
-            hzb_.hzbCountersUav_.ptr != 0 && hzb_.pageGroupCountBUav_.ptr != 0 && hzb_.pageGroupCountBSrv_.ptr != 0 &&
-            hzb_.pageDrawArgsBUav_.ptr != 0 && (!d.compactArgs || hzb_.pageArgCountBUav_.ptr != 0) &&
-            groupsBSized_(gpuScene) && hzb_.deferredCap_ > 0 && poolSrv_.ptr != 0 &&
-            perPageDirtySrv_.ptr != 0 && physOwnerSrv_.ptr != 0;
-    // The pyramid describes the pool iff the last render also built it (no render slipped
-    // through without a build) and no level switch voided it. The prev matrices are the ones
-    // that render used (prevViewVp_), and PhysOwnerPrev says which page was whose then (only the page cache refreshes it).
-    d.hzbPrevValid = d.hzb && d.caching && !hzb_.hzbInvalidate_ && prevViewVpValid_ && hzb_.lastRenderFrame_ != 0 &&
-                     hzb_.hzbLastBuildFrame_ == hzb_.lastRenderFrame_;
-    d.hzbFull = d.hzb && (hzb_.hzbInvalidate_ || hzb_.hzbLastBuildFrame_ == 0);
+    // S5b.2: the two-pass light occlusion (R20.3b: VsmPageHzb::Decide) -- the pool's, the dirty bits' and the owners'
+    // views, and last frame's matrices, are VirtualShadowMap's.
+    hzb_.Decide(d, gpuScene, poolSrv_.ptr != 0 && perPageDirtySrv_.ptr != 0 && physOwnerSrv_.ptr != 0, prevViewVpValid_);
 
     tessy_.Decide(d, gpuScene); // Tessy N3, N6, N7c (R20.3a: the page Tessy's)
     return d;
-}
-
-// S5b.2: the pass-B buffers are sized by the group count exactly like pageGroupCount_.
-bool VirtualShadowMap::groupsBSized_(GpuScene* gpuScene) const
-{
-    return gpuScene && gpuScene->MeshGroupCount() > 0 && gpuScene->MeshGroupCount() <= hzb_.scatterGroupsB_;
 }
 
 VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
@@ -109,7 +89,7 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
     d.distantUpdate = lightCache_.DistantUpdate();
     // S5b.2 cross-frame state, committed in the (serial) builder: this frame renders; if it also
     // builds the pyramid, next frame may test against it.
-    hzb_.hzbThisFrame_ = d.hzb;
+    hzb_.SetThisFrame(d.hzb);
     // vsm.windPageMarks: which of the wind's pages the wind redraws. The shadow VS sways a vertex by the camera's xz distance,
     // to 0 at the fade's end (writeSetupCB's windFade: g_windRange while some levels are rigid, no fade when none is), so a
     // swaying caster wholly past it this frame AND last draws one rigid pose in both: its pages keep. While nothing in the
@@ -215,51 +195,16 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
     {
         lightCache_.MarkParkedStale();
     }
-    // Logged on change only: a headless run reads from the session log whether the stage ran,
-    // and if not, which gate said no.
-    {
-        int reason = 0;
-        if (vsm::g_hzbCull && !d.hzb)
-        {
-            reason = !d.scatterActive ? 1 : !d.singleDraw ? 2 : (!hzb_.hzbBuildMat_ || !hzb_.hzbPostMat_) ? 3
-                   : !hzb_.vsmHzb_ ? 4 : (!hzb_.deferredPairs_ || !hzb_.hzbCounters_) ? 5
-                   : (!hzb_.pageGroupCountB_ || !hzb_.pageDrawArgsB_) ? 6 : !groupsBSized_(gpuScene) ? 7
-                   : (hzb_.hzbSrv_.ptr == 0 || hzb_.deferredPairsUav_.ptr == 0 || hzb_.pageGroupCountBUav_.ptr == 0) ? 8 : 9;
-        }
-        const int state = d.hzb ? (1 + (d.hzbPrevValid ? 1 : 0)) : -reason;
-        if (state != hzb_.hzbLogged_ && ctx.renderer)
-        {
-            LOG_INFO(logging::LogCategory::RenderShadow, "vsm hzb cull: on={} prev-valid={} full={} off-reason={} (frame {})",
-                     d.hzb ? 1 : 0, d.hzbPrevValid ? 1 : 0, d.hzbFull ? 1 : 0, reason, ctx.renderer->GetTotalFrameNumber());
-            hzb_.hzbLogged_ = state;
-        }
-    }
+    hzb_.LogVerdict(d, ctx.renderer, gpuScene); // S5b.2: an event per change of the verdict (R20.3b: the HZB's)
     if (ctx.renderer)
     {
-        hzb_.lastRenderFrame_ = ctx.renderer->GetTotalFrameNumber();
-        // Tessy: the counters' readback stamp, as the HZB counters' below.
-        tessy_.StampReadback(d, ctx.renderer->GetCurrentFrameIndex(), hzb_.lastRenderFrame_);
-        if (d.hzb)
-        {
-            hzb_.hzbLastBuildFrame_ = hzb_.lastRenderFrame_;
-            hzb_.hzbInvalidate_ = false;
-            // The counters' readback stamp (cross-frame state, the builder's): PollHzbStats reads
-            // this slot kFrameCount frames from now.
-            const UINT f = ctx.renderer->GetCurrentFrameIndex();
-            if (f < render::kFrameCount && hzb_.hzbReadback_[f]) { hzb_.hzbReadbackFrame_[f] = hzb_.lastRenderFrame_; }
-        }
+        hzb_.Stamp(d, ctx.renderer); // this render's frame, the pyramid's build and its counters' stamp (R20.3b)
+        // Tessy: the counters' readback stamp, as the HZB counters'.
+        tessy_.StampReadback(d, ctx.renderer->GetCurrentFrameIndex(), hzb_.LastRenderFrame());
     }
 
     d.pointBase = ctx.usePoint ? *ctx.usePoint : 0u;
-    if (d.hzb)
-    {
-        // The scatter reads last frame's pyramid + mapping and writes the deferred list, the
-        // counters and (via the clear) pass B's counts; the pyramid's canonical is NPS already.
-        ctx.Use(hzb_.vsmHzb_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        ctx.Use(hzb_.deferredPairs_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        ctx.Use(hzb_.hzbCounters_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        ctx.Use(hzb_.pageGroupCountB_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    }
+    hzb_.UseAtBase(d, ctx); // S5b.2: the scatter's reads and writes of the HZB's (R20.3b)
     ctx.Use(gpuScene->Cull().IndirectArgsBuffer(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     ctx.Use(allocator_.PhysOwner(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
     ctx.Use(physOwnerPrev_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -326,38 +271,8 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
     tessy_.UseAtConsume(d, ctx); // Tessy N3: the draw's args, the readback's source, the survivors (R20.3a)
     if (!d.hzb) { return d; }
 
-    // ---- S5b.2, after pass A's draw: the pyramid of the pages pass A rendered ----
-    ctx.NextPoint();
-    d.pointHzbBuild = ctx.usePoint ? *ctx.usePoint : 0u;
-    ctx.Use(pagePool_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    ctx.Use(hzb_.vsmHzb_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(perPageDirty_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    // ---- the deferred pairs against it, survivors appended after pass A's list entries ----
-    ctx.NextPoint();
-    d.pointHzbPost = ctx.usePoint ? *ctx.usePoint : 0u;
-    ctx.Use(hzb_.vsmHzb_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    ctx.Use(hzb_.deferredPairs_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    ctx.Use(pageVisibleList_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(hzb_.pageGroupCountB_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(hzb_.hzbCounters_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    // ---- pass B's args from its counts (the setup CS in pass-B mode) ----
-    ctx.NextPoint();
-    d.pointSetupB = ctx.usePoint ? *ctx.usePoint : 0u;
-    ctx.Use(hzb_.pageGroupCountB_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    ctx.Use(hzb_.pageDrawArgsB_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    if (d.compactArgs) { ctx.Use(hzb_.pageArgCountB_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
-    ctx.Use(perPageDirty_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); // read through its UAV
-    // ---- pass B into the same pages; the counters out to the readout ----
-    ctx.NextPoint();
-    d.pointDrawB = ctx.usePoint ? *ctx.usePoint : 0u;
-    ctx.Use(pagePool_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
-    ctx.Use(hzb_.pageDrawArgsB_.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
-    if (d.compactArgs) { ctx.Use(hzb_.pageArgCountB_.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT); }
-    ctx.Use(pageVisibleList_.Get(), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
-    ctx.Use(hzb_.hzbCounters_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-    ctx.NextPoint();
-    d.pointHzbRestore = ctx.usePoint ? *ctx.usePoint : 0u;
-    ctx.Use(hzb_.hzbCounters_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    // S5b.2, after pass A's draw: the pyramid, the post cull, pass B's setup, pass B, the counters' restore (R20.3b).
+    hzb_.UseAfterDraw(d, ctx, { pagePool_.Get(), perPageDirty_.Get(), pageVisibleList_.Get() });
     return d;
 }
 
@@ -368,13 +283,7 @@ void VirtualShadowMap::PollHzbStats(Renderer* renderer)
     const std::uint64_t now = renderer->GetTotalFrameNumber();
     if (now < render::kFrameCount) { return; }
     const std::uint64_t want = now - render::kFrameCount;
-    for (UINT s = 0; s < render::kFrameCount; ++s)
-    {
-        if (hzb_.hzbReadbackFrame_[s] != want || want == 0 || !hzb_.hzbReadbackPtr_[s]) { continue; }
-        std::memcpy(hzb_.hzbStats_.data(), hzb_.hzbReadbackPtr_[s], 4u * sizeof(std::uint32_t));
-        hzb_.hzbReadbackFrame_[s] = 0;
-        break;
-    }
+    hzb_.Poll(want); // S5b.2: the counters of frame `want` (R20.3b: the HZB's)
     tessy_.Poll(want); // Tessy N0/N3: the same slot rule for the cluster counters (R20.3a: the page Tessy's)
 }
 
@@ -605,15 +514,15 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
         RecordComputeDispatch(renderer, cl, pageScatterClearMat_.get(), sizeof(ClearCB),
             [&](std::uint8_t* dst) { ClearCB c{ countElems, vsm::kPoolPageCount, hzb ? 1u : 0u, clearGroupsX }; std::memcpy(dst, &c, sizeof(c)); },
             {}, { pageGroupCountUav_, pageScatterDynUav_,
-                  hzb ? hzb_.pageGroupCountBUav_ : pageGroupCountUav_, hzb ? hzb_.hzbCountersUav_ : pageScatterDynUav_ },
+                  hzb ? hzb_.GroupCountBUav() : pageGroupCountUav_, hzb ? hzb_.CountersUav() : pageScatterDynUav_ },
             D3D12_GPU_DESCRIPTOR_HANDLE{},
             clearGroupsX * kComputeDispatchGroupSize, clearGroupsY * kComputeDispatchGroupSize,
             pageGroupCount_.Get());
         renderer->UAVBarrier(cl, pageScatterDyn_.Get());
         if (hzb)
         {
-            renderer->UAVBarrier(cl, hzb_.pageGroupCountB_.Get());
-            renderer->UAVBarrier(cl, hzb_.hzbCounters_.Get());
+            renderer->UAVBarrier(cl, hzb_.GroupCountB());
+            renderer->UAVBarrier(cl, hzb_.Counters());
         }
 
         struct ScatterCB
@@ -639,7 +548,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
                 c.gPageIdShift = singleDraw ? vsm::kPageIdShift : 0u;
                 c.gNumLocalViews = scatterLocals ? scatterLocalViews : 0u;
                 c.gPerInstanceLod = vsm::g_perInstanceCasterLod ? 1u : 0u;
-                c.gHzbParams = { dec.hzb ? 1u : 0u, dec.hzbPrevValid ? 1u : 0u, hzb_.deferredCap_, 0u };
+                c.gHzbParams = { dec.hzb ? 1u : 0u, dec.hzbPrevValid ? 1u : 0u, hzb_.DeferredCap(), 0u };
                 c.gCoarseBase = vsm::g_coarseCacheDynamic ? CoarseRequestBase() : 0u;
                 c.gCoarsePixelsStatic = vsm::g_coarsePagePixelsStatic;
                 c.gCoarsePixelsDynamic = vsm::g_coarsePagePixelsDynamic;
@@ -650,9 +559,9 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
             },
             { boundsSrv, casterGroupSrv, casterMetaSrv, pageTableSrv_, perGroupSrv,
               gpuScene->CasterLodSrv(f),
-              dec.hzb ? physOwnerPrevSrv_ : pageTableSrv_, dec.hzb ? hzb_.hzbSrv_ : poolSrv_, viewsSrv, allocator_.LevelBoundsSrv() },
+              dec.hzb ? physOwnerPrevSrv_ : pageTableSrv_, dec.hzb ? hzb_.Srv() : poolSrv_, viewsSrv, allocator_.LevelBoundsSrv() },
             { pageGroupCountUav_, pageVisibleListUav_, pageScatterDynUav_,
-              dec.hzb ? hzb_.deferredPairsUav_ : pageScatterDynUav_, dec.hzb ? hzb_.hzbCountersUav_ : pageScatterDynUav_, requests_.Uav() },
+              dec.hzb ? hzb_.DeferredPairsUav() : pageScatterDynUav_, dec.hzb ? hzb_.CountersUav() : pageScatterDynUav_, requests_.Uav() },
             D3D12_GPU_DESCRIPTOR_HANDLE{},
             // y now spans clipmap levels AND local views: RecordComputeDispatch rounds up to its
             // 8-thread groups, so 10 + 32 = 42 becomes 6 groups. Plan S10b: only the local views up to the last
@@ -1038,7 +947,6 @@ void VirtualShadowMap::RecordHzbPassB(Renderer* renderer, ID3D12GraphicsCommandL
 {
     const UINT f = renderer->GetCurrentFrameIndex();
     const std::uint32_t groups = gpuScene->MeshGroupCount();
-    const std::uint32_t activeCasters = gpuScene->ActiveCasterCount();
     const D3D12_GPU_DESCRIPTOR_HANDLE noSampler{};
     constexpr std::uint32_t kLods = render::kMaxShadowLods;
 
@@ -1046,65 +954,23 @@ void VirtualShadowMap::RecordHzbPassB(Renderer* renderer, ID3D12GraphicsCommandL
     //    free ones zeroed on a full build).
     {
         GPU_SCOPE(cl, ProfilerScopes::kVsmHzbBuild);
-        renderer->EmitPoint(cl, dec.pointHzbBuild);
-        struct BuildCB { std::uint32_t full, p0, p1, p2; };
-        auto cb = renderer->GetFrameResource()->AllocDynamic(static_cast<UINT>(sizeof(BuildCB)), render::kConstantBufferAlignment);
-        if (cb.cpu)
-        {
-            const BuildCB c{ dec.hzbFull ? 1u : 0u, 0u, 0u, 0u };
-            std::memcpy(cb.cpu, &c, sizeof(c));
-            auto h = renderer->GetRenderContextPool()->Acquire();
-            RenderContext& rc = h.ref();
-            rc.cbv[0] = cb.gpu;
-            rc.srvTable[0] = renderer->StageSrvUavTable({ poolSrv_, physOwnerSrv_, perPageDirtySrv_ }).gpu;
-            rc.uavTable[0] = renderer->StageSrvUavTable({ hzb_.hzbMipUav_[0], hzb_.hzbMipUav_[1], hzb_.hzbMipUav_[2], hzb_.hzbMipUav_[3],
-                                                          hzb_.hzbMipUav_[4], hzb_.hzbMipUav_[5], hzb_.hzbMipUav_[6] }).gpu;
-            rc.samplerTable[0] = noSampler;
-            hzb_.hzbBuildMat_->Bind(cl, rc);
-            cl->Dispatch(vsm::kPoolPagesX, vsm::kPoolPagesY, 1); // numthreads(16,16,1) = one page
-            renderer->UAVBarrier(cl, hzb_.vsmHzb_.Get());
-        }
+        hzb_.RecordBuild(renderer, cl, dec, { poolSrv_, physOwnerSrv_, perPageDirtySrv_ }); // R20.3b: the HZB's
     }
 
     // 2. The deferred pairs against it, then pass B's args from the counts they produced.
     {
         GPU_SCOPE(cl, ProfilerScopes::kVsmHzbPost);
-        renderer->EmitPoint(cl, dec.pointHzbPost);
-        struct PostCB
-        {
-            std::uint32_t numCasters, numGroups, numLevels, pageIdShift;
-            std::uint32_t perInstanceLod, deferredCap, pad0, pad1;
-        };
+        hzb_.RecordPost(renderer, cl, gpuScene, dec, f, viewsSrv, // R20.3b: the HZB's
+                        { pageTableSrv_, pageGroupCountSrv_, perPageDirtySrv_, pageVisibleListUav_, pageVisibleList_.Get() });
         const D3D12_CPU_DESCRIPTOR_HANDLE boundsSrv = gpuScene->UnifiedBoundsSrv(f);
-        RecordComputeDispatch(renderer, cl, hzb_.hzbPostMat_.get(), static_cast<UINT>(sizeof(PostCB)),
-            [&](std::uint8_t* dst)
-            {
-                PostCB c{};
-                c.numCasters = activeCasters;
-                c.numGroups = groups;
-                c.numLevels = vsm::kNumClipmapLevels;
-                c.pageIdShift = vsm::kPageIdShift; // single draw is a precondition of dec.hzb
-                c.perInstanceLod = vsm::g_perInstanceCasterLod ? 1u : 0u;
-                c.deferredCap = hzb_.deferredCap_;
-                std::memcpy(dst, &c, sizeof(c));
-            },
-            // t10 (plan S9e): the render slot -- this frame's matrices and the scatter's LODs, by view.
-            { boundsSrv, gpuScene->CasterGroupSrv(), gpuScene->CasterMetaSrv(f), pageTableSrv_, gpuScene->PerGroupSrv(),
-              gpuScene->CasterLodSrv(f), hzb_.deferredPairsSrv_, pageGroupCountSrv_, perPageDirtySrv_, hzb_.hzbSrv_, viewsSrv },
-            { hzb_.pageGroupCountBUav_, pageVisibleListUav_, hzb_.hzbCountersUav_ },
-            noSampler,
-            hzb_.deferredCap_, 1,
-            pageVisibleList_.Get());
-        renderer->UAVBarrier(cl, hzb_.pageGroupCountB_.Get());
-        renderer->UAVBarrier(cl, hzb_.hzbCounters_.Get());
 
         renderer->EmitPoint(cl, dec.pointSetupB);
         if (dec.compactArgs)
         {
             const UINT zero[4] = { 0u, 0u, 0u, 0u };
-            cl->ClearUnorderedAccessViewUint(renderer->StageSrvUavTable({ hzb_.pageArgCountBUav_ }).gpu,
-                                             hzb_.pageArgCountBUav_, hzb_.pageArgCountB_.Get(), zero, 0, nullptr);
-            renderer->UAVBarrier(cl, hzb_.pageArgCountB_.Get());
+            cl->ClearUnorderedAccessViewUint(renderer->StageSrvUavTable({ hzb_.ArgCountBUav() }).gpu,
+                                             hzb_.ArgCountBUav(), hzb_.ArgCountB(), zero, 0, nullptr);
+            renderer->UAVBarrier(cl, hzb_.ArgCountB());
         }
         // The setup in pass-B mode: the same constants but `passB`, t11 = pass B's counts, u0/u4 =
         // pass B's args + counter. t1 (Rung 0 args, never read by this shader) and u1/u2 (the
@@ -1115,12 +981,12 @@ void VirtualShadowMap::RecordHzbPassB(Renderer* renderer, ID3D12GraphicsCommandL
             [&](std::uint8_t* dst) { writeSetupCB(dst, 1u); },
             { physOwnerSrv_, physOwnerSrv_, boundsSrv, gpuScene->CasterGroupSrv(), physOwnerPrevSrv_, gpuScene->CasterMetaSrv(f),
               pageGroupCountSrv_, gpuScene->PerGroupSrv(), pageScatterDynSrv_,
-              gpuScene->GroupLodMegaSrv(), gpuScene->GroupLodOverrideSrv(f), hzb_.pageGroupCountBSrv_, viewsSrv, physOwnerSrv_ },
-            { hzb_.pageDrawArgsBUav_, perPageDirtyUav_, perPageDirtyUav_, perPageDirtyUav_,
-              dec.compactArgs ? hzb_.pageArgCountBUav_ : perPageDirtyUav_, perPageDirtyUav_, perPageDirtyUav_, requests_.Uav(), allocator_.PageDetailUav() },
+              gpuScene->GroupLodMegaSrv(), gpuScene->GroupLodOverrideSrv(f), hzb_.GroupCountBSrv(), viewsSrv, physOwnerSrv_ },
+            { hzb_.DrawArgsBUav(), perPageDirtyUav_, perPageDirtyUav_, perPageDirtyUav_,
+              dec.compactArgs ? hzb_.ArgCountBUav() : perPageDirtyUav_, perPageDirtyUav_, perPageDirtyUav_, requests_.Uav(), allocator_.PageDetailUav() },
             noSampler,
             vsm::kPoolPageCount, 1,
-            hzb_.pageDrawArgsB_.Get());
+            hzb_.DrawArgsB());
     }
 
     // 3. Pass B: the survivors into the same pages. Viewport, scissor, targets and both vertex
@@ -1131,12 +997,9 @@ void VirtualShadowMap::RecordHzbPassB(Renderer* renderer, ID3D12GraphicsCommandL
         pageMat->Bind(cl, ctx, false);
         cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         renderer->ExecuteIndirect(cl, sig, vsm::kPoolPageCount * groups * kLods,
-                                  hzb_.pageDrawArgsB_.Get(), 0,
-                                  dec.compactArgs ? hzb_.pageArgCountB_.Get() : nullptr, 0);
-        if (hzb_.hzbReadback_[f])
-        {
-            cl->CopyBufferRegion(hzb_.hzbReadback_[f].Get(), 0, hzb_.hzbCounters_.Get(), 0, 4u * sizeof(std::uint32_t));
-        }
+                                  hzb_.DrawArgsB(), 0,
+                                  dec.compactArgs ? hzb_.ArgCountB() : nullptr, 0);
+        hzb_.RecordReadback(cl, f); // the counters out to the readout (R20.3b: the HZB's)
         renderer->EmitPoint(cl, dec.pointHzbRestore);
     }
 }
