@@ -234,6 +234,10 @@ bool VsmPageAllocator::Record(Renderer* renderer, ID3D12GraphicsCommandList* cl,
         renderer->UAVBarrier(cl, physOwner_.Get());
         renderer->UAVBarrier(cl, physLastFrame_.Get());
         allocInitialized_ = true;
+        // An event: the first frame of a pool, a level switch, a flush of the page cache (tessy.lod) -- each one whole
+        // redraw of every requested page, and nothing else says it happened.
+        LOG_INFO(logging::LogCategory::RenderShadow, "vsm pages: one-shot init -- the page table cleared, every physical page "
+                 "freed (frame {})", renderer->GetTotalFrameNumber());
     }
 
     // Touch and allocate go by the words of the request's summary (the helper divides by 8; their group is 64 x 1).
