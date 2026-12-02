@@ -6,7 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
-#include <cstddef>
+#include <cstddef> // offsetof
 #include <cstdint>
 #include <cstring>
 #include "core/logging/Log.h"
@@ -16,7 +16,7 @@
 #include "rhi/GpuAlloc.h"
 #include "rhi/RenderContext.h"
 #include "rendering/core/Renderer.h"
-#include "rendering/core/RenderContextPool.h"
+#include "rendering/core/RenderContextPool.h" // the cluster draw's context
 #include "rendering/core/RenderGraph.h"
 #include "rendering/core/ComputeDispatch.h"
 #include "rendering/meshes/Mesh.h" // VertexPNTUV

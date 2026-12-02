@@ -1,14 +1,12 @@
 // VirtualShadowMap: the page render -- its per-frame decisions, the casters into the resident pages, the pages' HZB
 // pass B and its stats.
 // (Architecture plan R8.4: the class's definition split by responsibility, bodies unchanged; the pool and its resources
-// are VirtualShadowMap.cpp.)
+// are VirtualShadowMap.cpp.) R20.3a: the page Tessy's part -- the clusters' decisions, cull, draw and counters -- is
+// VsmPageTessy.cpp, called at the places it was.
 #include "rendering/shadows/VirtualShadowMap.h"
 
 #include "rendering/core/RenderStats.h"
 #include "core/logging/Log.h"
-#include "rhi/TextureCreate.h"
-#include "rhi/GpuAlloc.h"
-#include <bit>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -20,16 +18,9 @@
 #include "rendering/shadows/GpuScene.h"
 #include "rendering/meshes/Mesh.h"
 #include "rendering/meshes/LodSelect.h" // render::kMaxShadowLods (per-view shadow LOD table)
-#include "rendering/shadows/ShadowSettings.h"
-#include "rendering/shadows/TessySettings.h" // Tessy N3: tessy::g_vsm
-#include "core/diagnostics/ArtifactWriter.h" // logs/vsm_pages.log (g_logPageStats file mirror)
-#include <chrono>
 #include "rendering/wind/WindState.h" // W5: wind params copied into each page's shadow view CB
-#include "shaders/shared/shader_types.h"
+#include "shaders/shared/shader_types.h" // HLSL's type names (shader_shared::float4), for the shared CBs
 #include "shaders/shared/vsm_scatter.h" // ScatterCB's fields, once (R5.3)
-#include "shaders/shared/vsm_water_mask.h" // WaterMaskCB's fields, once (R5.3)
-#include "shaders/shared/vsm_propagate.h" // PropagateCB's fields, once (R5.3)
-#include "materials/Texture2D.h"
 
 VirtualShadowMap::PageRenderDecisions VirtualShadowMap::ComputePageRenderDecisions(
     GpuScene* gpuScene, const vfx::WindState* wind) const
