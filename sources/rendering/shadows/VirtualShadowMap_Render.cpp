@@ -3,7 +3,9 @@
 // (Architecture plan R8.4: the class's definition split by responsibility, bodies unchanged; the pool and its resources
 // are VirtualShadowMap.cpp.) R20.3a: the page Tessy's part -- the clusters' decisions, cull, draw and counters -- is
 // VsmPageTessy.cpp, called at the places it was. R20.3b: the pages' HZB -- its decisions, events, declarations, the
-// pyramid's build, the post cull and the counters -- is VsmPageHzb.cpp; pass B's setup and draw stay here.
+// pyramid's build, the post cull and the counters -- is VsmPageHzb.cpp; pass B's setup and draw stay here. R20.3c: the
+// history -- the wind's plan (vsm.windPageMarks, vsm.windSliceTexels) and the per-view compare against last frame's
+// matrices -- is VsmPageHistory.cpp; the readout's counts of it and the render slots stay here.
 #include "rendering/shadows/VirtualShadowMap.h"
 
 #include "rendering/core/RenderStats.h"
