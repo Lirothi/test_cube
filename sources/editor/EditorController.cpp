@@ -64,6 +64,7 @@
 #include "editor/intent/EditorActionRegistry.h"
 #include "editor/intent/EditorIntentResolver.h"
 #include "editor/intent/LlmIntentSource.h"
+#include "editor/intent/McpUiDriver.h"
 #include "editor/scene/EnvironmentRuntime.h"
 #include "editor/serialization/LevelDocumentSerializer.h"
 #include "imgui.h"
@@ -3176,6 +3177,7 @@ void EditorController::ServeMcpWhileClosed(DrawFrame& f)
         editormcp::SetPlayHost(&mcpPlayHost_);
         editormcp::SetModelHost(&mcpModelHost_);
         editormcp::SetThumbnailHost(&mcpThumbnailHost_);
+        mcpui::Install(); // R21.3: MCP's `ui` tool, ImGui's frames
         mcpImportHost_.Tick();
         mcpThumbnailHost_.Tick(renderer, scene);
         commandBar_.ServiceMcp(closedActionCtx, commandStack_);
@@ -4578,6 +4580,7 @@ void EditorController::ServeMcp(DrawFrame& f)
     editormcp::SetPlayHost(&mcpPlayHost_);
     editormcp::SetModelHost(&mcpModelHost_);
     editormcp::SetThumbnailHost(&mcpThumbnailHost_);
+    mcpui::Install(); // R21.3: MCP's `ui` tool, ImGui's frames
     mcpImportHost_.Tick();
     mcpThumbnailHost_.Tick(ctx.renderer, ctx.scene);
     commandBar_.ServiceMcp(actionCtx, commandStack_);

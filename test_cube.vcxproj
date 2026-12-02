@@ -392,6 +392,7 @@
     <ClCompile Include="sources/editor/intent/hosts/McpThumbnailHost.cpp" />
     <ClCompile Include="sources/editor/intent/LlmClient.cpp" />
     <ClCompile Include="sources/editor/intent/EditorMcpServer.cpp" />
+    <ClCompile Include="sources/editor/intent/McpUiDriver.cpp" />
     <ClCompile Include="sources/editor/intent/LlmIntentSource.cpp" />
     <ClCompile Include="sources/editor/intent/GrammarIntentSource.cpp" />
     <ClCompile Include="sources/editor/intent/EditorIntentResolver.cpp" />
@@ -647,6 +648,7 @@
     <ClCompile Include="sources/text/FontManager.cpp" />
     <ClCompile Include="sources/text/TextManager.cpp" />
     <ClCompile Include="sources/ui/ImGuiLayer.cpp" />
+    <ClCompile Include="sources/ui/ImGuiItemHooks.cpp" />
     <ClCompile Include="sources/ui/ImGuiRenderer.cpp" />
     <ClCompile Include="sources/assets/AssetImporter.cpp" />
     <ClCompile Include="sources/assets/AssetInvalidation.cpp" />
@@ -738,6 +740,7 @@
     <ClInclude Include="sources/editor/intent/hosts/McpThumbnailHost.h" />
     <ClInclude Include="sources/editor/intent/LlmClient.h" />
     <ClInclude Include="sources/editor/intent/EditorMcpServer.h" />
+    <ClInclude Include="sources/editor/intent/McpUiDriver.h" />
     <ClInclude Include="sources/editor/intent/LlmIntentSource.h" />
     <ClInclude Include="sources/editor/intent/GrammarIntentSource.h" />
     <ClInclude Include="sources/editor/intent/EditorIntentResolver.h" />
@@ -1087,6 +1090,7 @@
     <ClInclude Include="sources/text/FontManager.h" />
     <ClInclude Include="sources/text/TextManager.h" />
     <ClInclude Include="sources/ui/ImGuiLayer.h" />
+    <ClInclude Include="sources/ui/ImGuiItemHooks.h" />
     <ClInclude Include="sources/ui/ImGuiRenderer.h" />
     <ClInclude Include="sources/ui/ImGuiWindowUtils.h" />
     <ClInclude Include="sources\core\containers\inl_vector.h" />

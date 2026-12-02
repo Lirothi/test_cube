@@ -43,6 +43,7 @@
 #include "editor/intent/EditorSceneQuery.h"
 #include "editor/intent/IntentPrompt.h"
 #include "editor/intent/IntentSchema.h"
+#include "editor/intent/McpUiDriver.h"
 #include "editor/scene/EditorRaceTracks.h"
 #include "editor/scene/EnvironmentRuntime.h"
 #include "rendering/core/RenderConstants.h" // g_cleanCapture: no selection outline in a `clean` shot
@@ -650,6 +651,41 @@ namespace editormcp
                                          "<path stem>_000.png ...; needs `path`, sends no picture" } } } }) },
             },
             {
+                { "name", "ui" },
+                { "description",
+                  "Drive the editor's ImGui as a person does -- a menu, a context menu, a modal, a tab, a hotkey -- one "
+                  "frame at a time (architecture plan R21.3). `items` lists what the last frame drew in `window`: each "
+                  "item's label, window and rect (buttons, menu items, selectables, tree nodes, tabs, checkboxes, inputs; "
+                  "plain text is no item), plus what is focused, hovered and open. `click` finds the item by its label "
+                  "(the part before ## is enough) in `window` (its title as shown -- \"Level Editor\", an unsaved edit's \" *\" "
+                  "aside -- its ### id or the full name `items` lists, a parent of a child window, \"popup\" for an open menu "
+                  "or popup, empty = anywhere), brings that window to the front, moves the mouse onto it, checks it is "
+                  "what is under the mouse -- else it refuses, names what is there and presses nothing (a docked window never "
+                  "comes in front of a floating one) -- and clicks `button` (`double` for a "
+                  "double-click); the answer names what is open after it and the labels of the open popups. `hover` holds "
+                  "the mouse on an item `frames` frames. `key` presses a chord as the keyboard does (\"ctrl+z\", "
+                  "\"escape\", \"f2\", \"delete\"); `type` types text into the active input. The mouse leaves the window "
+                  "after each call unless `park` is false. A docked window behind another tab draws nothing: click its tab "
+                  "first. It is the person's editor: a click does what theirs does -- never Save, never a file write the "
+                  "owner did not ask for." },
+                { "inputSchema", ObjectSchema({
+                    { "action", { { "type", "string" }, { "enum", { "items", "click", "hover", "key", "type" } } } },
+                    { "window", { { "type", "string" },
+                        { "description", "ImGui window name (\"Content Browser\", \"Level Editor\"), \"popup\", or empty" } } },
+                    { "label", { { "type", "string" }, { "description", "click / hover: the item's label" } } },
+                    { "index", { { "type", "integer" }, { "description", "which of several items with that label (from 0)" } } },
+                    { "button", { { "type", "string" }, { "enum", { "left", "right", "middle" } } } },
+                    { "double", { { "type", "boolean" } } },
+                    { "frames", { { "type", "integer" }, { "description", "hover: frames to hold the mouse there (default 40)" } } },
+                    { "keys", { { "type", "string" }, { "description", "key: a chord, e.g. ctrl+z, ctrl+shift+s, escape, f2" } } },
+                    { "text", { { "type", "string" }, { "description", "type: the characters" } } },
+                    { "match", { { "type", "string" }, { "description", "items: only labels containing this (any case)" } } },
+                    { "all", { { "type", "boolean" }, { "description", "items: also unlabelled and clipped items" } } },
+                    { "limit", { { "type", "integer" }, { "description", "items: at most this many (default 300)" } } },
+                    { "focus", { { "type", "boolean" }, { "description", "click / hover: bring the window to the front (default true)" } } },
+                    { "park", { { "type", "boolean" }, { "description", "move the mouse off the window afterwards (default true)" } } } }) },
+            },
+            {
                 { "name", "set_settings" },
                 { "description",
                   "Change the running scene's settings the way `--set` does, through the SAME name "
@@ -1185,6 +1221,12 @@ namespace editormcp
                 outRecord.verdict = "refused: the level is playing";
                 return Error("The level is playing: call stop first. Only keepSimulation edits it from here.");
             }
+        }
+
+        if (name == "ui")
+        {
+            // The server's host hands `ui` to mcpui::Run before it gets here (it spans frames); this road has none.
+            return Error("ui drives the editor's ImGui frame by frame, and this host runs no frames");
         }
 
         if (name == "editor_guide")
@@ -1854,6 +1896,10 @@ namespace editormcp
             if (name == "screenshot")
             {
                 return TakeScreenshot(arguments);
+            }
+            if (name == "ui")
+            {
+                return mcpui::Run(arguments); // R21.3: frame by frame, ImGuiLayer's hooks
             }
 
             auto job = std::make_shared<Job>();

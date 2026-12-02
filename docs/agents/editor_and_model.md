@@ -115,6 +115,22 @@ from the open level: every action, query and name — read it first), `run_actio
 `thumbnails {assets: [...]}` (the Content Browser's thumbnails baked through its own cache even while the
 browser is a hidden tab -- it bakes only what it draws; poll until each answers `ready`, `png` is the cached file).
 
+**`ui` -- the editor's ImGui driven as a person drives it** (2026-12-02, architecture plan R21.3: a menu, a modal, a
+context menu or a hotkey had no check but the owner's hand -- ImGui reads the real cursor and posted messages never reach
+it). `sources/editor/intent/McpUiDriver.*`: ImGui's test-engine hooks (`IMGUI_ENABLE_TEST_ENGINE` in `imconfig.h`, the
+four hooks in `sources/ui/ImGuiItemHooks.cpp`, called only while the driver sets `g.TestEngineHookItems`) report each
+item a frame registers -- id, rect, window, label; input goes in as ImGui events after the platform's own and before
+`ImGui::NewFrame`, so for that frame it wins over the real mouse. `items` lists what a window drew (`windows` names them
+all); `click` finds an item by label (`##` part optional; `index` among equals), brings its window forward, moves there,
+and presses ONLY if that item is what is hovered -- else it refuses naming what is under the mouse (a docked window never
+comes in front of a floating one: the owner's Command Bar floats over the Content Browser's View Options); the answer
+names the popups open after it and their items. `key` = a chord (`ctrl+z`, `escape`, `f2`), `type` = text into the
+active input. `window` = a title as shown ("Level Editor", its unsaved " *" aside), a `###` id or the full name.
+Proven live 12-02: File > Open Level... > the Level File modal > Cancel; an asset tile's right-click menu (Spawn ...,
+Delete File) > Escape; a sources folder and back; Ctrl+Z after an action undoes it, a bare z does not. Gate:
+`inspector_regression` `TestMcpUiDrivesImGui` (its control: with the hovered check off the covered click lands on the
+window over it). It is the owner's editor: Save, Ctrl+S, Create, Delete -- the same rules as every other road.
+
 **The Mesh Editor's preview keeps one picture per frame slot, and they must agree** (2026-11-11, owner: "the real sky
 flickers in the Mesh Editor", after ~10 s with the window open). Under the level's sky three pictures took turns frame by
 frame (a burst of the owner's editor: three distinct images, period 3): each slot had been drawn at another cloud capture,

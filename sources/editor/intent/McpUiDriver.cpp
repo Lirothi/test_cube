@@ -1,0 +1,692 @@
+#include "editor/intent/McpUiDriver.h"
+#if WITH_EDITOR
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <cfloat>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "core/JsonField.h"
+#include "core/logging/Log.h"
+#include "ui/ImGuiItemHooks.h"
+#include "imgui.h"
+#include "imgui_internal.h"
+
+namespace mcpui
+{
+namespace
+{
+    using json = nlohmann::json;
+
+    // A call that has not finished in this many frames is answered with an error (a window that never draws its item,
+    // a hover held too long): the socket thread gives up after 30 s anyway, this frees the driver for the next call.
+    constexpr int kMaxFrames = 900;
+
+    struct Item
+    {
+        ImGuiID id = 0;
+        ImRect rect;             // as registered (its nav rect)
+        ImRect clipped;          // the part inside its window's clip rect: where the mouse goes
+        std::string window;      // the ImGui window it was drawn in ("Content Browser/##assetView_1A2B3C4D" for a child)
+        std::string rootWindow;  // that window's root
+        std::string label;       // as the widget was given it ("Delete##asset"); empty = no label reported
+        bool visible = false;    // inside its window's clip rect
+        bool popup = false;      // drawn in a popup, a menu or a tooltip
+    };
+
+    struct Job
+    {
+        json arguments;
+        std::promise<editormcp::ToolResult> done;
+        std::atomic<bool> abandoned{ false };
+    };
+
+    enum class Phase { Find, Move, Press, Release, Settle, Hold, KeyDown, KeyUp, Type, Report };
+
+    struct Active
+    {
+        std::shared_ptr<Job> job;
+        std::string action;      // items | click | hover | key | type
+        Phase phase = Phase::Find;
+        int frames = 0;
+        Item target;
+        ImVec2 at{};
+        ImGuiMouseButton button = ImGuiMouseButton_Left;
+        int clicksLeft = 1;
+        int moveTries = 0;
+        int holdFrames = 0;
+        bool park = true;
+        bool focus = true;
+        ImGuiKey key = ImGuiKey_None;
+        ImGuiKeyChord mods = 0;
+        std::string chord;
+        std::string text;
+    };
+
+    std::mutex g_queueMutex;
+    std::deque<std::shared_ptr<Job>> g_queue;
+    std::atomic<bool> g_installed{ false };
+
+    // Frame thread from here on.
+    std::vector<Item> g_frameItems;   // what this frame registered, while it is read
+    bool g_collecting = false;
+    bool g_parkMouse = false;
+    std::unique_ptr<Active> g_active;
+
+    void OnItemAdd(ImGuiID id, const ImRect& bb)
+    {
+        if (!g_collecting || id == 0 || !GImGui)
+        {
+            return;
+        }
+        // ButtonBehavior registers an item ItemAdd already did: the same id twice in a row keeps one entry.
+        if (!g_frameItems.empty() && g_frameItems.back().id == id)
+        {
+            g_frameItems.back().rect = bb;
+            return;
+        }
+        Item item;
+        item.id = id;
+        item.rect = bb;
+        item.clipped = bb;
+        if (const ImGuiWindow* window = GImGui->CurrentWindow)
+        {
+            item.window = window->Name;
+            const ImGuiWindow* root = window->RootWindow ? window->RootWindow : window;
+            item.rootWindow = root->Name;
+            item.visible = bb.Overlaps(window->ClipRect);
+            item.clipped.ClipWith(window->ClipRect);
+            item.popup = (root->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_ChildMenu)) != 0;
+        }
+        g_frameItems.push_back(std::move(item));
+    }
+
+    void OnItemInfo(ImGuiID id, const char* label, int)
+    {
+        if (!g_collecting || !label)
+        {
+            return;
+        }
+        int looked = 0;
+        for (auto it = g_frameItems.rbegin(); it != g_frameItems.rend() && looked < 8; ++it, ++looked)
+        {
+            if (it->id == id)
+            {
+                it->label = label;
+                return;
+            }
+        }
+    }
+
+    std::string Lower(std::string text)
+    {
+        std::transform(text.begin(), text.end(), text.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+        return text;
+    }
+
+    // "Delete##asset" and "Delete Empty Folder###ContentBrowserDeleteFolder" read "Delete", "Delete Empty Folder".
+    std::string VisiblePart(const std::string& label)
+    {
+        const size_t hashes = label.find("##");
+        return hashes == std::string::npos ? label : label.substr(0, hashes);
+    }
+
+    // A window is named as a person reads it: "Level Editor" for "Level Editor *###LevelEditor" (its title, an unsaved
+    // edit's " *" aside), or its ### id ("LevelEditor"), or the full name `items` reports.
+    bool NameMatches(const std::string& name, const std::string& window)
+    {
+        if (name == window)
+        {
+            return true;
+        }
+        const size_t id = name.find("###");
+        if (id != std::string::npos && name.compare(id + 3, std::string::npos, window) == 0)
+        {
+            return true;
+        }
+        std::string title = VisiblePart(name);
+        if (title.size() >= 2 && title.compare(title.size() - 2, 2, " *") == 0)
+        {
+            title.resize(title.size() - 2);
+        }
+        return !title.empty() && title == window;
+    }
+
+    bool WindowMatches(const Item& item, const std::string& window)
+    {
+        if (window.empty())
+        {
+            return true;
+        }
+        if (window == "popup")
+        {
+            return item.popup;
+        }
+        if (NameMatches(item.window, window) || NameMatches(item.rootWindow, window))
+        {
+            return true;
+        }
+        // A child window ("Content Browser/##assetView_1A2B3C4D") under the one named by its full name.
+        return item.window.rfind(window + "/", 0) == 0;
+    }
+
+    json ItemJson(const Item& item)
+    {
+        json j = { { "label", item.label }, { "window", item.window },
+            { "rect", { std::lround(item.rect.Min.x), std::lround(item.rect.Min.y), std::lround(item.rect.Max.x),
+                        std::lround(item.rect.Max.y) } } };
+        if (!item.visible)
+        {
+            j["visible"] = false;
+        }
+        return j;
+    }
+
+    std::string LabelOf(ImGuiID id, const std::vector<Item>& items)
+    {
+        if (id == 0)
+        {
+            return "";
+        }
+        for (const Item& item : items)
+        {
+            if (item.id == id && !item.label.empty())
+            {
+                return item.label;
+            }
+        }
+        char buffer[16];
+        std::snprintf(buffer, sizeof(buffer), "#%08X", id);
+        return buffer;
+    }
+
+    // What the frame left open and under the mouse: the focused window, the window and item under the mouse, the item
+    // being edited or held, the open popups.
+    json FrameState(const std::vector<Item>& items)
+    {
+        const ImGuiContext& g = *GImGui;
+        json popups = json::array();
+        for (const ImGuiPopupData& popup : g.OpenPopupStack)
+        {
+            if (popup.Window)
+            {
+                popups.push_back(popup.Window->Name);
+            }
+        }
+        return { { "focused", g.NavWindow ? g.NavWindow->Name : "" },
+                 { "hoveredWindow", g.HoveredWindow ? g.HoveredWindow->Name : "" },
+                 { "hovered", LabelOf(g.HoveredId, items) },
+                 { "active", LabelOf(g.ActiveId, items) },
+                 { "popups", popups } };
+    }
+
+    json ItemsAnswer(const json& arguments, const std::vector<Item>& items)
+    {
+        const std::string window = jsonfield::Get(arguments, "window", "");
+        const std::string match = Lower(jsonfield::Get(arguments, "match", ""));
+        const bool all = jsonfield::Get(arguments, "all", false);
+        const int limit = std::clamp(jsonfield::Get(arguments, "limit", 300), 1, 3000);
+        json list = json::array();
+        json windows = json::array();
+        int count = 0;
+        for (const Item& item : items)
+        {
+            if (!WindowMatches(item, window))
+            {
+                continue;
+            }
+            if (std::find(windows.begin(), windows.end(), item.window) == windows.end())
+            {
+                windows.push_back(item.window);
+            }
+            if (!all && (item.label.empty() || !item.visible))
+            {
+                continue;
+            }
+            if (!match.empty() && Lower(item.label).find(match) == std::string::npos)
+            {
+                continue;
+            }
+            ++count;
+            if (static_cast<int>(list.size()) < limit)
+            {
+                list.push_back(ItemJson(item));
+            }
+        }
+        return { { "count", count }, { "items", list }, { "windows", windows }, { "state", FrameState(items) } };
+    }
+
+    std::vector<const Item*> FindTargets(const std::vector<Item>& items, const json& arguments)
+    {
+        const std::string label = jsonfield::Get(arguments, "label", "");
+        const std::string window = jsonfield::Get(arguments, "window", "");
+        std::vector<const Item*> found;
+        for (const Item& item : items)
+        {
+            if (!item.label.empty() && (item.label == label || VisiblePart(item.label) == label) && WindowMatches(item, window))
+            {
+                found.push_back(&item);
+            }
+        }
+        return found;
+    }
+
+    // "ctrl+shift+s", "escape", "f2", "delete": ImGui's key and modifiers; ImGuiKey_None = not a key this knows.
+    ImGuiKey KeyByName(const std::string& name)
+    {
+        if (name.size() == 1 && name[0] >= 'a' && name[0] <= 'z')
+        {
+            return static_cast<ImGuiKey>(ImGuiKey_A + (name[0] - 'a'));
+        }
+        if (name.size() == 1 && name[0] >= '0' && name[0] <= '9')
+        {
+            return static_cast<ImGuiKey>(ImGuiKey_0 + (name[0] - '0'));
+        }
+        if (name.size() >= 2 && name[0] == 'f' && std::all_of(name.begin() + 1, name.end(), [](char c) { return c >= '0' && c <= '9'; }))
+        {
+            const int n = std::atoi(name.c_str() + 1);
+            if (n >= 1 && n <= 12)
+            {
+                return static_cast<ImGuiKey>(ImGuiKey_F1 + (n - 1));
+            }
+        }
+        static const std::pair<const char*, ImGuiKey> kNamed[] = {
+            { "escape", ImGuiKey_Escape }, { "esc", ImGuiKey_Escape }, { "enter", ImGuiKey_Enter }, { "return", ImGuiKey_Enter },
+            { "tab", ImGuiKey_Tab }, { "space", ImGuiKey_Space }, { "delete", ImGuiKey_Delete }, { "del", ImGuiKey_Delete },
+            { "backspace", ImGuiKey_Backspace }, { "insert", ImGuiKey_Insert }, { "up", ImGuiKey_UpArrow },
+            { "down", ImGuiKey_DownArrow }, { "left", ImGuiKey_LeftArrow }, { "right", ImGuiKey_RightArrow },
+            { "home", ImGuiKey_Home }, { "end", ImGuiKey_End }, { "pageup", ImGuiKey_PageUp }, { "pagedown", ImGuiKey_PageDown },
+        };
+        for (const auto& [keyName, key] : kNamed)
+        {
+            if (name == keyName)
+            {
+                return key;
+            }
+        }
+        return ImGuiKey_None;
+    }
+
+    bool ParseChord(const std::string& chord, ImGuiKey& key, ImGuiKeyChord& mods)
+    {
+        key = ImGuiKey_None;
+        mods = 0;
+        std::string rest = Lower(chord);
+        while (!rest.empty())
+        {
+            const size_t plus = rest.find('+', 1);
+            const std::string part = rest.substr(0, plus);
+            rest = plus == std::string::npos ? "" : rest.substr(plus + 1);
+            if (part == "ctrl" || part == "control") { mods |= ImGuiMod_Ctrl; }
+            else if (part == "shift") { mods |= ImGuiMod_Shift; }
+            else if (part == "alt") { mods |= ImGuiMod_Alt; }
+            else if (part == "super" || part == "win") { mods |= ImGuiMod_Super; }
+            else if (key == ImGuiKey_None) { key = KeyByName(part); if (key == ImGuiKey_None) { return false; } }
+            else { return false; }
+        }
+        return key != ImGuiKey_None;
+    }
+
+    void AddMods(ImGuiIO& io, ImGuiKeyChord mods, bool down)
+    {
+        for (const ImGuiKey mod : { ImGuiMod_Ctrl, ImGuiMod_Shift, ImGuiMod_Alt, ImGuiMod_Super })
+        {
+            if (mods & mod)
+            {
+                io.AddKeyEvent(mod, down);
+            }
+        }
+    }
+
+    void Finish(json answer, bool isError)
+    {
+        if (!g_active)
+        {
+            return;
+        }
+        editormcp::ToolResult result;
+        result.text = answer.dump();
+        result.isError = isError;
+        g_parkMouse = g_active->park || isError;
+        LOG_INFO(logging::LogCategory::Editor, "MCP ui {}: {}{}", g_active->action, isError ? "refused -- " : "",
+            result.text.substr(0, 300));
+        g_active->job->done.set_value(std::move(result));
+        g_active.reset();
+    }
+
+    void Start(std::shared_ptr<Job> job)
+    {
+        g_active = std::make_unique<Active>();
+        Active& a = *g_active;
+        a.job = std::move(job);
+        const json& arguments = a.job->arguments;
+        a.action = jsonfield::Get(arguments, "action", "");
+        a.park = jsonfield::Get(arguments, "park", true);
+        a.focus = jsonfield::Get(arguments, "focus", true);
+        if (a.action == "items" || a.action == "click" || a.action == "hover")
+        {
+            if (a.action != "items" && jsonfield::Get(arguments, "label", "").empty())
+            {
+                Finish({ { "error", a.action + " needs `label`: the item's text (the part before ## is enough)" } }, true);
+                return;
+            }
+            const std::string button = jsonfield::Get(arguments, "button", "left");
+            a.button = button == "right" ? ImGuiMouseButton_Right : button == "middle" ? ImGuiMouseButton_Middle : ImGuiMouseButton_Left;
+            a.clicksLeft = jsonfield::Get(arguments, "double", false) ? 2 : 1;
+            a.holdFrames = std::clamp(jsonfield::Get(arguments, "frames", 40), 1, kMaxFrames - 60);
+            a.phase = Phase::Find;
+        }
+        else if (a.action == "key")
+        {
+            a.chord = jsonfield::Get(arguments, "keys", "");
+            if (!ParseChord(a.chord, a.key, a.mods))
+            {
+                Finish({ { "error", "`keys` is not a chord this knows: \"" + a.chord + "\" (ctrl/shift/alt + a letter, a digit, "
+                                    "f1-f12, escape, enter, tab, space, delete, backspace, insert, arrows, home, end, pageup, pagedown)" } },
+                    true);
+                return;
+            }
+            a.phase = Phase::KeyDown;
+        }
+        else if (a.action == "type")
+        {
+            a.text = jsonfield::Get(arguments, "text", "");
+            if (a.text.empty())
+            {
+                Finish({ { "error", "type needs `text`" } }, true);
+                return;
+            }
+            a.phase = Phase::Type;
+        }
+        else
+        {
+            Finish({ { "error", "unknown action \"" + a.action + "\": items, click, hover, key or type" } }, true);
+        }
+    }
+} // namespace
+
+void Install()
+{
+    if (g_installed.exchange(true))
+    {
+        return;
+    }
+    imguihooks::Driver driver;
+    driver.beforeNewFrame = &BeforeNewFrame;
+    driver.beforeRender = &BeforeRender;
+    driver.itemAdd = &OnItemAdd;
+    driver.itemInfo = &OnItemInfo;
+    imguihooks::SetDriver(driver);
+}
+
+bool Installed()
+{
+    return g_installed.load();
+}
+
+std::future<editormcp::ToolResult> Submit(const nlohmann::json& arguments)
+{
+    auto job = std::make_shared<Job>();
+    job->arguments = arguments;
+    std::future<editormcp::ToolResult> future = job->done.get_future();
+    std::lock_guard<std::mutex> lock(g_queueMutex);
+    g_queue.push_back(std::move(job));
+    return future;
+}
+
+editormcp::ToolResult Run(const nlohmann::json& arguments)
+{
+    if (!Installed())
+    {
+        return { "ui drives the editor's ImGui frames, and this editor has not hooked them (the Level Editor never drew)", "", true };
+    }
+    auto job = std::make_shared<Job>();
+    job->arguments = arguments;
+    std::future<editormcp::ToolResult> future = job->done.get_future();
+    {
+        std::lock_guard<std::mutex> lock(g_queueMutex);
+        g_queue.push_back(job);
+    }
+    if (future.wait_for(std::chrono::seconds(30)) != std::future_status::ready)
+    {
+        job->abandoned = true;
+        return { "ui: the editor drew no frame for this call within 30 s -- it was withdrawn, unless it had started", "", true };
+    }
+    return future.get();
+}
+
+void BeforeNewFrame()
+{
+    if (!GImGui)
+    {
+        return;
+    }
+    ImGuiIO& io = ImGui::GetIO();
+    if (g_parkMouse)
+    {
+        io.AddMousePosEvent(-FLT_MAX, -FLT_MAX);
+        g_parkMouse = false;
+    }
+    while (!g_active)
+    {
+        std::shared_ptr<Job> job;
+        {
+            std::lock_guard<std::mutex> lock(g_queueMutex);
+            if (g_queue.empty())
+            {
+                break;
+            }
+            job = std::move(g_queue.front());
+            g_queue.pop_front();
+        }
+        if (!job->abandoned)
+        {
+            Start(std::move(job)); // a refusal finishes at once: the next call may start this frame
+        }
+    }
+    g_frameItems.clear();
+    g_collecting = false;
+    if (g_active)
+    {
+        Active& a = *g_active;
+        ++a.frames;
+        switch (a.phase)
+        {
+        case Phase::Find:
+        case Phase::Report:
+            g_collecting = true;
+            break;
+        case Phase::Move:
+        case Phase::Settle:
+        case Phase::Hold:
+            io.AddMousePosEvent(a.at.x, a.at.y);
+            g_collecting = true;
+            break;
+        case Phase::Press:
+            io.AddMousePosEvent(a.at.x, a.at.y);
+            io.AddMouseButtonEvent(a.button, true);
+            break;
+        case Phase::Release:
+            io.AddMousePosEvent(a.at.x, a.at.y);
+            io.AddMouseButtonEvent(a.button, false);
+            break;
+        case Phase::KeyDown:
+            AddMods(io, a.mods, true);
+            io.AddKeyEvent(a.key, true);
+            break;
+        case Phase::KeyUp:
+            io.AddKeyEvent(a.key, false);
+            AddMods(io, a.mods, false);
+            break;
+        case Phase::Type:
+            io.AddInputCharactersUTF8(a.text.c_str());
+            break;
+        }
+    }
+    GImGui->TestEngineHookItems = g_collecting;
+}
+
+void BeforeRender()
+{
+    if (!GImGui)
+    {
+        return;
+    }
+    GImGui->TestEngineHookItems = false;
+    g_collecting = false;
+    if (!g_active)
+    {
+        return;
+    }
+    Active& a = *g_active;
+    if (a.frames > kMaxFrames)
+    {
+        Finish({ { "error", "the call ran " + std::to_string(a.frames) + " frames without finishing" } }, true);
+        return;
+    }
+    const json& arguments = a.job->arguments;
+    switch (a.phase)
+    {
+    case Phase::Find:
+    {
+        if (a.action == "items")
+        {
+            Finish(ItemsAnswer(arguments, g_frameItems), false);
+            return;
+        }
+        const std::vector<const Item*> found = FindTargets(g_frameItems, arguments);
+        const int index = jsonfield::Get(arguments, "index", -1);
+        if (found.empty())
+        {
+            json answer = ItemsAnswer(arguments, g_frameItems);
+            answer["error"] = "no item labelled \"" + jsonfield::Get(arguments, "label", "") +
+                "\" was drawn in that window this frame (a docked window behind another tab draws nothing: click its tab "
+                "first); `items` lists what was";
+            Finish(std::move(answer), true);
+            return;
+        }
+        if (found.size() > 1 && (index < 0 || index >= static_cast<int>(found.size())))
+        {
+            json matches = json::array();
+            for (const Item* item : found)
+            {
+                matches.push_back(ItemJson(*item));
+            }
+            Finish({ { "error", std::to_string(found.size()) + " items carry that label: name the window, or pass `index`" },
+                     { "matches", matches } }, true);
+            return;
+        }
+        a.target = *found[found.size() > 1 ? static_cast<size_t>(index) : 0];
+        if (!a.target.visible)
+        {
+            Finish({ { "error", "the item is outside its window's visible area (scrolled away or clipped)" },
+                     { "target", ItemJson(a.target) } }, true);
+            return;
+        }
+        a.at = a.target.clipped.GetCenter();
+        if (a.focus && !a.target.popup)
+        {
+            if (ImGuiWindow* window = ImGui::FindWindowByName(a.target.window.c_str()))
+            {
+                ImGui::FocusWindow(window);
+            }
+        }
+        a.phase = Phase::Move;
+        return;
+    }
+    case Phase::Move:
+    {
+        // The item where it is now: a focused window can come to the front, a layout can move by a frame.
+        for (const Item& item : g_frameItems)
+        {
+            if (item.id == a.target.id)
+            {
+                a.target.rect = item.rect;
+                a.target.clipped = item.clipped;
+                a.target.visible = item.visible;
+            }
+        }
+        const ImVec2 center = a.target.clipped.GetCenter();
+        if ((std::fabs(center.x - a.at.x) > 0.5f || std::fabs(center.y - a.at.y) > 0.5f) && a.moveTries < 4)
+        {
+            a.at = center;
+            ++a.moveTries;
+            return;
+        }
+        if (GImGui->HoveredId != a.target.id)
+        {
+            Finish({ { "error", "the item is not what is under the mouse -- something covers it, or it does not take the "
+                                "mouse; nothing was pressed" },
+                     { "target", ItemJson(a.target) }, { "at", { std::lround(a.at.x), std::lround(a.at.y) } },
+                     { "underMouse", FrameState(g_frameItems) } }, true);
+            return;
+        }
+        a.phase = a.action == "hover" ? Phase::Hold : Phase::Press;
+        return;
+    }
+    case Phase::Press:
+        a.phase = Phase::Release;
+        return;
+    case Phase::Release:
+        a.phase = --a.clicksLeft > 0 ? Phase::Press : Phase::Settle;
+        return;
+    case Phase::Settle: // the frame after the release: what the click opened is drawn now
+        a.phase = Phase::Report;
+        return;
+    case Phase::Hold:
+        if (--a.holdFrames > 0)
+        {
+            return;
+        }
+        Finish({ { "hovered", a.target.label }, { "window", a.target.window },
+                 { "at", { std::lround(a.at.x), std::lround(a.at.y) } }, { "state", FrameState(g_frameItems) } }, false);
+        return;
+    case Phase::KeyDown:
+        a.phase = Phase::KeyUp;
+        return;
+    case Phase::KeyUp:
+    case Phase::Type:
+        a.phase = Phase::Report;
+        return;
+    case Phase::Report:
+    {
+        json answer = { { "state", FrameState(g_frameItems) } };
+        if (a.action == "click")
+        {
+            answer["clicked"] = a.target.label;
+            answer["window"] = a.target.window;
+            answer["at"] = { std::lround(a.at.x), std::lround(a.at.y) };
+            json popupItems = json::array();
+            for (const Item& item : g_frameItems)
+            {
+                if (item.popup && item.visible && !item.label.empty() && popupItems.size() < 80)
+                {
+                    popupItems.push_back(item.label);
+                }
+            }
+            answer["popupItems"] = popupItems;
+        }
+        else if (a.action == "key")
+        {
+            answer["pressed"] = a.chord;
+        }
+        else
+        {
+            answer["typed"] = a.text;
+        }
+        Finish(std::move(answer), false);
+        return;
+    }
+    }
+}
+} // namespace mcpui
+
+#endif // WITH_EDITOR

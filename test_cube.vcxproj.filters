@@ -591,6 +591,9 @@
     <ClCompile Include="sources/editor/intent/EditorMcpServer.cpp">
       <Filter>sources\editor\intent</Filter>
     </ClCompile>
+    <ClCompile Include="sources/editor/intent/McpUiDriver.cpp">
+      <Filter>sources\editor\intent</Filter>
+    </ClCompile>
     <ClCompile Include="sources/editor/intent/LlmIntentSource.cpp">
       <Filter>sources\editor\intent</Filter>
     </ClCompile>
@@ -1350,6 +1353,9 @@
     <ClCompile Include="sources/ui/ImGuiLayer.cpp">
       <Filter>sources\ui</Filter>
     </ClCompile>
+    <ClCompile Include="sources/ui/ImGuiItemHooks.cpp">
+      <Filter>sources\ui</Filter>
+    </ClCompile>
     <ClCompile Include="sources/ui/ImGuiRenderer.cpp">
       <Filter>sources\ui</Filter>
     </ClCompile>
@@ -1482,6 +1488,9 @@
       <Filter>sources\editor\intent</Filter>
     </ClInclude>
     <ClInclude Include="sources/editor/intent/EditorMcpServer.h">
+      <Filter>sources\editor\intent</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/editor/intent/McpUiDriver.h">
       <Filter>sources\editor\intent</Filter>
     </ClInclude>
     <ClInclude Include="sources/editor/intent/LlmIntentSource.h">
@@ -2541,6 +2550,9 @@
       <Filter>sources\text</Filter>
     </ClInclude>
     <ClInclude Include="sources/ui/ImGuiLayer.h">
+      <Filter>sources\ui</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/ui/ImGuiItemHooks.h">
       <Filter>sources\ui</Filter>
     </ClInclude>
     <ClInclude Include="sources/ui/ImGuiRenderer.h">

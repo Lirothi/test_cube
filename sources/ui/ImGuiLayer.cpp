@@ -16,6 +16,7 @@
 #include "rhi/GpuAlloc.h"
 #include "rendering/core/RenderConstants.h"
 #include "rendering/core/Renderer.h"
+#include "ui/ImGuiItemHooks.h"
 
 extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
@@ -281,6 +282,10 @@ void ImGuiLayer::BeginFrame()
 
     ImGui_ImplDX12_NewFrame();
     ImGui_ImplWin32_NewFrame();
+    if (const auto beforeNewFrame = imguihooks::GetDriver().beforeNewFrame) // R21.3: MCP's `ui` tool, its input after the real mouse's
+    {
+        beforeNewFrame();
+    }
     ImGui::NewFrame();
     frameBegun_ = true;
 
@@ -296,6 +301,10 @@ void ImGuiLayer::EndFrame()
     if (!initialized_ || !frameBegun_)
     {
         return;
+    }
+    if (const auto beforeRender = imguihooks::GetDriver().beforeRender) // R21.3: MCP's `ui` tool reads what this frame drew
+    {
+        beforeRender();
     }
     ImGui::Render();
     frameBegun_ = false;

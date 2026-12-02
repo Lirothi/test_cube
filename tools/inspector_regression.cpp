@@ -7,6 +7,7 @@
 #include <crtdbg.h> // main: no CRT window on an assert
 #include <cstdlib>
 #include <filesystem>
+#include <future>
 #include <memory>
 #include <set>
 #include <stdexcept>
@@ -25,6 +26,7 @@
 #include "editor/ui/SceneOutlinerPanel.h"
 #include "editor/commands/TransformObjectCommand.h"
 #include "editor/intent/EditorActionRegistry.h"
+#include "editor/intent/McpUiDriver.h"
 #include "editor/scene/EnvironmentRuntime.h"
 #include "rendering/core/Renderer.h"
 #include "rendering/meshes/StaticMesh.h"
@@ -41,6 +43,7 @@ void Check(bool condition, const char* label)
 {
     if (!condition) { throw std::runtime_error(label); }
 }
+void Check(bool condition, const std::string& label) { Check(condition, label.c_str()); }
 bool Near(float a, float b) { return std::abs(a - b) < 0.00001f; }
 
 EditorObject MakeObject(uint64_t id, const char* type, Json properties)
@@ -488,6 +491,94 @@ void TestCollisionTab()
     std::puts("PASS: Collision tab: looking writes nothing, click -> + Box, gizmo drag -> the box moves along its axis, ImGuizmo's Euler order = the engine's");
 }
 
+// R21.3: MCP's `ui` tool (editor/intent/McpUiDriver) drives real ImGui frames. A click by label presses that button
+// and nothing else; a label nobody drew is refused with the list of what was; a button another window covers is
+// refused and NOT pressed when the tool may not bring its window forward (the control: the same click with the window
+// brought forward presses it); a right-click opens a context menu whose items the answer names, and a click there picks
+// one; ctrl+z reaches ImGui with its modifier and a bare z without; typed text reaches the input the click activated.
+// A window is named by its title (an unsaved edit's " *" aside) or its ### id, as the editor's "Level Editor *###LevelEditor".
+void TestMcpUiDrivesImGui()
+{
+    using nlohmann::json;
+    mcpui::Install();
+    int pressedA = 0, pressedCovered = 0, coverPressed = 0, menuPicked = 0, ctrlZ = 0, bareZ = 0;
+    char name[64] = {};
+    ImVec2 coveredMin(0, 0), coveredMax(0, 0);
+    const auto frame = [&]
+    {
+        mcpui::BeforeNewFrame();
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(600, 400), ImGuiCond_Always);
+        ImGui::Begin("UI Driver Regression *###UiDriverRegression"); // a title with an unsaved edit's mark, as the editor's
+        if (ImGui::Button("Press Me##a")) { ++pressedA; }
+        if (ImGui::BeginPopupContextItem("##pressMeMenu"))
+        {
+            if (ImGui::MenuItem("Pick Me")) { ++menuPicked; }
+            ImGui::EndPopup();
+        }
+        if (ImGui::Button("Covered")) { ++pressedCovered; }
+        coveredMin = ImGui::GetItemRectMin();
+        coveredMax = ImGui::GetItemRectMax();
+        ImGui::InputText("Name", name, sizeof(name));
+        if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) { ++(ImGui::GetIO().KeyCtrl ? ctrlZ : bareZ); }
+        ImGui::End();
+        ImGui::SetNextWindowPos(ImVec2(coveredMin.x - 20, coveredMin.y - 10), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(coveredMax.x - coveredMin.x + 200, coveredMax.y - coveredMin.y + 20), ImGuiCond_Always);
+        ImGui::Begin("Cover", nullptr, ImGuiWindowFlags_NoTitleBar | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoResize);
+        if (ImGui::Button("Cover Button")) { ++coverPressed; }
+        ImGui::End();
+        mcpui::BeforeRender();
+        ImGui::Render();
+    };
+    const auto drive = [&](const json& arguments)
+    {
+        std::future<editormcp::ToolResult> answer = mcpui::Submit(arguments);
+        for (int i = 0; i < 300 && answer.wait_for(std::chrono::seconds(0)) != std::future_status::ready; ++i) { frame(); }
+        Check(answer.wait_for(std::chrono::seconds(0)) == std::future_status::ready, "a ui call finishes within 300 frames");
+        frame(); // the mouse leaves
+        return answer.get();
+    };
+    frame(); frame();
+
+    const editormcp::ToolResult listed = drive({ { "action", "items" }, { "window", "UI Driver Regression" } });
+    Check(!listed.isError && listed.text.find("Press Me##a") != std::string::npos && listed.text.find("Covered") != std::string::npos,
+        "items lists the window's buttons: " + listed.text.substr(0, 300));
+
+    // The cover first, while the "Cover" window is in front: refused and pressed by nobody.
+    const editormcp::ToolResult covered = drive({ { "action", "click" }, { "label", "Covered" }, { "window", "UiDriverRegression" },
+        { "focus", false } });
+    Check(covered.isError && pressedCovered == 0 && coverPressed == 0,
+        "a covered button is refused, nothing pressed: " + covered.text.substr(0, 300));
+    const editormcp::ToolResult forward = drive({ { "action", "click" }, { "label", "Covered" }, { "window", "UiDriverRegression" } });
+    Check(!forward.isError && pressedCovered == 1 && coverPressed == 0,
+        "the same click with its window brought forward presses it, only it: " + forward.text.substr(0, 200));
+
+    const editormcp::ToolResult press = drive({ { "action", "click" }, { "label", "Press Me" } });
+    Check(!press.isError && pressedA == 1, "a click by the label's visible part presses the button once: " + press.text.substr(0, 200));
+    const editormcp::ToolResult nobody = drive({ { "action", "click" }, { "label", "Nobody" } });
+    Check(nobody.isError && nobody.text.find("Press Me##a") != std::string::npos && pressedA == 1,
+        "an unknown label is refused with what was drawn: " + nobody.text.substr(0, 200));
+
+    const editormcp::ToolResult menu = drive({ { "action", "click" }, { "label", "Press Me" }, { "button", "right" } });
+    Check(!menu.isError && pressedA == 1 && json::parse(menu.text)["popupItems"].dump().find("Pick Me") != std::string::npos,
+        "a right-click opens the context menu and names its items, the button not pressed: " + menu.text.substr(0, 300));
+    const editormcp::ToolResult pick = drive({ { "action", "click" }, { "label", "Pick Me" }, { "window", "popup" } });
+    Check(!pick.isError && menuPicked == 1, "a click in the popup picks its item: " + pick.text.substr(0, 200));
+
+    drive({ { "action", "key" }, { "keys", "ctrl+z" } });
+    drive({ { "action", "key" }, { "keys", "z" } });
+    Check(ctrlZ == 1 && bareZ == 1, "ctrl+z reaches ImGui with Ctrl down, a bare z without");
+    const editormcp::ToolResult badKey = drive({ { "action", "key" }, { "keys", "ctrl+banana" } });
+    Check(badKey.isError, "an unknown key is refused: " + badKey.text);
+
+    drive({ { "action", "click" }, { "label", "Name" } });
+    drive({ { "action", "type" }, { "text", "abc" } });
+    Check(std::string(name) == "abc", std::string("typed text reaches the input the click activated: ") + name);
+    drive({ { "action", "key" }, { "keys", "enter" } });
+    std::puts("PASS: R21.3 MCP ui drives ImGui: click by label, a covered button refused and not pressed, context menu, chord, typing");
+}
+
 void TestOutlinerGroupToggle(EditorContext& ctx)
 {
     auto& doc = ctx.document;
@@ -756,6 +847,7 @@ int main()
         TestMouseGesture(ctx);
         TestOutlinerGroupToggle(ctx);
         TestCollisionTab();
+        TestMcpUiDrivesImGui(); // R21.3
         TestTheInspectorDrawsFieldsOfAnotherType(*renderer, *scene, levels); // R9.6c
         selection.Replace(post->id);
 #if INSPECTOR_BASELINE

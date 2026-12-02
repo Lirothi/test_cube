@@ -1348,6 +1348,15 @@ void TestMcpDrivesTheSameRoad(const EditorActionContext& actionCtx)
         editormcp::SetThumbnailHost(nullptr);
     }
 
+    // ui (R21.3): listed; a host that runs no ImGui frames refuses it by name -- it never pretends a click landed.
+    bool listsUi = false;
+    for (const json& tool : (*list)["result"]["tools"]) { listsUi = listsUi || tool.value("name", "") == "ui"; }
+    Check(listsUi, "the tool list offers ui");
+    const std::optional<json> uiWithoutFrames = call(1103, "tools/call", { { "name", "ui" },
+        { "arguments", { { "action", "click" }, { "label", "File" } } } });
+    Check((*uiWithoutFrames)["result"]["isError"].get<bool>() && text(uiWithoutFrames).find("frames") != std::string::npos,
+        "ui without the editor's frames is refused: " + text(uiWithoutFrames));
+
     // The runtime door (set_settings / reset_settings / get_readouts): listed; refused without an app
     // behind it; with one, --set's own syntax reaches it name by name, an unknown name is reported
     // rather than swallowed, and the exposure is re-metered after a change.
