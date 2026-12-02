@@ -774,16 +774,26 @@ bool LocalViewCached(const SceneView& view, const render::LocalShadowCache* cach
            (view.cacheMode == 1 || (view.cacheMode == 2 && cache->FillsRan()));
 }
 
+// The cache pool's table, read by every view's copy of its statics: the same for every view, so a pass stages it ONCE
+// at its head, before the fan-out (staged per view, 1024 spots + 512 points in shadow.mode 0 filled the 4096-a-frame
+// ring: an overflow in 'PointShadows', 2026-12-02). Null without a usable cache -- no view copies then.
+D3D12_GPU_DESCRIPTOR_HANDLE StageLocalCachePoolTable(Renderer* renderer, const render::LocalShadowCache* cache, bool cached)
+{
+    if (!cached || !cache || !cache->Pool() || cache->PoolSrv().ptr == 0) { return D3D12_GPU_DESCRIPTOR_HANDLE{}; }
+    return renderer->StageSrvUavTable({ cache->PoolSrv() }).gpu;
+}
+
 // S7: the view's rectangle as the target, then its depth before the movable casters -- the cached statics copied in
-// (UE CopyCachedShadowMap) or a clear to far.
+// (UE CopyCachedShadowMap) or a clear to far. `poolTable`: the pass's StageLocalCachePoolTable.
 void PrepareLocalShadowTarget(Renderer* renderer, ID3D12GraphicsCommandList* cl, render::LocalShadowCache* cache,
-                              const SceneView& view, bool pointPool, UINT res, bool copyStatics)
+                              D3D12_GPU_DESCRIPTOR_HANDLE poolTable, const SceneView& view, bool pointPool, UINT res,
+                              bool copyStatics)
 {
     renderer->BindLocalShadowTarget(cl, pointPool, view.shadowPage, view.shadowX, view.shadowY, res,
                                     /*clearDepth=*/!copyStatics);
     if (!copyStatics) { return; }
     Material* mat = cache->CopyMaterial(nullptr); // built by the pass's builder (main thread); never created here
-    if (!mat) { return; }
+    if (!mat || poolTable.ptr == 0) { return; }
     struct CopyCB { std::int32_t dx, dy; std::uint32_t page, pad; };
     const CopyCB c{ static_cast<std::int32_t>(view.cacheX) - static_cast<std::int32_t>(view.shadowX),
                     static_cast<std::int32_t>(view.cacheY) - static_cast<std::int32_t>(view.shadowY),
@@ -794,7 +804,7 @@ void PrepareLocalShadowTarget(Renderer* renderer, ID3D12GraphicsCommandList* cl,
     auto h = renderer->GetRenderContextPool()->Acquire();
     RenderContext& rc = h.ref();
     rc.cbv[0] = cb.gpu;
-    rc.srvTable[0] = renderer->StageSrvUavTable({ cache->PoolSrv() }).gpu;
+    rc.srvTable[0] = poolTable;
     mat->Bind(cl, rc, false);
     cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cl->DrawInstanced(3u, 1u, 0u, 0u);
@@ -887,8 +897,9 @@ void SceneRenderer::Pass_SpotShadows(Renderer* renderer, RenderGraphPassContext 
     const size_t lists = (viewCount + perList - 1) / perList;
     // Plan S4: read ONCE -- the view CBs and the PSOs of every list must agree (and the light buffer's flag with them).
     const bool linear = render::SpotShadowLinearDepth();
+    const D3D12_GPU_DESCRIPTOR_HANDLE poolTable = StageLocalCachePoolTable(renderer, cache, cached); // once, every view's
     auto renderSpotShadow = [renderer, &D, &spotViews, batchIndex = ctx.batchIndex, gpuScene, indirect, wind, cmpLog, cmpBarriers, atlasPoint,
-                             cache, cached, split, perList, viewCount, localCamPos, linear](std::size_t listIndex)
+                             cache, poolTable, cached, split, perList, viewCount, localCamPos, linear](std::size_t listIndex)
     {
         Renderer::TransitionLogScope cmpScope(cmpLog);
         Renderer::CompiledBarrierScope cmpBarrierScope(cmpBarriers);
@@ -922,7 +933,7 @@ void SceneRenderer::Pass_SpotShadows(Renderer* renderer, RenderGraphPassContext 
                 const UINT res = ShadowViewRes(view, D.spotShadowRes);
                 // Plan S9: the view's square of its atlas page. S7: its cached statics copied in, or a clear.
                 const bool copyStatics = LocalViewCached(view, cache, cached);
-                PrepareLocalShadowTarget(renderer, t.cl, cache, view, /*pointPool=*/false, res, copyStatics);
+                PrepareLocalShadowTarget(renderer, t.cl, cache, poolTable, view, /*pointPool=*/false, res, copyStatics);
                 // S1, S4; render::g_localShadowWindRange: a light past it draws its casters rigid.
                 const D3D12_GPU_VIRTUAL_ADDRESS viewCB = BuildSpotShadowViewCB(renderer, view, view.windRigid ? nullptr : wind,
                                                                                res, linear);
@@ -1044,8 +1055,9 @@ void SceneRenderer::Pass_PointShadows(Renderer* renderer, RenderGraphPassContext
     const size_t lists = (viewCount + perList - 1) / perList;
     // Plan S4: read ONCE, as the spot pass -- the face CBs, the PSOs and the light buffer's flag agree.
     const bool linear = render::PointShadowLinearDepth();
+    const D3D12_GPU_DESCRIPTOR_HANDLE poolTable = StageLocalCachePoolTable(renderer, cache, cached); // once, every face's
     auto renderPointShadow = [renderer, &D, &pointViews, batchIndex = ctx.batchIndex, gpuScene, indirect, wind, cmpLog, cmpBarriers, atlasPoint,
-                              cache, cached, split, perList, viewCount, localCamPos, linear](std::size_t listIndex)
+                              cache, poolTable, cached, split, perList, viewCount, localCamPos, linear](std::size_t listIndex)
     {
         Renderer::TransitionLogScope cmpScope(cmpLog);
         Renderer::CompiledBarrierScope cmpBarrierScope(cmpBarriers);
@@ -1074,8 +1086,8 @@ void SceneRenderer::Pass_PointShadows(Renderer* renderer, RenderGraphPassContext
                 // Plan S9: the face's square inside its light's 3f x 2f block of an atlas page. S7: its cached statics
                 // copied in, or a clear.
                 const bool copyStatics = LocalViewCached(view, cache, cached);
-                PrepareLocalShadowTarget(renderer, t.cl, cache, view, /*pointPool=*/true, ShadowViewRes(view, D.pointShadowRes),
-                                         copyStatics);
+                PrepareLocalShadowTarget(renderer, t.cl, cache, poolTable, view, /*pointPool=*/true,
+                                         ShadowViewRes(view, D.pointShadowRes), copyStatics);
                 // S4; render::g_localShadowWindRange: a light past it draws its casters rigid.
                 const D3D12_GPU_VIRTUAL_ADDRESS viewCB = BuildPointShadowViewCB(renderer, view, view.windRigid ? nullptr : wind,
                                                                                 linear);
