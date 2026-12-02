@@ -7985,6 +7985,37 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
     MCP (`:4549`), прогрев модели (`:4561`), харнесс, панели реестра (`:4619`). Каждая фаза — метод с именем, `Draw` —
     их список; перенос дословный, скриптом (приём R8.3). Готово: `Draw` не длиннее 150 строк; `intent_regression` и
     `inspector_regression` PASS; живьём через MCP на своём порту: открыть уровень, действие, отмена, снимок — как до.
+    **R21.1 сделано (2026-12-02)** — `aeb9e803`, одним диффом, скриптом (scratchpad `r211_d1.py`). `Draw` — 117 строк
+    вместо 1702: список шестнадцати методов-фаз (`InitFirstFrame`, `ServeMcpWhileClosed`, `PollAssetRegistry`,
+    `ApplyBootRequests`, `RegisterPanels`, `HandleHotkeys`, `DrawMenuBar`, `DrawLevelStatus`, `DrawLevelFileDialog`,
+    `DrawSelectionAndPlacement`, `ServeMcp`, `WarmModelAndRunScripts`, `DrawPanelsAndPopups`, `SyncPanelState` и два
+    `Bind*`). Тело каждой фазы перенесено дословно; то, что было внутри `if` или блока, сдвинуто на 4 пробела.
+    - Общее для фаз на кадр — запись `EditorController::DrawFrame`: параметры `Draw`, контексты кадра (ставятся, когда
+      `Draw` их создала), два запроса диалога «Level File» и одиннадцать лямбд, бывших её локальными (`saveLevel`,
+      `openLevel`, `queueLevelPathLoad`, …).
+    - Лямбды переехали в `BindCameraState` / `BindLevelFileOps` с телами дословно. `[&]` стал явным списком: лямбда
+      берёт из записи то, что называет её тело (`&scene = f.scene`).
+    - Фаза начинается с «пролога»: имена записи, которые использует её тело, под старыми локальными именами — тело
+      читается как раньше.
+    - Скрипт сверил границы каждой фазы по тексту и напечатал мультимножество строк старой `Draw` против новой `Draw`,
+      записи и методов. Ушли только одиннадцать заголовков лямбд и последний вызов
+      `saveCurrentLevelCameraState(false)` (теперь `f.…`); пришли пролог, заголовки методов, вызовы и запись.
+    Готово R21.1:
+    - `Draw` — 117 строк (≤ 150). По `arch_metrics.py` функций длиннее 750 строк — 9 (`Draw` ушла из списка), длиннее
+      300 — 44; самые длинные новые фазы — `RegisterPanels` (406 строк) и `DrawMenuBar` (332);
+    - Debug, Release_Editor и Release собираются без предупреждений, `check_*.py` — 0, `intent_regression` и
+      `inspector_regression` PASS;
+    - живьём через MCP своего редактора, старый exe (`aeb9e803`~1, R19.8) против нового (scratchpad `r211_live.py`):
+      wind_test, вид из ванной, `--show-import`; `open_level` fog_spot_test и обратно wind_test, включение «Lamps»,
+      `undo`, после каждого шага — снимок С ПАНЕЛЯМИ, блок `level` из `get_readouts` и `get_camera`. Строки шагов у двух
+      exe совпадают целиком (пути, `dirty`, камеры, ответы «Enabled 210 objects» и «Undid: Enable 210 Objects»).
+      Снимки расходятся на 0–0.018 % (дрожание DLSS). На снимке — окно Level Editor со звёздочкой несохранённого,
+      его меню, Play, статус, закладки, Selection/Placement, окно Import (`ApplyBootRequests`), команда в истории. В
+      логах — «--show-import: opened», ошибок и предупреждений нет.
+    Не покрыто: горячие клавиши (`HandleHotkeys`) и диалог «Level File» живьём — MCP не нажимает клавиш редактора, а
+    ImGui читает настоящий курсор (AGENTS.md, «Photographing the editor»). Тела перенесены дословно и собраны, сверка
+    строк скриптом — выше. Адрес — R21.3: гейт ImGui-щелчка `inspector_regression` (как «Collision tab») можно
+    распространить на меню File.
   - **R21.2 — MCP-хосты в `editor/intent/hosts/`.** `editor/EditorController.h:202-306`: `McpImportHost`, `McpDistHost`,
     `McpLevelHost`, `McpPlayHost`, `McpThumbnailHost` — вложенные классы контроллера. Каждый — в свой файл; что хост
     берёт у контроллера, приходит параметром конструктора. Готово: в `EditorController.h` нет `class Mcp`; заголовок
