@@ -1267,6 +1267,23 @@ namespace
                               static_cast<unsigned long long>(ds.turned), scene_.GetLightManager().GetMobileLightCount());
                 out += vsmItem;
             }
+            // R20.1: the page requests' sample, as Developer Controls > VSM draws it (VsmPageRequests::Poll, a
+            // kFrameCount-old frame, every 30 frames): invalid until the first sample after VSM was allocated, and again
+            // after a release. `owned` = the physical pages with an owner in the snapshot.
+            {
+                const VirtualShadowMap::DebugStats& ps = scene_.Vsm().Stats();
+                const std::vector<std::uint32_t>& owners = scene_.Vsm().PhysOwnerSnapshot();
+                const auto owned = std::count_if(owners.begin(), owners.end(), [](std::uint32_t o) { return o != 0xFFFFFFFFu; });
+                char pagesItem[384];
+                std::snprintf(pagesItem, sizeof(pagesItem),
+                              ",\"vsmPages\":{\"allocated\":%s,\"valid\":%s,\"sampleFrame\":%llu,\"requested\":%u,\"resident\":%u,"
+                              "\"newAlloc\":%u,\"fail\":%u,\"perLevel\":[%u,%u,%u,%u,%u,%u,%u,%u],\"owned\":%lld,\"snapshot\":%zu}",
+                              scene_.Vsm().IsAllocated() ? "true" : "false", ps.valid ? "true" : "false",
+                              static_cast<unsigned long long>(ps.sampleFrame), ps.requested, ps.resident, ps.newAlloc, ps.fail,
+                              ps.perLevel[0], ps.perLevel[1], ps.perLevel[2], ps.perLevel[3], ps.perLevel[4], ps.perLevel[5],
+                              ps.perLevel[6], ps.perLevel[7], static_cast<long long>(owned), owners.size());
+                out += pagesItem;
+            }
             // Tessy N0/N3: the VSM page render's (page, caster) pairs and their clusters, frame N - 3; the master switch,
             // the cluster view's verdict and the meshlet records of the cluster rows (atlases, S7's static, the view).
             {

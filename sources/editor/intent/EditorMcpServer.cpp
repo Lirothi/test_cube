@@ -701,6 +701,9 @@ namespace editormcp
                   "`localShadows` lists every spot / point light holding a shadow slot or being faded "
                   "as [lightIndex, slot (-1 = none), fade 0..1, resolution, atlasPage, x, y] (UE's shadow fade and size by "
                   "on-screen radius: a spot's square, a point's cube face). "
+                  "`vsmPages` is VSM's page sample as Developer Controls > VSM draws it (requested, resident, new, "
+                  "failed, per mip level, the pool's pages with an owner; every 30 frames, a few frames old): "
+                  "`valid` false until the first sample after VSM is allocated, and again after it is released. "
                   "`history` adds that many of the newest frames, one row EACH (frame, adapted and "
                   "metered EV100, pre-exposure, pixel-probe mean rgb and max luminance, sun-probe "
                   "luminance) -- how a flicker is read: two calls land ~10 frames apart." },
