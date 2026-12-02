@@ -1766,23 +1766,6 @@ void GpuScene::EnsureShaderResources(Renderer* renderer)
     // their twins, the atlas clusters' mesh shaders); false = the plain indirect PSO failed.
     const bool drawOk = draws_.CreateShaders(renderer);
     {
-        Material::ComputeDesc cd{};
-        cd.shaderFile = L"shaders/tessy_atlas_cull_cs.hlsl";
-        cd.csEntry = "CSMain";
-        tessyAtlas_.tessyAtlasCullMat_ = mm->GetOrCreateCompute(renderer, cd);
-        if (!tessyAtlas_.tessyAtlasCullMat_ || !tessyAtlas_.tessyAtlasCullMat_->GetPipelineState())
-        {
-            LOG_ERROR(logging::LogCategory::RenderShadow, "tessy_atlas_cull_cs.hlsl did not build a PSO (tessy.atlas off)");
-            tessyAtlas_.tessyAtlasCullMat_.reset();
-        }
-        // The camera row's twin: a handful of groups (the G-buffer's PSO runs), thousands of tests each.
-        cd.defines.emplace_back("TESSY_CULL_THREADS", "1024");
-        tessyAtlas_.tessyCameraCullMat_ = mm->GetOrCreateCompute(renderer, cd);
-        if (!tessyAtlas_.tessyCameraCullMat_ || !tessyAtlas_.tessyCameraCullMat_->GetPipelineState())
-        {
-            LOG_WARNING(logging::LogCategory::RenderShadow, "tessy_atlas_cull_cs.hlsl (1024 threads) did not build a PSO: the camera row takes the 256-thread kernel");
-            tessyAtlas_.tessyCameraCullMat_.reset();
-        }
         // N5: the camera clusters' post pass (the two-pass HZB occlusion's retest).
         Material::ComputeDesc pd{};
         pd.shaderFile = L"shaders/tessy_camera_post_cs.hlsl";
@@ -1794,44 +1777,8 @@ void GpuScene::EnsureShaderResources(Renderer* renderer)
             camGbuf_.tessyCameraPostMat_.reset();
         }
     }
-    // Tessy's cluster view: the TESSY_VIEW mesh shader -- the state the shadow PSOs' desc carried when it was made
-    // after them (R19.7: they are IndirectShadowDraws' now): shadow_indirect_csm.hlsl, MSMain, no input layout.
-    if (renderer->RhiDevice().SupportsMeshShaders())
-    {
-        Material::GraphicsDesc gd{};
-        gd.shaderFile = L"shaders/shadow_indirect_csm.hlsl";
-        gd.msEntry = "MSMain";
-        gd.inputLayoutKey = "";
-        // The cluster view (tessy::g_debugView): the same mesh shader in colour over the lit frame -- the scene colour
-        // and the deferred depth (reversed-Z: GREATER_EQUAL, read only), nudged toward the camera by the slope so the
-        // very triangles the G-buffer drew pass the test; no shadow bias, no linear depth.
-        gd.defines.clear();
-        gd.defines.emplace_back("TESSY_ATLAS_MS", "1");
-        gd.defines.emplace_back("TESSY_VIEW", "1");
-        gd.numRT = 1;
-        gd.rtvFormats[0] = renderer->GetSceneColorFormat();
-        gd.dsvFormat = render::kDeferredDepthFormat;
-        gd.depth.DepthEnable = TRUE;
-        gd.depth.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-        gd.depth.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-        gd.raster.CullMode = D3D12_CULL_MODE_BACK;
-        gd.raster.DepthBias = 16;
-        gd.raster.SlopeScaledDepthBias = 1.0f;
-        tessyAtlas_.tessyViewMat_ = mm->GetOrCreateGraphics(renderer, gd);
-        if (!tessyAtlas_.tessyViewMat_ || !tessyAtlas_.tessyViewMat_->GetPipelineState())
-        {
-            LOG_ERROR(logging::LogCategory::RenderShadow, "TESSY_VIEW mesh shader PSO FAILED (no cluster view)");
-            tessyAtlas_.tessyViewMat_.reset();
-        }
-        gd.defines.emplace_back("SHADOW_MASKED", "1");
-        gd.raster.CullMode = D3D12_CULL_MODE_NONE;
-        tessyAtlas_.tessyViewMaskedMat_ = mm->GetOrCreateGraphics(renderer, gd);
-        if (!tessyAtlas_.tessyViewMaskedMat_ || !tessyAtlas_.tessyViewMaskedMat_->GetPipelineState())
-        {
-            LOG_ERROR(logging::LogCategory::RenderShadow, "TESSY_VIEW masked mesh shader PSO FAILED (no cluster view)");
-            tessyAtlas_.tessyViewMaskedMat_.reset();
-        }
-    }
+    // R19.7: the cluster cull kernels and the cluster view's PSOs are TessyAtlas::CreateShaders'.
+    tessyAtlas_.CreateShaders(renderer);
 
     const bool cullOk = cull_.cullClearMat_ && cull_.cullClearMat_->GetPipelineState() &&
                         cull_.cullMat_ && cull_.cullMat_->GetPipelineState();

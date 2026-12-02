@@ -439,3 +439,221 @@ void TessyAtlas::RecordTessyAtlasCull(GpuScene& scene, Renderer* renderer, ID3D1
     kernel->Bind(cl, rc);
     cl->Dispatch(views * c.gSplit, 1, 1); // one group per view (the camera: per run; the sun: kTessySunSplit per partition)
 }
+
+// R19.7: the cluster cull kernels (tessy.atlas, the camera row's 1024-thread twin) and the cluster view's PSOs, once with
+// the GPU scene's shader resources (were GpuScene::EnsureShaderResources' blocks).
+void TessyAtlas::CreateShaders(Renderer* renderer)
+{
+    auto* mm = renderer->GetMaterialManager();
+    {
+        Material::ComputeDesc cd{};
+        cd.shaderFile = L"shaders/tessy_atlas_cull_cs.hlsl";
+        cd.csEntry = "CSMain";
+        tessyAtlasCullMat_ = mm->GetOrCreateCompute(renderer, cd);
+        if (!tessyAtlasCullMat_ || !tessyAtlasCullMat_->GetPipelineState())
+        {
+            LOG_ERROR(logging::LogCategory::RenderShadow, "tessy_atlas_cull_cs.hlsl did not build a PSO (tessy.atlas off)");
+            tessyAtlasCullMat_.reset();
+        }
+        // The camera row's twin: a handful of groups (the G-buffer's PSO runs), thousands of tests each.
+        cd.defines.emplace_back("TESSY_CULL_THREADS", "1024");
+        tessyCameraCullMat_ = mm->GetOrCreateCompute(renderer, cd);
+        if (!tessyCameraCullMat_ || !tessyCameraCullMat_->GetPipelineState())
+        {
+            LOG_WARNING(logging::LogCategory::RenderShadow, "tessy_atlas_cull_cs.hlsl (1024 threads) did not build a PSO: the camera row takes the 256-thread kernel");
+            tessyCameraCullMat_.reset();
+        }
+    }
+    // Tessy's cluster view: the TESSY_VIEW mesh shader -- the state the shadow PSOs' desc carried when it was made
+    // after them (R19.7: they are IndirectShadowDraws' now): shadow_indirect_csm.hlsl, MSMain, no input layout.
+    if (renderer->RhiDevice().SupportsMeshShaders())
+    {
+        Material::GraphicsDesc gd{};
+        gd.shaderFile = L"shaders/shadow_indirect_csm.hlsl";
+        gd.msEntry = "MSMain";
+        gd.inputLayoutKey = "";
+        // The cluster view (tessy::g_debugView): the same mesh shader in colour over the lit frame -- the scene colour
+        // and the deferred depth (reversed-Z: GREATER_EQUAL, read only), nudged toward the camera by the slope so the
+        // very triangles the G-buffer drew pass the test; no shadow bias, no linear depth.
+        gd.defines.clear();
+        gd.defines.emplace_back("TESSY_ATLAS_MS", "1");
+        gd.defines.emplace_back("TESSY_VIEW", "1");
+        gd.numRT = 1;
+        gd.rtvFormats[0] = renderer->GetSceneColorFormat();
+        gd.dsvFormat = render::kDeferredDepthFormat;
+        gd.depth.DepthEnable = TRUE;
+        gd.depth.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        gd.depth.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
+        gd.raster.CullMode = D3D12_CULL_MODE_BACK;
+        gd.raster.DepthBias = 16;
+        gd.raster.SlopeScaledDepthBias = 1.0f;
+        tessyViewMat_ = mm->GetOrCreateGraphics(renderer, gd);
+        if (!tessyViewMat_ || !tessyViewMat_->GetPipelineState())
+        {
+            LOG_ERROR(logging::LogCategory::RenderShadow, "TESSY_VIEW mesh shader PSO FAILED (no cluster view)");
+            tessyViewMat_.reset();
+        }
+        gd.defines.emplace_back("SHADOW_MASKED", "1");
+        gd.raster.CullMode = D3D12_CULL_MODE_NONE;
+        tessyViewMaskedMat_ = mm->GetOrCreateGraphics(renderer, gd);
+        if (!tessyViewMaskedMat_ || !tessyViewMaskedMat_->GetPipelineState())
+        {
+            LOG_ERROR(logging::LogCategory::RenderShadow, "TESSY_VIEW masked mesh shader PSO FAILED (no cluster view)");
+            tessyViewMaskedMat_.reset();
+        }
+    }
+}
+
+// R19.7: PrepareCullPass's decision about the atlas views' clusters (Tessy N4, N7e's DAG cut), verbatim.
+void TessyAtlas::DecideAtlas(GpuScene& scene, ShadowCull::CullDecisions& dec, bool readbackWanted, bool viewDagValid,
+                             RenderGraphPassContext& ctx)
+{
+    Material* atlasMat = scene.Draws().TessyAtlasMeshMaterial();
+    dec.tessyAtlas = tessy::g_enabled && tessy::g_atlas && dec.localCompact && !readbackWanted && scene.TessyReady() &&
+                     tessyAtlasCullMat_ && atlasMat && atlasMat->GetPipelineState() && tessyAtlasHeap_ &&
+                     dec.localViews <= render::kShadowViewCeiling && ctx.renderer &&
+                     ctx.renderer->RhiDevice().DispatchMeshCommandSignature() != nullptr;
+    scene.Draws().SetTessyAtlasFrame(dec.tessyAtlas);
+    // Tessy N7e: the atlas views cut the cluster DAG (tessy.lod) by each view's light and texels (cull_.viewDag_).
+    dec.tessyAtlasDag = dec.tessyAtlas && tessy::g_lod && scene.Tables().DagGroups() > 0u && viewDagValid;
+    if (!readbackWanted && dec.tessyAtlasDag != tessyAtlasDagLogged_)
+    {
+        LOG_INFO(logging::LogCategory::RenderShadow, "tessy.lod: the lamps' atlases draw {} (frame {})",
+                 dec.tessyAtlasDag ? "the cluster DAG's cut" : "the discrete LODs", ctx.renderer->GetTotalFrameNumber());
+        tessyAtlasDagLogged_ = dec.tessyAtlasDag;
+    }
+    {
+        const char* verdict = dec.tessyAtlas ? "on" : !tessy::g_enabled ? "off (tessy.enabled 0)"
+            : !tessy::g_atlas ? "off (tessy.atlas 0)"
+            : !dec.localCompact ? "classic -- no compacted atlas views this frame (VSM, or the compaction is off)"
+            : readbackWanted ? nullptr // the one validation frame: not an event
+            : !scene.TessyReady() ? "classic -- no caster mesh has clusters"
+            : (!atlasMat || !tessyAtlasCullMat_) ? "classic -- no atlas mesh shader PSO (no mesh shader tier, or it failed)"
+            : "classic -- the buffers or the DispatchMesh signature are missing";
+        if (verdict && verdict != tessyAtlasLogged_)
+        {
+            LOG_INFO(logging::LogCategory::RenderShadow, "tessy.atlas: {} (frame {})", verdict, ctx.renderer->GetTotalFrameNumber());
+            tessyAtlasLogged_ = verdict;
+        }
+    }
+}
+
+// R19.7: PrepareCullPass's decision about the cluster view (Main_DebugDraw), verbatim; `wanted`: tessy.debug asks for it.
+void TessyAtlas::DecideView(GpuScene& scene, ShadowCull::CullDecisions& dec, bool wanted, RenderGraphPassContext& ctx)
+{
+    Material* viewMat = scene.Draws().MaskedShadowsActive() ? tessyViewMaskedMat_.get() : tessyViewMat_.get();
+    const bool viewPso = tessyAtlasCullMat_ && viewMat && viewMat->GetPipelineState();
+    dec.tessyView = wanted && scene.TessyReady() && viewPso && tessyAtlasHeap_ && ctx.renderer &&
+                    ctx.renderer->RhiDevice().DispatchMeshCommandSignature() != nullptr;
+    tessyViewFrame_ = dec.tessyView;
+    tessyViewMode_ = tessy::g_debugView;
+    tessyViewVerdict_ = dec.tessyView ? (tessyViewMode_ == 2u ? "on (meshlets)" : tessyViewMode_ == 3u ? "on (levels)" : "on (clusters)")
+        : !tessy::g_enabled ? "off (tessy.enabled 0)"
+        : tessy::g_debugView == 0u ? "off"
+        : !dec.gbuffer ? "off -- the camera's indirect G-buffer is off this frame (the view reads its cull row)"
+        : !scene.TessyReady() ? "off -- no caster mesh has clusters"
+        : !viewPso ? "off -- no cluster view PSO (no mesh shader tier, or it failed)"
+        : "off -- the buffers or the DispatchMesh signature are missing";
+    if (tessyViewVerdict_ != tessyViewLogged_)
+    {
+        LOG_INFO(logging::LogCategory::RenderShadow, "tessy.view: {} (frame {})", tessyViewVerdict_,
+                 ctx.renderer->GetTotalFrameNumber());
+        tessyViewLogged_ = tessyViewVerdict_;
+    }
+}
+
+// R19.7: PrepareDirectionalCullPass's decision about the SDSM partitions' clusters (tessy.sdsm), verbatim.
+void TessyAtlas::DecideSun(GpuScene& scene, ShadowCull::DirectionalCullDecisions& dec, std::uint32_t views,
+                           RenderGraphPassContext& ctx)
+{
+    Material* const sunMat = scene.Draws().TessyAtlasMeshMaterial();
+    const bool pso = (tessyCameraCullMat_ || tessyAtlasCullMat_) && sunMat && sunMat->GetPipelineState();
+    // tessy.lod turns the partitions' clusters on for itself, as it does the camera's: the cut reaches the shadow only
+    // through them.
+    const bool sunWanted = tessy::g_sdsm || scene.Camera().TessyCameraDagThisFrame();
+    dec.tessySun = tessy::g_enabled && sunWanted && scene.TessyReady() && pso && tessyAtlasHeap_ &&
+                   views <= render::kShadowViewCeiling && ctx.renderer->RhiDevice().DispatchMeshCommandSignature() != nullptr;
+    tessySunFrame_ = dec.tessySun;
+    dec.tessySunClear = dec.tessySun && !tessyCountersCleared_;
+    // tessy.lod: the camera's DAG cut, drawn by the partitions too (UE's rule for LODs: the shadow takes the LOD the
+    // main view picked) -- with their discrete tier a far palm's shadow had LOD3's thinned fronds under a crown the
+    // camera drew from the cut (wind_test aerial: 2.4 % of the frame over 8 levels, the floor 0-0.7 %). It costs the
+    // SDSM cull + draw 0.015-0.06 ms (finer casters); tessy.sunCut:0 = the discrete tier, the A/B.
+    dec.tessySunDag = dec.tessySun && scene.Camera().TessyCameraDagThisFrame() && tessy::g_sunCameraCut;
+    for (int i = 0; i < 4; ++i) { dec.tessyDagCam[i] = scene.Camera().TessyDagCamThisFrame()[i]; }
+    tessySunVerdict_ = dec.tessySun ? (dec.tessySunDag ? "on (the camera's DAG cut)" : "on")
+        : !tessy::g_enabled ? "off (tessy.enabled 0)"
+        : !sunWanted ? "off (tessy.sdsm 0)"
+        : !scene.TessyReady() ? "classic -- no caster mesh has clusters"
+        : !pso ? "classic -- no atlas mesh shader PSO (no mesh shader tier, or it failed)"
+        : "classic -- the buffers or the DispatchMesh signature are missing";
+    if (tessySunVerdict_ != tessySunLogged_)
+    {
+        LOG_INFO(logging::LogCategory::RenderShadow, "tessy.sdsm: {} (frame {})", tessySunVerdict_,
+                 ctx.renderer->GetTotalFrameNumber());
+        tessySunLogged_ = tessySunVerdict_;
+    }
+}
+
+// The five buffers a cluster cull writes (the kernel binds the camera's deferred list on every row set: `camDeferred` is
+// its state -- written by the main cull, read by the camera's post pass).
+void TessyAtlas::UseForCull(RenderGraphPassContext& ctx, D3D12_RESOURCE_STATES camDeferred) const
+{
+    ctx.Use(tessyCamDeferred_.Get(), camDeferred);
+    ctx.Use(tessyAtlasVisible_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ctx.Use(tessyAtlasInfo_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ctx.Use(tessyAtlasArgs_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ctx.Use(tessyAtlasCounter_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+}
+
+// As a cull's consume leaves them: every cluster draw after reads them so.
+void TessyAtlas::UseForDraws(RenderGraphPassContext& ctx, bool camDeferred) const
+{
+    if (camDeferred) { ctx.Use(tessyCamDeferred_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE); }
+    ctx.Use(tessyAtlasVisible_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    ctx.Use(tessyAtlasInfo_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    ctx.Use(tessyAtlasArgs_.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+}
+
+// The counters out to the readback after the consume (read kFrameCount frames later, PollStats): false without one.
+bool TessyAtlas::PrepareStatsCopy(RenderGraphPassContext& ctx)
+{
+    EnsureStatsReadback(ctx.renderer ? ctx.renderer->GetDevice() : nullptr);
+    const UINT f = ctx.renderer->GetCurrentFrameIndex();
+    const bool stats = tessyAtlasStatsReadback_ != nullptr && f < render::kFrameCount;
+    if (stats)
+    {
+        ctx.Use(tessyAtlasCounter_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+        tessyAtlasStatsFrame_[f] = ctx.renderer->GetTotalFrameNumber(); // cross-frame state: the builder's
+    }
+    return stats;
+}
+
+// The claim cursors and counters of every row set start at zero (the main cull, on the frames it takes clusters).
+void TessyAtlas::RecordClearCounters(Renderer* renderer, ID3D12GraphicsCommandList* cl, UINT f)
+{
+    const UINT zero[4] = { 0u, 0u, 0u, 0u };
+    const D3D12_CPU_DESCRIPTOR_HANDLE counterUav = Descriptor(f, 3u);
+    cl->ClearUnorderedAccessViewUint(renderer->StageSrvUavTable({ counterUav }).gpu, counterUav,
+                                     tessyAtlasCounter_.Get(), zero, 0, nullptr);
+    renderer->UAVBarrier(cl, tessyAtlasCounter_.Get());
+}
+
+void TessyAtlas::RecordOutputBarriers(Renderer* renderer, ID3D12GraphicsCommandList* cl)
+{
+    renderer->UAVBarrier(cl, tessyAtlasVisible_.Get());
+    renderer->UAVBarrier(cl, tessyAtlasArgs_.Get());
+}
+
+void TessyAtlas::RecordStatsCopy(ID3D12GraphicsCommandList* cl, UINT f)
+{
+    cl->CopyBufferRegion(tessyAtlasStatsReadback_.Get(), static_cast<UINT64>(f) * kTessyAtlasCounterBytes, tessyAtlasCounter_.Get(),
+                         static_cast<UINT64>(f) * kTessyAtlasCounterBytes, kTessyAtlasCounterBytes);
+}
+
+// The SDSM counters behind the main cull's in the frame's readback slot.
+void TessyAtlas::RecordSunStatsCopy(ID3D12GraphicsCommandList* cl, UINT f)
+{
+    const UINT64 at = static_cast<UINT64>(f) * kTessyAtlasCounterBytes + kTessySunCounterOffset;
+    cl->CopyBufferRegion(tessyAtlasStatsReadback_.Get(), at, tessyAtlasCounter_.Get(), at, kTessySunCounterBytes);
+}

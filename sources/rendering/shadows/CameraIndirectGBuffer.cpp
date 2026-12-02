@@ -300,11 +300,7 @@ CameraIndirectGBuffer::CamCullPostDecisions CameraIndirectGBuffer::PrepareCamCul
     dec.tessy = tessyCamHzbFrame_;
     if (dec.tessy)
     {
-        ctx.Use(scene.tessyAtlas_.tessyCamDeferred_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        ctx.Use(scene.tessyAtlas_.tessyAtlasVisible_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        ctx.Use(scene.tessyAtlas_.tessyAtlasInfo_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        ctx.Use(scene.tessyAtlas_.tessyAtlasArgs_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        ctx.Use(scene.tessyAtlas_.tessyAtlasCounter_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        scene.Atlas().UseForCull(ctx, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE); // the deferred list: read here
     }
 
     // Pass B consumes the pair exactly as pass A's; the counters go out to the readout and back
@@ -319,9 +315,7 @@ CameraIndirectGBuffer::CamCullPostDecisions CameraIndirectGBuffer::PrepareCamCul
     if (cmdMerge_[1]) { ctx.Use(camCmdsB_.buffer.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT); } // A6
     if (dec.tessy) // N5: as Main_ShadowCull's consume leaves them (every cluster draw after reads them so)
     {
-        ctx.Use(scene.tessyAtlas_.tessyAtlasVisible_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        ctx.Use(scene.tessyAtlas_.tessyAtlasInfo_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-        ctx.Use(scene.tessyAtlas_.tessyAtlasArgs_.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+        scene.Atlas().UseForDraws(ctx, /*camDeferred=*/false);
     }
     scene.EnsureHzbStatsReadback(ctx.renderer);
     dec.stats = scene.cull_.hzbStatsReadback_ != nullptr;
@@ -510,7 +504,7 @@ bool CameraIndirectGBuffer::RecordIndirectGBufferDraws(GpuScene& scene, Renderer
             const bool tessyCount = !passB && tessyGbufFrame_ && r < tessyGbufRows_ && r < tessyGbufMats_.size() && tessyGbufMats_[r];
             renderer->ExecuteIndirect(cl, runSig, run.count, cmds.buffer.Get(),
                                       cmdRegionBase + static_cast<UINT64>(run.first) * Renderer::kBindlessIndirectCommandBytes,
-                                      tessyCount ? scene.tessyAtlas_.tessyAtlasArgs_.Get() : nullptr,
+                                      tessyCount ? scene.Atlas().ArgsBuffer() : nullptr,
                                       tessyCount ? static_cast<UINT64>(f) * GpuScene::kTessyAtlasArgsRegionBytes + GpuScene::kTessyCamClassicCountOffset + r * 4u : 0u);
             for (std::uint32_t k = run.first; k < run.first + run.count && k < cmdOrder_.size(); ++k)
             {
@@ -638,7 +632,7 @@ void CameraIndirectGBuffer::RecordTessyGBufferDraws_(GpuScene& scene, Renderer* 
             const std::uint32_t row = GpuScene::kTessyCameraRowSet * render::kShadowViewCeiling + rowFirst + r * std::max(slices, 1u) + s;
             ctx.constants[0] = { row, flags, viewportBits[0], viewportBits[1] }; // the row is the mesh shader's root constant
             if (!m->Bind(cl, ctx, wireframe)) { break; }
-            renderer->ExecuteIndirect(cl, meshSig, 1, scene.tessyAtlas_.tessyAtlasArgs_.Get(),
+            renderer->ExecuteIndirect(cl, meshSig, 1, scene.Atlas().ArgsBuffer(),
                 static_cast<UINT64>(f) * GpuScene::kTessyAtlasArgsRegionBytes + static_cast<UINT64>(row) * 12u, nullptr, 0);
         }
     }
