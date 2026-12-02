@@ -1,36 +1,25 @@
 // VirtualShadowMap: the pool and its resources (the physical pages, the page table, the view data, the allocation,
 // render, HZB and Tessy buffers). Architecture plan R8.4 split the class's definition by responsibility (bodies
 // unchanged): the page requests are VirtualShadowMap_Request.cpp, the page table VirtualShadowMap_PageTable.cpp, the
-// page render VirtualShadowMap_Render.cpp.
+// page render VirtualShadowMap_Render.cpp. R20.3e: the includes are what this file names itself (28 -> 15); the scatter's,
+// the water mask's and the propagation's CBs, the profiler, the artifacts and the settings went with the code that used
+// them.
 #include "rendering/shadows/VirtualShadowMap.h"
 #include "rendering/shadows/VsmBuffers.h" // R20.2b: vsm::CreateUavUintBuffer, shared with the allocator
-#include "rendering/core/RenderStats.h"
 #include "core/logging/Log.h"
 #include "rhi/TextureCreate.h"
 #include "rhi/GpuAlloc.h"
 
-#include <bit>
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 
-#include "core/profiling/Profiler.h"
-#include "core/profiling/ProfilerScopes.h" // GPU_SCOPE(kVsmPageSetup): per-page cull sub-scope
 #include "rendering/core/Renderer.h"
-#include "rendering/core/RenderGraph.h" // PrepareRequestPass takes a RenderGraphPassContext&
 #include "rendering/core/ComputeDispatch.h"
 #include "rendering/shadows/GpuScene.h"
 #include "rendering/meshes/Mesh.h"
 #include "rendering/meshes/LodSelect.h" // render::kMaxShadowLods (per-view shadow LOD table)
-#include "rendering/shadows/ShadowSettings.h"
-#include "rendering/shadows/TessySettings.h" // Tessy N3: tessy::g_vsm
-#include "core/diagnostics/ArtifactWriter.h" // logs/vsm_pages.log (g_logPageStats file mirror)
-#include <chrono>
-#include "rendering/wind/WindState.h" // W5: wind params copied into each page's shadow view CB
-#include "shaders/shared/shader_types.h"
-#include "shaders/shared/vsm_scatter.h" // ScatterCB's fields, once (R5.3)
-#include "shaders/shared/vsm_water_mask.h" // WaterMaskCB's fields, once (R5.3)
-#include "shaders/shared/vsm_propagate.h" // PropagateCB's fields, once (R5.3)
 #include "materials/Texture2D.h"
 
 using vsm::CreateUavUintBuffer;
