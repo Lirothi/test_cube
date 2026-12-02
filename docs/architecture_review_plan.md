@@ -7619,6 +7619,24 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
   (`_PageTable.cpp`, 571); **R20.3** — отрисовка страниц (`_Render.cpp`, 1399; `RecordPageRender`, 743 строки, разделить
   по этапам). 60 регистраций кнобов `VirtualShadowMap.h` остаются в заголовке настроек, с полями не переезжают. Готово —
   как у R19, и ещё: `shadow.mode:0|1|2` переключается живьём без ошибок (MCP), ночь с лампами (вид R17.7).
+  **R20.0 сделано (2026-12-02).** `python tools/arch_metrics.py --fields rendering/shadows/VirtualShadowMap.h
+  VirtualShadowMap` — 181 поле, все закрыты (у `VirtualShadowMap` поля private: тип режется изнутри). Главный
+  `VirtualShadowMap.cpp` создаёт и освобождает почти все. Без него, по файлам R8.4:
+  - только `_Render.cpp` — 97 полей: страницы 28, Tessy 22, HZB 14, ветер 9, отложенное 4;
+  - только `_PageTable.cpp` — 34: выделение 9, дальние лампы 3, сдвиг клипмапа 3, счётчики 3, физические страницы 3;
+  - только `_Request.cpp` — 11 (из них отладка заявок — 5); только главный — 12 (данные видов, кучи дескрипторов);
+  - общие — 27: `_PageTable` и `_Render` — 8, `_PageTable` и `_Request` — 7, `_Render` и `_Request` — 2, все три — 10
+    (`pageTable_`, `views_`, `physOwner_`, `physOwnerPrev_`, `perPageDirty_`, `pageDetail_`, `requestUav_`,
+    `viewRemap_`, `clipmapPan_`, `levelBounds_`).
+  Владелец — тот, кто пишет поле:
+  - таблица страниц (R20.2): `pageTable_`, `physOwner*`, `perPageDirty*`, `pageDetail*`, `viewRemap_`, `clipmapPan_`,
+    список свободных страниц, счётчики выделения и их чтение, `needsRender_`, `parked*`, `distant*`,
+    `pan/remapPending_`;
+  - заявки (R20.1): `requestBuffer_`, `requestUav_`, отладка заявок;
+  - отрисовка (R20.3): её страницы, Tessy, HZB, ветер, `tessyStatsLast_`;
+  - сам `VirtualShadowMap`: `views_`, `levelBounds_`, данные видов, кучи.
+  97 полей отрисовки R20.3 делит ещё на типы, как R19.2 поделил Tessy: Tessy страниц (22) и HZB страниц (14) — свои.
+  Соседи читают чужое `const&`-аксессорами (приём R19.7: без друзей).
 - **R21. Редактор** (M-L; тип D; независим).
   - **R21.1 — `EditorController::Draw` по фазам.** `editor/EditorController.cpp:3063-4745`, 1682 строки: первая загрузка
     (`:3105`), контекст реестра действий (`:3303`), главное окно (`:3924`), проверка пропавших ассетов (`:4545`), вызовы
