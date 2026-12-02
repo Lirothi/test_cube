@@ -78,7 +78,7 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::ComputePageRenderDecisio
     // The rest stay: no caching means everything is dirty by definition, warmup has nothing to
     // reuse, and a caster-LOD change invalidates cached GEOMETRY rather than a position.
     d.forceAll = (!d.caching || cacheWarmup_ ||
-                  gpuScene->ConsumeCasterLodsChanged()) ? 1u : 0u;
+                  gpuScene->Lods().ConsumeCasterLodsChanged()) ? 1u : 0u;
     d.windDirtyMaxLevel = windAnimating
         ? vsm::ClipmapWindLevels() : 0u;
 
@@ -387,7 +387,7 @@ D3D12_CPU_DESCRIPTOR_HANDLE VirtualShadowMap::WriteRenderSlots(GpuScene* gpuScen
                        (maskBit(dec.distantMask) ? vsm::kViewDistant : 0u) |
                        (maskBit(dec.distantUpdate) ? vsm::kViewDistantUpdate : 0u) |
                        (views[v].mip.y != 0.0f ? vsm::kViewWindRigid : 0u);
-            r.bits.y = gpuScene->ViewLodAt(v + vsm::kNumCascades);
+            r.bits.y = gpuScene->Lods().ViewLodAt(v + vsm::kNumCascades);
         });
     return viewsSrv;
 }
@@ -530,7 +530,7 @@ void VirtualShadowMap::RecordPageScatter(const PageRenderFrame& fr)
                 std::memcpy(dst, &c, sizeof(c));
             },
             { boundsSrv, casterGroupSrv, casterMetaSrv, pageTableSrv_, perGroupSrv,
-              gpuScene->CasterLodSrv(f),
+              gpuScene->Lods().CasterLodSrv(f),
               dec.hzb ? physOwnerPrevSrv_ : pageTableSrv_, dec.hzb ? hzb_.Srv() : poolSrv_, viewsSrv, allocator_.LevelBoundsSrv() },
             { pageGroupCountUav_, pageVisibleListUav_, pageScatterDynUav_,
               dec.hzb ? hzb_.DeferredPairsUav() : pageScatterDynUav_, dec.hzb ? hzb_.CountersUav() : pageScatterDynUav_, requests_.Uav() },
@@ -589,7 +589,7 @@ void VirtualShadowMap::WriteSetupCB(std::uint8_t* dst, std::uint32_t passB, cons
     }
     // Fallback flat LOD (mega off): the per-page bind can't know each page's view, so all pages
     // use one LOD = the near directional (clipmap level 0) view's LOD.
-    cb.flatLod = gpuScene->ViewLodAt(render::ShadowViewClipmapSlot(0u));
+    cb.flatLod = gpuScene->Lods().ViewLodAt(render::ShadowViewClipmapSlot(0u));
     if (wind) // W5: null / swayAmp 0 leaves WindOffset returning exactly 0 (rigid casters)
     {
         cb.wind0 = DirectX::XMFLOAT4(wind->time, wind->prevTime,
@@ -625,7 +625,7 @@ void VirtualShadowMap::RecordPageSetup(const PageRenderFrame& fr)
         // a placeholder unless the buckets are diverted this frame (the shader reads it only then).
         { physOwnerSrv_, rung0ArgsSrv_, boundsSrv, casterGroupSrv, physOwnerPrevSrv_, casterMetaSrv,
           pageGroupCountSrv_, perGroupSrv, pageScatterDynSrv_,
-          gpuScene->Mega().GroupLodMegaSrv(), gpuScene->GroupLodOverrideSrv(f), pageGroupCountSrv_, viewsSrv,
+          gpuScene->Mega().GroupLodMegaSrv(), gpuScene->Lods().GroupLodOverrideSrv(f), pageGroupCountSrv_, viewsSrv,
           dec.tessy ? gpuScene->Mega().TessyVgSrv() : physOwnerSrv_ },
         // u4 = the compacted-args counter. Its descriptor must be valid even when compaction is off
         // (the root signature declares the range); the shader only touches it when gCompactArgs != 0,
@@ -970,7 +970,7 @@ void VirtualShadowMap::RecordHzbPassB(Renderer* renderer, ID3D12GraphicsCommandL
             [&](std::uint8_t* dst) { writeSetupCB(dst, 1u); },
             { physOwnerSrv_, physOwnerSrv_, boundsSrv, gpuScene->CasterGroupSrv(), physOwnerPrevSrv_, gpuScene->CasterMetaSrv(f),
               pageGroupCountSrv_, gpuScene->PerGroupSrv(), pageScatterDynSrv_,
-              gpuScene->Mega().GroupLodMegaSrv(), gpuScene->GroupLodOverrideSrv(f), hzb_.GroupCountBSrv(), viewsSrv, physOwnerSrv_ },
+              gpuScene->Mega().GroupLodMegaSrv(), gpuScene->Lods().GroupLodOverrideSrv(f), hzb_.GroupCountBSrv(), viewsSrv, physOwnerSrv_ },
             { hzb_.DrawArgsBUav(), perPageDirtyUav_, perPageDirtyUav_, perPageDirtyUav_,
               dec.compactArgs ? hzb_.ArgCountBUav() : perPageDirtyUav_, perPageDirtyUav_, perPageDirtyUav_, requests_.Uav(), allocator_.PageDetailUav() },
             noSampler,

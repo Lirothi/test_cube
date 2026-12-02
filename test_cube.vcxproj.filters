@@ -1212,6 +1212,9 @@
     <ClCompile Include="sources/rendering/renderables/InstancedDrawBatch.cpp">
       <Filter>sources\rendering\renderables</Filter>
     </ClCompile>
+    <ClCompile Include="sources/rendering/shadows/CasterLodTables.cpp">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClCompile>
     <ClCompile Include="sources/rendering/shadows/CasterMegaBuffer.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>

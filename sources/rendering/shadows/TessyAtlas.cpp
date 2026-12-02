@@ -395,7 +395,7 @@ void TessyAtlas::RecordTessyAtlasCull(GpuScene& scene, Renderer* renderer, ID3D1
     const D3D12_CPU_DESCRIPTOR_HANDLE prevHzb = (camHzb && scene.Camera().HzbPrevSrv().ptr != 0) ? scene.Camera().HzbPrevSrv() : renderer->GetDeferredForFrame().shadowSRV;
     rc.srvTable[0] = renderer->StageSrvUavTable({ scene.InstanceReadSrv(f), sun ? frustumSrv : scene.Cull().ViewFrustums().Srv(f), scene.Mega().TessyClusterSrv(), scene.Mega().TessyVgSrv(), scene.Mega().GroupLodMegaSrv(),
                                                   scene.Camera().TessyVgRun().Valid() ? scene.Camera().TessyVgRun().Srv(f) : scene.Mega().TessyVgSrv(), // read by the camera's runs alone
-                                                  prevHzb, scene.Mega().TessyClusterLodSrv(), scene.Mega().TessyDagGroupSrv(), scene.CasterLodSrv(f),
+                                                  prevHzb, scene.Mega().TessyClusterLodSrv(), scene.Mega().TessyDagGroupSrv(), scene.Lods().CasterLodSrv(f),
                                                   scene.Mega().TessyDagLevelSrv(), scene.Mega().TessyDagSphereSrv(),
                                                   scene.Cull().ViewDag().Valid() ? scene.Cull().ViewDag().Srv(f) : scene.Mega().TessyDagSphereSrv(), // N7e: t12
                                                   // t13: the runs' command order, read by the camera's runs alone

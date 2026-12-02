@@ -275,10 +275,10 @@ void RenderScene::ReconcileShadowLodCurve(Renderer* renderer, GpuIdlePoint& idle
     // (Chunked-terrain LOD needs NO rebuild anywhere: its per-chunk camera tiers travel through a
     // per-frame CB override — see GpuScene::RefreshChunkGroupLods.)
     if (!renderer) { return; }
-    if (gpuScene_.BuiltShadowLod() == render::g_shadowLodBias &&
-        gpuScene_.BuiltShadowLodTierStride() == render::ShadowLodTierStride() &&
-        gpuScene_.BuiltShadowLodBiasNearTier() == render::g_shadowLodBiasNearTier &&
-        gpuScene_.BuiltClipmapTierShift() == GpuScene::ClipmapTierShift()) { return; }
+    if (gpuScene_.Lods().BuiltShadowLod() == render::g_shadowLodBias &&
+        gpuScene_.Lods().BuiltShadowLodTierStride() == render::ShadowLodTierStride() &&
+        gpuScene_.Lods().BuiltShadowLodBiasNearTier() == render::g_shadowLodBiasNearTier &&
+        gpuScene_.Lods().BuiltClipmapTierShift() == CasterLodTables::ClipmapTierShift()) { return; }
     RebuildShadowCasters(*renderer, idle);
 }
 

@@ -434,7 +434,7 @@ void VsmPageHzb::RecordPost(Renderer* renderer, ID3D12GraphicsCommandList* cl, G
         },
         // t10 (plan S9e): the render slot -- this frame's matrices and the scatter's LODs, by view.
         { boundsSrv, gpuScene->CasterGroupSrv(), gpuScene->CasterMetaSrv(f), in.pageTableSrv, gpuScene->PerGroupSrv(),
-          gpuScene->CasterLodSrv(f), deferredPairsSrv_, in.pageGroupCountSrv, in.perPageDirtySrv, hzbSrv_, viewsSrv },
+          gpuScene->Lods().CasterLodSrv(f), deferredPairsSrv_, in.pageGroupCountSrv, in.perPageDirtySrv, hzbSrv_, viewsSrv },
         { pageGroupCountBUav_, in.pageVisibleListUav, hzbCountersUav_ },
         noSampler,
         deferredCap_, 1,

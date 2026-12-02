@@ -324,7 +324,7 @@ void CameraIndirectGBuffer::RecordCamCullPost(GpuScene& scene, Renderer* rendere
             RenderContext& rc = h.ref();
             rc.cbv[0] = cb0.gpu;
             rc.cbv[1] = cb1.gpu;
-            rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), scene.Inputs().casterGroup.Srv(0), perGroupVgCam_.Srv(f), scene.CasterLodSrv(f),
+            rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), scene.Inputs().casterGroup.Srv(0), perGroupVgCam_.Srv(f), scene.Lods().CasterLodSrv(f),
                                                           scene.Inputs().casterFade.Srv(f), camHzbCurSrv_ }).gpu;
             rc.uavTable[0] = renderer->StageSrvUavTable({ scene.Cull().CullUavs()[10 * render::kFrameCount + f], scene.Cull().CullUavs()[11 * render::kFrameCount + f],
                                                           scene.Cull().CullUavs()[9 * render::kFrameCount + f], scene.Cull().CullUavs()[4 * render::kFrameCount + f] }).gpu;
@@ -423,7 +423,7 @@ bool CameraIndirectGBuffer::RecordIndirectGBufferDraws(GpuScene& scene, Renderer
     }
     // t4..t6 for every draw: the records (the unified copy the shadow VS reads too), the fades,
     // the camera LODs (t3 is the material's emissive map, Part E). Staged once.
-    const D3D12_GPU_DESCRIPTOR_HANDLE tail = renderer->StageSrvUavTable({ scene.InstanceReadSrv(f), scene.Inputs().casterFade.Srv(f), scene.CasterLodSrv(f) }).gpu;
+    const D3D12_GPU_DESCRIPTOR_HANDLE tail = renderer->StageSrvUavTable({ scene.InstanceReadSrv(f), scene.Inputs().casterFade.Srv(f), scene.Lods().CasterLodSrv(f) }).gpu;
 
     cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     // Slot 1 = the camera visible list as a per-instance stream; each draw's StartInstanceLocation
@@ -579,7 +579,7 @@ void CameraIndirectGBuffer::RecordTessyGBufferDraws_(GpuScene& scene, Renderer* 
     ID3D12CommandSignature* const meshSig = renderer->RhiDevice().DispatchMeshCommandSignature();
     if (f >= render::kFrameCount || !meshSig || !tessyGroupSurface_.Valid()) { return; }
     const D3D12_GPU_DESCRIPTOR_HANDLE table = renderer->StageSrvUavTable({
-        scene.InstanceReadSrv(f), scene.Inputs().casterFade.Srv(f), scene.CasterLodSrv(f),
+        scene.InstanceReadSrv(f), scene.Inputs().casterFade.Srv(f), scene.Lods().CasterLodSrv(f),
         scene.Atlas().Descriptor(f, 4u), scene.Mega().MegaVertexRawSrv(), scene.Mega().TessyMeshletSrv(), scene.Mega().TessyClusterVertsSrv(), scene.Mega().TessyClusterTrisSrv(),
         scene.Atlas().Descriptor(f, 5u), tessyGroupSurface_.Srv(f) }).gpu;
     const float viewport[2] = { static_cast<float>(renderer->GetRenderWidth()), static_cast<float>(renderer->GetRenderHeight()) };

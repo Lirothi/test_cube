@@ -760,7 +760,7 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
             rc.cbv[1] = cb1.gpu;
             rc.cbv[2] = cb2.gpu;
             rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), viewFrustums_.Srv(f), scene.Inputs().casterGroup.Srv(0), scene.Inputs().perGroupVg.Srv(f),
-                                                          scene.CasterLodSrv(f), hzbSrv[0], hzbSrv[1], hzbSrv[2], hzbSrv[3],
+                                                          scene.Lods().CasterLodSrv(f), hzbSrv[0], hzbSrv[1], hzbSrv[2], hzbSrv[3],
                                                           camGroupSrv, camFlagSrv, camFadeSrv, camHzbPrevSrv }).gpu;
             rc.uavTable[0] = renderer->StageSrvUavTable({ cullUav_[f], cullUav_[render::kFrameCount + f],
                                                           deferredListUav(), deferredCountUav(),
@@ -960,7 +960,7 @@ void ShadowCull::RecordSdsmCullPost(GpuScene& scene, Renderer* renderer, ID3D12G
             // b1 is the GPU-WRITTEN block: this frame's partition matrices, already z-flipped by
             // the analyze. shadow_cull_post_cs.hlsl cannot tell it from a CPU upload.
             rc.cbv[1] = hzbCB;
-            rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), scene.Inputs().casterGroup.Srv(0), scene.Inputs().perGroupVg.Srv(f), scene.CasterLodSrv(f),
+            rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), scene.Inputs().casterGroup.Srv(0), scene.Inputs().perGroupVg.Srv(f), scene.Lods().CasterLodSrv(f),
                                                           cascadeHzb_.Srv(0), cascadeHzb_.Srv(1), cascadeHzb_.Srv(2), cascadeHzb_.Srv(3) }).gpu;
             rc.uavTable[0] = renderer->StageSrvUavTable({ cullUav_[5 * render::kFrameCount + f], cullUav_[6 * render::kFrameCount + f],
                                                           cullUav_[3 * render::kFrameCount + f], cullUav_[4 * render::kFrameCount + f] }).gpu;
@@ -1084,7 +1084,7 @@ void ShadowCull::RecordDirectionalCull(GpuScene& scene, Renderer* renderer, ID3D
         // the CPU ring. The camera tables stand in with any valid descriptor (the shader reads
         // none of them here); t5..t8 are the real tile pyramids when the occlusion test is on.
         rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), dec.planeSrv, scene.Inputs().casterGroup.Srv(0),
-                                                      scene.Inputs().perGroupVg.Srv(f), scene.CasterLodSrv(f),
+                                                      scene.Inputs().perGroupVg.Srv(f), scene.Lods().CasterLodSrv(f),
                                                       pyramid(0), pyramid(1), pyramid(2), pyramid(3),
                                                       scene.Inputs().perGroupVg.Srv(f), scene.Inputs().casterGroup.Srv(0),
                                                       scene.Inputs().casterGroup.Srv(0), stand }).gpu;
@@ -1134,7 +1134,7 @@ void ShadowCull::RecordCullPost(GpuScene& scene, Renderer* renderer, ID3D12Graph
             RenderContext& rc = h.ref();
             rc.cbv[0] = cb0.gpu;
             rc.cbv[1] = cb1.gpu;
-            rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), scene.Inputs().casterGroup.Srv(0), scene.Inputs().perGroupVg.Srv(f), scene.CasterLodSrv(f),
+            rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), scene.Inputs().casterGroup.Srv(0), scene.Inputs().perGroupVg.Srv(f), scene.Lods().CasterLodSrv(f),
                                                           cascadeHzb_.Srv(0), cascadeHzb_.Srv(1), cascadeHzb_.Srv(2), cascadeHzb_.Srv(3) }).gpu;
             rc.uavTable[0] = renderer->StageSrvUavTable({ cullUav_[5 * render::kFrameCount + f], cullUav_[6 * render::kFrameCount + f],
                                                           cullUav_[3 * render::kFrameCount + f], cullUav_[4 * render::kFrameCount + f] }).gpu;

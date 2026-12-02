@@ -74,6 +74,8 @@ public:
     const TessyAtlas& Atlas() const { return tessyAtlas_; }
     CasterMegaBuffer& Mega() { return mega_; } // R19.8a: the merged geometry, Tessy's tables over it
     const CasterMegaBuffer& Mega() const { return mega_; }
+    CasterLodTables& Lods() { return lods_; } // R19.8b: the casters' shadow LOD tables
+    const CasterLodTables& Lods() const { return lods_; }
     ShadowCullValidator& Validator() { return validator_; }
 
     // GI→VSM (Step 3): one entry per folded GPU-instanced caster. The scatter compute (Step 4)
@@ -256,23 +258,6 @@ public:
     void ForceContentRefreshNextFrame() { forceContentRefresh_ = true; }
     std::uint32_t MeshGroupCount() const { return numMeshGroups_; }
 
-    // The shadow LOD curve the current caster tables were built with. Scene compares both values to
-    // the live globals each frame and triggers a GPU-idle rebuild on a change.
-    int BuiltShadowLod() const { return lods_.builtShadowLod_; }
-    int BuiltShadowLodTierStride() const { return lods_.builtShadowLodTierStride_; }
-    // Part of the same snapshot: it changes the per-view LOD table, so a change needs the same
-    // GPU-idle rebuild. Without this the toggle is inert at runtime and reads as a no-op knob.
-    bool BuiltShadowLodBiasNearTier() const { return lods_.builtShadowLodBiasNearTier_; }
-    // So is this: the clipmap's tier curve means metres (tier 0 holds receivers within 4 m), and what a level holds is its number less the resolution's bias.
-    int BuiltClipmapTierShift() const { return lods_.builtClipmapTierShift_; }
-    static int ClipmapTierShift();
-    // Chunked-terrain LOD: per-group ABSOLUTE LOD override (-1 = none), refreshed EVERY FRAME in
-    // UpdateForFrame from each chunked object's ChunkCameraLods() — the camera tier per chunk. No
-    // rebuild involved: the mega buffer holds every LOD and gGroupLodMega carries every (group,lod)
-    // range, so matching the caster to the drawn LOD is per-frame CB data. Consumed by the VSM
-    // setup pass (as an SRV, region `frameIndex` — it is rewritten every frame); the Legacy
-    // per-view loop reads the object array directly (RenderableObject::RenderShadow).
-    D3D12_CPU_DESCRIPTOR_HANDLE GroupLodOverrideSrv(UINT frameIndex) const;
     // Groups [0, StaticGroupCount()) are static submesh groups (biased to BuiltShadowLod()); groups
     // at/after it are GI whole-buffer groups (always LOD0). The per-group fallback binds accordingly.
     std::uint32_t StaticGroupCount() const { return numStaticGroups_; }
@@ -337,10 +322,6 @@ public:
     // R19.8a: the merged geometry's one-time build on `cl` (CasterMegaBuffer::EnsureMegaBuffer), then Tessy's atlas
     // resources once the cluster tables went up with it.
     void EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsCommandList* cl); // one-time build on `cl`
-    // Shadow LOD to bind a mesh's own index buffer at, for the per-page/per-view geometry FALLBACK
-    // (mega off) and the Legacy per-view path. `cullView` indexes the cull-view layout; clamp per mesh
-    // at the call site via Mesh::ClampExplicitLod. Returns 0 if out of range.
-    std::uint32_t ViewLodAt(std::uint32_t cullView) const { return cullView < lods_.viewLod_.size() ? lods_.viewLod_[cullView] : 0u; }
     // S3.6: per VIRTUAL group (group * kMaxShadowLods + receiverLod). Per-frame: the .x base moves
     // as instances migrate between LODs. {base, indexCount, lodRelStartIndex, casterCount}.
     D3D12_CPU_DESCRIPTOR_HANDLE PerGroupVgSrv(UINT frameIndex) const;
@@ -369,21 +350,9 @@ public:
                            const Math::float3& cameraPos, bool cameraOcclusionValid,
                            std::uint64_t frameNumber);
 
-    // TRUE exactly once after a frame in which any caster's LOD changed (receiver LOD moved, or
-    // a chunk crossed a tier). The page cache must flush then: a cached page holds geometry at
-    // the OLD LOD, and the scatter will bucket the caster into a different virtual group, so
-    // the cached content and the new args disagree. Consumed by ComputePageRenderDecisions.
-    bool ConsumeCasterLodsChanged()
-    {
-        const bool c = lods_.casterLodsChanged_;
-        lods_.casterLodsChanged_ = false;
-        return c;
-    }
-    // Per-frame SRV of the per-caster LOD table (vsm_page_scatter_cs t5).
-    D3D12_CPU_DESCRIPTOR_HANDLE CasterLodSrv(UINT frameIndex) const;
-
 private:
-    // Copy casterLod_ + groupLodOverride_ into this frame's ring regions (growing as needed).
+    // This frame's ring regions (growing as needed): the LOD tables (CasterLodTables::BeginUpload), the per-caster table
+    // with the local shadow cache's bits (S7), the camera's flags and crossfade.
     void UploadCasterLods(Renderer* renderer);
 
 
