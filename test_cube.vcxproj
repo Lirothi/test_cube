@@ -619,6 +619,8 @@
     <ClCompile Include="sources/rendering/shadows/VirtualShadowMap_Request.cpp" />
     <ClCompile Include="sources/rendering/shadows/VsmPageRequests.cpp" />
     <ClCompile Include="sources/rendering/shadows/VsmLightCache.cpp" />
+    <ClCompile Include="sources/rendering/shadows/VsmPageAllocator.cpp" />
+    <ClCompile Include="sources/rendering/shadows/VsmBuffers.cpp" />
     <ClCompile Include="sources/rendering/shadows/VirtualShadowMap_PageTable.cpp" />
     <ClCompile Include="sources/rendering/shadows/VirtualShadowMap_Render.cpp" />
     <ClCompile Include="sources/rendering/shadows/SdsmShadows.cpp" />
@@ -1044,6 +1046,7 @@
     <ClInclude Include="sources/rendering/shadows/VsmPageRequests.h" />
     <ClInclude Include="sources/rendering/shadows/VsmLightCache.h" />
     <ClInclude Include="sources/rendering/shadows/VsmPageAllocator.h" />
+    <ClInclude Include="sources/rendering/shadows/VsmBuffers.h" />
     <ClInclude Include="sources/rendering/shadows/SdsmShadows.h" />
     <ClInclude Include="sources/rendering/shadows/ShadowAtlasPacker.h" />
     <ClInclude Include="sources/rendering/shadows/LocalShadowCache.h" />

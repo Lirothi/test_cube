@@ -202,7 +202,7 @@ public:
     // init (page table zeroed, all physical pages freed). Cross-level pool content is garbage:
     // the new level's views reuse the same view slots, so its virtual page ids collide with
     // resident entries whose depths were rendered under the OLD level's viewProj/casters.
-    void InvalidateAllPages() { allocator_.allocInitialized_ = false; hzbInvalidate_ = true; }
+    void InvalidateAllPages() { allocator_.Invalidate(); hzbInvalidate_ = true; }
 
     // S5b.2: the counters of frame N - kFrameCount -- [0] (caster, page) pairs the scatter
     // deferred, [1] pairs pass B drew, [2] pairs past the deferred-list capacity (drawn in A).
@@ -265,13 +265,13 @@ public:
     // Local-light plan S10e: UE's dynamic resolution -- reads this frame slot's alloc counters (the frame that last
     // used the slot, kFrameCount ago) and moves vsm::g_dynamicLodBias. Once per frame on the main thread, after
     // BeginFrame waited on the slot and before any pass records (they read vsm::LocalRefDist()).
-    void UpdateDynamicResolution(Renderer* renderer);
+    void UpdateDynamicResolution(Renderer* renderer) { allocator_.UpdateDynamicResolution(renderer); } // R20.2b
     using DynamicResStats = VsmPageAllocator::DynamicResStats; // R20.2b: the record is the allocator's
-    const DynamicResStats& DynamicRes() const { return allocator_.dynamicRes_; }
+    const DynamicResStats& DynamicRes() const { return allocator_.DynamicRes(); }
     // S10e: the pool has not settled -- requests were refused, or the bias is still moving. The skip-when-still update
     // must not freeze it then: the controller learns only from frames that allocate, and the pages the old bias asked
     // for give way only to pages a frame requests (the allocate pass's LRU eviction).
-    bool DynamicResSettling() const { return allocator_.dynamicRes_.valid && allocator_.dynamicRes_.settling; }
+    bool DynamicResSettling() const { return allocator_.DynamicRes().valid && allocator_.DynamicRes().settling; }
 
     // Local-light plan S10c (UE's per-light VSM cache): which LIGHT each VSM view holds. Scene hands this frame's
     // (SetViewOwners, from the shadow slots); the request pass's builder compares it with what the pool's pages were
@@ -542,7 +542,6 @@ private:
     // D1.1 → pass-flow S3: pure — returns the frame's decisions, stores nothing.
     PageRenderDecisions ComputePageRenderDecisions(GpuScene* gpuScene,
                                                    const vfx::WindState* wind) const;
-    void EnsureAllocResources(Renderer* renderer); // create the alloc buffers + descriptors
 };
 
 // The view-data ring's write. Architecture plan R8.4: defined here, not in VirtualShadowMap.cpp, since the request and

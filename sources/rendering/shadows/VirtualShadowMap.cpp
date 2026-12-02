@@ -3,6 +3,7 @@
 // unchanged): the page requests are VirtualShadowMap_Request.cpp, the page table VirtualShadowMap_PageTable.cpp, the
 // page render VirtualShadowMap_Render.cpp.
 #include "rendering/shadows/VirtualShadowMap.h"
+#include "rendering/shadows/VsmBuffers.h" // R20.2b: vsm::CreateUavUintBuffer, shared with the allocator
 #include "rendering/core/RenderStats.h"
 #include "core/logging/Log.h"
 #include "rhi/TextureCreate.h"
@@ -31,6 +32,8 @@
 #include "shaders/shared/vsm_water_mask.h" // WaterMaskCB's fields, once (R5.3)
 #include "shaders/shared/vsm_propagate.h" // PropagateCB's fields, once (R5.3)
 #include "materials/Texture2D.h"
+
+using vsm::CreateUavUintBuffer;
 
 void VirtualShadowMap::EnsureResources(Renderer* renderer)
 {
@@ -175,8 +178,8 @@ void VirtualShadowMap::EnsureResources(Renderer* renderer)
         requests_.CreateUav(dev, { base.ptr + static_cast<SIZE_T>(3) * incr }, RequestBufferWords()); // R20.1
     }
 
-    // Step 20: the persistent page-allocation state (owner/last-frame/free-list/counters).
-    EnsureAllocResources(renderer);
+    // Step 20: the persistent page-allocation state (owner/last-frame/free-list/counters). R20.2b: the allocator's.
+    allocator_.Create(renderer, views_);
     // Plan S9e: the per-view record ring.
     EnsureViewData(renderer);
 
@@ -248,43 +251,6 @@ void VirtualShadowMap::EnsureViewData(Renderer* renderer)
     }
 }
 
-namespace
-{
-    // A persistent DEFAULT-heap RWStructuredBuffer<uint>[numUints] (ALLOW_UNORDERED_ACCESS).
-    // Used for the Step-20 allocation state buffers.
-    //
-    // P12.2: this used to take the resting state and pass it as InitialState, on the belief that a
-    // buffer is "created directly there". It is not -- D3D12 creates EVERY buffer in COMMON and
-    // ignores the request (GBV id=1328), so the parameter described something that never happened.
-    // It is gone rather than defaulted, because a parameter the driver discards is a parameter that
-    // misleads its next reader. The resting state is still declared, at the Attach on each caller,
-    // which is the fact the canonical registry actually stores; state promotion makes the first use
-    // correct from COMMON.
-    Microsoft::WRL::ComPtr<ID3D12Resource> CreateUavUintBuffer(ID3D12Device* dev,
-        std::uint32_t numUints, const wchar_t* name)
-    {
-        Microsoft::WRL::ComPtr<ID3D12Resource> res;
-        D3D12_HEAP_PROPERTIES heap{};
-        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
-        D3D12_RESOURCE_DESC bd{};
-        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        bd.Width = static_cast<UINT64>(numUints) * sizeof(std::uint32_t);
-        bd.Height = 1;
-        bd.DepthOrArraySize = 1;
-        bd.MipLevels = 1;
-        bd.Format = DXGI_FORMAT_UNKNOWN;
-        bd.SampleDesc.Count = 1;
-        bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        bd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-        if (FAILED(gpu::CreateCommittedResource(dev, &heap, D3D12_HEAP_FLAG_NONE, &bd,
-                D3D12_RESOURCE_STATE_COMMON, nullptr, MemTag::ShadowVsm, name, IID_PPV_ARGS(res.GetAddressOf()))) || !res)
-        {
-            return nullptr;
-        }
-        return res;
-    }
-}
-
 void VirtualShadowMap::ReleaseResources()
 {
     // Step 24b: free every VSM GPU allocation (pool + page table + request/alloc/render buffers +
@@ -299,15 +265,8 @@ void VirtualShadowMap::ReleaseResources()
     srvUavHeap_.Reset();
     requests_.Release(); // R20.1: the bitfield, its first clear, the readback and the stats it published
 
-    allocator_.physOwner_.Reset();
-    allocator_.physLastFrame_.Reset();
-    allocator_.freeList_.Reset();
-    allocator_.needsRender_.Reset();
-    allocator_.allocCounters_.Reset();
-    allocator_.levelBounds_.Reset();
-    allocator_.pageDetail_.Reset();
-    allocator_.allocUavHeap_.Reset();
-    allocator_.allocInitialized_ = false; // fresh alloc buffers need the one-shot page-table/owner init again
+    // R20.2b: the physical pages' buffers and views, the counters' readback, the dynamic resolution.
+    allocator_.Release();
 
     pageProj_.Reset();
     pageDrawArgs_.Reset();
@@ -355,20 +314,9 @@ void VirtualShadowMap::ReleaseResources()
         residentReadback_[i].Reset(); // releasing implicitly unmaps the persistent map
         residentReadbackPtr_[i] = nullptr;
         residentReadbackValid_[i] = false;
-        allocator_.countersReadback_[i].Reset(); // S10e
-        allocator_.countersReadbackPtr_[i] = nullptr;
-        allocator_.countersReadbackValid_[i] = false;
-        allocator_.countersLodBias_[i] = 0.0f;
     }
-    // S10e: a fresh pool starts at full resolution (the bias was the old pool's answer).
-    vsm::g_dynamicLodBias = 0.0f;
-    allocator_.lastFrameOverBudget_ = 0;
-    allocator_.poolOverflowLogged_ = false;
-    allocator_.dynamicRes_ = {};
-
     // Zero the cached CPU descriptor handles (their heaps are gone) so nothing stale is bound.
     poolDsv_ = poolSrv_ = pageTableSrv_ = pageTableUav_ = {};
-    allocator_.physOwnerUav_ = allocator_.physLastFrameUav_ = allocator_.freeListUav_ = allocator_.needsRenderUav_ = allocator_.allocCountersUav_ = allocator_.levelBoundsUav_ = allocator_.levelBoundsSrv_ = allocator_.pageDetailUav_ = {};
     physOwnerSrv_ = rung0ArgsSrv_ = pageDrawArgsUav_ = pageProjUav_ = {};
     physOwnerPrevUav_ = {}; // S10c
     // S10c: the pool is gone, so is every view's light (a fresh pool starts with nothing to remap). Plan S9e: and the
@@ -384,91 +332,6 @@ void VirtualShadowMap::ReleaseResources()
     views_ = 0u;
 }
 
-void VirtualShadowMap::EnsureAllocResources(Renderer* renderer)
-{
-    if (allocator_.allocCounters_) { return; } // already created (persistent)
-    if (!renderer || !renderer->GetDevice()) { return; }
-    ID3D12Device* dev = renderer->GetDevice();
-
-    // Same story as PageProj: the multi-draw path leaves this in COPY_SOURCE. Combined.
-    allocator_.physOwner_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, vsm::kPoolPageCount, L"VSM.PhysOwner"), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE, nullptr);
-    allocator_.physLastFrame_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, vsm::kPoolPageCount, L"VSM.PhysLastFrame"), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
-    allocator_.freeList_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, vsm::kPoolPageCount, L"VSM.FreeList"), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
-    allocator_.needsRender_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, vsm::kPoolPageCount, L"VSM.NeedsRender"), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
-    allocator_.allocCounters_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, 4u, L"VSM.AllocCounters"), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
-    allocator_.levelBounds_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, vsm::LevelBoundsWords(views_), L"VSM.LevelBounds"), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
-    allocator_.pageDetail_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, vsm::kPoolPageCount, L"VSM.PageDetail"), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
-    if (!allocator_.physOwner_ || !allocator_.physLastFrame_ || !allocator_.freeList_ || !allocator_.needsRender_ || !allocator_.allocCounters_ || !allocator_.levelBounds_ || !allocator_.pageDetail_)
-    {
-        allocator_.physOwner_.Reset(); allocator_.physLastFrame_.Reset(); allocator_.freeList_.Reset();
-        allocator_.needsRender_.Reset(); allocator_.allocCounters_.Reset(); allocator_.levelBounds_.Reset(); allocator_.pageDetail_.Reset();
-        return;
-    }
-    // Plan S10e: one readback slot of the counters per frame in flight, persistently mapped (dynamic resolution).
-    {
-        D3D12_HEAP_PROPERTIES rb{}; rb.Type = D3D12_HEAP_TYPE_READBACK;
-        D3D12_RESOURCE_DESC rd{};
-        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        rd.Width = 4u * sizeof(std::uint32_t);
-        rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
-        rd.Format = DXGI_FORMAT_UNKNOWN; rd.SampleDesc.Count = 1;
-        rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; rd.Flags = D3D12_RESOURCE_FLAG_NONE;
-        for (UINT i = 0; i < render::kFrameCount; ++i)
-        {
-            allocator_.countersReadbackValid_[i] = false;
-            if (SUCCEEDED(gpu::CreateCommittedResource(dev, &rb, D3D12_HEAP_FLAG_NONE, &rd, D3D12_RESOURCE_STATE_COPY_DEST,
-                    nullptr, MemTag::ShadowVsm, L"VSM.AllocCountersReadback", IID_PPV_ARGS(allocator_.countersReadback_[i].ReleaseAndGetAddressOf()))))
-            {
-                void* p = nullptr;
-                if (SUCCEEDED(allocator_.countersReadback_[i]->Map(0, nullptr, &p))) { allocator_.countersReadbackPtr_[i] = static_cast<const std::uint32_t*>(p); }
-            }
-        }
-    }
-
-    // One non-shader-visible heap for the alloc-state UAVs (staged into the frame heap per
-    // dispatch alongside the existing pageTable/request UAVs) and the level bounds' SRV.
-    D3D12_DESCRIPTOR_HEAP_DESC hd{};
-    hd.NumDescriptors = 8;
-    hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-    if (FAILED(gpu::CreateDescriptorHeap(dev, &hd, MemTag::ShadowVsm, L"VSM.AllocUavHeap", IID_PPV_ARGS(allocator_.allocUavHeap_.GetAddressOf()))) || !allocator_.allocUavHeap_)
-    {
-        allocator_.allocUavHeap_.Reset();
-        return;
-    }
-    const UINT incr = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    const D3D12_CPU_DESCRIPTOR_HANDLE base = allocator_.allocUavHeap_->GetCPUDescriptorHandleForHeapStart();
-    auto makeUav = [&](ID3D12Resource* res, std::uint32_t numUints, UINT slot)
-    {
-        D3D12_CPU_DESCRIPTOR_HANDLE h{ base.ptr + static_cast<SIZE_T>(slot) * incr };
-        D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-        ud.Format = DXGI_FORMAT_UNKNOWN;
-        ud.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-        ud.Buffer.FirstElement = 0;
-        ud.Buffer.NumElements = numUints;
-        ud.Buffer.StructureByteStride = sizeof(std::uint32_t);
-        dev->CreateUnorderedAccessView(res, nullptr, &ud, h);
-        return h;
-    };
-    allocator_.physOwnerUav_     = makeUav(allocator_.physOwner_.Get(),     vsm::kPoolPageCount, 0);
-    allocator_.physLastFrameUav_ = makeUav(allocator_.physLastFrame_.Get(), vsm::kPoolPageCount, 1);
-    allocator_.freeListUav_      = makeUav(allocator_.freeList_.Get(),      vsm::kPoolPageCount, 2);
-    allocator_.needsRenderUav_   = makeUav(allocator_.needsRender_.Get(),   vsm::kPoolPageCount, 3);
-    allocator_.allocCountersUav_ = makeUav(allocator_.allocCounters_.Get(), 4u,                  4);
-    allocator_.levelBoundsUav_   = makeUav(allocator_.levelBounds_.Get(), vsm::LevelBoundsWords(views_), 5);
-    allocator_.pageDetailUav_    = makeUav(allocator_.pageDetail_.Get(), vsm::kPoolPageCount, 7);
-    allocator_.levelBoundsSrv_   = D3D12_CPU_DESCRIPTOR_HANDLE{ base.ptr + static_cast<SIZE_T>(6u) * incr };
-    {
-        D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
-        sd.Format = DXGI_FORMAT_UNKNOWN;
-        sd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
-        sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        sd.Buffer.NumElements = vsm::LevelBoundsWords(views_);
-        sd.Buffer.StructureByteStride = sizeof(std::uint32_t);
-        dev->CreateShaderResourceView(allocator_.levelBounds_.Get(), &sd, allocator_.levelBoundsSrv_);
-    }
-}
-
 void VirtualShadowMap::EnsureShaderResources(Renderer* renderer)
 {
     if (shaderResourcesTried_) { return; }
@@ -477,7 +340,7 @@ void VirtualShadowMap::EnsureShaderResources(Renderer* renderer)
 
     auto* mm = renderer->GetMaterialManager();
     requests_.CreateShaders(renderer); // R20.1: the request kernels (clear, marks, water mask)
-    // Step 20: page-allocation compute PSOs.
+    allocator_.CreateShaders(renderer); // Step 20: page-allocation compute PSOs (R20.2b: the allocator's)
     auto makeCompute = [&](const wchar_t* file)
     {
         Material::ComputeDesc cd{};
@@ -485,13 +348,6 @@ void VirtualShadowMap::EnsureShaderResources(Renderer* renderer)
         cd.csEntry = "CSMain";
         return mm->GetOrCreateCompute(renderer, cd);
     };
-    allocator_.allocInitMat_  = makeCompute(L"shaders/vsm_page_alloc_init_cs.hlsl");
-    allocator_.allocTouchMat_ = makeCompute(L"shaders/vsm_page_alloc_touch_cs.hlsl");
-    allocator_.allocFreeMat_  = makeCompute(L"shaders/vsm_page_alloc_freelist_cs.hlsl");
-    allocator_.allocMapMat_   = makeCompute(L"shaders/vsm_page_alloc_map_cs.hlsl");
-    allocator_.allocBoundsMat_ = makeCompute(L"shaders/vsm_page_bounds_cs.hlsl");
-    allocator_.allocPropagateMat_ = makeCompute(L"shaders/vsm_page_propagate_cs.hlsl");
-    allocator_.allocRemapMat_ = makeCompute(L"shaders/vsm_page_alloc_remap_cs.hlsl"); // S10c (optional: without it moved lights re-render)
     pageSetupMat_  = makeCompute(L"shaders/vsm_page_setup_cs.hlsl");
     // Spatial scatter cull (directional clipmap). Optional: if either fails to compile the setup
     // shader still culls those pages the brute-force way, so shadows stay correct (just slower).
@@ -531,10 +387,10 @@ void VirtualShadowMap::EnsureShaderResources(Renderer* renderer)
         LOG_ERROR(logging::LogCategory::RenderShadow, "VSM page-request PSO creation FAILED (shader compile?)");
         requests_.DropKernels();
     }
-    else if (!ok(allocator_.allocInitMat_) || !ok(allocator_.allocTouchMat_) || !ok(allocator_.allocFreeMat_) || !ok(allocator_.allocMapMat_) || !ok(pageSetupMat_))
+    else if (!allocator_.KernelsReady() || !ok(pageSetupMat_))
     {
         LOG_ERROR(logging::LogCategory::RenderShadow, "VSM page-alloc/setup PSO creation FAILED (shader compile?)");
-        allocator_.allocInitMat_.reset(); allocator_.allocTouchMat_.reset(); allocator_.allocFreeMat_.reset(); allocator_.allocMapMat_.reset(); pageSetupMat_.reset();
+        allocator_.DropKernels(); pageSetupMat_.reset();
     }
     else
     {
@@ -709,7 +565,7 @@ void VirtualShadowMap::EnsureRenderResources(Renderer* renderer, GpuScene* gpuSc
     oSd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     oSd.Buffer.NumElements = vsm::kPoolPageCount;
     oSd.Buffer.StructureByteStride = sizeof(std::uint32_t);
-    dev->CreateShaderResourceView(allocator_.physOwner_.Get(), &oSd, physOwnerSrv_);
+    dev->CreateShaderResourceView(allocator_.PhysOwner(), &oSd, physOwnerSrv_);
 
     D3D12_SHADER_RESOURCE_VIEW_DESC aSd{};
     aSd.Format = DXGI_FORMAT_R32_TYPELESS;

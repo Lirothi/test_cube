@@ -71,7 +71,7 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::ComputePageRenderDecisio
                       pageScatterClearMat_ && pageScatterClearMat_->GetPipelineState() &&
                       pageGroupCountUav_.ptr != 0 && pageScatterDynUav_.ptr != 0 &&
                       pageGroupCountSrv_.ptr != 0 && pageScatterDynSrv_.ptr != 0 &&
-                      allocator_.allocBoundsMat_ && allocator_.allocBoundsMat_->GetPipelineState() && allocator_.levelBoundsSrv_.ptr != 0 &&
+                      allocator_.BoundsKernelReady() && allocator_.LevelBoundsSrv().ptr != 0 &&
                       gpuScene->PerGroupSrv().ptr != 0;
     d.scatterLocals = d.scatterActive && vsm::g_scatterLocalViews;
 
@@ -370,11 +370,11 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
         ctx.Use(pageGroupCountB_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     }
     ctx.Use(gpuScene->Cull().IndirectArgsBuffer(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    ctx.Use(allocator_.physOwner_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
+    ctx.Use(allocator_.PhysOwner(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
     ctx.Use(physOwnerPrev_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    ctx.Use(allocator_.levelBounds_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    ctx.Use(allocator_.LevelBounds(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     ctx.Use(requests_.Buffer(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); // the scatter and the setup ask which pages a pixel marked
-    ctx.Use(allocator_.pageDetail_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ctx.Use(allocator_.PageDetail(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.Use(pageDrawArgs_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.Use(pageProj_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.Use(pageVisibleList_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -412,7 +412,7 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
     {
         ctx.NextPoint();
         d.pointCacheCopy = ctx.usePoint ? *ctx.usePoint : 0u;
-        ctx.Use(allocator_.physOwner_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
+        ctx.Use(allocator_.PhysOwner(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
         ctx.Use(physOwnerPrev_.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
         ctx.NextPoint();
         d.pointCacheRead = ctx.usePoint ? *ctx.usePoint : 0u;
@@ -812,7 +812,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
             },
             { boundsSrv, casterGroupSrv, casterMetaSrv, pageTableSrv_, perGroupSrv,
               gpuScene->CasterLodSrv(f),
-              dec.hzb ? physOwnerPrevSrv_ : pageTableSrv_, dec.hzb ? hzbSrv_ : poolSrv_, viewsSrv, allocator_.levelBoundsSrv_ },
+              dec.hzb ? physOwnerPrevSrv_ : pageTableSrv_, dec.hzb ? hzbSrv_ : poolSrv_, viewsSrv, allocator_.LevelBoundsSrv() },
             { pageGroupCountUav_, pageVisibleListUav_, pageScatterDynUav_,
               dec.hzb ? deferredPairsUav_ : pageScatterDynUav_, dec.hzb ? hzbCountersUav_ : pageScatterDynUav_, requests_.Uav() },
             D3D12_GPU_DESCRIPTOR_HANDLE{},
@@ -929,7 +929,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
         // under the same rule (gTessy's bits say which the shader touches).
         { pageDrawArgsUav_, pageProjUav_, pageVisibleListUav_, perPageDirtyUav_,
           pageArgCountUav_.ptr != 0 ? pageArgCountUav_ : perPageDirtyUav_,
-          dec.tessy ? tessyRunsUav_ : perPageDirtyUav_, dec.tessyStats ? tessyStatsUav_ : perPageDirtyUav_, requests_.Uav(), allocator_.pageDetailUav_ },
+          dec.tessy ? tessyRunsUav_ : perPageDirtyUav_, dec.tessyStats ? tessyStatsUav_ : perPageDirtyUav_, requests_.Uav(), allocator_.PageDetailUav() },
         D3D12_GPU_DESCRIPTOR_HANDLE{},
         vsm::kPoolPageCount, 1,
         pageDrawArgs_.Get());
@@ -993,7 +993,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
         // Two markers around the copy — the split-point declaration guarantees physOwnerPrev is
         // still COPY_DEST while the copy records (see PrepareRenderPass).
         renderer->EmitPoint(cl, dec.pointCacheCopy);
-        cl->CopyBufferRegion(physOwnerPrev_.Get(), 0, allocator_.physOwner_.Get(), 0,
+        cl->CopyBufferRegion(physOwnerPrev_.Get(), 0, allocator_.PhysOwner(), 0,
                              static_cast<UINT64>(vsm::kPoolPageCount) * sizeof(std::uint32_t));
         renderer->EmitPoint(cl, dec.pointCacheRead);
         cacheWarmup_ = false; // physOwnerPrev_ now holds this frame's owners -> new-page detect valid next frame
@@ -1012,7 +1012,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
         residentSet = residentReadbackValid_[f] ? residentReadbackPtr_[f] : nullptr;
         // physOwner is already in its combined NPS|COPY_SOURCE read state from the base point —
         // the old named Transition here was an idempotent re-assert the compile never barriers.
-        cl->CopyBufferRegion(residentReadback_[f].Get(), 0, allocator_.physOwner_.Get(), 0,
+        cl->CopyBufferRegion(residentReadback_[f].Get(), 0, allocator_.PhysOwner(), 0,
                              static_cast<UINT64>(vsm::kPoolPageCount) * sizeof(std::uint32_t));
         residentReadbackValid_[f] = true;
     }
@@ -1373,7 +1373,7 @@ void VirtualShadowMap::RecordHzbPassB(Renderer* renderer, ID3D12GraphicsCommandL
               pageGroupCountSrv_, gpuScene->PerGroupSrv(), pageScatterDynSrv_,
               gpuScene->GroupLodMegaSrv(), gpuScene->GroupLodOverrideSrv(f), pageGroupCountBSrv_, viewsSrv, physOwnerSrv_ },
             { pageDrawArgsBUav_, perPageDirtyUav_, perPageDirtyUav_, perPageDirtyUav_,
-              dec.compactArgs ? pageArgCountBUav_ : perPageDirtyUav_, perPageDirtyUav_, perPageDirtyUav_, requests_.Uav(), allocator_.pageDetailUav_ },
+              dec.compactArgs ? pageArgCountBUav_ : perPageDirtyUav_, perPageDirtyUav_, perPageDirtyUav_, requests_.Uav(), allocator_.PageDetailUav() },
             noSampler,
             vsm::kPoolPageCount, 1,
             pageDrawArgsB_.Get());

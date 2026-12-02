@@ -1254,6 +1254,12 @@
     <ClCompile Include="sources/rendering/shadows/VsmLightCache.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
+    <ClCompile Include="sources/rendering/shadows/VsmPageAllocator.cpp">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/rendering/shadows/VsmBuffers.cpp">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClCompile>
     <ClCompile Include="sources/rendering/shadows/VirtualShadowMap_PageTable.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
@@ -2400,6 +2406,9 @@
       <Filter>sources\rendering\shadows</Filter>
     </ClInclude>
     <ClInclude Include="sources/rendering/shadows/VsmPageAllocator.h">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/rendering/shadows/VsmBuffers.h">
       <Filter>sources\rendering\shadows</Filter>
     </ClInclude>
     <ClInclude Include="sources/rendering/renderables/InstanceTypes.h">
