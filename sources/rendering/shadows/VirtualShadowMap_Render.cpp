@@ -2,11 +2,11 @@
 // pass B and its stats.
 // (Architecture plan R8.4: the class's definition split by responsibility, bodies unchanged; the pool and its resources
 // are VirtualShadowMap.cpp.) R20.3a: the page Tessy's part -- the clusters' decisions, cull, draw and counters -- is
-// VsmPageTessy.cpp, called at the places it was.
+// VsmPageTessy.cpp, called at the places it was. R20.3b: the pages' HZB -- its decisions, events, declarations, the
+// pyramid's build, the post cull and the counters -- is VsmPageHzb.cpp; pass B's setup and draw stay here.
 #include "rendering/shadows/VirtualShadowMap.h"
 
 #include "rendering/core/RenderStats.h"
-#include "core/logging/Log.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
