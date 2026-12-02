@@ -316,6 +316,7 @@
     <ClCompile Include="sources/app/ui/GameSettingsMenu.cpp" />
     <ClCompile Include="sources/app/AppController.cpp" />
     <ClCompile Include="sources/editor/EditorController.cpp" />
+    <ClCompile Include="sources/editor/EditorLevelPath.cpp" />
     <ClCompile Include="sources/editor/EditorExtensionRegistry.cpp" />
     <ClCompile Include="sources/editor/EditorHotkeys.cpp" />
     <ClCompile Include="sources/editor/EditorFraming.cpp" />
@@ -379,6 +380,12 @@
     <ClCompile Include="sources/editor/intent/IntentNotes.cpp" />
     <ClCompile Include="sources/editor/intent/IntentPrompt.cpp" />
     <ClCompile Include="sources/editor/intent/LlmReaper.cpp" />
+    <ClCompile Include="sources/editor/intent/hosts/McpImportHost.cpp" />
+    <ClCompile Include="sources/editor/intent/hosts/McpDistHost.cpp" />
+    <ClCompile Include="sources/editor/intent/hosts/McpLevelHost.cpp" />
+    <ClCompile Include="sources/editor/intent/hosts/McpPlayHost.cpp" />
+    <ClCompile Include="sources/editor/intent/hosts/McpModelHost.cpp" />
+    <ClCompile Include="sources/editor/intent/hosts/McpThumbnailHost.cpp" />
     <ClCompile Include="sources/editor/intent/LlmClient.cpp" />
     <ClCompile Include="sources/editor/intent/EditorMcpServer.cpp" />
     <ClCompile Include="sources/editor/intent/LlmIntentSource.cpp" />
@@ -719,6 +726,12 @@
     <ClInclude Include="sources/editor/intent/IntentNotes.h" />
     <ClInclude Include="sources/editor/intent/IntentPrompt.h" />
     <ClInclude Include="sources/editor/intent/LlmReaper.h" />
+    <ClInclude Include="sources/editor/intent/hosts/McpImportHost.h" />
+    <ClInclude Include="sources/editor/intent/hosts/McpDistHost.h" />
+    <ClInclude Include="sources/editor/intent/hosts/McpLevelHost.h" />
+    <ClInclude Include="sources/editor/intent/hosts/McpPlayHost.h" />
+    <ClInclude Include="sources/editor/intent/hosts/McpModelHost.h" />
+    <ClInclude Include="sources/editor/intent/hosts/McpThumbnailHost.h" />
     <ClInclude Include="sources/editor/intent/LlmClient.h" />
     <ClInclude Include="sources/editor/intent/EditorMcpServer.h" />
     <ClInclude Include="sources/editor/intent/LlmIntentSource.h" />
@@ -727,6 +740,7 @@
     <ClInclude Include="sources/editor/ui/CommandBarPanel.h" />
     <ClInclude Include="sources/editor/ui/ImGuiTextInput.h" />
     <ClInclude Include="sources/editor/EditorController.h" />
+    <ClInclude Include="sources/editor/EditorLevelPath.h" />
     <ClInclude Include="sources/editor/EditorExtensionRegistry.h" />
     <ClInclude Include="sources/editor/EditorHotkeys.h" />
     <ClInclude Include="sources/editor/assets/AssetRegistry.h" />

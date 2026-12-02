@@ -46,6 +46,9 @@
     <Filter Include="sources\editor\intent">
       <UniqueIdentifier>{fbcab36a-f287-4fce-a55f-80988633b4dc}</UniqueIdentifier>
     </Filter>
+    <Filter Include="sources\editor\intent\hosts">
+      <UniqueIdentifier>{e215c9ca-3414-4380-bac9-89db81eb4f57}</UniqueIdentifier>
+    </Filter>
     <Filter Include="sources\app\scene">
       <UniqueIdentifier>{c3a9a9e2-1a4c-48d3-9b46-0a0401bc9c86}</UniqueIdentifier>
     </Filter>
@@ -375,6 +378,9 @@
     <ClCompile Include="sources/editor/EditorController.cpp">
       <Filter>sources\editor</Filter>
     </ClCompile>
+    <ClCompile Include="sources/editor/EditorLevelPath.cpp">
+      <Filter>sources\editor</Filter>
+    </ClCompile>
     <ClCompile Include="sources/editor/EditorExtensionRegistry.cpp">
       <Filter>sources\editor</Filter>
     </ClCompile>
@@ -548,6 +554,24 @@
     </ClCompile>
     <ClCompile Include="sources/editor/intent/LlmReaper.cpp">
       <Filter>sources\editor\intent</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/editor/intent/hosts/McpImportHost.cpp">
+      <Filter>sources\editor\intent\hosts</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/editor/intent/hosts/McpDistHost.cpp">
+      <Filter>sources\editor\intent\hosts</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/editor/intent/hosts/McpLevelHost.cpp">
+      <Filter>sources\editor\intent\hosts</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/editor/intent/hosts/McpPlayHost.cpp">
+      <Filter>sources\editor\intent\hosts</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/editor/intent/hosts/McpModelHost.cpp">
+      <Filter>sources\editor\intent\hosts</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/editor/intent/hosts/McpThumbnailHost.cpp">
+      <Filter>sources\editor\intent\hosts</Filter>
     </ClCompile>
     <ClCompile Include="sources/editor/intent/LlmClient.cpp">
       <Filter>sources\editor\intent</Filter>
@@ -1424,6 +1448,24 @@
     <ClInclude Include="sources/editor/intent/LlmReaper.h">
       <Filter>sources\editor\intent</Filter>
     </ClInclude>
+    <ClInclude Include="sources/editor/intent/hosts/McpImportHost.h">
+      <Filter>sources\editor\intent\hosts</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/editor/intent/hosts/McpDistHost.h">
+      <Filter>sources\editor\intent\hosts</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/editor/intent/hosts/McpLevelHost.h">
+      <Filter>sources\editor\intent\hosts</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/editor/intent/hosts/McpPlayHost.h">
+      <Filter>sources\editor\intent\hosts</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/editor/intent/hosts/McpModelHost.h">
+      <Filter>sources\editor\intent\hosts</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/editor/intent/hosts/McpThumbnailHost.h">
+      <Filter>sources\editor\intent\hosts</Filter>
+    </ClInclude>
     <ClInclude Include="sources/editor/intent/LlmClient.h">
       <Filter>sources\editor\intent</Filter>
     </ClInclude>
@@ -1446,6 +1488,9 @@
       <Filter>sources\editor\ui</Filter>
     </ClInclude>
     <ClInclude Include="sources/editor/EditorController.h">
+      <Filter>sources\editor</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/editor/EditorLevelPath.h">
       <Filter>sources\editor</Filter>
     </ClInclude>
     <ClInclude Include="sources/editor/EditorExtensionRegistry.h">

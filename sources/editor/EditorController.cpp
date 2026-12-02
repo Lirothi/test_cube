@@ -43,6 +43,7 @@
 #include "core/profiling/ProfilerScopes.h"
 #include "editor/EditorContext.h"
 #include "editor/EditorFraming.h"
+#include "editor/EditorLevelPath.h"
 #include "editor/commands/CreateDocumentObjectCommand.h"
 #include "editor/scene/EditorZone.h"
 #include "editor/scene/EditorPlayerStart.h"
@@ -143,11 +144,9 @@ namespace
         return "data/ocean/default.json";
     }
 
-    std::string NormalizeLevelPath(std::string path)
-    {
-        std::replace(path.begin(), path.end(), '\\', '/');
-        return path;
-    }
+    // R21.2: the level path's helpers are editorlevel's (EditorLevelPath.h), shared with the MCP level host.
+    using editorlevel::LevelFileExists;
+    using editorlevel::NormalizeLevelPath;
 
     std::string LevelPathString(const std::filesystem::path& path)
     {
@@ -2322,21 +2321,6 @@ namespace
         return recentLevelPaths.size() != oldSize;
     }
 
-    bool LevelFileExists(const std::string& path)
-    {
-        const std::string normalizedPath = NormalizeLevelPath(path);
-        if (normalizedPath.empty())
-        {
-            return false;
-        }
-
-        std::error_code ec;
-        const std::filesystem::path fsPath(normalizedPath);
-        const bool exists = std::filesystem::exists(fsPath, ec);
-        const bool regularFile = exists && std::filesystem::is_regular_file(fsPath, ec);
-        return !ec && regularFile;
-    }
-
     // Camera framing lives in editor/EditorFraming.h: the F key and the typed phrase
     // "show me the palms" must move the camera the same way, and two copies of "where is
     // this object and how big is it" would eventually disagree.
@@ -2762,98 +2746,6 @@ std::string EditorController::KeepSimulation(Renderer& renderer, Scene& scene, L
     return status;
 }
 
-bool EditorController::McpLevelHost::Save(std::string& outText)
-{
-    EditorSceneDocument& document = owner_.document_;
-    const std::string path = NormalizeLevelPath(document.LevelPath());
-    if (path.empty())
-    {
-        outText = "the level has no file yet; Save As is the person's (File > Save As)";
-        return false;
-    }
-    if (!LevelDocumentSerializer::SaveToFile(document, path))
-    {
-        owner_.levelStatus_ = "Save failed";
-        outText = "writing " + path + " failed; the level is unchanged on disk";
-        return false;
-    }
-    document.SetDirty(false);
-    owner_.levelStatus_ = "Saved " + path + " (MCP)";
-    LOG_INFO(logging::LogCategory::Editor, "MCP: saved {} ({} objects)", path, document.Objects().size());
-    outText = "Saved " + path + " (" + std::to_string(document.Objects().size()) + " objects, " +
-        std::to_string(document.Environment().size()) + " environment entries)";
-    return true;
-}
-
-bool EditorController::McpLevelHost::Open(const std::string& path, bool discardChanges, std::string& outText)
-{
-    if (!levelManager)
-    {
-        outText = "the editor has not drawn a frame yet; try again";
-        return false;
-    }
-    const std::string normalized = NormalizeLevelPath(path);
-    if (normalized.empty() || !LevelFileExists(normalized))
-    {
-        outText = "no level file at " + path;
-        return false;
-    }
-    if (owner_.document_.IsDirty() && !discardChanges)
-    {
-        outText = "the open level (" + owner_.document_.LevelPath() + ") has unsaved edits -- the person's: save_level "
-                  "if they asked, or open_level with discardChanges: true if they agreed to lose them";
-        return false;
-    }
-    if (!owner_.RequestOpenLevelPath(*levelManager, normalized, /*preserveCameraTransform=*/false,
-                                     /*bypassUnsavedChangesConfirmation=*/true))
-    {
-        outText = owner_.levelStatus_.empty() ? "opening " + normalized + " failed" : owner_.levelStatus_;
-        return false;
-    }
-    LOG_INFO(logging::LogCategory::Editor, "MCP: opening {}", normalized);
-    outText = "Opening " + normalized + " -- the load runs at the next frame; get_camera answers from it once it is in.";
-    return true;
-}
-
-editormcp::LevelHost::Status EditorController::McpLevelHost::Describe()
-{
-    Status status;
-    status.path = NormalizeLevelPath(owner_.document_.LevelPath());
-    status.loading = owner_.pendingLevelAction_ != PendingLevelAction::None; // cleared when the request completes
-    status.dirty = owner_.document_.IsDirty();
-    return status;
-}
-
-editormcp::ModelHost::Status EditorController::McpModelHost::Describe() const
-{
-    Status s;
-    LlmIntentSource& model = owner_.commandBar_.Model();
-    s.configured = owner_.commandBar_.ModelSettings().Configured();
-    s.warmed = owner_.modelWarmed_;
-    s.busy = model.Busy() || model.BusyInBackground();
-    s.serverUp = model.ServerIsUp();
-    s.ownsServer = model.OwnsRunningServer();
-    s.previewAwaitsRun = owner_.commandBar_.PreviewAwaitsRun();
-    s.askPending = !pendingPhrase.empty();
-    s.serverLine = model.StatusLine();
-    s.boxStatus = owner_.commandBar_.StatusText();
-    s.lastAnswer = model.LastRawAnswer();
-    return s;
-}
-
-bool EditorController::McpModelHost::RunPreview(std::string& outStatus)
-{
-    if (!owner_.commandBar_.PreviewAwaitsRun()) { return false; }
-    pendingRun = true; // pressed at the frame's harness step, through the button's own call
-    outStatus = "from this frame's end; model {action: status} shows the box's outcome";
-    return true;
-}
-
-bool EditorController::McpModelHost::StopServer(std::string& outStatus)
-{
-    return owner_.commandBar_.Model().StopServer(outStatus); // what "Stop server" calls
-}
-
 void EditorController::UpdateThumbnailEnvironment(Scene& scene)
 {
     const Skybox* skybox = scene.GetSkybox();
@@ -2873,79 +2765,6 @@ void EditorController::UpdateThumbnailEnvironment(Scene& scene)
         skyboxWriteTime,
         // Trim, not GetExposure(): the preview has no tonemapper. See Skybox.h.
         skybox ? skybox->GetIntensity() : 1.0f);
-}
-
-std::string EditorController::McpThumbnailHost::Request(const std::vector<std::string>& assets)
-{
-    nlohmann::json out = nlohmann::json::array();
-    for (const std::string& asset : assets)
-    {
-        auto it = status_.find(asset);
-        if (it == status_.end())
-        {
-            if (!owner_.assetRegistry_.FindByPath(asset))
-            {
-                out.push_back({ { "asset", asset }, { "state", "not found" },
-                    { "png", "" } });
-                continue;
-            }
-            it = status_.emplace(asset, Status{}).first;
-        }
-        if (it->second.state == "queued" &&
-            std::find(pending_.begin(), pending_.end(), asset) == pending_.end())
-        {
-            pending_.push_back(asset);
-        }
-        out.push_back({ { "asset", asset }, { "state", it->second.state }, { "png", it->second.png } });
-        // A finished answer is handed out once; the next call bakes afresh (a changed source re-signs).
-        if (it->second.state != "queued")
-        {
-            status_.erase(it);
-        }
-    }
-    return out.dump();
-}
-
-void EditorController::McpThumbnailHost::Tick(Renderer& renderer, Scene& scene)
-{
-    if (pending_.empty())
-    {
-        return;
-    }
-    owner_.UpdateThumbnailEnvironment(scene);
-    owner_.thumbnailCache_.BeginFrame(renderer);
-    for (auto it = pending_.begin(); it != pending_.end();)
-    {
-        Status& status = status_[*it];
-        const EditorAssetRecord* record = owner_.assetRegistry_.FindByPath(*it);
-        if (!record)
-        {
-            status.state = "not found";
-            it = pending_.erase(it);
-            continue;
-        }
-        const AssetThumbnailCache::View view =
-            owner_.thumbnailCache_.Request(renderer, *record, owner_.assetRegistry_.Revision());
-        if (view.state == AssetThumbnailCache::State::Ready)
-        {
-            status.state = "ready";
-            status.png = owner_.thumbnailCache_.CachePath(record->id.key);
-            LOG_INFO(logging::LogCategory::Editor, "MCP: thumbnail of {} ready ({})", *it, status.png);
-            it = pending_.erase(it);
-        }
-        else if (view.state == AssetThumbnailCache::State::Failed || view.state == AssetThumbnailCache::State::Missing)
-        {
-            status.state = view.state == AssetThumbnailCache::State::Failed
-                ? std::string("failed: ") + (view.failureReason ? view.failureReason : "?")
-                : std::string("no preview for this asset type");
-            it = pending_.erase(it);
-        }
-        else
-        {
-            ++it;
-        }
-    }
-    owner_.thumbnailCache_.ProcessPending(renderer);
 }
 
 void EditorController::RefreshAssetErrors()

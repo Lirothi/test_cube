@@ -20,9 +20,14 @@
 #include "editor/ui/CommandHistoryPanel.h"
 #include "editor/ui/ContentBrowserPanel.h"
 #include "editor/intent/LlmReaper.h"
+#include "editor/intent/hosts/McpImportHost.h"
+#include "editor/intent/hosts/McpDistHost.h"
+#include "editor/intent/hosts/McpLevelHost.h"
+#include "editor/intent/hosts/McpPlayHost.h"
+#include "editor/intent/hosts/McpModelHost.h"
+#include "editor/intent/hosts/McpThumbnailHost.h"
 #include "editor/ui/ImportPanel.h"
 #include "editor/ui/BuildDistributionPanel.h"
-#include "editor/dist/DistBuildJob.h"
 #include "editor/ui/InspectorPanel.h"
 #include "editor/ui/MaterialEditorPanel.h"
 #include "editor/ui/MeshEditorPanel.h"
@@ -214,153 +219,35 @@ private:
     llmreaper::EditorSessionMark modelSessionMark_;
     CommandBarPanel commandBar_;
 
-    // The MCP door's view of the Import window (list_staging / import_asset / import_status).
-    // Registered every frame right before the MCP calls are serviced; withdrawn when the editor
-    // goes away. Starting an import OPENS the window, because the import only finishes while the
-    // window is drawn -- PollImport runs from its Draw, as it does for a click.
-    class McpImportHost final : public editormcp::ImportHost
-    {
-    public:
-        explicit McpImportHost(EditorController& owner) : owner_(owner) {}
-        ~McpImportHost() override { editormcp::SetImportHost(nullptr); }
-        std::string Staging() override { return owner_.importPanel_.StagingJson(); }
-        bool Start(const std::string& name, float targetSizeM, bool split,
-            const std::map<std::string, std::string>& surfaces, std::string& outText) override
+    // R21.2: MCP's door, editor/intent/hosts/McpImportHost.h -- it takes from the editor what it names here.
+    McpImportHost mcpImportHost_{ importPanel_, showImportPanel_ };
+
+    // R21.2: MCP's door, editor/intent/hosts/McpDistHost.h -- it takes from the editor what it names here.
+    McpDistHost mcpDistHost_{ showBuildDistPanel_ };
+
+    // R21.2: MCP's door, editor/intent/hosts/McpLevelHost.h -- it takes from the editor what it names here.
+    McpLevelHost mcpLevelHost_{ document_, levelStatus_,
+        [this] { return pendingLevelAction_ != PendingLevelAction::None; },
+        [this](LevelManager& levelManager, const std::string& path)
         {
-            // Opened for the import's sake only -> closed again once it has finished (Tick), so a
-            // scripted batch does not leave the window over the viewport the next screenshot needs.
-            openedWindow_ = openedWindow_ || !owner_.showImportPanel_;
-            owner_.showImportPanel_ = true;
-            return owner_.importPanel_.StartMeshImport(name, targetSizeM, split, surfaces, outText);
-        }
-        std::string Status() override { return owner_.importPanel_.StatusJson(); }
-        // Once a frame, after the window has drawn (its Draw is what finishes an import).
-        void Tick()
+            return RequestOpenLevelPath(levelManager, path, /*preserveCameraTransform=*/false,
+                                        /*bypassUnsavedChangesConfirmation=*/true);
+        } };
+
+    // R21.2: MCP's door, editor/intent/hosts/McpPlayHost.h -- it takes from the editor what it names here.
+    McpPlayHost mcpPlayHost_{ playing_, [this](bool play, bool fromCamera)
         {
-            if (openedWindow_ && !owner_.importPanel_.Busy())
-            {
-                owner_.showImportPanel_ = false;
-                openedWindow_ = false;
-            }
-        }
-
-    private:
-        EditorController& owner_;
-        bool openedWindow_ = false;
-    };
-    McpImportHost mcpImportHost_{ *this };
-
-    // build_dist / build_dist_status: the Build Distribution window's job; a start opens the window, where it shows.
-    class McpDistHost final : public editormcp::DistHost
-    {
-    public:
-        explicit McpDistHost(EditorController& owner) : owner_(owner) {}
-        ~McpDistHost() override { editormcp::SetDistHost(nullptr); }
-        bool Start(const dist::BuildRequest& request, std::string& outText) override
-        {
-            if (!dist::TheBuildJob().Start(request, outText)) { return false; }
-            owner_.showBuildDistPanel_ = true;
-            const dist::BuildStatus status = dist::TheBuildJob().Status();
-            outText = nlohmann::json{ { "id", status.id }, { "mode", request.mode }, { "profile", request.profile }, { "started", true } }
-                          .dump(); // a profile given as a path has backslashes
-            return true;
-        }
-        std::string Status(int id) override { return dist::TheBuildJob().StatusJson(id); }
-        bool Cancel(std::string& outText) override
-        {
-            if (!dist::TheBuildJob().Running())
-            {
-                outText = "no build is running";
-                return false;
-            }
-            dist::TheBuildJob().Cancel();
-            outText = "cancelled build #" + std::to_string(dist::TheBuildJob().Status().id);
-            return true;
-        }
-
-    private:
-        EditorController& owner_;
-    };
-    McpDistHost mcpDistHost_{ *this };
-
-    // save_level: the open level written as Ctrl+S writes it, minus the per-level camera state
-    // (MCP moves the camera for screenshots). Registered next to the import host every frame.
-    class McpLevelHost final : public editormcp::LevelHost
-    {
-    public:
-        explicit McpLevelHost(EditorController& owner) : owner_(owner) {}
-        ~McpLevelHost() override { editormcp::SetLevelHost(nullptr); }
-        bool Save(std::string& outText) override;
-        bool Open(const std::string& path, bool discardChanges, std::string& outText) override;
-        Status Describe() override;
-        LevelManager* levelManager = nullptr; // Draw's, set every frame before the host is registered
-
-    private:
-        EditorController& owner_;
-    };
-    McpLevelHost mcpLevelHost_{ *this };
-
-    // play / stop: the session's own host for MCP. Registered next to the import host every frame.
-    class McpPlayHost final : public editormcp::PlayHost
-    {
-    public:
-        explicit McpPlayHost(EditorController& owner) : owner_(owner) {}
-        ~McpPlayHost() override { editormcp::SetPlayHost(nullptr); }
-        bool Playing() const override { return owner_.playing_; }
-        void Request(bool play, bool fromCamera) override
-        {
-            owner_.playRequest_ = PlayRequest{ play ? PlayRequest::Kind::Play : PlayRequest::Kind::Stop, fromCamera, false }; // a script does not take the owner's mouse
-        }
-
-    private:
-        EditorController& owner_;
-    };
-    McpPlayHost mcpPlayHost_{ *this };
+            playRequest_ = PlayRequest{ play ? PlayRequest::Kind::Play : PlayRequest::Kind::Stop, fromCamera, false }; // a script does not take the owner's mouse
+        } };
     PlayRequest playRequest_;
     bool playing_ = false;
 
-    // model: the Command Bar's local model for a script (architecture plan R17.5). A phrase and a Run wait here for the
-    // frame's harness step, where the box gets this frame's action context -- the road --chat takes; Stop is the
-    // panel's button, at once.
-    class McpModelHost final : public editormcp::ModelHost
-    {
-    public:
-        explicit McpModelHost(EditorController& owner) : owner_(owner) {}
-        ~McpModelHost() override { editormcp::SetModelHost(nullptr); }
-        Status Describe() const override;
-        void Ask(const std::string& phrase) override { pendingPhrase = phrase; }
-        bool RunPreview(std::string& outStatus) override;
-        bool StopServer(std::string& outStatus) override;
-        std::string pendingPhrase; // handed to the box once the model is warm and idle
-        bool pendingRun = false;
+    // R21.2: MCP's door, editor/intent/hosts/McpModelHost.h -- it takes from the editor what it names here.
+    McpModelHost mcpModelHost_{ commandBar_, modelWarmed_ };
 
-    private:
-        EditorController& owner_;
-    };
-    McpModelHost mcpModelHost_{ *this };
-
-    // thumbnails: the MCP door's view of the thumbnail cache. The Content Browser drives the cache only while it
-    // draws -- and it usually sits behind the Command Bar's tab -- so a queued asset is driven here, every frame,
-    // until the cache calls it ready or failed. Registered next to the import host.
-    class McpThumbnailHost final : public editormcp::ThumbnailHost
-    {
-    public:
-        explicit McpThumbnailHost(EditorController& owner) : owner_(owner) {}
-        ~McpThumbnailHost() override { editormcp::SetThumbnailHost(nullptr); }
-        std::string Request(const std::vector<std::string>& assets) override;
-        void Tick(Renderer& renderer, Scene& scene); // once a frame
-
-    private:
-        struct Status
-        {
-            std::string state = "queued";
-            std::string png;
-        };
-        EditorController& owner_;
-        std::unordered_map<std::string, Status> status_; // asset path -> last known
-        std::vector<std::string> pending_;
-    };
-    McpThumbnailHost mcpThumbnailHost_{ *this };
+    // R21.2: MCP's door, editor/intent/hosts/McpThumbnailHost.h -- it takes from the editor what it names here.
+    McpThumbnailHost mcpThumbnailHost_{ assetRegistry_, thumbnailCache_,
+        [this](Scene& scene) { UpdateThumbnailEnvironment(scene); } };
     // The thumbnails' environment: the level's skybox, as the Content Browser hands it (both callers).
     void UpdateThumbnailEnvironment(Scene& scene);
     ViewportGizmo viewportGizmo_;
