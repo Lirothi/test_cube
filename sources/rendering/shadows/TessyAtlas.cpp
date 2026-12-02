@@ -233,7 +233,7 @@ void TessyAtlas::RecordTessySunCull_(GpuScene& scene, Renderer* renderer, ID3D12
     for (int i = 0; i < 4; ++i) { sun.tessyWind0[i] = dec.tessyWind0[i]; sun.tessyWind1[i] = dec.tessyWind1[i]; }
     sun.tessyAtlasDag = dec.tessySunDag; // the camera's cut (RecordTessyAtlasCull: kFlagCameraCut)
     for (int i = 0; i < 4; ++i) { sun.tessyDagCam[i] = dec.tessyDagCam[i]; }
-    RecordTessyAtlasCull(scene, renderer, cl, sun, GpuScene::kTessySunRowSet, dec.planeSrv, empty, dec.partitionSrv, dec.tileTexels);
+    RecordTessyAtlasCull(scene, renderer, cl, sun, kTessySunRowSet, dec.planeSrv, empty, dec.partitionSrv, dec.tileTexels);
     renderer->UAVBarrier(cl, scene.Cull().IndirectArgs().buffer.Get());
     renderer->UAVBarrier(cl, tessyAtlasVisible_.Get());
     renderer->UAVBarrier(cl, tessyAtlasArgs_.Get());
@@ -257,9 +257,9 @@ void TessyAtlas::RecordTessySunDraw(GpuScene& scene, Renderer* renderer, ID3D12G
     const float texels = renderer->ShadowTileContentTexels();
     std::uint32_t texelBits;
     std::memcpy(&texelBits, &texels, sizeof(texelBits));
-    for (std::uint32_t s = 0; s < GpuScene::kTessySunSplit; ++s)
+    for (std::uint32_t s = 0; s < kTessySunSplit; ++s)
     {
-        const std::uint32_t row = GpuScene::kTessySunRowSet * render::kShadowViewCeiling + partition * GpuScene::kTessySunSplit + s;
+        const std::uint32_t row = kTessySunRowSet * render::kShadowViewCeiling + partition * kTessySunSplit + s;
         ctx.constants[0] = { row, tessy::g_vsmMsCull & 1u, texelBits, texelBits };
         tm->Bind(cl, ctx, false);
         renderer->ExecuteIndirect(cl, meshSig, 1, tessyAtlasArgs_.Get(),
@@ -315,7 +315,7 @@ bool TessyAtlas::RecordTessyView(GpuScene& scene, Renderer* renderer, ID3D12Grap
     const std::uint32_t rows = scene.Camera().TessyCameraRows();
     for (std::uint32_t r = 0; r < rows; ++r)
     {
-        const std::uint32_t row = GpuScene::kTessyCameraRowSet * render::kShadowViewCeiling + r;
+        const std::uint32_t row = kTessyCameraRowSet * render::kShadowViewCeiling + r;
         ctx.constants[0] = { row | (tessyViewMode_ == 2u ? 0x80000000u : tessyViewMode_ == 3u ? 0x40000000u : 0u), 0u, 0u, 0u };
         m->Bind(cl, ctx, false);
         renderer->ExecuteIndirect(cl, meshSig, 1, tessyAtlasArgs_.Get(),
@@ -334,8 +334,8 @@ void TessyAtlas::RecordTessyAtlasCull(GpuScene& scene, Renderer* renderer, ID3D1
                                       D3D12_CPU_DESCRIPTOR_HANDLE partitionSrv, float sunTexels)
 {
     const UINT f = renderer->GetCurrentFrameIndex();
-    const bool camera = rowSet == GpuScene::kTessyCameraRowSet;
-    const bool sun = rowSet == GpuScene::kTessySunRowSet; // tessy.sdsm: the SDSM partitions, rows 0.. of the main pair
+    const bool camera = rowSet == kTessyCameraRowSet;
+    const bool sun = rowSet == kTessySunRowSet; // tessy.sdsm: the SDSM partitions, rows 0.. of the main pair
     const bool byRun = camera && dec.tessyGBuffer;
     const std::uint32_t views = camera ? (byRun ? dec.tessyCamRows : 1u) : dec.localViews;
     if (f >= render::kFrameCount || views == 0u || rowSet >= kTessyAtlasRowSets || (sun && frustumSrv.ptr == 0)) { return; }
@@ -354,7 +354,7 @@ void TessyAtlas::RecordTessyAtlasCull(GpuScene& scene, Renderer* renderer, ID3D1
     static constexpr std::uint32_t kFlagKeepRows = 1u, kFlagNoCull = 2u, kFlagClusterId = 4u, kFlagByRun = 8u, // the kernel's
                                    kFlagLevelId = 16u, kFlagOrdered = 32u, kFlagCameraCut = 64u, kFlagRectCull = 128u;
     AtlasCullCB c{};
-    c.gNumGroups = empty ? 0u : scene.numVirtualGroups_;
+    c.gNumGroups = empty ? 0u : scene.VirtualGroupCount();
     c.gFirstView = rowSet == 0u ? render::kShadowViewCascades : 0u; // the main rows by view slot, S7's by slot - cascades
     c.gNumViews = views;
     c.gRowSet = rowSet;
@@ -363,7 +363,7 @@ void TessyAtlas::RecordTessyAtlasCull(GpuScene& scene, Renderer* renderer, ID3D1
     // the SDSM partitions' planes are their own buffer's 0..
     c.gFrustumFirst = camera ? (byRun ? render::MaxShadowViews() : 0u) : sun ? 0u : render::kShadowViewCascades;
     c.gPlanes = sun ? 16u : 6u;
-    c.gSplit = sun ? GpuScene::kTessySunSplit : byRun ? std::max(dec.tessyCamSplit, 1u) : 1u;
+    c.gSplit = sun ? kTessySunSplit : byRun ? std::max(dec.tessyCamSplit, 1u) : 1u;
     if (sun)
     {
         c.gCounterAt[0] = kTessySunCounterOffset; c.gCounterAt[1] = kTessySunCounterOffset + 4u;

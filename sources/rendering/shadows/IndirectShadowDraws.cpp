@@ -455,8 +455,8 @@ bool IndirectShadowDraws::SdsmDrawReady(const GpuScene& scene) const
 bool IndirectShadowDraws::IndirectDrawReady(const GpuScene& scene) const
 {
     return indirectShadowMat_ && indirectShadowMat_->GetPipelineState() &&
-           scene.count_ > 0 && scene.numMeshGroups_ > 0 && !scene.groupMesh_.empty() &&
-           scene.Cull().IndirectArgs().Valid() && scene.Cull().VisibleList().Valid() && scene.instances_.Valid();
+           scene.CasterCount() > 0 && scene.MeshGroupCount() > 0 && !scene.GroupMeshes().empty() &&
+           scene.Cull().IndirectArgs().Valid() && scene.Cull().VisibleList().Valid() && scene.Inputs().instances.Valid();
 }
 
 bool IndirectShadowDraws::RecordIndirectShadowDraws(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
@@ -473,8 +473,8 @@ bool IndirectShadowDraws::RecordIndirectShadowDraws(GpuScene& scene, Renderer* r
     if (!sig) { return false; }
     // S5b: pass B's pair has cascade rows only, laid out exactly like the main pair's first rows.
     if (passB && (viewSlot >= render::CascadeHzb::kCascades || !scene.Cull().IndirectArgsB().Valid() || !scene.Cull().VisibleListB().Valid())) { return false; }
-    const GpuScene::UavRing& args = passB ? scene.Cull().IndirectArgsB() : scene.Cull().IndirectArgs();
-    const GpuScene::UavRing& list = passB ? scene.Cull().VisibleListB() : scene.Cull().VisibleList();
+    const render::FrameUavRing& args = passB ? scene.Cull().IndirectArgsB() : scene.Cull().IndirectArgs();
+    const render::FrameUavRing& list = passB ? scene.Cull().VisibleListB() : scene.Cull().VisibleList();
 
     // Bind the depth-only indirect PSO + root args: b1 = light viewProj, t0 = instance buffer
     // SRV for this frame's region. C2: with masked groups present, the masked PSO also reads
@@ -512,7 +512,7 @@ bool IndirectShadowDraws::RecordIndirectShadowDraws(GpuScene& scene, Renderer* r
 
     // Slot 1 = this frame's visible-list region as a per-instance stream; each draw's
     // StartInstanceLocation (baked by the cull) offsets into it.
-    const GpuScene::UavRing& visible = staticRows ? scene.Cull().StaticVisibleList() : list; // S7: the static rows' own list
+    const render::FrameUavRing& visible = staticRows ? scene.Cull().StaticVisibleList() : list; // S7: the static rows' own list
     D3D12_VERTEX_BUFFER_VIEW visVBV{};
     visVBV.BufferLocation = visible.buffer->GetGPUVirtualAddress() +
                             static_cast<UINT64>(f) * visible.regionBytes;
@@ -527,21 +527,21 @@ bool IndirectShadowDraws::RecordIndirectShadowDraws(GpuScene& scene, Renderer* r
         viewSlot - render::kShadowViewCascades < localCompactViews_)
     {
         D3D12_VERTEX_BUFFER_VIEW vbv{};
-        vbv.BufferLocation = scene.megaVB_.Get()->GetGPUVirtualAddress();
-        vbv.SizeInBytes = scene.megaVBBytes_;
-        vbv.StrideInBytes = scene.megaStride_;
+        vbv.BufferLocation = scene.MegaVertexBuffer()->GetGPUVirtualAddress();
+        vbv.SizeInBytes = scene.MegaVertexBytes();
+        vbv.StrideInBytes = scene.MegaStride();
         cl->IASetVertexBuffers(0, 1, &vbv);
         D3D12_INDEX_BUFFER_VIEW ibv{};
-        ibv.BufferLocation = scene.megaIB_.Get()->GetGPUVirtualAddress();
-        ibv.SizeInBytes = scene.megaIBBytes_;
-        ibv.Format = scene.megaIndexFormat_;
+        ibv.BufferLocation = scene.MegaIndexBuffer()->GetGPUVirtualAddress();
+        ibv.SizeInBytes = scene.MegaIndexBytes();
+        ibv.Format = scene.MegaIndexFormat();
         cl->IASetIndexBuffer(&ibv);
         const std::uint32_t local = viewSlot - render::kShadowViewCascades;
-        const GpuScene::UavRing& cargs = staticRows ? scene.Cull().LocalStaticArgs() : scene.Cull().LocalArgs();     // S7
-        const GpuScene::UavRing& ccounts = staticRows ? scene.Cull().LocalStaticCounts() : scene.Cull().LocalCounts();
-        renderer->ExecuteIndirect(cl, sig, scene.numVirtualGroups_, cargs.buffer.Get(),
+        const render::FrameUavRing& cargs = staticRows ? scene.Cull().LocalStaticArgs() : scene.Cull().LocalArgs();     // S7
+        const render::FrameUavRing& ccounts = staticRows ? scene.Cull().LocalStaticCounts() : scene.Cull().LocalCounts();
+        renderer->ExecuteIndirect(cl, sig, scene.VirtualGroupCount(), cargs.buffer.Get(),
             static_cast<UINT64>(f) * cargs.regionBytes +
-                static_cast<UINT64>(local) * scene.numVirtualGroups_ * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS),
+                static_cast<UINT64>(local) * scene.VirtualGroupCount() * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS),
             ccounts.buffer.Get(),
             static_cast<UINT64>(f) * ccounts.regionBytes + static_cast<UINT64>(local) * sizeof(std::uint32_t));
         // Tessy N4: the records tessy_atlas_cull_cs took out of these rows, as this view's surviving meshlets -- one
@@ -566,7 +566,7 @@ bool IndirectShadowDraws::RecordIndirectShadowDraws(GpuScene& scene, Renderer* r
                 tctx.constants[0] = { row, texels > 0.0f ? (tessy::g_vsmMsCull & 1u) : 0u, texelBits, texelBits };
                 (tml ? tml : tm)->Bind(cl, tctx, false);
                 renderer->ExecuteIndirect(cl, meshSig, 1, scene.Atlas().ArgsBuffer(),
-                    static_cast<UINT64>(f) * GpuScene::kTessyAtlasArgsRegionBytes + static_cast<UINT64>(row) * 12u, nullptr, 0);
+                    static_cast<UINT64>(f) * TessyAtlas::kTessyAtlasArgsRegionBytes + static_cast<UINT64>(row) * 12u, nullptr, 0);
             }
         }
         return true;
@@ -579,19 +579,19 @@ bool IndirectShadowDraws::RecordIndirectShadowDraws(GpuScene& scene, Renderer* r
     // in this frame are skipped on the CPU, so the kMaxShadowLods-fold of the group axis does NOT
     // become a kMaxShadowLods-fold of ExecuteIndirect calls — only groups whose instances actually
     // straddle two LODs cost a second draw.
-    for (std::uint32_t vg = 0; vg < scene.numVirtualGroups_; ++vg)
+    for (std::uint32_t vg = 0; vg < scene.VirtualGroupCount(); ++vg)
     {
         if (vg < vgCasterCount_.size() && vgCasterCount_[vg] == 0u) { continue; }
         const std::uint32_t g = vg / render::kMaxShadowLods;
         const std::uint32_t vgLod = vg % render::kMaxShadowLods;
-        const Mesh* mesh = (g < scene.groupMesh_.size()) ? scene.groupMesh_[g] : nullptr;
+        const Mesh* mesh = (g < scene.GroupMeshes().size()) ? scene.GroupMeshes()[g] : nullptr;
         if (!mesh) { continue; }
         ID3D12Resource* vb = mesh->GetVertexBufferResource();
         // The bucket's own LOD IS the receiver's LOD (UE's rule). GI groups have only LOD0 geometry
         // registered, so they stay there. No per-view term: viewLod_ is 0 for cascades by S3.6, and
         // the ranges the cull-clear seeded come from the same (group, lod) row, so IB and index
         // range can never disagree -- which is exactly how they used to.
-        const UINT groupLod = (g < scene.numStaticGroups_) ? mesh->ClampExplicitLod(vgLod) : 0u;
+        const UINT groupLod = (g < scene.StaticGroupCount()) ? mesh->ClampExplicitLod(vgLod) : 0u;
         ID3D12Resource* ib = mesh->GetLodIndexBufferResource(groupLod);
         if (!vb || !ib) { continue; }
 
@@ -616,7 +616,7 @@ bool IndirectShadowDraws::RecordIndirectShadowDraws(GpuScene& scene, Renderer* r
         // free no-op, so empty groups cost nothing beyond the binding. B3: the args carry the
         // group's submesh StartIndexLocation (seeded by the cull-clear from PerGroup).
         const UINT64 argOffset = argRegionBase +
-            static_cast<UINT64>(viewSlot * scene.numVirtualGroups_ + vg) * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS);
+            static_cast<UINT64>(viewSlot * scene.VirtualGroupCount() + vg) * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS);
         renderer->ExecuteIndirect(cl, sig, 1, args.buffer.Get(), argOffset, nullptr, 0);
     }
     return true;

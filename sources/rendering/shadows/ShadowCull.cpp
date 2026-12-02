@@ -239,12 +239,12 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
     scene.Atlas().ResetCullFrame(); // Tessy: no SDSM clusters (Main_SdsmCull's builder decides after this one), counters
                                     // not cleared, no cluster view for Main_DebugDraw
     if (!cullClearMat_ || !cullMat_) { return dec; }
-    if (scene.count_ == 0 || scene.numMeshGroups_ == 0) { return dec; }
+    if (scene.CasterCount() == 0 || scene.MeshGroupCount() == 0) { return dec; }
     // S9e: `--set shadow.cullValidate:1` -- the one-shot validation once more, at whatever the view is now.
-    if (render::g_shadowCullRevalidate && scene.validator_.Done())
+    if (render::g_shadowCullRevalidate && scene.Validator().Done())
     {
         render::g_shadowCullRevalidate = false;
-        scene.validator_.Restart();
+        scene.Validator().Restart();
     }
     // A6: this frame's GroupMask copy for the bindless masked PSO (heap indices change with
     // streaming swaps and fades). Main-thread builder, before any shadow pass records.
@@ -252,8 +252,8 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
     // A6: the merged G-buffer's static command part (VBV/IBV/SurfaceParams/LOD per command).
     scene.FillGBufferCommandsForFrame(ctx.renderer);
     if (!indirectArgs_.Valid() || !visibleList_.Valid() || !indirectCounts_.Valid()) { return dec; }
-    if (!scene.bounds_.Valid() || !viewFrustums_.Valid() || !scene.casterGroup_.Valid() || !scene.perGroup_.Valid() ||
-        !scene.perGroupVg_.Valid()) { return dec; }
+    if (!scene.Inputs().bounds.Valid() || !viewFrustums_.Valid() || !scene.Inputs().casterGroup.Valid() || !scene.Inputs().perGroup.Valid() ||
+        !scene.Inputs().perGroupVg.Valid()) { return dec; }
     if (!cullUavHeap_) { return dec; }
     if (ctx.renderer == nullptr || ctx.renderer->GetCurrentFrameIndex() >= render::kFrameCount) { return dec; }
     dec.active = true;
@@ -265,7 +265,7 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
     // proper is decided below with the same inputs; on the one frame the two could disagree
     // (readback allocation failed) the HZB stage merely sits out a frame.
     {
-        const bool readbackWanted = scene.validator_.Idle() && !scene.IsGiIndirectActive() &&
+        const bool readbackWanted = scene.Validator().Idle() && !scene.IsGiIndirectActive() &&
                                     ctx.renderer->GetTotalFrameNumber() > render::kFrameCount;
         dec.hzb = cascadeHzb_.Active() && HzbRingsValid() && cullPostMat_ != nullptr && !readbackWanted;
     }
@@ -273,8 +273,8 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
     // S4: the camera row -- Scene's decision for the frame, provided the camera rings exist and
     // this frame's tables put something in a bucket. Independent of the validation frame: the
     // camera row is validated against its own snapshot (see below).
-    dec.gbuffer = scene.Camera().CullRowReady() && scene.casterCam_.Valid() && scene.casterFade_.Valid() &&
-                  scene.numVirtualGroups_ > 0;
+    dec.gbuffer = scene.Camera().CullRowReady() && scene.Inputs().casterCam.Valid() && scene.Inputs().casterFade.Valid() &&
+                  scene.VirtualGroupCount() > 0;
     // S5: the camera candidates are also tested against last frame's pyramid when SceneRenderer
     // said the pyramids are live (SetCameraHzb), the post-cull PSO and the rings exist. A frame
     // with an invalid previous pyramid (cut, resize, first frame) still runs the three passes --
@@ -310,11 +310,11 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
         dec.localCompact = render::g_localShadowCompact && !render::VsmActive() && views > 0u &&
                            scene.Draws().LocalCompactReady() &&
                            localArgs_.Valid() && localCounts_.Valid() &&
-                           scene.MegaReady() && scene.megaVB_.Get() && scene.megaIB_.Get() && scene.GroupLodMegaSrv().ptr != 0;
+                           scene.MegaReady() && scene.MegaVertexBuffer() && scene.MegaIndexBuffer() && scene.GroupLodMegaSrv().ptr != 0;
         dec.localViews = dec.localCompact ? views : 0u;
         // Local-light plan S7: the local views' static casters in their own rows, for the shadow cache. Never on the
         // validation-readback frame (decided the same way below): the CPU reference counts every caster in one row.
-        const bool readbackWanted = scene.validator_.Idle() && !scene.IsGiIndirectActive() &&
+        const bool readbackWanted = scene.Validator().Idle() && !scene.IsGiIndirectActive() &&
                                     ctx.renderer->GetTotalFrameNumber() > render::kFrameCount;
         dec.localSplit = dec.localCompact && render::g_localShadowCache && !readbackWanted &&
                          staticArgs_.Valid() && staticVisibleList_.Valid() && localStaticArgs_.Valid() &&
@@ -397,15 +397,14 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
     // on the frames the descriptors are not up yet.
     {
         const UINT f = ctx.renderer->GetCurrentFrameIndex();
-        dec.useUnified = scene.instancesUnified_.Valid() && scene.boundsUnified_.Valid() && scene.unifiedSrvHeap_ &&
-                         scene.UnifiedInstanceSrv(f).ptr != 0 && scene.UnifiedBoundsSrv(f).ptr != 0;
+        dec.useUnified = scene.UnifiedReady(f);
     }
     if (dec.useUnified)
     {
         ctx.NextPoint();
         dec.unifiedCopy = ctx.usePoint ? *ctx.usePoint : 0u;
-        ctx.Use(scene.instancesUnified_.buffer.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
-        ctx.Use(scene.boundsUnified_.buffer.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
+        ctx.Use(scene.Inputs().instancesUnified.buffer.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
+        ctx.Use(scene.Inputs().boundsUnified.buffer.Get(), D3D12_RESOURCE_STATE_COPY_DEST);
 
         // The COPY_DEST -> UAV pair belongs to the GI SCATTER, which the body runs only when GI
         // folding is on. Registering it on `useUnified` alone compiled a point no request ever
@@ -419,8 +418,8 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
         {
             ctx.NextPoint();
             dec.giWrite = ctx.usePoint ? *ctx.usePoint : 0u;
-            ctx.Use(scene.instancesUnified_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-            ctx.Use(scene.boundsUnified_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            ctx.Use(scene.Inputs().instancesUnified.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            ctx.Use(scene.Inputs().boundsUnified.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
 
             // GI scatter reads each folded object's own instance buffer — resource identity is
             // per-object (census category D). The filtering happens ONCE, here: `giCasterIdx` is
@@ -428,9 +427,9 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
             // cannot skip different entries.
             ctx.NextPoint();
             dec.giRead = ctx.usePoint ? *ctx.usePoint : 0u;
-            for (std::size_t i = 0; i < scene.giCasters_.size(); ++i)
+            for (std::size_t i = 0; i < scene.Inputs().giCasters.size(); ++i)
             {
-                const GpuScene::GiCaster& gc = scene.giCasters_[i];
+                const GpuScene::GiCaster& gc = scene.Inputs().giCasters[i];
                 if (!gc.obj || gc.count == 0) { continue; }
                 ID3D12Resource* giBuf = gc.obj->GetInstanceCasterResource();
                 if (!giBuf || gc.obj->GetInstanceCasterSrv().ptr == 0) { continue; }
@@ -453,7 +452,7 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
             dec.giRestore = ctx.usePoint ? *ctx.usePoint : 0u;
             for (std::uint16_t i : dec.giCasterIdx)
             {
-                ID3D12Resource* giBuf = scene.giCasters_[i].obj->GetInstanceCasterResource();
+                ID3D12Resource* giBuf = scene.Inputs().giCasters[i].obj->GetInstanceCasterResource();
                 ctx.Use(giBuf, ctx.renderer->GetCanonicalState(giBuf));
             }
         }
@@ -462,8 +461,8 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
         dec.unifiedRead = ctx.usePoint ? *ctx.usePoint : 0u;
         // The instances rest PIXEL | NON_PIXEL (kInstancesReadState): the indirect G-buffer's PIXEL shader reads its
         // material values out of them by caster id (gbuffer_indirect.hlsl), the shadow / G-buffer VS and the culls the rest.
-        ctx.Use(scene.instancesUnified_.buffer.Get(), GpuScene::kInstancesReadState);
-        ctx.Use(scene.boundsUnified_.buffer.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        ctx.Use(scene.Inputs().instancesUnified.buffer.Get(), GpuScene::kInstancesReadState);
+        ctx.Use(scene.Inputs().boundsUnified.buffer.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     }
 
     // Step 4 validation (temporary, one-shot after warmup): snapshot the inputs so a CPU cull can
@@ -474,14 +473,14 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
     // ALL of it happens here, not in the body: the readback buffer's allocation is what decides
     // whether the copy can run at all, and deciding that mid-record meant a declared COPY_SOURCE
     // point could go unemitted. The snapshot fields are cross-frame state, which the builder owns.
-    dec.readback = scene.validator_.Idle() && !dec.giOn &&
+    dec.readback = scene.Validator().Idle() && !dec.giOn &&
                    ctx.renderer->GetTotalFrameNumber() > render::kFrameCount;
     if (dec.readback)
     {
         // S4: the camera row rides behind the shadow rows in the same readback; S5: the counters
         // behind that (the deferred entries the camera row is short by).
-        scene.validator_.EnsureReadback(ctx.renderer->GetDevice(), indirectArgs_.regionBytes + scene.Camera().CamArgs().regionBytes + kHzbStatsBytes);
-        dec.readback = scene.validator_.Readback() != nullptr;
+        scene.Validator().EnsureReadback(ctx.renderer->GetDevice(), indirectArgs_.regionBytes + scene.Camera().CamArgs().regionBytes + kHzbStatsBytes);
+        dec.readback = scene.Validator().Readback() != nullptr;
     }
     if (dec.readback)
     {
@@ -489,11 +488,11 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
         // LOD), so a view's row is numVirtualGroups_ entries wide. Reading it as numMeshGroups_
         // (the pre-S3.6 layout) folded view v's LOD buckets into reader rows 4v..4v+3 and reported
         // every view as a mismatch -- which is what this validator did from S3.6 until 2026-09-03.
-        scene.validator_.Arm({ .bounds = scene.cpuBounds_, .frustums = cpuViewFrustums_, .localCamPos = dec.localCamPos,
-                         .localRadiusSq = dec.localRadiusSq, .giFirst = scene.staticCount_, .camOn = dec.gbuffer,
-                         .camHzbOn = dec.camHzb, .cam = scene.casterCamCpu_, .fade = scene.casterFadeCpu_,
-                         .camGroups = scene.numVirtualGroups_, .casters = dec.giOn ? scene.count_ : scene.staticCount_,
-                         .views = activeViews_, .groups = scene.numVirtualGroups_,
+        scene.Validator().Arm({ .bounds = scene.Inputs().cpuBounds, .frustums = cpuViewFrustums_, .localCamPos = dec.localCamPos,
+                         .localRadiusSq = dec.localRadiusSq, .giFirst = scene.StaticCasterCount(), .camOn = dec.gbuffer,
+                         .camHzbOn = dec.camHzb, .cam = scene.Inputs().casterCamCpu, .fade = scene.Inputs().casterFadeCpu,
+                         .camGroups = scene.VirtualGroupCount(), .casters = dec.giOn ? scene.CasterCount() : scene.StaticCasterCount(),
+                         .views = activeViews_, .groups = scene.VirtualGroupCount(),
                          .frame = ctx.renderer->GetTotalFrameNumber() });
         ctx.NextPoint();
         dec.valCopy = ctx.usePoint ? *ctx.usePoint : 0u;
@@ -547,13 +546,13 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
     // Plan S9: only the views in use (VSM's prefix + the occupied extra local slots); the rows past it stay stale and
     // nothing draws from them. 142 rows cleared and tested every frame cost wind_test's cull +61 us for 3 lamps.
     const std::uint32_t numViews = activeViews_;
-    const std::uint32_t numGroups = scene.numVirtualGroups_; // S3.6: args are per (view, VIRTUAL group)
+    const std::uint32_t numGroups = scene.VirtualGroupCount(); // S3.6: args are per (view, VIRTUAL group)
     // Step 4 (GI→VSM): when the GI folding path is active this frame, the cull covers ALL count_
     // casters (the scatter below fills the GI region first); otherwise only the static Nstatic (GI
     // dormant, drawn by the retained CPU tail). numCasters is also the per-view visible-list stride
     // the clear/cull/draw all agree on — Nstatic keeps the static-only layout byte-identical.
     const bool giOn = dec.giOn;
-    const std::uint32_t numCasters = giOn ? scene.count_ : scene.staticCount_;
+    const std::uint32_t numCasters = giOn ? scene.CasterCount() : scene.StaticCasterCount();
 
     // The cull outputs must be UNORDERED_ACCESS before the dispatches (created COMMON, or left
     // COPY_SOURCE by a prior validation frame).
@@ -570,16 +569,16 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
     if (dec.useUnified)
     {
         renderer->EmitPoint(cl, dec.unifiedCopy);
-        if (scene.staticCount_ > 0)
+        if (scene.StaticCasterCount() > 0)
         {
-            const UINT64 instSrc = static_cast<UINT64>(f) * scene.instances_.capacity * scene.instances_.stride;
-            const UINT64 boundSrc = static_cast<UINT64>(f) * scene.bounds_.capacity * scene.bounds_.stride;
-            cl->CopyBufferRegion(scene.instancesUnified_.buffer.Get(), static_cast<UINT64>(f) * scene.instancesUnified_.regionBytes,
-                                 scene.instances_.buffer.Get(), instSrc,
-                                 static_cast<UINT64>(scene.staticCount_) * sizeof(render::InstancePerObject));
-            cl->CopyBufferRegion(scene.boundsUnified_.buffer.Get(), static_cast<UINT64>(f) * scene.boundsUnified_.regionBytes,
-                                 scene.bounds_.buffer.Get(), boundSrc,
-                                 static_cast<UINT64>(scene.staticCount_) * sizeof(render::CasterBounds));
+            const UINT64 instSrc = static_cast<UINT64>(f) * scene.Inputs().instances.capacity * scene.Inputs().instances.stride;
+            const UINT64 boundSrc = static_cast<UINT64>(f) * scene.Inputs().bounds.capacity * scene.Inputs().bounds.stride;
+            cl->CopyBufferRegion(scene.Inputs().instancesUnified.buffer.Get(), static_cast<UINT64>(f) * scene.Inputs().instancesUnified.regionBytes,
+                                 scene.Inputs().instances.buffer.Get(), instSrc,
+                                 static_cast<UINT64>(scene.StaticCasterCount()) * sizeof(render::InstancePerObject));
+            cl->CopyBufferRegion(scene.Inputs().boundsUnified.buffer.Get(), static_cast<UINT64>(f) * scene.Inputs().boundsUnified.regionBytes,
+                                 scene.Inputs().bounds.buffer.Get(), boundSrc,
+                                 static_cast<UINT64>(scene.StaticCasterCount()) * sizeof(render::CasterBounds));
         }
 
         // Step 4: scatter each folded GI object's per-instance transforms into the unified GI region
@@ -609,7 +608,7 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
             bool giReadEmitted = false;
             for (std::uint16_t idx : dec.giCasterIdx)
             {
-                const GpuScene::GiCaster& gc = scene.giCasters_[idx];
+                const GpuScene::GiCaster& gc = scene.Inputs().giCasters[idx];
                 ID3D12Resource* giBuf = gc.obj->GetInstanceCasterResource();
                 const D3D12_CPU_DESCRIPTOR_HANDLE giSrv = gc.obj->GetInstanceCasterSrv();
                 // Fold in the object's model matrix so the stored world matches gbuffer_inst_csm's
@@ -650,8 +649,8 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
                     gc.count, 1,
                     nullptr); // GI objects write disjoint id ranges -> no inter-dispatch barrier
             }
-            renderer->UAVBarrier(cl, scene.instancesUnified_.buffer.Get());
-            renderer->UAVBarrier(cl, scene.boundsUnified_.buffer.Get());
+            renderer->UAVBarrier(cl, scene.Inputs().instancesUnified.buffer.Get());
+            renderer->UAVBarrier(cl, scene.Inputs().boundsUnified.buffer.Get());
 
             // The hand-back the builder declared, for the same objects. The scatter is done with
             // these buffers here; leaving them in the state IT wanted made the resting state
@@ -675,7 +674,7 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
     };
     ShadowCullCB cullCB = clearCB(numViews, camView);
     cullCB.gLocalSplit = dec.localSplit ? 1u : 0u;
-    cullCB.gGiFirst = scene.staticCount_; // S9e: casters past it are GI (UploadCasterLods' isGi)
+    cullCB.gGiFirst = scene.StaticCasterCount(); // S9e: casters past it are GI (UploadCasterLods' isGi)
     cullCB.gLocalCam = Math::float4(dec.localCamPos, dec.localRadiusSq);
     std::memcpy(cullCB.gWindRigid, dec.localWindRigid.data(), sizeof(cullCB.gWindRigid));
     auto writeCB = [&](std::uint8_t* dst) { std::memcpy(dst, &cullCB, sizeof(cullCB)); };
@@ -697,7 +696,7 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
     // Clear/init the per-(view, VIRTUAL group) indirect args + per-view draw counts. Reads perGroupVg_:
     // ranges are per (mesh group, receiver LOD) and therefore VIEW-INDEPENDENT (S3.6).
     RecordComputeDispatch(renderer, cl, cullClearMat_.get(), cbSize, writeCB,
-        { scene.perGroupVg_.Srv(f) },
+        { scene.Inputs().perGroupVg.Srv(f) },
         { cullUav_[f], cullUav_[2 * render::kFrameCount + f], deferredCountUav() },
         noSampler,
         numGroups, numViews, // R17.7: groups x view rows (one row of both passed 65535 thread groups)
@@ -710,7 +709,7 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
         const std::uint32_t localRows = dec.localViews;
         auto writeCBS = [&](std::uint8_t* dst) { const ShadowCullCB c = clearCB(localRows, 0u); std::memcpy(dst, &c, sizeof(c)); };
         RecordComputeDispatch(renderer, cl, cullClearMat_.get(), cbSize, writeCBS,
-            { scene.perGroupVg_.Srv(f) },
+            { scene.Inputs().perGroupVg.Srv(f) },
             { cullUav_[16 * render::kFrameCount + f], cullUav_[2 * render::kFrameCount + f], deferredCountUav() },
             noSampler,
             numGroups, localRows,
@@ -724,7 +723,7 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
         const std::uint32_t hzbViews = render::CascadeHzb::kCascades;
         auto writeCBB = [&](std::uint8_t* dst) { const ShadowCullCB c = clearCB(hzbViews, 0u); std::memcpy(dst, &c, sizeof(c)); };
         RecordComputeDispatch(renderer, cl, cullClearMat_.get(), cbSize, writeCBB,
-            { scene.perGroupVg_.Srv(f) },
+            { scene.Inputs().perGroupVg.Srv(f) },
             { cullUav_[5 * render::kFrameCount + f], cullUav_[2 * render::kFrameCount + f], deferredCountUav() },
             noSampler,
             numGroups, hzbViews,
@@ -760,9 +759,9 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
     camHzb.gCamHzbOn = dec.camHzb ? 1u : 0u;
     // S4: the camera tables of the cull (t9..t11, u4/u5); placeholders on a frame without the
     // camera row (the shader never reads them then, the table just may not have holes).
-    const D3D12_CPU_DESCRIPTOR_HANDLE camGroupSrv = (dec.gbuffer && scene.Camera().PerGroupVgCam().Valid()) ? scene.Camera().PerGroupVgCam().Srv(f) : scene.perGroupVg_.Srv(f);
-    const D3D12_CPU_DESCRIPTOR_HANDLE camFlagSrv = (dec.gbuffer && scene.casterCam_.Valid()) ? scene.casterCam_.Srv(f) : scene.casterGroup_.Srv(0);
-    const D3D12_CPU_DESCRIPTOR_HANDLE camFadeSrv = (dec.gbuffer && scene.casterFade_.Valid()) ? scene.casterFade_.Srv(f) : scene.casterGroup_.Srv(0);
+    const D3D12_CPU_DESCRIPTOR_HANDLE camGroupSrv = (dec.gbuffer && scene.Camera().PerGroupVgCam().Valid()) ? scene.Camera().PerGroupVgCam().Srv(f) : scene.Inputs().perGroupVg.Srv(f);
+    const D3D12_CPU_DESCRIPTOR_HANDLE camFlagSrv = (dec.gbuffer && scene.Inputs().casterCam.Valid()) ? scene.Inputs().casterCam.Srv(f) : scene.Inputs().casterGroup.Srv(0);
+    const D3D12_CPU_DESCRIPTOR_HANDLE camFadeSrv = (dec.gbuffer && scene.Inputs().casterFade.Valid()) ? scene.Inputs().casterFade.Srv(f) : scene.Inputs().casterGroup.Srv(0);
 
     // Cull: frustum-test every caster into the visible list + InstanceCounts. Reads bounds from the
     // unified buffer (Step 2) when built, else the upload ring (fallback). S5b: two constant
@@ -783,7 +782,7 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
             rc.cbv[0] = cb0.gpu;
             rc.cbv[1] = cb1.gpu;
             rc.cbv[2] = cb2.gpu;
-            rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), viewFrustums_.Srv(f), scene.casterGroup_.Srv(0), scene.perGroupVg_.Srv(f),
+            rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), viewFrustums_.Srv(f), scene.Inputs().casterGroup.Srv(0), scene.Inputs().perGroupVg.Srv(f),
                                                           scene.CasterLodSrv(f), hzbSrv[0], hzbSrv[1], hzbSrv[2], hzbSrv[3],
                                                           camGroupSrv, camFlagSrv, camFadeSrv, camHzbPrevSrv }).gpu;
             rc.uavTable[0] = renderer->StageSrvUavTable({ cullUav_[f], cullUav_[render::kFrameCount + f],
@@ -825,7 +824,7 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
         GPU_SCOPE(cl, ProfilerScopes::kTessyCameraCull);
         renderer->UAVBarrier(cl, scene.Camera().CamArgs().buffer.Get());
         renderer->UAVBarrier(cl, scene.Camera().CamVisibleList().buffer.Get());
-        scene.Atlas().RecordTessyAtlasCull(scene, renderer, cl, dec, GpuScene::kTessyCameraRowSet);
+        scene.Atlas().RecordTessyAtlasCull(scene, renderer, cl, dec, TessyAtlas::kTessyCameraRowSet);
     }
     if (dec.localCompact)
     {
@@ -863,17 +862,17 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
     if (dec.readback)
     {
         renderer->EmitPoint(cl, dec.valCopy);
-        cl->CopyBufferRegion(scene.validator_.Readback(), 0, indirectArgs_.buffer.Get(),
+        cl->CopyBufferRegion(scene.Validator().Readback(), 0, indirectArgs_.buffer.Get(),
                              static_cast<UINT64>(f) * indirectArgs_.regionBytes, indirectArgs_.regionBytes);
         if (dec.gbuffer)
         {
-            cl->CopyBufferRegion(scene.validator_.Readback(), indirectArgs_.regionBytes, scene.Camera().CamArgs().buffer.Get(),
+            cl->CopyBufferRegion(scene.Validator().Readback(), indirectArgs_.regionBytes, scene.Camera().CamArgs().buffer.Get(),
                                  static_cast<UINT64>(f) * scene.Camera().CamArgs().regionBytes, scene.Camera().CamArgs().regionBytes);
         }
         // S5: the counters as the main cull left them -- [9] is what the camera row is short by.
         if (dec.camHzb)
         {
-            cl->CopyBufferRegion(scene.validator_.Readback(), indirectArgs_.regionBytes + scene.Camera().CamArgs().regionBytes, deferredCount_.buffer.Get(),
+            cl->CopyBufferRegion(scene.Validator().Readback(), indirectArgs_.regionBytes + scene.Camera().CamArgs().regionBytes, deferredCount_.buffer.Get(),
                                  static_cast<UINT64>(f) * deferredCount_.regionBytes, kHzbStatsBytes);
         }
     }
@@ -900,7 +899,7 @@ ShadowCull::DirectionalCullDecisions ShadowCull::PrepareDirectionalCullPass(GpuS
     scene.Atlas().ClearSunFrame(); // Main_SdsmShadow reads it whatever this pass decides
     if (!ctx.renderer || planeSrv.ptr == 0 || views == 0) { return dec; }
     if (ctx.renderer->GetCurrentFrameIndex() >= render::kFrameCount) { return dec; }
-    if (!cullClearMat_ || !cullMat_ || scene.numVirtualGroups_ == 0 || !scene.Draws().IndirectDrawReady(scene)) { return dec; }
+    if (!cullClearMat_ || !cullMat_ || scene.VirtualGroupCount() == 0 || !scene.Draws().IndirectDrawReady(scene)) { return dec; }
     if (!indirectArgs_.Valid() || !visibleList_.Valid() || !indirectCounts_.Valid()) { return dec; }
     dec.active = true;
     dec.views = views;
@@ -964,7 +963,7 @@ void ShadowCull::RecordSdsmCullPost(GpuScene& scene, Renderer* renderer, ID3D12G
     if (!renderer || !cl || !dec.active || hzbCB == 0) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
     const std::uint32_t numCasters = cullCastersThisFrame_;
-    const std::uint32_t numGroups = scene.numVirtualGroups_;
+    const std::uint32_t numGroups = scene.VirtualGroupCount();
     const std::uint32_t hzbViews = render::CascadeHzb::kCascades;
 
     renderer->EmitPoint(cl, dec.base);
@@ -984,7 +983,7 @@ void ShadowCull::RecordSdsmCullPost(GpuScene& scene, Renderer* renderer, ID3D12G
             // b1 is the GPU-WRITTEN block: this frame's partition matrices, already z-flipped by
             // the analyze. shadow_cull_post_cs.hlsl cannot tell it from a CPU upload.
             rc.cbv[1] = hzbCB;
-            rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), scene.casterGroup_.Srv(0), scene.perGroupVg_.Srv(f), scene.CasterLodSrv(f),
+            rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), scene.Inputs().casterGroup.Srv(0), scene.Inputs().perGroupVg.Srv(f), scene.CasterLodSrv(f),
                                                           cascadeHzb_.Srv(0), cascadeHzb_.Srv(1), cascadeHzb_.Srv(2), cascadeHzb_.Srv(3) }).gpu;
             rc.uavTable[0] = renderer->StageSrvUavTable({ cullUav_[5 * render::kFrameCount + f], cullUav_[6 * render::kFrameCount + f],
                                                           cullUav_[3 * render::kFrameCount + f], cullUav_[4 * render::kFrameCount + f] }).gpu;
@@ -1011,7 +1010,7 @@ void ShadowCull::RecordDirectionalCull(GpuScene& scene, Renderer* renderer, ID3D
     const UINT f = renderer->GetCurrentFrameIndex();
     if (f >= render::kFrameCount) { return; }
 
-    const std::uint32_t numGroups = scene.numVirtualGroups_;
+    const std::uint32_t numGroups = scene.VirtualGroupCount();
     // The SAME caster set the main cull walked this frame: the two must agree, or a row cleared
     // with one stride and filled with another puts a caster id in another group's slice.
     const std::uint32_t numCasters = cullCastersThisFrame_;
@@ -1058,7 +1057,7 @@ void ShadowCull::RecordDirectionalCull(GpuScene& scene, Renderer* renderer, ID3D
     // It also re-zeroes DeferredCount[0..views), the CASCADE counters; the camera's ([8]..[10])
     // are past that and untouched, which is what keeps the camera HZB path intact.
     RecordComputeDispatch(renderer, cl, cullClearMat_.get(), cbSize, writeCB,
-        { scene.perGroupVg_.Srv(f) },
+        { scene.Inputs().perGroupVg.Srv(f) },
         { cullUav_[f], cullUav_[2 * render::kFrameCount + f], deferredCountUav },
         noSampler,
         numGroups, dec.views,
@@ -1107,11 +1106,11 @@ void ShadowCull::RecordDirectionalCull(GpuScene& scene, Renderer* renderer, ID3D
         // t1 is THE difference from the main cull: the planes Main_SdsmAnalyze wrote, instead of
         // the CPU ring. The camera tables stand in with any valid descriptor (the shader reads
         // none of them here); t5..t8 are the real tile pyramids when the occlusion test is on.
-        rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), dec.planeSrv, scene.casterGroup_.Srv(0),
-                                                      scene.perGroupVg_.Srv(f), scene.CasterLodSrv(f),
+        rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), dec.planeSrv, scene.Inputs().casterGroup.Srv(0),
+                                                      scene.Inputs().perGroupVg.Srv(f), scene.CasterLodSrv(f),
                                                       pyramid(0), pyramid(1), pyramid(2), pyramid(3),
-                                                      scene.perGroupVg_.Srv(f), scene.casterGroup_.Srv(0),
-                                                      scene.casterGroup_.Srv(0), stand }).gpu;
+                                                      scene.Inputs().perGroupVg.Srv(f), scene.Inputs().casterGroup.Srv(0),
+                                                      scene.Inputs().casterGroup.Srv(0), stand }).gpu;
         rc.uavTable[0] = renderer->StageSrvUavTable({ cullUav_[f], cullUav_[render::kFrameCount + f],
                                                       cullUav_[3 * render::kFrameCount + f], deferredCountUav,
                                                       cullUav_[7 * render::kFrameCount + f],
@@ -1137,7 +1136,7 @@ void ShadowCull::RecordCullPost(GpuScene& scene, Renderer* renderer, ID3D12Graph
     if (!renderer || !cl || !dec.active) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
     const std::uint32_t numCasters = cullCastersThisFrame_;
-    const std::uint32_t numGroups = scene.numVirtualGroups_;
+    const std::uint32_t numGroups = scene.VirtualGroupCount();
     const std::uint32_t hzbViews = render::CascadeHzb::kCascades;
 
     renderer->EmitPoint(cl, dec.base);
@@ -1158,7 +1157,7 @@ void ShadowCull::RecordCullPost(GpuScene& scene, Renderer* renderer, ID3D12Graph
             RenderContext& rc = h.ref();
             rc.cbv[0] = cb0.gpu;
             rc.cbv[1] = cb1.gpu;
-            rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), scene.casterGroup_.Srv(0), scene.perGroupVg_.Srv(f), scene.CasterLodSrv(f),
+            rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), scene.Inputs().casterGroup.Srv(0), scene.Inputs().perGroupVg.Srv(f), scene.CasterLodSrv(f),
                                                           cascadeHzb_.Srv(0), cascadeHzb_.Srv(1), cascadeHzb_.Srv(2), cascadeHzb_.Srv(3) }).gpu;
             rc.uavTable[0] = renderer->StageSrvUavTable({ cullUav_[5 * render::kFrameCount + f], cullUav_[6 * render::kFrameCount + f],
                                                           cullUav_[3 * render::kFrameCount + f], cullUav_[4 * render::kFrameCount + f] }).gpu;

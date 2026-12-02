@@ -41,6 +41,15 @@ public:
     static constexpr UINT64 kTessyCamClassicCountOffset = (static_cast<UINT64>(kTessyAtlasRows) * 12u + 15u) & ~UINT64{ 15u };
     static constexpr UINT64 kTessyAtlasArgsRegionBytes =
         kTessyCamClassicCountOffset + ((static_cast<UINT64>(render::kShadowViewCeiling) * 4u + 15u) & ~UINT64{ 15u });
+    // R19.7 (were GpuScene's): row set 2 is the camera's (the cluster view, N5's G-buffer), row set 3 the SDSM partitions'.
+    static constexpr std::uint32_t kTessyCameraRowSet = 2u;
+    static constexpr std::uint32_t kTessySunRowSet = 3u;
+    // A partition's virtual groups are shared out over this many 256-thread groups (vg % split), each with its own run and
+    // its own DispatchMesh: one 1024-thread group a partition left the GPU nearly idle -- 0.05 ms of cull on the grove for
+    // 6 k tests, as much as the clusters saved the draw.
+    static constexpr std::uint32_t kTessySunSplit = 16u;
+    // (a partition is a cascade tile: render::sdsm::kMaxPartitions == CascadeHzb::kCascades)
+    static_assert(render::CascadeHzb::kCascades * kTessySunSplit <= render::kShadowViewCeiling, "the SDSM runs fit the row set");
 
     // GPU-idle, once (after the cluster tables' upload): the buffers, fixed sizes, one region a frame, and their heap.
     void EnsureResources(ID3D12Device* dev, ResourceDeclarations decls);

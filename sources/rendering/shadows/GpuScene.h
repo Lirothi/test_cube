@@ -60,10 +60,6 @@ class Mesh;
 // from the active shadow views.
 class GpuScene
 {
-    friend class ShadowCull; // R19.7 diff 1: its binders still reach the scene's state directly (diff 2: accessors)
-    friend class CameraIndirectGBuffer; // R19.7 diff 1: its binders still reach the scene's state directly (diff 2: accessors)
-    friend class TessyAtlas; // R19.7 diff 1: its binders still reach the scene's state directly (diff 2: accessors)
-    friend class IndirectShadowDraws; // R19.7 diff 1: its binders still reach the scene's state directly (diff 2: accessors)
 public:
     // R19.7: the member types themselves. A pass calls the type directly; a binder takes this scene first
     // (`gpu.Cull().RecordCull(gpu, renderer, cl, dec)`).
@@ -76,6 +72,55 @@ public:
     TessyAtlas& Atlas() { return tessyAtlas_; }
     const TessyAtlas& Atlas() const { return tessyAtlas_; }
     const TessyClusterTables& Tables() const { return tessyTables_; }
+    ShadowCullValidator& Validator() { return validator_; }
+
+    // GI→VSM (Step 3): one entry per folded GPU-instanced caster. The scatter compute (Step 4)
+    // walks this to write each GI object's instances into the unified buffers' GI id sub-range
+    // [giBase, giBase+count). aabbCenter/aabbExtent are the mesh-LOCAL AABB (world AABB per instance
+    // is derived on the GPU). `obj` is refreshed every Rebuild (lifetime = the scene's object list).
+    struct GiCaster
+    {
+        RenderableObjectBase* obj = nullptr;
+        std::uint32_t         giBase = 0;   // first caster id of this object's instances
+        std::uint32_t         count = 0;    // instance count
+        DirectX::XMFLOAT4     aabbCenter{}; // mesh-local AABB center
+        DirectX::XMFLOAT4     aabbExtent{}; // mesh-local AABB half-extents
+    };
+    // R19.7: what the member types read of the scene -- the rings they bind and the CPU tables they walk, read-only.
+    struct InputRefs
+    {
+        const render::FrameRing& instances;        // per-caster InstancePerObject
+        const render::FrameRing& bounds;           // per-caster CasterBounds
+        const render::FrameRing& casterGroup;      // per-caster mesh-group id, region 0
+        const render::FrameRing& perGroup;         // per-group {base, indexCount, startIndex, 0}, region 0
+        const render::FrameRing& perGroupVg;       // per virtual group, per frame
+        const render::FrameRing& casterCam;        // per frame: bit0 eligible, bit1 skip
+        const render::FrameRing& casterFade;       // per frame: the crossfade weight
+        const render::FrameUavRing& instancesUnified;
+        const render::FrameUavRing& boundsUnified;
+        const std::vector<CameraIndirectGBuffer::GroupGbuf>& groupGbuf; // per static group, the first object's material
+        const std::vector<GiCaster>& giCasters;    // the folded GPU-instanced objects
+        const std::vector<render::CasterBounds>& cpuBounds; // the validator's CPU reference
+        const std::vector<std::uint32_t>& casterCamCpu;
+        const std::vector<float>& casterFadeCpu;
+    };
+    InputRefs Inputs() const
+    {
+        return { instances_, bounds_, casterGroup_, perGroup_, perGroupVg_, casterCam_, casterFade_, instancesUnified_,
+                 boundsUnified_, groupGbuf_, giCasters_, cpuBounds_, casterCamCpu_, casterFadeCpu_ };
+    }
+    std::uint32_t StaticCasterCount() const { return staticCount_; } // the casters below the folded GI range
+    // The unified instance buffer's read (and resting) state: the shadow / G-buffer vertex shaders and the culls read it, and
+    // the indirect G-buffer's pixel shader its material values (gbuffer_indirect.hlsl, 2026-10-23). A member since R8.3: the
+    // cull (ShadowCull.cpp since R19.7) and the rebuild (GpuScene.cpp) both read it.
+    static constexpr D3D12_RESOURCE_STATES kInstancesReadState =
+        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    // The unified mirrors and this frame's SRVs onto them exist (the cull copies, scatters into and reads them).
+    bool UnifiedReady(UINT f) const
+    {
+        return instancesUnified_.Valid() && boundsUnified_.Valid() && unifiedSrvHeap_ && UnifiedInstanceSrv(f).ptr != 0 &&
+               UnifiedBoundsSrv(f).ptr != 0;
+    }
 
     // Full (re)build of the per-caster buffers for a caster set — call at level load, under
     // GPU idle. Assigns caster ids = enumeration order over `objects` (shadow casters only).
@@ -172,7 +217,7 @@ public:
     {
         return cull_.SetSdsmHzbViews(renderer, frameNumber, wantOn, contentRes, draws_.IndirectDrawReady(*this));
     }
-    static constexpr std::uint32_t TessyAtlasRowSetCap() { return kTessyAtlasRowSetCap; }
+    static constexpr std::uint32_t TessyAtlasRowSetCap() { return TessyAtlas::kTessyAtlasRowSetCap; }
 
     // Step 4 (temporary): once, a few frames after the cull first runs, read back the GPU
     // InstanceCounts and compare per-view totals against a CPU frustum cull of the same
@@ -375,11 +420,6 @@ public:
     D3D12_CPU_DESCRIPTOR_HANDLE TessyDagSphereSrv() const { return TessySrv(10); }   // StructuredBuffer<float4> per mesh group
 
 private:
-    // The unified instance buffer's read (and resting) state: the shadow / G-buffer vertex shaders and the culls read it, and
-    // the indirect G-buffer's pixel shader its material values (gbuffer_indirect.hlsl, 2026-10-23). A member since R8.3: the
-    // cull (ShadowCull.cpp since R19.7) and the rebuild (GpuScene.cpp) both read it.
-    static constexpr D3D12_RESOURCE_STATES kInstancesReadState =
-        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
     // R19.3.0: the two ring kinds are render::FrameRing / FrameUavRing (FrameRings.h); the names stay.
     using Ring = render::FrameRing;
     using UavRing = render::FrameUavRing;
@@ -485,34 +525,9 @@ private:
     std::vector<std::uint32_t> casterGroupCpu_; // caster -> REAL group id (Rebuild's mapping, kept)
                          // static, region 0. Seeds the cull-clear args with each view's LOD (Legacy + Rung0).
 
-    // ---- Tessy N4 (docs/tessy_plan.md): the atlas views' clusters -- the layout is TessyAtlas's (R19.2b) ----
-    static constexpr std::uint32_t kTessyAtlasRowSets = TessyAtlas::kTessyAtlasRowSets;
-    static constexpr std::uint32_t kTessyAtlasRowSetCap = TessyAtlas::kTessyAtlasRowSetCap;
-    static constexpr std::uint32_t kTessyAtlasRecordCap = TessyAtlas::kTessyAtlasRecordCap;
-    static constexpr std::uint32_t kTessyAtlasRows = TessyAtlas::kTessyAtlasRows;
-    static constexpr UINT64 kTessyCamClassicCountOffset = TessyAtlas::kTessyCamClassicCountOffset;
-    static constexpr UINT64 kTessyAtlasArgsRegionBytes = TessyAtlas::kTessyAtlasArgsRegionBytes;
-    static constexpr std::uint32_t kTessyCameraRowSet = 2u;
-    static constexpr std::uint32_t kTessySunRowSet = 3u;
-    // A partition's virtual groups are shared out over this many 256-thread groups (vg % split), each with its own run and
-    // its own DispatchMesh: one 1024-thread group a partition left the GPU nearly idle -- 0.05 ms of cull on the grove for
-    // 6 k tests, as much as the clusters saved the draw.
-    static constexpr std::uint32_t kTessySunSplit = 16u;
-    // (a partition is a cascade tile: render::sdsm::kMaxPartitions == CascadeHzb::kCascades)
-    static_assert(render::CascadeHzb::kCascades * kTessySunSplit <= render::kShadowViewCeiling, "the SDSM runs fit the row set");
-    // R19.2b: the atlas's counter layout and descriptor counts are TessyAtlas's (TessyAtlas.h).
-    static constexpr UINT kTessyCamRunDoneOffset = TessyAtlas::kTessyCamRunDoneOffset;
-    static constexpr std::uint32_t kTessyCamRunsMax = TessyAtlas::kTessyCamRunsMax;
-    static constexpr std::uint32_t kTessyCamSplitMax = TessyAtlas::kTessyCamSplitMax;
-    static constexpr UINT kTessyAtlasCounterBytes = TessyAtlas::kTessyAtlasCounterBytes;
-    static constexpr UINT kTessySunCounterOffset = TessyAtlas::kTessySunCounterOffset;
-    static constexpr UINT kTessySunCounterBytes = TessyAtlas::kTessySunCounterBytes;
-    static constexpr UINT kTessyRectCulledOffset = TessyAtlas::kTessyRectCulledOffset;
-    static constexpr UINT kTessyAtlasDescriptorsPerFrame = TessyAtlas::kTessyAtlasDescriptorsPerFrame;
-    static constexpr std::uint32_t kTessyCamDeferCap = TessyAtlas::kTessyCamDeferCap;
     TessyAtlas tessyAtlas_; // R19.2b: the atlas's buffers, heap, materials, the frame's decisions, the stats readback
     CameraIndirectGBuffer camGbuf_; // R19.3: the camera's indirect G-buffer -- its rows, HZB, merged commands, Tessy twins
-    static_assert(kTessyAtlasCounterBytes / 4u == 84u, "TessyAtlasStats() returns the whole counter buffer");
+    static_assert(TessyAtlas::kTessyAtlasCounterBytes / 4u == 84u, "TessyAtlasStats() returns the whole counter buffer");
     std::vector<std::uint8_t> casterWindy_;      // per caster: its object sways in the wind (base strength)
     std::vector<std::uint8_t> localDynamicPrev_; // per caster: last frame's movable bit (a change = a new static set)
     std::vector<std::uint32_t> casterLodUpload_; // the uploaded CasterLod (+ S7 movable bit), built in CPU memory
@@ -576,18 +591,6 @@ private:
 
     std::vector<const Mesh*> groupMesh_; // mesh-group id -> Mesh* (VB/IB for the indirect draws)
 
-    // GI→VSM (Step 3): one entry per folded GPU-instanced caster. The scatter compute (Step 4)
-    // walks this to write each GI object's instances into the unified buffers' GI id sub-range
-    // [giBase, giBase+count). aabbCenter/aabbExtent are the mesh-LOCAL AABB (world AABB per instance
-    // is derived on the GPU). `obj` is refreshed every Rebuild (lifetime = the scene's object list).
-    struct GiCaster
-    {
-        RenderableObjectBase* obj = nullptr;
-        std::uint32_t         giBase = 0;   // first caster id of this object's instances
-        std::uint32_t         count = 0;    // instance count
-        DirectX::XMFLOAT4     aabbCenter{}; // mesh-local AABB center
-        DirectX::XMFLOAT4     aabbExtent{}; // mesh-local AABB half-extents
-    };
     std::vector<GiCaster> giCasters_;
     std::uint32_t         giFoldableInstances_ = 0; // Σ instance counts of ALL foldable GI (pre-cap); change-detector for UpdateForFrame
 
