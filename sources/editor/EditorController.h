@@ -134,6 +134,25 @@ private:
     PanelStateSnapshot CapturePanelState() const;
     static bool PanelStateMatches(const PanelStateSnapshot& a, const PanelStateSnapshot& b);
 
+    // R21.1: Draw's phases, in its order; what they share for the frame is DrawFrame (EditorController.cpp).
+    struct DrawFrame;
+    void BindCameraState(DrawFrame& f);
+    void InitFirstFrame(DrawFrame& f);
+    void ServeMcpWhileClosed(DrawFrame& f);
+    void PollAssetRegistry();
+    void ApplyBootRequests(DrawFrame& f);
+    void RegisterPanels();
+    void BindLevelFileOps(DrawFrame& f);
+    void HandleHotkeys(DrawFrame& f);
+    void DrawMenuBar(DrawFrame& f);
+    void DrawLevelStatus(DrawFrame& f);
+    void DrawLevelFileDialog(DrawFrame& f);
+    void DrawSelectionAndPlacement();
+    void ServeMcp(DrawFrame& f);
+    void WarmModelAndRunScripts(DrawFrame& f);
+    void DrawPanelsAndPopups(DrawFrame& f);
+    void SyncPanelState();
+
     bool open_ = false;
     bool firstOpenInitialized_ = false;
     bool extensionsRegistered_ = false;

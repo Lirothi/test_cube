@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <map>
 #include <memory>
 #include <string>
@@ -3085,6 +3086,33 @@ void EditorController::ReleaseGpuResources(Renderer& renderer)
     meshEditor_.ReleaseGpuResources(renderer);
 }
 
+// R21.1: what Draw's phases share for one frame -- its parameters, this frame's contexts (set once Draw has made
+// them), the Level File dialog's two requests, and the helpers that were Draw's lambdas (BindCameraState,
+// BindLevelFileOps: bodies verbatim, each capturing what it names from here). On Draw's stack; a phase takes it by
+// reference and binds what it uses to the old local names.
+struct EditorController::DrawFrame
+{
+    Renderer& renderer;
+    Scene& scene;
+    LevelManager& levelManager;
+    bool logWindowOpen;
+    EditorContext* ctx = nullptr;
+    const EditorActionContext* actionCtx = nullptr;
+    bool requestOpenLevelDialog = false;
+    bool requestSaveLevelAsDialog = false;
+    std::function<void(const std::string&, const LevelCameraState&)> markCameraStateSaved;
+    std::function<bool(bool)> saveCurrentLevelCameraState;
+    std::function<bool(const std::string&, bool, PendingLevelAction, std::string)> queueLevelPathLoad;
+    std::function<bool(const std::string&)> openLevel;
+    std::function<bool(const std::string&)> saveLevel;
+    std::function<void()> beginOpenLevelDialog;
+    std::function<void()> beginSaveLevelAsDialog;
+    std::function<bool()> newLevel;
+    std::function<void()> copySelection;
+    std::function<void()> pasteObject;
+    std::function<void(int)> recallCameraBookmark;
+};
+
 void EditorController::Draw(
     Renderer& renderer,
     Scene& scene,
@@ -3092,7 +3120,121 @@ void EditorController::Draw(
     bool logWindowOpen)
 {
     CPU_SCOPE(ProfilerScopes::kEditorDraw);
-    const auto markCameraStateSaved = [this](const std::string& levelPath, const LevelCameraState& cameraState)
+    // R21.1: Draw is the list of its phases; what they share for the frame is the record (DrawFrame).
+    DrawFrame f{ renderer, scene, levelManager, logWindowOpen };
+    BindCameraState(f);
+
+    // First-frame init, run even while the editor UI is closed: scan assets, load
+    // the active level's object metadata, and restore the per-level camera from
+    // editor_state.json. Doing this before the open_ check below means the camera
+    // is restored at startup, not only after the editor is first opened with F2.
+    // If there is no saved record, the camera keeps the loader's zero baseline.
+    if (!firstOpenInitialized_)
+    {
+        InitFirstFrame(f);
+    }
+
+    selectionOutlineRadius_ = std::clamp(selectionOutlineRadius_, 1, 8);
+    scene.SetEditorSelectionOutlineRadius(static_cast<std::uint32_t>(selectionOutlineRadius_));
+    std::vector<Scene::SceneObjectId> selectedSceneObjects;
+    if (open_)
+    {
+        selectedSceneObjects.reserve(selection_.Size());
+        for (const EditorObjectId id : selection_.Ordered())
+        {
+            selectedSceneObjects.push_back(id.value);
+        }
+    }
+    scene.SetSelectedEditorObjectIds(selectedSceneObjects);
+    if (!open_)
+    {
+        // Claude Code's calls (MCP) are served with the editor CLOSED too. Closing the panels is how
+        // the bare frame is looked at, and every call made then used to sit out its 60 s timeout
+        // waiting for the editor to reopen -- four in a row on 2026-10-15 while the owner looked at a
+        // dawn sky, the screenshots (served by the frame loop) the only thing still answering. Once
+        // the editor has been open (its extensions are registered), the same document road serves
+        // them; the panel callbacks a closed editor has not set answer with an error, not a crash.
+        ServeMcpWhileClosed(f);
+        return;
+    }
+
+    PollAssetRegistry();
+
+    EditorContext ctx{ renderer, scene, levelManager, document_, selection_ };
+    // "models/x/x.mesh.json#buoyancy" opens the asset with that section expanded (the Inspector's
+    // "Edit pontoons" button, and --edit-mesh=...#buoyancy for a headless capture of it).
+    ctx.openMeshEditor = [this](const std::string& meshPath)
+    {
+        const size_t anchor = meshPath.find('#');
+        meshEditor_.Open(meshPath.substr(0, anchor));
+        if (anchor != std::string::npos) { meshEditor_.ExpandSection(meshPath.substr(anchor + 1)); }
+        showMeshEditor_ = true;
+    };
+    f.ctx = &ctx;
+    ApplyBootRequests(f);
+    ctx.openMaterialEditor = [this](const std::string& materialName, const std::string& materialPath)
+    {
+        materialEditor_.Open(materialName, materialPath);
+        showMaterialEditor_ = true;
+    };
+    // What the action registry needs on top of the document: the asset registry (to
+    // resolve an asset name) and the extension registry (to build one). Every road into
+    // an action -- menu, hotkey, typed phrase -- passes the same one.
+    const EditorActionContext actionCtx{ ctx, assetRegistry_, extensions_ };
+    if (!extensionsRegistered_)
+    {
+        RegisterPanels();
+    }
+    f.actionCtx = &actionCtx;
+    BindLevelFileOps(f);
+    HandleHotkeys(f);
+
+    // Main editor window: status, undo/redo, and per-window visibility toggles.
+    // Closing it (its X) closes the whole editor interface.
+    ImGui::SetNextWindowSize(ImVec2(360.0f, 180.0f), ImGuiCond_FirstUseEver);
+    bool open = open_;
+    const char* editorWindowTitle = document_.IsDirty() ?
+        "Level Editor *###LevelEditor" :
+        "Level Editor###LevelEditor";
+    if (ImGui::Begin(editorWindowTitle, &open, ImGuiWindowFlags_MenuBar))
+    {
+        DrawMenuBar(f);
+        DrawLevelStatus(f);
+        DrawLevelFileDialog(f);
+        DrawSelectionAndPlacement();
+    }
+    ImGui::End();
+    open_ = open;
+
+    // J: keep the missing-asset scan current (cheap file-exists checks, only re-run when the loaded
+    // level or an edit changed the document) so the outliner group + errors window are fresh.
+    RefreshAssetErrorsIfStale();
+
+    ServeMcp(f);
+    WarmModelAndRunScripts(f);
+    DrawPanelsAndPopups(f);
+    {
+        CPU_SCOPE(ProfilerScopes::kEditorSyncSceneSelection);
+        selectionOutlineRadius_ = std::clamp(selectionOutlineRadius_, 1, 8);
+        scene.SetEditorSelectionOutlineRadius(static_cast<std::uint32_t>(selectionOutlineRadius_));
+        selectedSceneObjects.clear();
+        if (open_)
+        {
+            for (const EditorObjectId id : selection_.Ordered())
+            {
+                selectedSceneObjects.push_back(id.value);
+            }
+        }
+        scene.SetSelectedEditorObjectIds(selectedSceneObjects);
+    }
+    SyncPanelState();
+    f.saveCurrentLevelCameraState(false);
+}
+
+// R21.1: Draw's phase -- the per-level camera's save helpers, Draw's first two lambdas, into the record.
+void EditorController::BindCameraState(DrawFrame& f)
+{
+    f.markCameraStateSaved = [this](const std::string& levelPath, const LevelCameraState& cameraState)
     {
         lastSavedCameraLevelPath_ = NormalizeLevelPath(levelPath);
         lastSavedCameraPosition_ = cameraState.position;
@@ -3101,7 +3243,8 @@ void EditorController::Draw(
         lastSavedCameraStateValid_ = true;
         nextCameraStateSaveTimeSec_ = ImGui::GetTime() + 1.0;
     };
-    const auto saveCurrentLevelCameraState = [&](bool force) -> bool
+    f.saveCurrentLevelCameraState = [this, &scene = f.scene,
+        &markCameraStateSaved = f.markCameraStateSaved](bool force) -> bool
     {
         const std::string levelPath = NormalizeLevelPath(document_.LevelPath());
         if (levelPath.empty())
@@ -3131,107 +3274,98 @@ void EditorController::Draw(
         markCameraStateSaved(levelPath, cameraState);
         return true;
     };
+}
 
-    // First-frame init, run even while the editor UI is closed: scan assets, load
-    // the active level's object metadata, and restore the per-level camera from
-    // editor_state.json. Doing this before the open_ check below means the camera
-    // is restored at startup, not only after the editor is first opened with F2.
-    // If there is no saved record, the camera keeps the loader's zero baseline.
-    if (!firstOpenInitialized_)
+// R21.1: Draw's phase -- the first frame's init: assets, editor state, the level's document and camera.
+void EditorController::InitFirstFrame(DrawFrame& f)
+{
+    // Draw's locals this phase uses (DrawFrame).
+    Renderer& renderer = f.renderer;
+    Scene& scene = f.scene;
+    LevelManager& levelManager = f.levelManager;
+    const auto& markCameraStateSaved = f.markCameraStateSaved;
+    // Runs inside FRAME 1, after InitScene, so it lands between the two boot dumps. It is a
+    // recursive directory scan of the whole asset tree plus editor-state I/O, and under a Debug
+    // STL that is not free -- it belongs on the boot timeline even though it is not "boot".
+    BOOT_SCOPE("Editor first-frame init");
     {
-        // Runs inside FRAME 1, after InitScene, so it lands between the two boot dumps. It is a
-        // recursive directory scan of the whole asset tree plus editor-state I/O, and under a Debug
-        // STL that is not free -- it belongs on the boot timeline even though it is not "boot".
-        BOOT_SCOPE("Editor first-frame init");
-        {
-            BOOT_SCOPE("AssetRegistry::Refresh");
-            assetRegistry_.Refresh();
-        }
-        nextAssetRegistryPollTimeSec_ = ImGui::GetTime() + 2.0;
-        LoadEditorState(recentLevelPaths_, selectionOutlineRadius_, buryDepthPercent_);
-        commandBar_.SetModelSettings(LoadIntentModelSettings());
-        commandBar_.SetPhraseHistory(LoadCommandBarHistory());
-        for (auto& [level, turns] : LoadCommandBarSessions())
-        {
-            commandBar_.SetSession(level, std::move(turns));
-        }
-        LoadEditorPanelState(showContentBrowser_, showOutliner_, showInspector_, showCommandHistory_,
-            showCommandBar_, showModelChat_,
-            contentBrowser_, outliner_, meshEditor_, viewportGizmo_);
-        lastObservedPanelStateSnapshot_ = CapturePanelState();
-        lastObservedPanelState_ = BuildPanelStateJson(showContentBrowser_, showOutliner_,
-            showInspector_, showCommandHistory_, showCommandBar_, showModelChat_,
-            contentBrowser_, outliner_,
-            meshEditor_, viewportGizmo_);
-        panelStateLoaded_ = true;
-        const std::string activeLevelPath =
-            NormalizeLevelPath(std::string(levelManager.GetActiveLevelSourcePath()));
-        if (!activeLevelPath.empty() && document_.LoadFromLevelFile(activeLevelPath))
-        {
-            // App applies --cam-pos/--cam-rot after level loading. A saved editor pose must not
-            // silently overwrite that explicit headless-test camera during the editor's first
-            // initialization. Mark it as observed either way so the temporary CLI pose is not
-            // autosaved back into editor_state.json.
-            if (!Boot().frame.camOverride && RestoreLevelCameraState(renderer, scene, document_.LevelPath()))
-            {
-                markCameraStateSaved(document_.LevelPath(), CaptureLevelCameraState(scene.CameraRef()));
-            }
-            else if (Boot().frame.camOverride)
-            {
-                markCameraStateSaved(document_.LevelPath(), CaptureLevelCameraState(scene.CameraRef()));
-            }
-            cameraBookmarkSlots_ = LoadCameraBookmarkSlots(document_.LevelPath());
-            levelStatus_ = "Loaded " + NormalizeLevelPath(document_.LevelPath());
-        }
-        else if (activeLevelPath.empty())
-        {
-            levelStatus_ = "Active level has no source path";
-        }
-        else
-        {
-            levelStatus_ = "Failed to load " + activeLevelPath;
-        }
-        firstOpenInitialized_ = true;
+        BOOT_SCOPE("AssetRegistry::Refresh");
+        assetRegistry_.Refresh();
     }
+    nextAssetRegistryPollTimeSec_ = ImGui::GetTime() + 2.0;
+    LoadEditorState(recentLevelPaths_, selectionOutlineRadius_, buryDepthPercent_);
+    commandBar_.SetModelSettings(LoadIntentModelSettings());
+    commandBar_.SetPhraseHistory(LoadCommandBarHistory());
+    for (auto& [level, turns] : LoadCommandBarSessions())
+    {
+        commandBar_.SetSession(level, std::move(turns));
+    }
+    LoadEditorPanelState(showContentBrowser_, showOutliner_, showInspector_, showCommandHistory_,
+        showCommandBar_, showModelChat_,
+        contentBrowser_, outliner_, meshEditor_, viewportGizmo_);
+    lastObservedPanelStateSnapshot_ = CapturePanelState();
+    lastObservedPanelState_ = BuildPanelStateJson(showContentBrowser_, showOutliner_,
+        showInspector_, showCommandHistory_, showCommandBar_, showModelChat_,
+        contentBrowser_, outliner_,
+        meshEditor_, viewportGizmo_);
+    panelStateLoaded_ = true;
+    const std::string activeLevelPath =
+        NormalizeLevelPath(std::string(levelManager.GetActiveLevelSourcePath()));
+    if (!activeLevelPath.empty() && document_.LoadFromLevelFile(activeLevelPath))
+    {
+        // App applies --cam-pos/--cam-rot after level loading. A saved editor pose must not
+        // silently overwrite that explicit headless-test camera during the editor's first
+        // initialization. Mark it as observed either way so the temporary CLI pose is not
+        // autosaved back into editor_state.json.
+        if (!Boot().frame.camOverride && RestoreLevelCameraState(renderer, scene, document_.LevelPath()))
+        {
+            markCameraStateSaved(document_.LevelPath(), CaptureLevelCameraState(scene.CameraRef()));
+        }
+        else if (Boot().frame.camOverride)
+        {
+            markCameraStateSaved(document_.LevelPath(), CaptureLevelCameraState(scene.CameraRef()));
+        }
+        cameraBookmarkSlots_ = LoadCameraBookmarkSlots(document_.LevelPath());
+        levelStatus_ = "Loaded " + NormalizeLevelPath(document_.LevelPath());
+    }
+    else if (activeLevelPath.empty())
+    {
+        levelStatus_ = "Active level has no source path";
+    }
+    else
+    {
+        levelStatus_ = "Failed to load " + activeLevelPath;
+    }
+    firstOpenInitialized_ = true;
+}
 
-    selectionOutlineRadius_ = std::clamp(selectionOutlineRadius_, 1, 8);
-    scene.SetEditorSelectionOutlineRadius(static_cast<std::uint32_t>(selectionOutlineRadius_));
-    std::vector<Scene::SceneObjectId> selectedSceneObjects;
-    if (open_)
+// R21.1: Draw's phase -- Claude Code's calls (MCP) with the editor closed, once its extensions are registered.
+void EditorController::ServeMcpWhileClosed(DrawFrame& f)
+{
+    // Draw's locals this phase uses (DrawFrame).
+    Renderer& renderer = f.renderer;
+    Scene& scene = f.scene;
+    LevelManager& levelManager = f.levelManager;
+    if (extensionsRegistered_)
     {
-        selectedSceneObjects.reserve(selection_.Size());
-        for (const EditorObjectId id : selection_.Ordered())
-        {
-            selectedSceneObjects.push_back(id.value);
-        }
+        EditorContext closedCtx{ renderer, scene, levelManager, document_, selection_ };
+        const EditorActionContext closedActionCtx{ closedCtx, assetRegistry_, extensions_ };
+        editormcp::SetImportHost(&mcpImportHost_);
+        editormcp::SetDistHost(&mcpDistHost_);
+        mcpLevelHost_.levelManager = &levelManager;
+        editormcp::SetLevelHost(&mcpLevelHost_);
+        editormcp::SetPlayHost(&mcpPlayHost_);
+        editormcp::SetModelHost(&mcpModelHost_);
+        editormcp::SetThumbnailHost(&mcpThumbnailHost_);
+        mcpImportHost_.Tick();
+        mcpThumbnailHost_.Tick(renderer, scene);
+        commandBar_.ServiceMcp(closedActionCtx, commandStack_);
     }
-    scene.SetSelectedEditorObjectIds(selectedSceneObjects);
-    if (!open_)
-    {
-        // Claude Code's calls (MCP) are served with the editor CLOSED too. Closing the panels is how
-        // the bare frame is looked at, and every call made then used to sit out its 60 s timeout
-        // waiting for the editor to reopen -- four in a row on 2026-10-15 while the owner looked at a
-        // dawn sky, the screenshots (served by the frame loop) the only thing still answering. Once
-        // the editor has been open (its extensions are registered), the same document road serves
-        // them; the panel callbacks a closed editor has not set answer with an error, not a crash.
-        if (extensionsRegistered_)
-        {
-            EditorContext closedCtx{ renderer, scene, levelManager, document_, selection_ };
-            const EditorActionContext closedActionCtx{ closedCtx, assetRegistry_, extensions_ };
-            editormcp::SetImportHost(&mcpImportHost_);
-            editormcp::SetDistHost(&mcpDistHost_);
-            mcpLevelHost_.levelManager = &levelManager;
-            editormcp::SetLevelHost(&mcpLevelHost_);
-            editormcp::SetPlayHost(&mcpPlayHost_);
-            editormcp::SetModelHost(&mcpModelHost_);
-            editormcp::SetThumbnailHost(&mcpThumbnailHost_);
-            mcpImportHost_.Tick();
-            mcpThumbnailHost_.Tick(renderer, scene);
-            commandBar_.ServiceMcp(closedActionCtx, commandStack_);
-        }
-        return;
-    }
+}
 
+// R21.1: Draw's phase -- the asset registry rescanned when the files changed on disk (asked every 2 s).
+void EditorController::PollAssetRegistry()
+{
     const double now = ImGui::GetTime();
     if (now >= nextAssetRegistryPollTimeSec_)
     {
@@ -3247,17 +3381,13 @@ void EditorController::Draw(
             contentBrowser_.NotifyAutoRefresh(now);
         }
     }
+}
 
-    EditorContext ctx{ renderer, scene, levelManager, document_, selection_ };
-    // "models/x/x.mesh.json#buoyancy" opens the asset with that section expanded (the Inspector's
-    // "Edit pontoons" button, and --edit-mesh=...#buoyancy for a headless capture of it).
-    ctx.openMeshEditor = [this](const std::string& meshPath)
-    {
-        const size_t anchor = meshPath.find('#');
-        meshEditor_.Open(meshPath.substr(0, anchor));
-        if (anchor != std::string::npos) { meshEditor_.ExpandSection(meshPath.substr(anchor + 1)); }
-        showMeshEditor_ = true;
-    };
+// R21.1: Draw's phase -- the switches that open a window once: --edit-mesh, --build-dist, --show-import, --inspect.
+void EditorController::ApplyBootRequests(DrawFrame& f)
+{
+    // Draw's locals this phase uses (DrawFrame).
+    EditorContext& ctx = *f.ctx;
     // "--edit-mesh=<path>": once, on the first frame that has a context to open it with.
     if (!Boot().editor.editMesh.empty())
     {
@@ -3326,426 +3456,423 @@ void EditorController::Draw(
             Boot().editor.inspect.clear();
         }
     }
-    ctx.openMaterialEditor = [this](const std::string& materialName, const std::string& materialPath)
-    {
-        materialEditor_.Open(materialName, materialPath);
-        showMaterialEditor_ = true;
-    };
-    // What the action registry needs on top of the document: the asset registry (to
-    // resolve an asset name) and the extension registry (to build one). Every road into
-    // an action -- menu, hotkey, typed phrase -- passes the same one.
-    const EditorActionContext actionCtx{ ctx, assetRegistry_, extensions_ };
-    if (!extensionsRegistered_)
-    {
-        EditorExtensionRegistry::RegisterBuiltins(extensions_);
+}
 
-        extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
-            "contentBrowser",
-            "Content Browser",
-            &showContentBrowser_,
-            true,
-            [this](EditorContext& panelCtx)
+// R21.1: Draw's phase -- the editor's panels into the extension registry, once.
+void EditorController::RegisterPanels()
+{
+    EditorExtensionRegistry::RegisterBuiltins(extensions_);
+
+    extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
+        "contentBrowser",
+        "Content Browser",
+        &showContentBrowser_,
+        true,
+        [this](EditorContext& panelCtx)
+        {
+            UpdateThumbnailEnvironment(panelCtx.scene);
+
+            const ContentBrowserAction action =
+                contentBrowser_.Draw(assetRegistry_, selectedAsset_, extensions_,
+                    document_, selection_.Primary(), panelCtx.renderer, thumbnailCache_,
+                    &showContentBrowser_);
+            if (!action.HasAction())
             {
-                UpdateThumbnailEnvironment(panelCtx.scene);
+                return;
+            }
 
-                const ContentBrowserAction action =
-                    contentBrowser_.Draw(assetRegistry_, selectedAsset_, extensions_,
-                        document_, selection_.Primary(), panelCtx.renderer, thumbnailCache_,
-                        &showContentBrowser_);
-                if (!action.HasAction())
+            // Opening the importer needs no asset — handle before the asset lookup.
+            if (action.type == ContentBrowserAction::Type::OpenImportWindow)
+            {
+                showImportPanel_ = true;
+                return;
+            }
+
+            const EditorAssetRecord* asset = assetRegistry_.FindById(action.asset);
+            if (!asset)
+            {
+                return;
+            }
+
+            if (action.type == ContentBrowserAction::Type::ReimportAsset)
+            {
+                showImportPanel_ = true;
+                importPanel_.BeginReimport(*asset, assetRegistry_);
+            }
+            else if (action.type == ContentBrowserAction::Type::EditMesh)
+            {
+                showMeshEditor_ = true;
+                meshEditor_.Open(asset->path);
+            }
+            else if (action.type == ContentBrowserAction::Type::EditMaterial)
+            {
+                // I2: material id.key is the NAME (file stem); asset->path is the file.
+                showMaterialEditor_ = true;
+                materialEditor_.Open(asset->id.key, asset->path);
+            }
+            else if (action.type == ContentBrowserAction::Type::SpawnObject)
+            {
+                const IEditorObjectFactory* factory = extensions_.FindObjectFactory(action.objectFactoryType);
+                if (!factory || !factory->CanBuildFromAsset(asset))
                 {
                     return;
                 }
 
-                // Opening the importer needs no asset — handle before the asset lookup.
-                if (action.type == ContentBrowserAction::Type::OpenImportWindow)
+                nlohmann::json objectJson = factory->BuildDefaultJson(asset, panelCtx, assetRegistry_);
+                commandStack_.Execute(panelCtx, std::make_unique<SpawnMeshCommand>(std::move(objectJson)));
+            }
+            else if (action.type == ContentBrowserAction::Type::AssignMaterial)
+            {
+                const EditorObjectId primary = selection_.Primary();
+                EditorObject* selected = document_.Find(primary);
+                if (asset->id.type != EditorAssetType::MaterialPreset ||
+                    !selected ||
+                    selected->type != "staticMesh")
                 {
-                    showImportPanel_ = true;
+                    levelStatus_ = "Select a static mesh before assigning a material";
                     return;
                 }
 
-                const EditorAssetRecord* asset = assetRegistry_.FindById(action.asset);
-                if (!asset)
+                commandStack_.Execute(panelCtx,
+                    std::make_unique<SetMaterialCommand>(primary, asset->id.key));
+            }
+            else if (action.type == ContentBrowserAction::Type::OpenLevel ||
+                action.type == ContentBrowserAction::Type::OpenLevelPreservingCamera)
+            {
+                if (asset->id.type != EditorAssetType::Level)
                 {
                     return;
                 }
+                const bool preserveCamera =
+                    action.type == ContentBrowserAction::Type::OpenLevelPreservingCamera;
+                RequestOpenLevelPath(panelCtx.levelManager, asset->path, preserveCamera);
+            }
+        }, 10)); // R10.1: its order
 
-                if (action.type == ContentBrowserAction::Type::ReimportAsset)
+    extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
+        "importAssets",
+        "Import Assets",
+        &showImportPanel_,
+        true,
+        [this](EditorContext& panelCtx)
+        {
+            // H3: importer window. It refreshes the AssetRegistry itself on completion; the
+            // 2s poll picks up the new DDS/models entries too.
+            if (importPanel_.Draw(assetRegistry_, &showImportPanel_))
+            {
+                // Everything a re-import invalidates in a session that is already running:
+                // the path-keyed caches drop the entries whose file was rewritten, and the
+                // objects standing on them get respawned. See ApplyImportInvalidation.
+                ApplyImportInvalidation(panelCtx,
+                    importPanel_.LastImportedName(),
+                    importPanel_.LastImportedFiles());
+                // The Mesh Editor edits an IN-MEMORY copy of its .mesh.json, loaded when the
+                // asset was opened. The import just rewrote that file, and the panel's next
+                // Save would dump the pre-import document back over it — erasing the LOD
+                // settings the import persisted and re-baking the geometry to defaults
+                // (user-hit 2026-08-21: coconut LOD3 339 -> 511 tris, 100% repro with both
+                // windows open). Re-open so the panel edits what the import actually wrote;
+                // covers split sidecars too via the models/<name> prefix.
+                const std::string& imported = importPanel_.LastImportedName();
+                if (!imported.empty() && !meshEditor_.CurrentPath().empty())
                 {
-                    showImportPanel_ = true;
-                    importPanel_.BeginReimport(*asset, assetRegistry_);
+                    // Copy, not a reference: Open() resets panel state including path_.
+                    const std::string reopen = meshEditor_.CurrentPath();
+                    const std::string current =
+                        std::filesystem::path(reopen).generic_string();
+                    if (current.rfind("models/" + imported, 0) == 0)
+                    {
+                        meshEditor_.Open(reopen);
+                    }
                 }
-                else if (action.type == ContentBrowserAction::Type::EditMesh)
+            }
+        }, 60)); // R10.1: its order
+
+    extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
+        "meshEditor",
+        "Mesh Editor",
+        &showMeshEditor_,
+        true,
+        [this](EditorContext& panelCtx)
+        {
+            // J: edit a models/<name>/<name>.mesh.json's render defaults (materials/renderLayer/
+            // spawnScale/texOffsScale). Opened by double-clicking the mesh asset in the browser.
+            // Save live-applies to placed instances via panelCtx (scene/document/renderer).
+            meshEditor_.Draw(panelCtx, assetRegistry_, &showMeshEditor_,
+                [this](const std::string& materialName, const std::string& materialPath)
                 {
-                    showMeshEditor_ = true;
-                    meshEditor_.Open(asset->path);
-                }
-                else if (action.type == ContentBrowserAction::Type::EditMaterial)
-                {
-                    // I2: material id.key is the NAME (file stem); asset->path is the file.
+                    materialEditor_.Open(materialName, materialPath);
                     showMaterialEditor_ = true;
-                    materialEditor_.Open(asset->id.key, asset->path);
-                }
-                else if (action.type == ContentBrowserAction::Type::SpawnObject)
-                {
-                    const IEditorObjectFactory* factory = extensions_.FindObjectFactory(action.objectFactoryType);
-                    if (!factory || !factory->CanBuildFromAsset(asset))
-                    {
-                        return;
-                    }
+                });
+        }, 70)); // R10.1: its order
 
-                    nlohmann::json objectJson = factory->BuildDefaultJson(asset, panelCtx, assetRegistry_);
-                    commandStack_.Execute(panelCtx, std::make_unique<SpawnMeshCommand>(std::move(objectJson)));
-                }
-                else if (action.type == ContentBrowserAction::Type::AssignMaterial)
-                {
-                    const EditorObjectId primary = selection_.Primary();
-                    EditorObject* selected = document_.Find(primary);
-                    if (asset->id.type != EditorAssetType::MaterialPreset ||
-                        !selected ||
-                        selected->type != "staticMesh")
-                    {
-                        levelStatus_ = "Select a static mesh before assigning a material";
-                        return;
-                    }
+    extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
+        "materialEditor",
+        "Material Editor",
+        &showMaterialEditor_,
+        true,
+        [this](EditorContext& panelCtx)
+        {
+            // I2: edit a data/materials/<name>.json (textures/params/flags/shader). Save
+            // re-registers the preset, evicts its cache, and respawns referencing objects.
+            materialEditor_.Draw(panelCtx, assetRegistry_, &showMaterialEditor_);
+        }, 80)); // R10.1: its order
 
-                    commandStack_.Execute(panelCtx,
-                        std::make_unique<SetMaterialCommand>(primary, asset->id.key));
-                }
-                else if (action.type == ContentBrowserAction::Type::OpenLevel ||
-                    action.type == ContentBrowserAction::Type::OpenLevelPreservingCamera)
-                {
-                    if (asset->id.type != EditorAssetType::Level)
-                    {
-                        return;
-                    }
-                    const bool preserveCamera =
-                        action.type == ContentBrowserAction::Type::OpenLevelPreservingCamera;
-                    RequestOpenLevelPath(panelCtx.levelManager, asset->path, preserveCamera);
-                }
-            }, 10)); // R10.1: its order
-
-        extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
-            "importAssets",
-            "Import Assets",
-            &showImportPanel_,
-            true,
-            [this](EditorContext& panelCtx)
+    extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
+        "buildDistribution",
+        "Build Distribution",
+        &showBuildDistPanel_,
+        true,
+        [this](EditorContext& /*panelCtx*/)
+        {
+            BuildDistributionPanel::Hooks hooks;
+            hooks.levelDirty = [this] { return document_.IsDirty(); };
+            hooks.saveLevel = [this](std::string& why)
             {
-                // H3: importer window. It refreshes the AssetRegistry itself on completion; the
-                // 2s poll picks up the new DDS/models entries too.
-                if (importPanel_.Draw(assetRegistry_, &showImportPanel_))
-                {
-                    // Everything a re-import invalidates in a session that is already running:
-                    // the path-keyed caches drop the entries whose file was rewritten, and the
-                    // objects standing on them get respawned. See ApplyImportInvalidation.
-                    ApplyImportInvalidation(panelCtx,
-                        importPanel_.LastImportedName(),
-                        importPanel_.LastImportedFiles());
-                    // The Mesh Editor edits an IN-MEMORY copy of its .mesh.json, loaded when the
-                    // asset was opened. The import just rewrote that file, and the panel's next
-                    // Save would dump the pre-import document back over it — erasing the LOD
-                    // settings the import persisted and re-baking the geometry to defaults
-                    // (user-hit 2026-08-21: coconut LOD3 339 -> 511 tris, 100% repro with both
-                    // windows open). Re-open so the panel edits what the import actually wrote;
-                    // covers split sidecars too via the models/<name> prefix.
-                    const std::string& imported = importPanel_.LastImportedName();
-                    if (!imported.empty() && !meshEditor_.CurrentPath().empty())
-                    {
-                        // Copy, not a reference: Open() resets panel state including path_.
-                        const std::string reopen = meshEditor_.CurrentPath();
-                        const std::string current =
-                            std::filesystem::path(reopen).generic_string();
-                        if (current.rfind("models/" + imported, 0) == 0)
-                        {
-                            meshEditor_.Open(reopen);
-                        }
-                    }
-                }
-            }, 60)); // R10.1: its order
-
-        extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
-            "meshEditor",
-            "Mesh Editor",
-            &showMeshEditor_,
-            true,
-            [this](EditorContext& panelCtx)
+                if (!mcpLevelHost_.levelManager) { why = "the level manager is not up yet"; return false; }
+                return mcpLevelHost_.Save(why);
+            };
+            hooks.playing = [this] { return playing_; };
+            hooks.selectObject = [this](const std::string& level, const std::string& object, std::string& why)
             {
-                // J: edit a models/<name>/<name>.mesh.json's render defaults (materials/renderLayer/
-                // spawnScale/texOffsScale). Opened by double-clicking the mesh asset in the browser.
-                // Save live-applies to placed instances via panelCtx (scene/document/renderer).
-                meshEditor_.Draw(panelCtx, assetRegistry_, &showMeshEditor_,
-                    [this](const std::string& materialName, const std::string& materialPath)
-                    {
-                        materialEditor_.Open(materialName, materialPath);
-                        showMaterialEditor_ = true;
-                    });
-            }, 70)); // R10.1: its order
-
-        extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
-            "materialEditor",
-            "Material Editor",
-            &showMaterialEditor_,
-            true,
-            [this](EditorContext& panelCtx)
-            {
-                // I2: edit a data/materials/<name>.json (textures/params/flags/shader). Save
-                // re-registers the preset, evicts its cache, and respawns referencing objects.
-                materialEditor_.Draw(panelCtx, assetRegistry_, &showMaterialEditor_);
-            }, 80)); // R10.1: its order
-
-        extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
-            "buildDistribution",
-            "Build Distribution",
-            &showBuildDistPanel_,
-            true,
-            [this](EditorContext& /*panelCtx*/)
-            {
-                BuildDistributionPanel::Hooks hooks;
-                hooks.levelDirty = [this] { return document_.IsDirty(); };
-                hooks.saveLevel = [this](std::string& why)
+                // The cook names a content path; the document may hold an absolute one.
+                std::string open = NormalizeLevelPath(document_.LevelPath());
+                std::string named = NormalizeLevelPath(level);
+                const auto lower = [](std::string& s) { for (char& c : s) { c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); } };
+                lower(open);
+                lower(named);
+                const bool same = open == named ||
+                    (open.size() > named.size() && open.compare(open.size() - named.size(), named.size(), named) == 0 &&
+                     open[open.size() - named.size() - 1u] == '/');
+                if (!same)
                 {
-                    if (!mcpLevelHost_.levelManager) { why = "the level manager is not up yet"; return false; }
-                    return mcpLevelHost_.Save(why);
-                };
-                hooks.playing = [this] { return playing_; };
-                hooks.selectObject = [this](const std::string& level, const std::string& object, std::string& why)
-                {
-                    // The cook names a content path; the document may hold an absolute one.
-                    std::string open = NormalizeLevelPath(document_.LevelPath());
-                    std::string named = NormalizeLevelPath(level);
-                    const auto lower = [](std::string& s) { for (char& c : s) { c = static_cast<char>(std::tolower(static_cast<unsigned char>(c))); } };
-                    lower(open);
-                    lower(named);
-                    const bool same = open == named ||
-                        (open.size() > named.size() && open.compare(open.size() - named.size(), named.size(), named) == 0 &&
-                         open[open.size() - named.size() - 1u] == '/');
-                    if (!same)
-                    {
-                        why = "'" + object + "' is in " + level + ": open that level first";
-                        return false;
-                    }
-                    for (const EditorObject& obj : document_.Objects())
-                    {
-                        if (obj.name != object) { continue; }
-                        selection_.Replace(obj.id);
-                        showInspector_ = true;
-                        return true;
-                    }
-                    why = "the open level has no object named '" + object + "' (renamed or deleted since the check)";
+                    why = "'" + object + "' is in " + level + ": open that level first";
                     return false;
-                };
-                buildDistPanel_.Draw(&showBuildDistPanel_, hooks);
-            }, 100)); // R10.1: its order
-
-        extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
-            "levelErrors",
-            "Level Errors",
-            &showLevelErrors_,
-            true,
-            [this](EditorContext& /*panelCtx*/)
-            {
-                // J: list every placed object with a missing asset (geometry / material / texture).
-                // The objects still exist and are grouped under "Bad Assets" in the outliner; they
-                // just render nothing. Clicking a row selects the object.
-                if (!ImGui::Begin("Level Errors", &showLevelErrors_))
-                {
-                    ImGui::End();
-                    return;
                 }
-                if (assetErrors_.empty())
-                {
-                    ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.5f, 1.0f), "No asset errors in this level.");
-                    ImGui::End();
-                    return;
-                }
-                ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%zu object(s) with missing assets:",
-                    assetErrors_.size());
-                ImGui::Separator();
                 for (const EditorObject& obj : document_.Objects())
                 {
-                    const auto it = assetErrors_.find(obj.id.value);
-                    if (it == assetErrors_.end()) { continue; }
-                    ImGui::PushID(static_cast<int>(obj.id.value));
-                    const std::string header = (obj.name.empty() ? obj.type : obj.name) +
-                        "  (" + std::to_string(it->second.size()) + ")";
-                    if (ImGui::Selectable(header.c_str()))
-                    {
-                        selection_.Clear();
-                        selection_.Add(obj.id, false);
-                    }
-                    ImGui::Indent();
-                    for (const std::string& msg : it->second)
-                    {
-                        ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.5f, 1.0f), "- %s", msg.c_str());
-                    }
-                    ImGui::Unindent();
-                    ImGui::PopID();
+                    if (obj.name != object) { continue; }
+                    selection_.Replace(obj.id);
+                    showInspector_ = true;
+                    return true;
                 }
-                ImGui::End();
-            }, 90)); // R10.1: its order
+                why = "the open level has no object named '" + object + "' (renamed or deleted since the check)";
+                return false;
+            };
+            buildDistPanel_.Draw(&showBuildDistPanel_, hooks);
+        }, 100)); // R10.1: its order
 
-        extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
-            "sceneOutliner",
-            "Scene Outliner",
-            &showOutliner_,
-            true,
-            [this](EditorContext& panelCtx)
-            {
-                const OutlinerAction outlinerAction = outliner_.Draw(document_, selection_, assetErrors_, &showOutliner_);
-                if (outlinerAction.type == OutlinerAction::Type::DeleteObject)
-                {
-                    if (!selection_.Contains(outlinerAction.target))
-                    {
-                        selection_.Replace(outlinerAction.target);
-                    }
-                    DeleteSelection(EditorActionContext{ panelCtx, assetRegistry_, extensions_ },
-                        commandStack_, levelStatus_);
-                }
-                else if (outlinerAction.type == OutlinerAction::Type::DuplicateObject)
-                {
-                    if (!selection_.Contains(outlinerAction.target))
-                    {
-                        selection_.Replace(outlinerAction.target);
-                    }
-                    DuplicateSelection(EditorActionContext{ panelCtx, assetRegistry_, extensions_ },
-                        commandStack_, levelStatus_);
-                }
-                else if (outlinerAction.type == OutlinerAction::Type::FrameSelection)
-                {
-                    if (!selection_.Contains(outlinerAction.target))
-                    {
-                        selection_.Replace(outlinerAction.target);
-                    }
-                    if (!FrameSelection(panelCtx.renderer,
-                            panelCtx.scene,
-                            document_,
-                            selection_))
-                    {
-                        levelStatus_ = "Nothing to frame";
-                    }
-                }
-                else if (outlinerAction.type == OutlinerAction::Type::GroupSelection)
-                {
-                    // Right-clicking a row outside the selection selects it first, as every
-                    // other entry in that menu does -- otherwise "Group" would act on
-                    // something other than what is highlighted, which is the one thing a
-                    // context menu must never do.
-                    if (!selection_.Contains(outlinerAction.target))
-                    {
-                        selection_.Replace(outlinerAction.target);
-                    }
-                    EditorIntent intent;
-                    intent.kind = EditorIntentKind::Command;
-                    intent.action = "group";
-                    intent.sourceLabel = "outliner";
-                    intent.target.scope = EditorIntentScope::Selected;
-                    intent.params["name"] = outlinerAction.nameValue;
-                    // THROUGH THE SAME ACTION THE MODEL USES, not a second implementation of
-                    // grouping: one undo entry, one set of rules about what a group name may
-                    // be, and a menu that cannot drift from the phrase that does the same.
-                    const EditorActionContext actionCtx{ panelCtx, assetRegistry_, extensions_ };
-                    const EditorIntentPreview preview = BuildIntentPreview(actionCtx, intent);
-                    if (!ExecuteIntent(actionCtx, commandStack_, preview, levelStatus_))
-                    {
-                        levelStatus_ = preview.problem.empty() ? levelStatus_ : preview.problem;
-                    }
-                }
-                else if (outlinerAction.type == OutlinerAction::Type::RenameObject)
-                {
-                    const EditorObject* object = document_.Find(outlinerAction.target);
-                    if (object)
-                    {
-                        commandStack_.Execute(panelCtx, std::make_unique<RenameObjectCommand>(
-                            outlinerAction.target,
-                            object->name,
-                            outlinerAction.nameValue));
-                    }
-                }
-                else if (outlinerAction.type == OutlinerAction::Type::SetEnabled ||
-                    outlinerAction.type == OutlinerAction::Type::SetEnvEnabled)
-                {
-                    if (!selection_.Contains(outlinerAction.target))
-                    {
-                        selection_.Replace(outlinerAction.target);
-                    }
-                    SetSelectionEnabled(EditorActionContext{ panelCtx, assetRegistry_, extensions_ },
-                        commandStack_,
-                        outlinerAction.enabledValue,
-                        levelStatus_);
-                }
-                else if (outlinerAction.type == OutlinerAction::Type::SetGroupEnabled)
-                {
-                    // The category's own box: its rows, not the selection -- switching a folder off is not a
-                    // request to select a hundred lamps. The rows' own action, so one undo entry and the same
-                    // rules (rows already in the asked-for state are left out of it).
-                    nlohmann::json params;
-                    params["enabled"] = outlinerAction.enabledValue;
-                    RunEditorAction(EditorActionContext{ panelCtx, assetRegistry_, extensions_ }, commandStack_,
-                        MakeActionIntent("setEnabled", params), outlinerAction.targets, levelStatus_);
-                }
-            }, 20)); // R10.1: its order
-
-        extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
-            "inspector",
-            "Inspector",
-            &showInspector_,
-            true,
-            [this](EditorContext& panelCtx)
-            {
-                inspector_.Draw(panelCtx, commandStack_, assetRegistry_, extensions_, &showInspector_);
-                // A course's "Race the bots" (EditorRaceTracks.h): the grid is set, the session starts at this frame's end.
-                if (editorrace::TakeBotRacePlay()) { playRequest_ = PlayRequest{ PlayRequest::Kind::Play, false, true }; }
-            }, 30)); // R10.1: its order
-
-        extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
-            "commandHistory",
-            "Command History",
-            &showCommandHistory_,
-            true,
-            [this](EditorContext& panelCtx)
-            {
-                commandHistory_.Draw(panelCtx, commandStack_, &showCommandHistory_);
-            }, 40)); // R10.1: its order
-
-        // E8: registered only when something can actually parse a phrase. With no source
-        // available the panel is not hidden or greyed out -- it is not there at all, because
-        // a text box that answers nothing is a control that lies about what the editor does.
-        if (commandBar_.AnySourceAvailable())
+    extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
+        "levelErrors",
+        "Level Errors",
+        &showLevelErrors_,
+        true,
+        [this](EditorContext& /*panelCtx*/)
         {
-            extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
-                "commandBar",
-                "Command Bar",
-                &showCommandBar_,
-                true,
-                [this](EditorContext& panelCtx)
+            // J: list every placed object with a missing asset (geometry / material / texture).
+            // The objects still exist and are grouped under "Bad Assets" in the outliner; they
+            // just render nothing. Clicking a row selects the object.
+            if (!ImGui::Begin("Level Errors", &showLevelErrors_))
+            {
+                ImGui::End();
+                return;
+            }
+            if (assetErrors_.empty())
+            {
+                ImGui::TextColored(ImVec4(0.5f, 0.9f, 0.5f, 1.0f), "No asset errors in this level.");
+                ImGui::End();
+                return;
+            }
+            ImGui::TextColored(ImVec4(1.0f, 0.6f, 0.3f, 1.0f), "%zu object(s) with missing assets:",
+                assetErrors_.size());
+            ImGui::Separator();
+            for (const EditorObject& obj : document_.Objects())
+            {
+                const auto it = assetErrors_.find(obj.id.value);
+                if (it == assetErrors_.end()) { continue; }
+                ImGui::PushID(static_cast<int>(obj.id.value));
+                const std::string header = (obj.name.empty() ? obj.type : obj.name) +
+                    "  (" + std::to_string(it->second.size()) + ")";
+                if (ImGui::Selectable(header.c_str()))
                 {
-                    commandBar_.Draw(panelCtx, commandStack_, assetRegistry_, extensions_,
-                        buryDepthPercent_, &showCommandBar_);
-                }, 50)); // R10.1: its order
-        }
+                    selection_.Clear();
+                    selection_.Add(obj.id, false);
+                }
+                ImGui::Indent();
+                for (const std::string& msg : it->second)
+                {
+                    ImGui::TextColored(ImVec4(1.0f, 0.5f, 0.5f, 1.0f), "- %s", msg.c_str());
+                }
+                ImGui::Unindent();
+                ImGui::PopID();
+            }
+            ImGui::End();
+        }, 90)); // R10.1: its order
 
-        // THE MODEL CHAT PANEL IS GONE, folded into the Command Bar. It was the same model
-        // behind a second input box, and the person had to know which box a sentence
-        // belonged in -- a distinction the thing that understands the sentence can make
-        // better than the person writing it. The Command Bar now answers conversation too
-        // (EditorIntentKind::Chat), in the same transcript, and offers a button when it
-        // thinks the editor could carry something out.
+    extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
+        "sceneOutliner",
+        "Scene Outliner",
+        &showOutliner_,
+        true,
+        [this](EditorContext& panelCtx)
+        {
+            const OutlinerAction outlinerAction = outliner_.Draw(document_, selection_, assetErrors_, &showOutliner_);
+            if (outlinerAction.type == OutlinerAction::Type::DeleteObject)
+            {
+                if (!selection_.Contains(outlinerAction.target))
+                {
+                    selection_.Replace(outlinerAction.target);
+                }
+                DeleteSelection(EditorActionContext{ panelCtx, assetRegistry_, extensions_ },
+                    commandStack_, levelStatus_);
+            }
+            else if (outlinerAction.type == OutlinerAction::Type::DuplicateObject)
+            {
+                if (!selection_.Contains(outlinerAction.target))
+                {
+                    selection_.Replace(outlinerAction.target);
+                }
+                DuplicateSelection(EditorActionContext{ panelCtx, assetRegistry_, extensions_ },
+                    commandStack_, levelStatus_);
+            }
+            else if (outlinerAction.type == OutlinerAction::Type::FrameSelection)
+            {
+                if (!selection_.Contains(outlinerAction.target))
+                {
+                    selection_.Replace(outlinerAction.target);
+                }
+                if (!FrameSelection(panelCtx.renderer,
+                        panelCtx.scene,
+                        document_,
+                        selection_))
+                {
+                    levelStatus_ = "Nothing to frame";
+                }
+            }
+            else if (outlinerAction.type == OutlinerAction::Type::GroupSelection)
+            {
+                // Right-clicking a row outside the selection selects it first, as every
+                // other entry in that menu does -- otherwise "Group" would act on
+                // something other than what is highlighted, which is the one thing a
+                // context menu must never do.
+                if (!selection_.Contains(outlinerAction.target))
+                {
+                    selection_.Replace(outlinerAction.target);
+                }
+                EditorIntent intent;
+                intent.kind = EditorIntentKind::Command;
+                intent.action = "group";
+                intent.sourceLabel = "outliner";
+                intent.target.scope = EditorIntentScope::Selected;
+                intent.params["name"] = outlinerAction.nameValue;
+                // THROUGH THE SAME ACTION THE MODEL USES, not a second implementation of
+                // grouping: one undo entry, one set of rules about what a group name may
+                // be, and a menu that cannot drift from the phrase that does the same.
+                const EditorActionContext actionCtx{ panelCtx, assetRegistry_, extensions_ };
+                const EditorIntentPreview preview = BuildIntentPreview(actionCtx, intent);
+                if (!ExecuteIntent(actionCtx, commandStack_, preview, levelStatus_))
+                {
+                    levelStatus_ = preview.problem.empty() ? levelStatus_ : preview.problem;
+                }
+            }
+            else if (outlinerAction.type == OutlinerAction::Type::RenameObject)
+            {
+                const EditorObject* object = document_.Find(outlinerAction.target);
+                if (object)
+                {
+                    commandStack_.Execute(panelCtx, std::make_unique<RenameObjectCommand>(
+                        outlinerAction.target,
+                        object->name,
+                        outlinerAction.nameValue));
+                }
+            }
+            else if (outlinerAction.type == OutlinerAction::Type::SetEnabled ||
+                outlinerAction.type == OutlinerAction::Type::SetEnvEnabled)
+            {
+                if (!selection_.Contains(outlinerAction.target))
+                {
+                    selection_.Replace(outlinerAction.target);
+                }
+                SetSelectionEnabled(EditorActionContext{ panelCtx, assetRegistry_, extensions_ },
+                    commandStack_,
+                    outlinerAction.enabledValue,
+                    levelStatus_);
+            }
+            else if (outlinerAction.type == OutlinerAction::Type::SetGroupEnabled)
+            {
+                // The category's own box: its rows, not the selection -- switching a folder off is not a
+                // request to select a hundred lamps. The rows' own action, so one undo entry and the same
+                // rules (rows already in the asked-for state are left out of it).
+                nlohmann::json params;
+                params["enabled"] = outlinerAction.enabledValue;
+                RunEditorAction(EditorActionContext{ panelCtx, assetRegistry_, extensions_ }, commandStack_,
+                    MakeActionIntent("setEnabled", params), outlinerAction.targets, levelStatus_);
+            }
+        }, 20)); // R10.1: its order
 
+    extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
+        "inspector",
+        "Inspector",
+        &showInspector_,
+        true,
+        [this](EditorContext& panelCtx)
+        {
+            inspector_.Draw(panelCtx, commandStack_, assetRegistry_, extensions_, &showInspector_);
+            // A course's "Race the bots" (EditorRaceTracks.h): the grid is set, the session starts at this frame's end.
+            if (editorrace::TakeBotRacePlay()) { playRequest_ = PlayRequest{ PlayRequest::Kind::Play, false, true }; }
+        }, 30)); // R10.1: its order
+
+    extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
+        "commandHistory",
+        "Command History",
+        &showCommandHistory_,
+        true,
+        [this](EditorContext& panelCtx)
+        {
+            commandHistory_.Draw(panelCtx, commandStack_, &showCommandHistory_);
+        }, 40)); // R10.1: its order
+
+    // E8: registered only when something can actually parse a phrase. With no source
+    // available the panel is not hidden or greyed out -- it is not there at all, because
+    // a text box that answers nothing is a control that lies about what the editor does.
+    if (commandBar_.AnySourceAvailable())
+    {
         extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
-            "viewportGizmo",
-            "Viewport/Gizmo",
-            nullptr,
-            false,
+            "commandBar",
+            "Command Bar",
+            &showCommandBar_,
+            true,
             [this](EditorContext& panelCtx)
             {
-                viewportGizmo_.Update(panelCtx, commandStack_, assetRegistry_, extensions_);
-            }, 0, EditorPanelSlot::AfterWindows)); // R10.1: its order (drawn after the windows)
-
-        extensionsRegistered_ = true;
+                commandBar_.Draw(panelCtx, commandStack_, assetRegistry_, extensions_,
+                    buryDepthPercent_, &showCommandBar_);
+            }, 50)); // R10.1: its order
     }
 
-    const auto queueLevelPathLoad = [&](const std::string& path,
+    // THE MODEL CHAT PANEL IS GONE, folded into the Command Bar. It was the same model
+    // behind a second input box, and the person had to know which box a sentence
+    // belonged in -- a distinction the thing that understands the sentence can make
+    // better than the person writing it. The Command Bar now answers conversation too
+    // (EditorIntentKind::Chat), in the same transcript, and offers a button when it
+    // thinks the editor could carry something out.
+
+    extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
+        "viewportGizmo",
+        "Viewport/Gizmo",
+        nullptr,
+        false,
+        [this](EditorContext& panelCtx)
+        {
+            viewportGizmo_.Update(panelCtx, commandStack_, assetRegistry_, extensions_);
+        }, 0, EditorPanelSlot::AfterWindows)); // R10.1: its order (drawn after the windows)
+
+    extensionsRegistered_ = true;
+}
+
+// R21.1: Draw's phase -- the level file's operations, the dialogs' requests, clipboard, bookmarks -- into the record.
+void EditorController::BindLevelFileOps(DrawFrame& f)
+{
+    f.queueLevelPathLoad = [this, &levelManager = f.levelManager](const std::string& path,
         bool preserveCameraTransform,
         PendingLevelAction action,
         std::string status) -> bool
@@ -3770,7 +3897,8 @@ void EditorController::Draw(
         levelStatus_ = std::move(status);
         return true;
     };
-    const auto openLevel = [&](const std::string& path) -> bool
+    f.openLevel = [this, &levelManager = f.levelManager,
+        &saveCurrentLevelCameraState = f.saveCurrentLevelCameraState](const std::string& path) -> bool
     {
         const std::string normalizedPath = NormalizeLevelPath(path);
         if (normalizedPath.empty())
@@ -3790,7 +3918,8 @@ void EditorController::Draw(
         saveCurrentLevelCameraState(true);
         return RequestOpenLevelPath(levelManager, normalizedPath, false);
     };
-    const auto saveLevel = [&](const std::string& path) -> bool
+    f.saveLevel = [this, &scene = f.scene,
+        &markCameraStateSaved = f.markCameraStateSaved](const std::string& path) -> bool
     {
         const std::string normalizedPath = NormalizeLevelPath(path);
         if (!LevelDocumentSerializer::SaveToFile(document_, normalizedPath))
@@ -3815,17 +3944,16 @@ void EditorController::Draw(
         levelStatus_ = "Saved " + normalizedPath;
         return true;
     };
-    bool requestOpenLevelDialog = false;
-    bool requestSaveLevelAsDialog = false;
-    const auto beginOpenLevelDialog = [&]()
+    f.beginOpenLevelDialog = [this, &requestOpenLevelDialog = f.requestOpenLevelDialog]()
     {
         requestOpenLevelDialog = true;
     };
-    const auto beginSaveLevelAsDialog = [&]()
+    f.beginSaveLevelAsDialog = [this, &requestSaveLevelAsDialog = f.requestSaveLevelAsDialog]()
     {
         requestSaveLevelAsDialog = true;
     };
-    const auto newLevel = [&]() -> bool
+    f.newLevel = [this, &saveCurrentLevelCameraState = f.saveCurrentLevelCameraState,
+        &queueLevelPathLoad = f.queueLevelPathLoad]() -> bool
     {
         saveCurrentLevelCameraState(true);
         const nlohmann::json root = BuildNewLevelJson();
@@ -3841,15 +3969,16 @@ void EditorController::Draw(
         pendingNewLevelJson_ = root;
         return queueLevelPathLoad(scratchPath, false, PendingLevelAction::New, "Creating new level");
     };
-    const auto copySelection = [&]()
+    f.copySelection = [this]()
     {
         CopySelectionToClipboard(document_, selection_, objectClipboard_, levelStatus_);
     };
-    const auto pasteObject = [&]()
+    f.pasteObject = [this, &ctx = *f.ctx]()
     {
         PasteObjectFromClipboard(ctx, commandStack_, objectClipboard_, levelStatus_);
     };
-    const auto recallCameraBookmark = [&](int slot)
+    f.recallCameraBookmark = [this, &renderer = f.renderer, &scene = f.scene,
+        &markCameraStateSaved = f.markCameraStateSaved](int slot)
     {
         const std::string levelPath = NormalizeLevelPath(document_.LevelPath());
         if (levelPath.empty())
@@ -3869,7 +3998,22 @@ void EditorController::Draw(
             levelStatus_ = "Camera bookmark " + std::to_string(slot + 1) + " is empty";
         }
     };
+}
 
+// R21.1: Draw's phase -- this frame's hotkeys.
+void EditorController::HandleHotkeys(DrawFrame& f)
+{
+    // Draw's locals this phase uses (DrawFrame).
+    Renderer& renderer = f.renderer;
+    Scene& scene = f.scene;
+    EditorContext& ctx = *f.ctx;
+    const EditorActionContext& actionCtx = *f.actionCtx;
+    const auto& markCameraStateSaved = f.markCameraStateSaved;
+    const auto& saveLevel = f.saveLevel;
+    const auto& beginSaveLevelAsDialog = f.beginSaveLevelAsDialog;
+    const auto& copySelection = f.copySelection;
+    const auto& pasteObject = f.pasteObject;
+    const auto& recallCameraBookmark = f.recallCameraBookmark;
     const EditorHotkeyActions hotkeyActions = hotkeys_.Poll(viewportGizmo_);
     if (hotkeyActions.undo)
     {
@@ -3951,632 +4095,661 @@ void EditorController::Draw(
     {
         selection_.Clear();
     }
+}
 
-    // Main editor window: status, undo/redo, and per-window visibility toggles.
-    // Closing it (its X) closes the whole editor interface.
-    ImGui::SetNextWindowSize(ImVec2(360.0f, 180.0f), ImGuiCond_FirstUseEver);
-    bool open = open_;
-    const char* editorWindowTitle = document_.IsDirty() ?
-        "Level Editor *###LevelEditor" :
-        "Level Editor###LevelEditor";
-    if (ImGui::Begin(editorWindowTitle, &open, ImGuiWindowFlags_MenuBar))
+// R21.1: Draw's phase -- the Level Editor window's menu bar.
+void EditorController::DrawMenuBar(DrawFrame& f)
+{
+    // Draw's locals this phase uses (DrawFrame).
+    Renderer& renderer = f.renderer;
+    Scene& scene = f.scene;
+    const bool logWindowOpen = f.logWindowOpen;
+    EditorContext& ctx = *f.ctx;
+    const EditorActionContext& actionCtx = *f.actionCtx;
+    const auto& saveCurrentLevelCameraState = f.saveCurrentLevelCameraState;
+    const auto& queueLevelPathLoad = f.queueLevelPathLoad;
+    const auto& openLevel = f.openLevel;
+    const auto& saveLevel = f.saveLevel;
+    const auto& beginOpenLevelDialog = f.beginOpenLevelDialog;
+    const auto& beginSaveLevelAsDialog = f.beginSaveLevelAsDialog;
+    const auto& newLevel = f.newLevel;
+    const auto& copySelection = f.copySelection;
+    const auto& pasteObject = f.pasteObject;
+    if (ImGui::BeginMenuBar())
     {
-        if (ImGui::BeginMenuBar())
+        if (ImGui::BeginMenu("File"))
         {
-            if (ImGui::BeginMenu("File"))
+            if (ImGui::MenuItem("New Level"))
             {
-                if (ImGui::MenuItem("New Level"))
-                {
-                    newLevel();
-                }
-                if (ImGui::MenuItem("Open Level..."))
-                {
-                    beginOpenLevelDialog();
-                }
-                if (ImGui::MenuItem("Save Level"))
-                {
-                    if (document_.LevelPath().empty())
-                    {
-                        beginSaveLevelAsDialog();
-                    }
-                    else
-                    {
-                        saveLevel(document_.LevelPath());
-                    }
-                }
-                if (ImGui::MenuItem("Save Level As..."))
+                newLevel();
+            }
+            if (ImGui::MenuItem("Open Level..."))
+            {
+                beginOpenLevelDialog();
+            }
+            if (ImGui::MenuItem("Save Level"))
+            {
+                if (document_.LevelPath().empty())
                 {
                     beginSaveLevelAsDialog();
                 }
-                if (MenuItemWithDisabledReason("Reload Level",
-                        !document_.LevelPath().empty(),
-                        "Save the level to a file before reloading it."))
+                else
                 {
-                    saveCurrentLevelCameraState(true);
-                    const std::string reloadPath = NormalizeLevelPath(document_.LevelPath());
-                    if (!reloadPath.empty())
-                    {
-                        queueLevelPathLoad(reloadPath, true, PendingLevelAction::Reload, "Reloading " + reloadPath);
-                    }
+                    saveLevel(document_.LevelPath());
                 }
-                const bool hasRecentLevels = !recentLevelPaths_.empty();
-                if (ImGui::BeginMenu("Recent Levels", hasRecentLevels))
+            }
+            if (ImGui::MenuItem("Save Level As..."))
+            {
+                beginSaveLevelAsDialog();
+            }
+            if (MenuItemWithDisabledReason("Reload Level",
+                    !document_.LevelPath().empty(),
+                    "Save the level to a file before reloading it."))
+            {
+                saveCurrentLevelCameraState(true);
+                const std::string reloadPath = NormalizeLevelPath(document_.LevelPath());
+                if (!reloadPath.empty())
                 {
-                    const std::vector<std::string> recentSnapshot = recentLevelPaths_;
-                    for (const std::string& recentPath : recentSnapshot)
-                    {
-                        if (ImGui::MenuItem(recentPath.c_str()))
-                        {
-                            openLevel(recentPath);
-                        }
-                    }
-                    ImGui::EndMenu();
+                    queueLevelPathLoad(reloadPath, true, PendingLevelAction::Reload, "Reloading " + reloadPath);
                 }
-                ShowDisabledItemTooltip(!hasRecentLevels, "No recently opened levels.");
-                ImGui::Separator();
-                // docs/distribution_build_plan.md §8.4: a profile, its levels, a build of the game (tools/build_dist.py).
-                if (ImGui::MenuItem("Build Distribution...", nullptr, showBuildDistPanel_))
+            }
+            const bool hasRecentLevels = !recentLevelPaths_.empty();
+            if (ImGui::BeginMenu("Recent Levels", hasRecentLevels))
+            {
+                const std::vector<std::string> recentSnapshot = recentLevelPaths_;
+                for (const std::string& recentPath : recentSnapshot)
                 {
-                    showBuildDistPanel_ = !showBuildDistPanel_;
+                    if (ImGui::MenuItem(recentPath.c_str()))
+                    {
+                        openLevel(recentPath);
+                    }
                 }
                 ImGui::EndMenu();
             }
-            if (ImGui::BeginMenu("Edit"))
+            ShowDisabledItemTooltip(!hasRecentLevels, "No recently opened levels.");
+            ImGui::Separator();
+            // docs/distribution_build_plan.md §8.4: a profile, its levels, a build of the game (tools/build_dist.py).
+            if (ImGui::MenuItem("Build Distribution...", nullptr, showBuildDistPanel_))
             {
-                if (ImGui::MenuItem("Copy", "Ctrl+C"))
+                showBuildDistPanel_ = !showBuildDistPanel_;
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Edit"))
+        {
+            if (ImGui::MenuItem("Copy", "Ctrl+C"))
+            {
+                copySelection();
+            }
+            if (ImGui::MenuItem("Paste", "Ctrl+V"))
+            {
+                pasteObject();
+            }
+            ImGui::Separator();
+            bool canSnapBelow = false;
+            for (const EditorObjectId id : selection_.Ordered())
+            {
+                const EditorObject* snapObject = document_.Find(id);
+                const RenderableObjectBase* snapRuntime = scene.FindEditorObject(id.value);
+                if (snapObject && snapRuntime && snapRuntime->As<RenderableObject>())
                 {
-                    copySelection();
+                    canSnapBelow = true;
+                    break;
                 }
-                if (ImGui::MenuItem("Paste", "Ctrl+V"))
+            }
+            if (ImGui::MenuItem("Bury Below Surface", "End", false, canSnapBelow))
+            {
+                levelStatus_ = BurySelectionBelowSurface(actionCtx, commandStack_, buryDepthPercent_ * 0.01f);
+            }
+            ShowDisabledItemTooltip(!canSnapBelow,
+                "Select a mesh to sink it until every one of its vertices is under the surface below it.");
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Create"))
+        {
+            if (ImGui::MenuItem("Player Start"))
+            {
+                commandStack_.Execute(ctx, std::make_unique<CreateDocumentObjectCommand>(editorplayerstart::BuildObject(scene)));
+            }
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("Where Play starts: its feet where the camera looks, facing as it faces. Without one Play starts from the camera.");
+            }
+            if (ImGui::BeginMenu("Camera"))
+            {
+                if (ImGui::MenuItem("Free Camera Start"))
                 {
-                    pasteObject();
+                    commandStack_.Execute(ctx, std::make_unique<CreateDocumentObjectCommand>(
+                        BuildFreeCameraStartObject(scene)));
                 }
-                ImGui::Separator();
-                bool canSnapBelow = false;
-                for (const EditorObjectId id : selection_.Ordered())
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("Zone"))
+            {
+                // Placed where the camera is looking, which is where anyone about to
+                // draw a region is already looking. Named uniquely so two zones can be
+                // told apart in a phrase; renaming is a rename away.
+                const auto createZone = [&](editorzone::Shape shape, const char* prefix)
                 {
-                    const EditorObject* snapObject = document_.Find(id);
-                    const RenderableObjectBase* snapRuntime = scene.FindEditorObject(id.value);
-                    if (snapObject && snapRuntime && snapRuntime->As<RenderableObject>())
+                    const Math::float3 centre = ZoneSpawnCentre(scene);
+                    int ordinal = 1;
+                    for (const EditorObject& object : document_.Objects())
                     {
-                        canSnapBelow = true;
+                        if (object.type == editorzone::kTypeName)
+                        {
+                            ++ordinal;
+                        }
+                    }
+                    commandStack_.Execute(ctx, std::make_unique<CreateDocumentObjectCommand>(
+                        editorzone::BuildObject(shape, centre, 25.0f,
+                            std::string(prefix) + " " + std::to_string(ordinal))));
+                };
+                if (ImGui::MenuItem("Circle"))
+                {
+                    createZone(editorzone::Shape::Circle, "Zone");
+                }
+                if (ImGui::MenuItem("Rectangle"))
+                {
+                    createZone(editorzone::Shape::Rect, "Zone");
+                }
+                if (ImGui::MenuItem("Spline"))
+                {
+                    createZone(editorzone::Shape::Spline, "Path");
+                }
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("Mesh"))
+            {
+                const std::string defaultMesh = PickDefaultMesh(assetRegistry_);
+                if (MenuItemWithDisabledReason("Static Mesh", !defaultMesh.empty(),
+                        "No mesh assets are available."))
+                {
+                    commandStack_.Execute(ctx, std::make_unique<SpawnMeshCommand>(
+                        BuildStaticMeshObjectJson(scene, assetRegistry_)));
+                }
+                if (MenuItemWithDisabledReason("Transparent Mesh", !defaultMesh.empty(),
+                        "No mesh assets are available."))
+                {
+                    commandStack_.Execute(ctx, std::make_unique<SpawnMeshCommand>(
+                        BuildTransparentMeshObjectJson(scene, assetRegistry_)));
+                }
+                ImGui::EndMenu();
+            }
+            if (ImGui::BeginMenu("Light"))
+            {
+                const bool hasTimeOfDay = HasEnvironmentObject(document_, "timeOfDay");
+                if (ImGui::MenuItem("Point Light"))
+                {
+                    commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
+                        BuildPointLightObject(scene)));
+                }
+                if (ImGui::MenuItem("Spot Light"))
+                {
+                    commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
+                        BuildSpotLightObject(scene)));
+                }
+                if (MenuItemWithDisabledReason("Time of Day", !hasTimeOfDay,
+                        "This level already has a Time of Day (it drives the sun and the moon)."))
+                {
+                    commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
+                        BuildTimeOfDayObject()));
+                }
+                ImGui::EndMenu();
+            }
+            const bool hasSkybox = HasEnvironmentObject(document_, "skybox");
+            if (MenuItemWithDisabledReason("Skybox", !hasSkybox,
+                    "This level already has a skybox."))
+            {
+                commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
+                    BuildSkyboxObject(assetRegistry_)));
+            }
+            // One wind per level: it is a global singleton driving BOTH the foliage sway and the
+            // ocean's wave direction/force, so a second one would just fight the first.
+            // B6.2: the procedural atmosphere is an OBJECT, as it is in UE -- adding it is
+            // what makes the level procedural, removing it returns to the cubemap.
+            const bool hasSkyAtmosphere = HasEnvironmentObject(document_, "skyAtmosphere");
+            if (MenuItemWithDisabledReason("Sky Atmosphere", !hasSkyAtmosphere,
+                    "This level already has a sky atmosphere."))
+            {
+                commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
+                    BuildSkyAtmosphereObject()));
+            }
+            const bool hasVolumetricCloud = HasEnvironmentObject(document_, "volumetricCloud");
+            if (MenuItemWithDisabledReason("Volumetric Cloud", !hasVolumetricCloud,
+                    "This level already has volumetric clouds."))
+            {
+                commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
+                    BuildVolumetricCloudObject()));
+            }
+            const bool hasWind = HasEnvironmentObject(document_, "wind");
+            if (MenuItemWithDisabledReason("Wind", !hasWind,
+                    "This level already has a wind entity."))
+            {
+                commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
+                    BuildWindObject()));
+            }
+            // One photographic camera per level: it is the camera, not a light.
+            const bool hasCameraExposure = HasEnvironmentObject(document_, "cameraExposure");
+            if (MenuItemWithDisabledReason("Camera Exposure", !hasCameraExposure,
+                    "This level already has camera exposure settings."))
+            {
+                commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
+                    BuildCameraExposureObject()));
+            }
+            const bool hasGtao = HasEnvironmentObject(document_, "gtao");
+            if (MenuItemWithDisabledReason("Ambient Occlusion (GTAO)", !hasGtao,
+                    "This level already has a GTAO block."))
+            {
+                commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
+                    BuildGtaoObject(scene)));
+            }
+            const bool hasColorPipeline = HasEnvironmentObject(document_, "colorPipeline");
+            if (MenuItemWithDisabledReason("Color Pipeline", !hasColorPipeline,
+                    "This level already has a color pipeline."))
+            {
+                commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
+                    BuildColorPipelineObject()));
+            }
+            if (ImGui::BeginMenu("VFX"))
+            {
+                if (ImGui::MenuItem("Particle Emitter"))
+                {
+                    commandStack_.Execute(ctx, std::make_unique<SpawnMeshCommand>(
+                        BuildParticleEmitterObjectJson(scene)));
+                }
+                ImGui::EndMenu();
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Ocean"))
+        {
+            bool hasOcean = false;
+            for (const EditorObject& e : document_.Environment())
+            {
+                if (e.type == "ocean") { hasOcean = true; break; }
+            }
+            if (MenuItemWithDisabledReason("Create Ocean", !hasOcean,
+                    "This level already has an ocean."))
+            {
+                const std::string preset = DefaultOceanPresetPath();
+                if (CreateLiveOcean(renderer, scene, preset, levelStatus_))
+                {
+                    EditorObject oceanEntity;
+                    oceanEntity.id = document_.AllocateId();
+                    oceanEntity.type = "ocean";
+                    oceanEntity.name = "Ocean";
+                    oceanEntity.properties = nlohmann::json::object();
+                    oceanEntity.properties["enabled"] = true;
+                    oceanEntity.properties["preset"] = preset;
+                    if (const OceanSimulation* ocean = Systems::GetOceanSimulation())
+                    {
+                        oceanEntity.properties["render"] =
+                            OceanRenderConfigJson::ToJson(ocean->GetRenderConfig());
+                    }
+                    document_.Environment().push_back(std::move(oceanEntity));
+                    document_.SetDirty(true);
+                }
+            }
+            if (MenuItemWithDisabledReason("Remove Ocean", hasOcean,
+                    "This level has no ocean to remove."))
+            {
+                DestroyLiveOcean(renderer, scene);
+                std::vector<EditorObject>& env = document_.Environment();
+                for (auto it = env.begin(); it != env.end(); ++it)
+                {
+                    if (it->type == "ocean")
+                    {
+                        selection_.Remove(it->id);
+                        env.erase(it);
                         break;
                     }
                 }
-                if (ImGui::MenuItem("Bury Below Surface", "End", false, canSnapBelow))
-                {
-                    levelStatus_ = BurySelectionBelowSurface(actionCtx, commandStack_, buryDepthPercent_ * 0.01f);
-                }
-                ShowDisabledItemTooltip(!canSnapBelow,
-                    "Select a mesh to sink it until every one of its vertices is under the surface below it.");
-                ImGui::EndMenu();
+                document_.SetDirty(true);
             }
-            if (ImGui::BeginMenu("Create"))
-            {
-                if (ImGui::MenuItem("Player Start"))
-                {
-                    commandStack_.Execute(ctx, std::make_unique<CreateDocumentObjectCommand>(editorplayerstart::BuildObject(scene)));
-                }
-                if (ImGui::IsItemHovered())
-                {
-                    ImGui::SetTooltip("Where Play starts: its feet where the camera looks, facing as it faces. Without one Play starts from the camera.");
-                }
-                if (ImGui::BeginMenu("Camera"))
-                {
-                    if (ImGui::MenuItem("Free Camera Start"))
-                    {
-                        commandStack_.Execute(ctx, std::make_unique<CreateDocumentObjectCommand>(
-                            BuildFreeCameraStartObject(scene)));
-                    }
-                    ImGui::EndMenu();
-                }
-                if (ImGui::BeginMenu("Zone"))
-                {
-                    // Placed where the camera is looking, which is where anyone about to
-                    // draw a region is already looking. Named uniquely so two zones can be
-                    // told apart in a phrase; renaming is a rename away.
-                    const auto createZone = [&](editorzone::Shape shape, const char* prefix)
-                    {
-                        const Math::float3 centre = ZoneSpawnCentre(scene);
-                        int ordinal = 1;
-                        for (const EditorObject& object : document_.Objects())
-                        {
-                            if (object.type == editorzone::kTypeName)
-                            {
-                                ++ordinal;
-                            }
-                        }
-                        commandStack_.Execute(ctx, std::make_unique<CreateDocumentObjectCommand>(
-                            editorzone::BuildObject(shape, centre, 25.0f,
-                                std::string(prefix) + " " + std::to_string(ordinal))));
-                    };
-                    if (ImGui::MenuItem("Circle"))
-                    {
-                        createZone(editorzone::Shape::Circle, "Zone");
-                    }
-                    if (ImGui::MenuItem("Rectangle"))
-                    {
-                        createZone(editorzone::Shape::Rect, "Zone");
-                    }
-                    if (ImGui::MenuItem("Spline"))
-                    {
-                        createZone(editorzone::Shape::Spline, "Path");
-                    }
-                    ImGui::EndMenu();
-                }
-                if (ImGui::BeginMenu("Mesh"))
-                {
-                    const std::string defaultMesh = PickDefaultMesh(assetRegistry_);
-                    if (MenuItemWithDisabledReason("Static Mesh", !defaultMesh.empty(),
-                            "No mesh assets are available."))
-                    {
-                        commandStack_.Execute(ctx, std::make_unique<SpawnMeshCommand>(
-                            BuildStaticMeshObjectJson(scene, assetRegistry_)));
-                    }
-                    if (MenuItemWithDisabledReason("Transparent Mesh", !defaultMesh.empty(),
-                            "No mesh assets are available."))
-                    {
-                        commandStack_.Execute(ctx, std::make_unique<SpawnMeshCommand>(
-                            BuildTransparentMeshObjectJson(scene, assetRegistry_)));
-                    }
-                    ImGui::EndMenu();
-                }
-                if (ImGui::BeginMenu("Light"))
-                {
-                    const bool hasTimeOfDay = HasEnvironmentObject(document_, "timeOfDay");
-                    if (ImGui::MenuItem("Point Light"))
-                    {
-                        commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
-                            BuildPointLightObject(scene)));
-                    }
-                    if (ImGui::MenuItem("Spot Light"))
-                    {
-                        commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
-                            BuildSpotLightObject(scene)));
-                    }
-                    if (MenuItemWithDisabledReason("Time of Day", !hasTimeOfDay,
-                            "This level already has a Time of Day (it drives the sun and the moon)."))
-                    {
-                        commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
-                            BuildTimeOfDayObject()));
-                    }
-                    ImGui::EndMenu();
-                }
-                const bool hasSkybox = HasEnvironmentObject(document_, "skybox");
-                if (MenuItemWithDisabledReason("Skybox", !hasSkybox,
-                        "This level already has a skybox."))
-                {
-                    commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
-                        BuildSkyboxObject(assetRegistry_)));
-                }
-                // One wind per level: it is a global singleton driving BOTH the foliage sway and the
-                // ocean's wave direction/force, so a second one would just fight the first.
-                // B6.2: the procedural atmosphere is an OBJECT, as it is in UE -- adding it is
-                // what makes the level procedural, removing it returns to the cubemap.
-                const bool hasSkyAtmosphere = HasEnvironmentObject(document_, "skyAtmosphere");
-                if (MenuItemWithDisabledReason("Sky Atmosphere", !hasSkyAtmosphere,
-                        "This level already has a sky atmosphere."))
-                {
-                    commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
-                        BuildSkyAtmosphereObject()));
-                }
-                const bool hasVolumetricCloud = HasEnvironmentObject(document_, "volumetricCloud");
-                if (MenuItemWithDisabledReason("Volumetric Cloud", !hasVolumetricCloud,
-                        "This level already has volumetric clouds."))
-                {
-                    commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
-                        BuildVolumetricCloudObject()));
-                }
-                const bool hasWind = HasEnvironmentObject(document_, "wind");
-                if (MenuItemWithDisabledReason("Wind", !hasWind,
-                        "This level already has a wind entity."))
-                {
-                    commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
-                        BuildWindObject()));
-                }
-                // One photographic camera per level: it is the camera, not a light.
-                const bool hasCameraExposure = HasEnvironmentObject(document_, "cameraExposure");
-                if (MenuItemWithDisabledReason("Camera Exposure", !hasCameraExposure,
-                        "This level already has camera exposure settings."))
-                {
-                    commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
-                        BuildCameraExposureObject()));
-                }
-                const bool hasGtao = HasEnvironmentObject(document_, "gtao");
-                if (MenuItemWithDisabledReason("Ambient Occlusion (GTAO)", !hasGtao,
-                        "This level already has a GTAO block."))
-                {
-                    commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
-                        BuildGtaoObject(scene)));
-                }
-                const bool hasColorPipeline = HasEnvironmentObject(document_, "colorPipeline");
-                if (MenuItemWithDisabledReason("Color Pipeline", !hasColorPipeline,
-                        "This level already has a color pipeline."))
-                {
-                    commandStack_.Execute(ctx, std::make_unique<CreateEnvironmentCommand>(
-                        BuildColorPipelineObject()));
-                }
-                if (ImGui::BeginMenu("VFX"))
-                {
-                    if (ImGui::MenuItem("Particle Emitter"))
-                    {
-                        commandStack_.Execute(ctx, std::make_unique<SpawnMeshCommand>(
-                            BuildParticleEmitterObjectJson(scene)));
-                    }
-                    ImGui::EndMenu();
-                }
-                ImGui::EndMenu();
-            }
-            if (ImGui::BeginMenu("Ocean"))
-            {
-                bool hasOcean = false;
-                for (const EditorObject& e : document_.Environment())
-                {
-                    if (e.type == "ocean") { hasOcean = true; break; }
-                }
-                if (MenuItemWithDisabledReason("Create Ocean", !hasOcean,
-                        "This level already has an ocean."))
-                {
-                    const std::string preset = DefaultOceanPresetPath();
-                    if (CreateLiveOcean(renderer, scene, preset, levelStatus_))
-                    {
-                        EditorObject oceanEntity;
-                        oceanEntity.id = document_.AllocateId();
-                        oceanEntity.type = "ocean";
-                        oceanEntity.name = "Ocean";
-                        oceanEntity.properties = nlohmann::json::object();
-                        oceanEntity.properties["enabled"] = true;
-                        oceanEntity.properties["preset"] = preset;
-                        if (const OceanSimulation* ocean = Systems::GetOceanSimulation())
-                        {
-                            oceanEntity.properties["render"] =
-                                OceanRenderConfigJson::ToJson(ocean->GetRenderConfig());
-                        }
-                        document_.Environment().push_back(std::move(oceanEntity));
-                        document_.SetDirty(true);
-                    }
-                }
-                if (MenuItemWithDisabledReason("Remove Ocean", hasOcean,
-                        "This level has no ocean to remove."))
-                {
-                    DestroyLiveOcean(renderer, scene);
-                    std::vector<EditorObject>& env = document_.Environment();
-                    for (auto it = env.begin(); it != env.end(); ++it)
-                    {
-                        if (it->type == "ocean")
-                        {
-                            selection_.Remove(it->id);
-                            env.erase(it);
-                            break;
-                        }
-                    }
-                    document_.SetDirty(true);
-                }
-                ImGui::Separator();
-                if (MenuItemWithDisabledReason("Open Preset Editor...", hasOcean,
-                        "Create an ocean before opening its preset editor."))
-                {
-                    openOceanPresetEditorRequested_ = true;
-                }
-                ImGui::EndMenu();
-            }
-            // Only what is looked at. The world runs in Play, and Keep is K there: the level stands still while it is edited (docs/play_mode_plan.md).
-            if (ImGui::BeginMenu("Physics"))
-            {
-                physics::Settings& settings = physics::GameSettings();
-                bool showShapes = settings.debug != 0;
-                if (ImGui::MenuItem("Show Collision", nullptr, &showShapes)) { settings.debug = showShapes ? 1 : 0; }
-                ImGui::EndMenu();
-            }
-            if (ImGui::BeginMenu("Window"))
-            {
-                // R10.1: every registered panel that shows in the list, in its order (the registry's) -- no list of names.
-                for (const std::unique_ptr<IEditorPanel>& panel : extensions_.Panels())
-                {
-                    if (!panel->ShowInWindowList())
-                    {
-                        continue;
-                    }
-                    bool visible = panel->IsVisible();
-                    const std::string label(panel->Label());
-                    if (ImGui::MenuItem(label.c_str(), nullptr, &visible))
-                    {
-                        panel->SetVisible(visible);
-                    }
-                }
-                ImGui::Separator();
-                if (ImGui::MenuItem("Session Log", nullptr, logWindowOpen))
-                {
-                    toggleLogWindowRequested_ = true;
-                }
-                ImGui::EndMenu();
-            }
-            ImGui::EndMenuBar();
-        }
-
-        // UE's Play: Alt+P here or with the panels closed. The panels go, the world runs, Esc stops it and everything is back as it was. Under the menu bar and not in it: this
-        // panel is narrow, and the bar is cut off before its end.
-        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.47f, 0.22f, 1.0f));
-        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.60f, 0.30f, 1.0f));
-        if (ImGui::Button("Play")) { playRequest_ = PlayRequest{ PlayRequest::Kind::Play, false, true }; }
-        ImGui::PopStyleColor(2);
-        if (ImGui::IsItemHovered())
-        {
-            ImGui::SetTooltip("Alt+P. From the level's Player Start, from the camera without one.\nWASD, the mouse, Space, Shift, C. Esc stops; F8 ejects; Shift+F1 frees the mouse.\n"
-                              "K writes the bodies' poses into the LEVEL (UE's Keep Simulation Changes): Stop no longer puts\n"
-                              "them back, Ctrl+Z after Stop does. Not an anchor.");
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Play From Camera")) { playRequest_ = PlayRequest{ PlayRequest::Kind::Play, true, true }; }
-        if (ImGui::IsItemHovered())
-        {
-            ImGui::SetTooltip("UE's Play From Here: the player falls from where the camera stands, Player Start or not.");
-        }
-
-        if (requestOpenLevelDialog || requestSaveLevelAsDialog)
-        {
-            const bool saveAs = requestSaveLevelAsDialog;
-            levelFileDialogMode_ = saveAs ? LevelFileDialogMode::SaveAs : LevelFileDialogMode::Open;
-            StartLevelFileDialog(saveAs, document_.LevelPath(), levelFileDialogDirectory_, levelFileDialogFileName_, levelFileDialogStatus_);
-            ImGui::OpenPopup("Level File");
-        }
-
-        const std::string levelPath = NormalizeLevelPath(document_.LevelPath());
-        ImGui::Text("Level: %s", levelPath.empty() ? "(untitled)" : levelPath.c_str());
-        if (document_.IsDirty())
-        {
-            ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.24f, 1.0f), "Unsaved Changes");
-        }
-        else
-        {
-            ImGui::TextDisabled("Saved");
-        }
-        ImGui::Text("Objects: %d", static_cast<int>(document_.Objects().size()));
-        if (!levelStatus_.empty())
-        {
-            ImGui::TextDisabled("%s", levelStatus_.c_str());
-        }
-
-        std::size_t visibleBookmarkCount = 0;
-        for (bool stored : cameraBookmarkSlots_)
-        {
-            visibleBookmarkCount += stored ? 1 : 0;
-        }
-        if (visibleBookmarkCount > 0)
-        {
             ImGui::Separator();
-            ImGui::TextUnformatted("Camera Bookmarks");
-            std::size_t displayedBookmarkCount = 0;
-            for (std::size_t index = 0; index < cameraBookmarkSlots_.size(); ++index)
+            if (MenuItemWithDisabledReason("Open Preset Editor...", hasOcean,
+                    "Create an ocean before opening its preset editor."))
             {
-                if (!cameraBookmarkSlots_[index])
+                openOceanPresetEditorRequested_ = true;
+            }
+            ImGui::EndMenu();
+        }
+        // Only what is looked at. The world runs in Play, and Keep is K there: the level stands still while it is edited (docs/play_mode_plan.md).
+        if (ImGui::BeginMenu("Physics"))
+        {
+            physics::Settings& settings = physics::GameSettings();
+            bool showShapes = settings.debug != 0;
+            if (ImGui::MenuItem("Show Collision", nullptr, &showShapes)) { settings.debug = showShapes ? 1 : 0; }
+            ImGui::EndMenu();
+        }
+        if (ImGui::BeginMenu("Window"))
+        {
+            // R10.1: every registered panel that shows in the list, in its order (the registry's) -- no list of names.
+            for (const std::unique_ptr<IEditorPanel>& panel : extensions_.Panels())
+            {
+                if (!panel->ShowInWindowList())
                 {
                     continue;
                 }
+                bool visible = panel->IsVisible();
+                const std::string label(panel->Label());
+                if (ImGui::MenuItem(label.c_str(), nullptr, &visible))
+                {
+                    panel->SetVisible(visible);
+                }
+            }
+            ImGui::Separator();
+            if (ImGui::MenuItem("Session Log", nullptr, logWindowOpen))
+            {
+                toggleLogWindowRequested_ = true;
+            }
+            ImGui::EndMenu();
+        }
+        ImGui::EndMenuBar();
+    }
+}
 
-                if (displayedBookmarkCount > 0)
-                {
-                    ImGui::SameLine();
-                }
-                char label[16];
-                std::snprintf(label, sizeof(label), "%zu", index + 1);
-                if (ImGui::Button(label, ImVec2(28.0f, 0.0f)))
-                {
-                    recallCameraBookmark(static_cast<int>(index));
-                }
-                if (ImGui::IsItemHovered())
-                {
-                    ImGui::SetTooltip("Recall camera bookmark %zu", index + 1);
-                }
-                ++displayedBookmarkCount;
+// R21.1: Draw's phase -- the Level Editor window's Play buttons, the level's status and the camera bookmarks.
+void EditorController::DrawLevelStatus(DrawFrame& f)
+{
+    // Draw's locals this phase uses (DrawFrame).
+    bool& requestOpenLevelDialog = f.requestOpenLevelDialog;
+    bool& requestSaveLevelAsDialog = f.requestSaveLevelAsDialog;
+    const auto& recallCameraBookmark = f.recallCameraBookmark;
+    // UE's Play: Alt+P here or with the panels closed. The panels go, the world runs, Esc stops it and everything is back as it was. Under the menu bar and not in it: this
+    // panel is narrow, and the bar is cut off before its end.
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.16f, 0.47f, 0.22f, 1.0f));
+    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.22f, 0.60f, 0.30f, 1.0f));
+    if (ImGui::Button("Play")) { playRequest_ = PlayRequest{ PlayRequest::Kind::Play, false, true }; }
+    ImGui::PopStyleColor(2);
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("Alt+P. From the level's Player Start, from the camera without one.\nWASD, the mouse, Space, Shift, C. Esc stops; F8 ejects; Shift+F1 frees the mouse.\n"
+                          "K writes the bodies' poses into the LEVEL (UE's Keep Simulation Changes): Stop no longer puts\n"
+                          "them back, Ctrl+Z after Stop does. Not an anchor.");
+    }
+    ImGui::SameLine();
+    if (ImGui::Button("Play From Camera")) { playRequest_ = PlayRequest{ PlayRequest::Kind::Play, true, true }; }
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("UE's Play From Here: the player falls from where the camera stands, Player Start or not.");
+    }
+
+    if (requestOpenLevelDialog || requestSaveLevelAsDialog)
+    {
+        const bool saveAs = requestSaveLevelAsDialog;
+        levelFileDialogMode_ = saveAs ? LevelFileDialogMode::SaveAs : LevelFileDialogMode::Open;
+        StartLevelFileDialog(saveAs, document_.LevelPath(), levelFileDialogDirectory_, levelFileDialogFileName_, levelFileDialogStatus_);
+        ImGui::OpenPopup("Level File");
+    }
+
+    const std::string levelPath = NormalizeLevelPath(document_.LevelPath());
+    ImGui::Text("Level: %s", levelPath.empty() ? "(untitled)" : levelPath.c_str());
+    if (document_.IsDirty())
+    {
+        ImGui::TextColored(ImVec4(1.0f, 0.78f, 0.24f, 1.0f), "Unsaved Changes");
+    }
+    else
+    {
+        ImGui::TextDisabled("Saved");
+    }
+    ImGui::Text("Objects: %d", static_cast<int>(document_.Objects().size()));
+    if (!levelStatus_.empty())
+    {
+        ImGui::TextDisabled("%s", levelStatus_.c_str());
+    }
+
+    std::size_t visibleBookmarkCount = 0;
+    for (bool stored : cameraBookmarkSlots_)
+    {
+        visibleBookmarkCount += stored ? 1 : 0;
+    }
+    if (visibleBookmarkCount > 0)
+    {
+        ImGui::Separator();
+        ImGui::TextUnformatted("Camera Bookmarks");
+        std::size_t displayedBookmarkCount = 0;
+        for (std::size_t index = 0; index < cameraBookmarkSlots_.size(); ++index)
+        {
+            if (!cameraBookmarkSlots_[index])
+            {
+                continue;
+            }
+
+            if (displayedBookmarkCount > 0)
+            {
+                ImGui::SameLine();
+            }
+            char label[16];
+            std::snprintf(label, sizeof(label), "%zu", index + 1);
+            if (ImGui::Button(label, ImVec2(28.0f, 0.0f)))
+            {
+                recallCameraBookmark(static_cast<int>(index));
+            }
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("Recall camera bookmark %zu", index + 1);
+            }
+            ++displayedBookmarkCount;
+        }
+    }
+}
+
+// R21.1: Draw's phase -- the Level File dialog (open, save as).
+void EditorController::DrawLevelFileDialog(DrawFrame& f)
+{
+    // Draw's locals this phase uses (DrawFrame).
+    const auto& openLevel = f.openLevel;
+    const auto& saveLevel = f.saveLevel;
+    if (levelFileDialogMode_ != LevelFileDialogMode::None)
+    {
+        ImGui::SetNextWindowSize(ImVec2(680.0f, 540.0f), ImGuiCond_Appearing);
+        ImGui::SetNextWindowSizeConstraints(ImVec2(560.0f, 440.0f), ImVec2(10000.0f, 10000.0f));
+    }
+    bool levelFileDialogOpen = levelFileDialogMode_ != LevelFileDialogMode::None;
+    if (ImGui::BeginPopupModal("Level File", &levelFileDialogOpen, ImGuiWindowFlags_NoSavedSettings))
+    {
+        const bool saveAs = levelFileDialogMode_ == LevelFileDialogMode::SaveAs;
+        const auto cancelDialog = [this]()
+        {
+            levelFileDialogMode_ = LevelFileDialogMode::None;
+            levelFileDialogStatus_.clear();
+            ImGui::CloseCurrentPopup();
+        };
+
+        ImGui::TextUnformatted(saveAs ? "Save Level As" : "Open Level");
+        ImGui::Separator();
+
+        ImGui::TextUnformatted("Directory");
+        ImGui::SetNextItemWidth(-1.0f);
+        if (ImGui::InputText("##levelFileDirectory", levelFileDialogDirectory_, sizeof(levelFileDialogDirectory_)))
+        {
+            NormalizeTextBuffer(levelFileDialogDirectory_);
+        }
+        if (ImGui::Button("Up"))
+        {
+            const std::filesystem::path directoryPath(levelFileDialogDirectory_);
+            const std::filesystem::path parentPath = directoryPath.parent_path();
+            if (!parentPath.empty() && parentPath != directoryPath)
+            {
+                SetTextBuffer(levelFileDialogDirectory_, parentPath.string());
+                levelFileDialogStatus_.clear();
             }
         }
-
-
-        if (levelFileDialogMode_ != LevelFileDialogMode::None)
+        ImGui::SameLine();
+        if (ImGui::Button("Data Levels"))
         {
-            ImGui::SetNextWindowSize(ImVec2(680.0f, 540.0f), ImGuiCond_Appearing);
-            ImGui::SetNextWindowSizeConstraints(ImVec2(560.0f, 440.0f), ImVec2(10000.0f, 10000.0f));
+            SetTextBuffer(levelFileDialogDirectory_, DefaultLevelsDirectory());
+            levelFileDialogStatus_.clear();
         }
-        bool levelFileDialogOpen = levelFileDialogMode_ != LevelFileDialogMode::None;
-        if (ImGui::BeginPopupModal("Level File", &levelFileDialogOpen, ImGuiWindowFlags_NoSavedSettings))
+
+        ImGui::TextUnformatted(saveAs ? "File name" : "File");
+        ImGui::SetNextItemWidth(-1.0f);
+        if (ImGui::InputText("##levelFileName", levelFileDialogFileName_, sizeof(levelFileDialogFileName_)))
         {
-            const bool saveAs = levelFileDialogMode_ == LevelFileDialogMode::SaveAs;
-            const auto cancelDialog = [this]()
+            NormalizeTextBuffer(levelFileDialogFileName_);
+        }
+
+        std::string directoryStatus;
+        const std::vector<FileDialogEntry> entries = ReadLevelDirectory(levelFileDialogDirectory_, directoryStatus);
+        std::filesystem::path selectedPath = BuildDialogPath(levelFileDialogDirectory_, levelFileDialogFileName_);
+        if (saveAs && levelFileDialogFileName_[0] != '\0')
+        {
+            selectedPath = EnsureJsonExtension(selectedPath);
+        }
+        const std::string selectedPathText = LevelPathString(selectedPath);
+        const std::string shownStatus = levelFileDialogStatus_.empty() ? directoryStatus : levelFileDialogStatus_;
+        const float footerLineHeight = ImGui::GetTextLineHeightWithSpacing();
+        const float footerButtonHeight = ImGui::GetFrameHeightWithSpacing();
+        const float footerReserveHeight = footerButtonHeight +
+            footerLineHeight * (shownStatus.empty() ? 1.0f : 2.0f) +
+            ImGui::GetStyle().ItemSpacing.y * 2.0f;
+        const float fileListHeight = std::max(120.0f, ImGui::GetContentRegionAvail().y - footerReserveHeight);
+
+        const auto commitDialog = [&]() -> bool
+        {
+            if (levelFileDialogFileName_[0] == '\0')
+            {
+                levelFileDialogStatus_ = "Choose a level file";
+                return false;
+            }
+
+            std::filesystem::path path = BuildDialogPath(levelFileDialogDirectory_, levelFileDialogFileName_);
+            if (saveAs)
+            {
+                path = EnsureJsonExtension(path);
+            }
+            if (!HasJsonExtension(path))
+            {
+                levelFileDialogStatus_ = "Level files must use .json";
+                return false;
+            }
+
+            if (!saveAs)
+            {
+                std::error_code ec;
+                const bool exists = std::filesystem::exists(path, ec);
+                const bool regularFile = exists && std::filesystem::is_regular_file(path, ec);
+                if (ec || !regularFile)
+                {
+                    levelFileDialogStatus_ = "Level file not found";
+                    return false;
+                }
+            }
+
+            const std::string normalizedPath = LevelPathString(path);
+            const bool ok = saveAs ? saveLevel(normalizedPath) : openLevel(normalizedPath);
+            if (ok)
             {
                 levelFileDialogMode_ = LevelFileDialogMode::None;
                 levelFileDialogStatus_.clear();
                 ImGui::CloseCurrentPopup();
-            };
-
-            ImGui::TextUnformatted(saveAs ? "Save Level As" : "Open Level");
-            ImGui::Separator();
-
-            ImGui::TextUnformatted("Directory");
-            ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::InputText("##levelFileDirectory", levelFileDialogDirectory_, sizeof(levelFileDialogDirectory_)))
-            {
-                NormalizeTextBuffer(levelFileDialogDirectory_);
             }
-            if (ImGui::Button("Up"))
+            else
             {
-                const std::filesystem::path directoryPath(levelFileDialogDirectory_);
-                const std::filesystem::path parentPath = directoryPath.parent_path();
-                if (!parentPath.empty() && parentPath != directoryPath)
+                levelFileDialogStatus_ = saveAs ? "Save failed" : "Open failed";
+            }
+            return ok;
+        };
+
+        ImGui::BeginChild("LevelFileEntries", ImVec2(0.0f, fileListHeight), true);
+        for (const FileDialogEntry& entry : entries)
+        {
+            const std::string label = entry.directory ? ("[Dir] " + entry.name) : entry.name;
+            const bool selected = !entry.directory && entry.name == levelFileDialogFileName_;
+            if (ImGui::Selectable(label.c_str(), selected))
+            {
+                if (!entry.directory)
                 {
-                    SetTextBuffer(levelFileDialogDirectory_, parentPath.string());
+                    SetTextBuffer(levelFileDialogFileName_, entry.name);
+                }
+            }
+
+            if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+            {
+                if (entry.directory)
+                {
+                    const std::filesystem::path nextDirectory =
+                        (std::filesystem::path(levelFileDialogDirectory_) / entry.name).lexically_normal();
+                    SetTextBuffer(levelFileDialogDirectory_, nextDirectory.string());
+                    SetTextBuffer(levelFileDialogFileName_, std::string());
                     levelFileDialogStatus_.clear();
-                }
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Data Levels"))
-            {
-                SetTextBuffer(levelFileDialogDirectory_, DefaultLevelsDirectory());
-                levelFileDialogStatus_.clear();
-            }
-
-            ImGui::TextUnformatted(saveAs ? "File name" : "File");
-            ImGui::SetNextItemWidth(-1.0f);
-            if (ImGui::InputText("##levelFileName", levelFileDialogFileName_, sizeof(levelFileDialogFileName_)))
-            {
-                NormalizeTextBuffer(levelFileDialogFileName_);
-            }
-
-            std::string directoryStatus;
-            const std::vector<FileDialogEntry> entries = ReadLevelDirectory(levelFileDialogDirectory_, directoryStatus);
-            std::filesystem::path selectedPath = BuildDialogPath(levelFileDialogDirectory_, levelFileDialogFileName_);
-            if (saveAs && levelFileDialogFileName_[0] != '\0')
-            {
-                selectedPath = EnsureJsonExtension(selectedPath);
-            }
-            const std::string selectedPathText = LevelPathString(selectedPath);
-            const std::string shownStatus = levelFileDialogStatus_.empty() ? directoryStatus : levelFileDialogStatus_;
-            const float footerLineHeight = ImGui::GetTextLineHeightWithSpacing();
-            const float footerButtonHeight = ImGui::GetFrameHeightWithSpacing();
-            const float footerReserveHeight = footerButtonHeight +
-                footerLineHeight * (shownStatus.empty() ? 1.0f : 2.0f) +
-                ImGui::GetStyle().ItemSpacing.y * 2.0f;
-            const float fileListHeight = std::max(120.0f, ImGui::GetContentRegionAvail().y - footerReserveHeight);
-
-            const auto commitDialog = [&]() -> bool
-            {
-                if (levelFileDialogFileName_[0] == '\0')
-                {
-                    levelFileDialogStatus_ = "Choose a level file";
-                    return false;
-                }
-
-                std::filesystem::path path = BuildDialogPath(levelFileDialogDirectory_, levelFileDialogFileName_);
-                if (saveAs)
-                {
-                    path = EnsureJsonExtension(path);
-                }
-                if (!HasJsonExtension(path))
-                {
-                    levelFileDialogStatus_ = "Level files must use .json";
-                    return false;
-                }
-
-                if (!saveAs)
-                {
-                    std::error_code ec;
-                    const bool exists = std::filesystem::exists(path, ec);
-                    const bool regularFile = exists && std::filesystem::is_regular_file(path, ec);
-                    if (ec || !regularFile)
-                    {
-                        levelFileDialogStatus_ = "Level file not found";
-                        return false;
-                    }
-                }
-
-                const std::string normalizedPath = LevelPathString(path);
-                const bool ok = saveAs ? saveLevel(normalizedPath) : openLevel(normalizedPath);
-                if (ok)
-                {
-                    levelFileDialogMode_ = LevelFileDialogMode::None;
-                    levelFileDialogStatus_.clear();
-                    ImGui::CloseCurrentPopup();
                 }
                 else
                 {
-                    levelFileDialogStatus_ = saveAs ? "Save failed" : "Open failed";
-                }
-                return ok;
-            };
-
-            ImGui::BeginChild("LevelFileEntries", ImVec2(0.0f, fileListHeight), true);
-            for (const FileDialogEntry& entry : entries)
-            {
-                const std::string label = entry.directory ? ("[Dir] " + entry.name) : entry.name;
-                const bool selected = !entry.directory && entry.name == levelFileDialogFileName_;
-                if (ImGui::Selectable(label.c_str(), selected))
-                {
-                    if (!entry.directory)
-                    {
-                        SetTextBuffer(levelFileDialogFileName_, entry.name);
-                    }
-                }
-
-                if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-                {
-                    if (entry.directory)
-                    {
-                        const std::filesystem::path nextDirectory =
-                            (std::filesystem::path(levelFileDialogDirectory_) / entry.name).lexically_normal();
-                        SetTextBuffer(levelFileDialogDirectory_, nextDirectory.string());
-                        SetTextBuffer(levelFileDialogFileName_, std::string());
-                        levelFileDialogStatus_.clear();
-                    }
-                    else
-                    {
-                        SetTextBuffer(levelFileDialogFileName_, entry.name);
-                        commitDialog();
-                    }
+                    SetTextBuffer(levelFileDialogFileName_, entry.name);
+                    commitDialog();
                 }
             }
-            ImGui::EndChild();
-
-            ImGui::TextDisabled("Path: %s", selectedPathText.c_str());
-            if (!shownStatus.empty())
-            {
-                ImGui::TextDisabled("%s", shownStatus.c_str());
-            }
-
-            if (ImGui::Button(saveAs ? "Save" : "Open"))
-            {
-                commitDialog();
-            }
-            ImGui::SameLine();
-            if (ImGui::Button("Cancel"))
-            {
-                cancelDialog();
-            }
-            if (!levelFileDialogOpen)
-            {
-                cancelDialog();
-            }
-            ImGui::EndPopup();
         }
+        ImGui::EndChild();
 
-        ImGui::Separator();
-        ImGui::TextUnformatted("Selection");
-        ImGui::SetNextItemWidth(160.0f);
-        if (ImGui::SliderInt("Outline width", &selectionOutlineRadius_, 1, 8))
+        ImGui::TextDisabled("Path: %s", selectedPathText.c_str());
+        if (!shownStatus.empty())
         {
-            selectionOutlineRadius_ = std::clamp(selectionOutlineRadius_, 1, 8);
-            SaveEditorState(recentLevelPaths_, selectionOutlineRadius_, buryDepthPercent_);
+            ImGui::TextDisabled("%s", shownStatus.c_str());
         }
 
-        ImGui::Separator();
-        ImGui::TextUnformatted("Placement");
-        ImGui::SetNextItemWidth(160.0f);
-        if (ImGui::SliderFloat("Bury depth (%)", &buryDepthPercent_, 0.05f, 25.0f, "%.2f",
-                ImGuiSliderFlags_Logarithmic))
+        if (ImGui::Button(saveAs ? "Save" : "Open"))
         {
-            buryDepthPercent_ = std::clamp(buryDepthPercent_, 0.05f, 25.0f);
-            SaveEditorState(recentLevelPaths_, selectionOutlineRadius_, buryDepthPercent_);
+            commitDialog();
         }
-        if (ImGui::IsItemHovered())
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel"))
         {
-            ImGui::SetTooltip(
-                "How deep End buries the selection, as a percent of the object's own height --\n"
-                "a fraction of the OBJECT so it means the same for a palm and for a pebble.\n"
-                "It is the extra depth PAST contact: something left hovering still drops all the\n"
-                "way down first. Raise it until the footing stops showing a gap on rough ground;\n"
-                "much past a few percent and tall objects start visibly sinking.\n"
-                "Logarithmic, because everything useful lives near the bottom of the range.");
+            cancelDialog();
         }
-
-        ImGui::Separator();
-        viewportGizmo_.DrawModeButtons(EditorHotkeys::HintText());
+        if (!levelFileDialogOpen)
+        {
+            cancelDialog();
+        }
+        ImGui::EndPopup();
     }
-    ImGui::End();
-    open_ = open;
+}
 
-    // J: keep the missing-asset scan current (cheap file-exists checks, only re-run when the loaded
-    // level or an edit changed the document) so the outliner group + errors window are fresh.
-    RefreshAssetErrorsIfStale();
+// R21.1: Draw's phase -- the selection outline's width, the bury depth and the gizmo's mode buttons.
+void EditorController::DrawSelectionAndPlacement()
+{
+    ImGui::Separator();
+    ImGui::TextUnformatted("Selection");
+    ImGui::SetNextItemWidth(160.0f);
+    if (ImGui::SliderInt("Outline width", &selectionOutlineRadius_, 1, 8))
+    {
+        selectionOutlineRadius_ = std::clamp(selectionOutlineRadius_, 1, 8);
+        SaveEditorState(recentLevelPaths_, selectionOutlineRadius_, buryDepthPercent_);
+    }
 
+    ImGui::Separator();
+    ImGui::TextUnformatted("Placement");
+    ImGui::SetNextItemWidth(160.0f);
+    if (ImGui::SliderFloat("Bury depth (%)", &buryDepthPercent_, 0.05f, 25.0f, "%.2f",
+            ImGuiSliderFlags_Logarithmic))
+    {
+        buryDepthPercent_ = std::clamp(buryDepthPercent_, 0.05f, 25.0f);
+        SaveEditorState(recentLevelPaths_, selectionOutlineRadius_, buryDepthPercent_);
+    }
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip(
+            "How deep End buries the selection, as a percent of the object's own height --\n"
+            "a fraction of the OBJECT so it means the same for a palm and for a pebble.\n"
+            "It is the extra depth PAST contact: something left hovering still drops all the\n"
+            "way down first. Raise it until the footing stops showing a gap on rough ground;\n"
+            "much past a few percent and tall objects start visibly sinking.\n"
+            "Logarithmic, because everything useful lives near the bottom of the range.");
+    }
+
+    ImGui::Separator();
+    viewportGizmo_.DrawModeButtons(EditorHotkeys::HintText());
+}
+
+// R21.1: Draw's phase -- Claude Code's calls (MCP), every frame the editor is open.
+void EditorController::ServeMcp(DrawFrame& f)
+{
+    // Draw's locals this phase uses (DrawFrame).
+    LevelManager& levelManager = f.levelManager;
+    EditorContext& ctx = *f.ctx;
+    const EditorActionContext& actionCtx = *f.actionCtx;
     // Claude Code's calls (MCP), every frame. Here rather than in the command bar's Draw so a
     // closed panel cannot leave a caller waiting out its timeout for a frame that never comes.
     editormcp::SetImportHost(&mcpImportHost_);
@@ -4589,7 +4762,13 @@ void EditorController::Draw(
     mcpImportHost_.Tick();
     mcpThumbnailHost_.Tick(ctx.renderer, ctx.scene);
     commandBar_.ServiceMcp(actionCtx, commandStack_);
+}
 
+// R21.1: Draw's phase -- the model's warmup, then the harness's scripts and MCP's model phrase and Run.
+void EditorController::WarmModelAndRunScripts(DrawFrame& f)
+{
+    // Draw's locals this phase uses (DrawFrame).
+    const EditorActionContext& actionCtx = *f.actionCtx;
     // Warm the model while the user is still looking at the level they just opened. The
     // first phrase of a session costs 53 s against 1.5 s for the next one, and almost all of
     // that is starting the server and prefilling a prompt that never changes -- both of
@@ -4659,7 +4838,14 @@ void EditorController::Draw(
         std::memory_order_relaxed);
 
     harness::EditorChatFrame(scriptHost);
+}
 
+// R21.1: Draw's phase -- the registry's panels in their slots, and the unsaved-changes popup between them.
+void EditorController::DrawPanelsAndPopups(DrawFrame& f)
+{
+    // Draw's locals this phase uses (DrawFrame).
+    LevelManager& levelManager = f.levelManager;
+    EditorContext& ctx = *f.ctx;
     // R10.1: the panels in the slot, each visible one in its order (the registry's). Until R10.1 this was a list of names
     // beside the registration, and registering a panel was not drawing it: a panel left out of the list existed, toggled
     // from the Window menu, persisted its visibility -- and never appeared (twice, until a screenshot showed the gap); a
@@ -4725,67 +4911,55 @@ void EditorController::Draw(
         ImGui::EndPopup();
     }
     drawPanels(EditorPanelSlot::AfterWindows); // the viewport's gizmo: after the windows, so the mouse's capture is current
+}
+
+// R21.1: Draw's phase -- the panels' layout and the command bar's settings, history, sessions saved when changed.
+void EditorController::SyncPanelState()
+{
+    CPU_SCOPE(ProfilerScopes::kEditorPanelStateSync);
+    PanelStateSnapshot panelStateSnapshot = CapturePanelState();
+    if (!panelStateLoaded_ || !PanelStateMatches(panelStateSnapshot, lastObservedPanelStateSnapshot_))
     {
-        CPU_SCOPE(ProfilerScopes::kEditorSyncSceneSelection);
-        selectionOutlineRadius_ = std::clamp(selectionOutlineRadius_, 1, 8);
-        scene.SetEditorSelectionOutlineRadius(static_cast<std::uint32_t>(selectionOutlineRadius_));
-        selectedSceneObjects.clear();
-        if (open_)
-        {
-            for (const EditorObjectId id : selection_.Ordered())
-            {
-                selectedSceneObjects.push_back(id.value);
-            }
-        }
-        scene.SetSelectedEditorObjectIds(selectedSceneObjects);
+        CPU_SCOPE(ProfilerScopes::kEditorPanelStateBuildJson);
+        lastObservedPanelState_ = BuildPanelStateJson(showContentBrowser_, showOutliner_,
+            showInspector_, showCommandHistory_, showCommandBar_, showModelChat_,
+        contentBrowser_, outliner_,
+            meshEditor_, viewportGizmo_);
+        lastObservedPanelStateSnapshot_ = std::move(panelStateSnapshot);
+        panelStateLoaded_ = true;
+        panelStateDirty_ = true;
+        nextPanelStateSaveTimeSec_ = ImGui::GetTime() + 0.25;
     }
+    // The command bar's phrase history, saved on the same beat as the panel layout and
+    // only when it actually changed -- a phrase that took three attempts to word is
+    // worth more than the session it was worded in.
+    // The model's settings, which until now were loaded at boot and never written
+    // back: SaveIntentModelSettings was dead code the whole time.
+    if (commandBar_.TakeModelSettingsDirty())
     {
-        CPU_SCOPE(ProfilerScopes::kEditorPanelStateSync);
-        PanelStateSnapshot panelStateSnapshot = CapturePanelState();
-        if (!panelStateLoaded_ || !PanelStateMatches(panelStateSnapshot, lastObservedPanelStateSnapshot_))
+        SaveIntentModelSettings(commandBar_.ModelSettings());
+    }
+    if (commandBar_.TakeHistoryDirty())
+    {
+        SaveCommandBarHistory(commandBar_.PhraseHistory());
+    }
+    // And what the model remembers, for the ONE level whose memory changed.
+    if (const std::string level = commandBar_.TakeDirtySessionLevel(); !level.empty())
+    {
+        SaveCommandBarSession(level, commandBar_.SessionFor(level));
+    }
+    if (panelStateDirty_ && (!open_ || ImGui::GetTime() >= nextPanelStateSaveTimeSec_))
+    {
+        CPU_SCOPE(ProfilerScopes::kEditorPanelStateSave);
+        if (SaveEditorPanelState(lastObservedPanelState_))
         {
-            CPU_SCOPE(ProfilerScopes::kEditorPanelStateBuildJson);
-            lastObservedPanelState_ = BuildPanelStateJson(showContentBrowser_, showOutliner_,
-                showInspector_, showCommandHistory_, showCommandBar_, showModelChat_,
-            contentBrowser_, outliner_,
-                meshEditor_, viewportGizmo_);
-            lastObservedPanelStateSnapshot_ = std::move(panelStateSnapshot);
-            panelStateLoaded_ = true;
-            panelStateDirty_ = true;
-            nextPanelStateSaveTimeSec_ = ImGui::GetTime() + 0.25;
+            panelStateDirty_ = false;
         }
-        // The command bar's phrase history, saved on the same beat as the panel layout and
-        // only when it actually changed -- a phrase that took three attempts to word is
-        // worth more than the session it was worded in.
-        // The model's settings, which until now were loaded at boot and never written
-        // back: SaveIntentModelSettings was dead code the whole time.
-        if (commandBar_.TakeModelSettingsDirty())
+        else
         {
-            SaveIntentModelSettings(commandBar_.ModelSettings());
-        }
-        if (commandBar_.TakeHistoryDirty())
-        {
-            SaveCommandBarHistory(commandBar_.PhraseHistory());
-        }
-        // And what the model remembers, for the ONE level whose memory changed.
-        if (const std::string level = commandBar_.TakeDirtySessionLevel(); !level.empty())
-        {
-            SaveCommandBarSession(level, commandBar_.SessionFor(level));
-        }
-        if (panelStateDirty_ && (!open_ || ImGui::GetTime() >= nextPanelStateSaveTimeSec_))
-        {
-            CPU_SCOPE(ProfilerScopes::kEditorPanelStateSave);
-            if (SaveEditorPanelState(lastObservedPanelState_))
-            {
-                panelStateDirty_ = false;
-            }
-            else
-            {
-                nextPanelStateSaveTimeSec_ = ImGui::GetTime() + 1.0;
-            }
+            nextPanelStateSaveTimeSec_ = ImGui::GetTime() + 1.0;
         }
     }
-    saveCurrentLevelCameraState(false);
 }
 
 #endif // WITH_EDITOR
