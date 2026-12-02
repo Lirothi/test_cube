@@ -7,6 +7,7 @@
 #include "rendering/shadows/VirtualShadowMap.h"
 
 #include "rendering/core/RenderStats.h"
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -187,6 +188,13 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
         windPrevReach_ = reach;
         windPrevSlice_ = sliceTexels;
     }
+    // For get_readouts (History): what the history decided this frame.
+    historyStats_.frame = ctx.renderer ? ctx.renderer->GetTotalFrameNumber() : 0u;
+    historyStats_.forceAll = d.forceAll;
+    historyStats_.windLevels = d.windDirtyMaxLevel;
+    historyStats_.windTickMask = d.windTickMask;
+    historyStats_.windReach = d.windReach;
+    historyStats_.windMarks = d.windPageMarks != 0u;
     tessy_.LogVerdict(d, ctx.renderer); // an event per change of the verdict (R20.3a: the page Tessy's)
     // Plan S10c: nothing re-renders a parked view (its light has no cull view to draw from), so this render clears
     // whatever of it it calls dirty -- every page on forceAll, every local one under wind -- and a caster that moves
@@ -376,6 +384,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
         }
         prevViewVpValid_ = true;
     }
+    historyStats_.viewsDirty = static_cast<std::uint32_t>(std::count(viewDirty.begin(), viewDirty.end(), std::uint8_t{ 1u }));
     // The render slot: this frame's matrix, last frame's (prevVp: the scatter's prev-pyramid test), the flags and the
     // view's shadow LOD -- its cull view's (view + the cascades), which the scatter takes as a target's lower bound, the
     // setup as its brute-force LOD and the HZB post as the scatter's. Records past viewCount stay zero, as the CB arrays

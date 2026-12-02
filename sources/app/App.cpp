@@ -1294,6 +1294,19 @@ namespace
                               scene_.Vsm().HzbCullThisFrame() ? "true" : "false", vh[0], vh[1], vh[2]);
                 out += hzbItem;
             }
+            // The VSM page render's history as its last frame took it (VirtualShadowMap::History): every page redrawn, the
+            // wind's levels, the levels that took the wind's pose (a bit a level), the wind's reach (0 = no page needs the
+            // wind), and the views whose matrix or rigid flag changed.
+            {
+                const VirtualShadowMap::HistoryStats& hs = scene_.Vsm().History();
+                char histItem[256];
+                std::snprintf(histItem, sizeof(histItem),
+                              ",\"vsmHistory\":{\"frame\":%llu,\"forceAll\":%u,\"windLevels\":%u,\"windTickMask\":%u,"
+                              "\"windReach\":%g,\"windMarks\":%s,\"viewsDirty\":%u}",
+                              static_cast<unsigned long long>(hs.frame), hs.forceAll, hs.windLevels, hs.windTickMask,
+                              static_cast<double>(hs.windReach), hs.windMarks ? "true" : "false", hs.viewsDirty);
+                out += histItem;
+            }
             // Tessy N0/N3: the VSM page render's (page, caster) pairs and their clusters, frame N - 3; the master switch,
             // the cluster view's verdict and the meshlet records of the cluster rows (atlases, S7's static, the view).
             {

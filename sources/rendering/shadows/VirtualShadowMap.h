@@ -205,6 +205,22 @@ public:
     const RemapStats& Remaps() const { return lightCache_.Remaps(); }
     bool IsViewParked(std::uint32_t view) const { return lightCache_.IsViewParked(view); }
 
+    // For get_readouts: what the page render's history decided on its last frame -- every page redrawn (forceAll), the
+    // wind's levels (windDirtyMaxLevel), the levels that took the wind's pose (vsm.windSliceTexels), the wind's reach
+    // (vsm.windPageMarks; 0 = no page needs the wind), and the views whose matrix or rigid flag changed (their pages
+    // redraw). Written by PrepareRenderPass and RecordPageRender, read at the hand-over.
+    struct HistoryStats
+    {
+        std::uint64_t frame = 0;
+        std::uint32_t forceAll = 0;
+        std::uint32_t windLevels = 0;
+        std::uint32_t windTickMask = 0;
+        float windReach = 0.0f;
+        bool windMarks = false;
+        std::uint32_t viewsDirty = 0;
+    };
+    const HistoryStats& History() const { return historyStats_; }
+
     // Plan S10d (vsm::g_distantLightMode): which views belong to distant lights this frame and which of those lights the
     // round robin redraws. Builder of the page-render pass, once a frame, after PlanViewRemap (the view owners name the
     // lights) and before PrepareRenderPass (which hands the result to the setup). `views` = BuildVsmViews' list (cull =
@@ -356,6 +372,7 @@ private:
     std::vector<std::uint8_t> prevWindRigid_;
     bool prevViewVpValid_ = false;
     bool            cacheWarmup_ = true;         // force one full render until physOwnerPrev_ is valid (else garbage)
+    HistoryStats historyStats_{};                // the readout's (History)
     // Single-draw page render: last logged reason the path was unavailable while g_pageDrawSingle
     // was on (0 = available / nothing logged). Dedupes the DBWIN line to one per distinct cause —
     // a silent fallback to the per-page loop is the expensive thing to diagnose later.

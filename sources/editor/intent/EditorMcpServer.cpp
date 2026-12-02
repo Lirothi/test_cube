@@ -706,6 +706,9 @@ namespace editormcp
                   "`valid` false until the first sample after VSM is allocated, and again after it is released. "
                   "`vsmHzb` is its pages' two-pass HZB cull (vsm.hzbCull): `on` this frame, and of a frame a few "
                   "back the pairs it deferred, those pass B drew and those past the list. "
+                  "`vsmHistory` is what its page render's history decided last frame: every page redrawn (forceAll), "
+                  "the wind's levels, the levels that took the wind's pose (windTickMask), the wind's reach (0 = no "
+                  "page needs the wind) and the views whose matrix changed (viewsDirty). "
                   "`history` adds that many of the newest frames, one row EACH (frame, adapted and "
                   "metered EV100, pre-exposure, pixel-probe mean rgb and max luminance, sun-probe "
                   "luminance) -- how a flicker is read: two calls land ~10 frames apart." },
