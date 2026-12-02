@@ -324,6 +324,10 @@
     <ClCompile Include="sources/editor/assets/AssetThumbnailCache.cpp" />
     <ClCompile Include="sources/editor/assets/EditorPreviewRenderer.cpp" />
     <ClCompile Include="sources/editor/ui/ContentBrowserPanel.cpp" />
+    <ClCompile Include="sources/editor/ui/ContentBrowserMenus.cpp" />
+    <ClCompile Include="sources/editor/ui/ContentBrowserViews.cpp" />
+    <ClCompile Include="sources/editor/ui/ContentBrowserThumbnails.cpp" />
+    <ClCompile Include="sources/editor/ui/ContentBrowserFiles.cpp" />
     <ClCompile Include="sources/editor/ui/ImportPanel.cpp" />
     <ClCompile Include="sources/editor/ui/BuildDistributionPanel.cpp" />
     <ClCompile Include="sources/editor/dist/DistBuildJob.cpp" />
@@ -748,6 +752,7 @@
     <ClInclude Include="sources/editor/assets/EditorPreviewRenderer.h" />
     <ClInclude Include="sources/editor/assets/EditorPreviewMode.h" />
     <ClInclude Include="sources/editor/ui/ContentBrowserPanel.h" />
+    <ClInclude Include="sources/editor/ui/ContentBrowserInternal.h" />
     <ClInclude Include="sources/editor/ui/ImportPanel.h" />
     <ClInclude Include="sources/editor/ui/BuildDistributionPanel.h" />
     <ClInclude Include="sources/editor/dist/DistBuildJob.h" />
