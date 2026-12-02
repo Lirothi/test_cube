@@ -3,8 +3,9 @@
 // Architecture plan R20.3a (12.0, p. 6): the VSM page render's Tessy as a type of its own, out of VirtualShadowMap
 // (R20.0's table) -- the cluster cull's runs, its survivors and the counters (+ the draw's args), their views, the
 // counters' readback, the cull and the mesh-shader args kernels, and last frame's decisions with the reasons logged.
-// The state stays open (`tessy_.x_`) while the methods that bind it are VirtualShadowMap's (R20.3a diff 2 moves
-// them).
+// R20.3a diff 2: the methods that need only this moved in, bodies verbatim; what they bind of VirtualShadowMap's (the
+// page list's and the projections' views) comes in by argument, and VirtualShadowMap flushes its page cache when
+// Prepare says the DAG's cut changed.
 
 #include <cstdint>
 #include <memory>
@@ -13,8 +14,12 @@
 
 #include "rendering/core/RenderConstants.h" // render::kFrameCount
 #include "rhi/ResourceDeclarations.h"       // GpuResource
+#include "rendering/shadows/VsmPageRenderDecisions.h"
 
 class Material;
+class Renderer;
+class GpuScene;
+struct RenderGraphPassContext;
 
 class VsmPageTessy
 {
@@ -56,6 +61,50 @@ public:
     static constexpr std::uint32_t kTessyVisibleCap = 524288u; // 8 MB
     static constexpr std::uint32_t kTessyStatsUints = 32u;     // tessy_vsm_cull_cs.hlsl names the bytes
     static constexpr std::uint32_t kTessyCullGroups = 1024u;   // thread groups of the cull; each walks runs g, g + 1024, ...
+
+    // Creation and release (VirtualShadowMap's EnsureRenderResources / EnsureShaderResources / ReleaseResources call them).
+    void Create(Renderer* renderer);        // was VirtualShadowMap::EnsureTessyResources
+    void CreateShaders(Renderer* renderer); // the cluster cull and N6's DispatchMesh args (optional, both)
+    void Release();
+
+    // The frame's decisions: Decide fills ComputePageRenderDecisions' Tessy fields (after the scatter's and the single
+    // draw's); Prepare is PrepareRenderPass' head -- the command signatures, the readout's reasons, the DAG cut's key and
+    // a switch of the path (every page once) -- and returns true when the cut changed (the caller flushes the page
+    // cache). LogVerdict: an event per change of the verdict; StampReadback: the counters' readback slot of this frame.
+    void Decide(VsmPageRenderDecisions& d, GpuScene* gpuScene) const;
+    bool Prepare(VsmPageRenderDecisions& d, Renderer* renderer, GpuScene* gpuScene);
+    void LogVerdict(const VsmPageRenderDecisions& d, Renderer* renderer);
+    void StampReadback(const VsmPageRenderDecisions& d, UINT tf, std::uint64_t frame);
+    // The pass's declarations: at its first point and at the consume point.
+    void UseAtBase(const VsmPageRenderDecisions& d, RenderGraphPassContext& ctx) const;
+    void UseAtConsume(const VsmPageRenderDecisions& d, RenderGraphPassContext& ctx) const;
+
+    // The record: the counters' clear before the setup, the cluster cull after it, the counters out to the readback at
+    // the consume point, and the clusters' draw after the page draw. `f` = this frame's slot.
+    struct CullInputs
+    {
+        D3D12_CPU_DESCRIPTOR_HANDLE pageVisibleListUav{}; // the setup's per-page caster list
+        D3D12_CPU_DESCRIPTOR_HANDLE pageProjUav{};        // the pages' projections
+    };
+    void RecordClear(Renderer* renderer, ID3D12GraphicsCommandList* cl, const VsmPageRenderDecisions& dec);
+    void RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl, GpuScene* gpuScene, const VsmPageRenderDecisions& dec,
+                    UINT f, const CullInputs& in);
+    void RecordReadback(ID3D12GraphicsCommandList* cl, const VsmPageRenderDecisions& dec, UINT f);
+    void RecordDraw(Renderer* renderer, ID3D12GraphicsCommandList* cl, GpuScene* gpuScene, const VsmPageRenderDecisions& dec,
+                    UINT f, bool maskedActive, D3D12_CPU_DESCRIPTOR_HANDLE pageProjSrv);
+    // The counters of frame `want` (= now - kFrameCount), once their slot's fence passed.
+    void Poll(std::uint64_t want);
+
+    const TessyStats& Stats() const { return tessyStatsLast_; }
+    // Why tessy.vsm is not drawing clusters this frame (empty when it is, or when the knob is off).
+    const char* OffReason() const { return tessyOffReason_; }
+    // N6: why tessy.raster 1 draws through the VS this frame (empty when the mesh shader draws, or the knob is 0).
+    const char* MsOffReason() const { return tessyMsOffReason_; }
+    // The setup's u5 / u6 (the runs, the counters).
+    D3D12_CPU_DESCRIPTOR_HANDLE RunsUav() const { return tessyRunsUav_; }
+    D3D12_CPU_DESCRIPTOR_HANDLE StatsUav() const { return tessyStatsUav_; }
+
+private:
     GpuResource tessyRuns_;      // uint4 {page, first list entry, casters, virtual group}
     GpuResource tessyVisible_;   // uint4 {list entry, cluster index, base vertex, 0} (tessy_common.hlsli)
     GpuResource tessyStats_;     // [0..3] D3D12_DRAW_ARGUMENTS, the counters (TessyStats), [20..22] DISPATCH_MESH args

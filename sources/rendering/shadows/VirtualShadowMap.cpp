@@ -280,17 +280,7 @@ void VirtualShadowMap::ReleaseResources()
     pageGroupCountB_.Reset();
     pageDrawArgsB_.Reset();
     pageArgCountB_.Reset();
-    tessy_.tessyRuns_.Reset(); // Tessy N3: the cull's buffers go with the pool
-    tessy_.tessyVisible_.Reset();
-    tessy_.tessyStats_.Reset();
-    tessy_.tessyHeap_.Reset();
-    tessy_.tessyRunsUav_ = tessy_.tessyVisibleUav_ = tessy_.tessyVisibleSrv_ = tessy_.tessyStatsUav_ = {};
-    for (UINT i = 0; i < render::kFrameCount; ++i)
-    {
-        tessy_.tessyReadback_[i].Reset();
-        tessy_.tessyReadbackPtr_[i] = nullptr;
-        tessy_.tessyReadbackFrame_[i] = 0;
-    }
+    tessy_.Release(); // Tessy N3: the cull's buffers go with the pool (R20.3a: the page Tessy's)
     hzbHeap_.Reset();
     hzbSrv_ = deferredPairsUav_ = deferredPairsSrv_ = hzbCountersUav_ = {};
     pageGroupCountBUav_ = pageGroupCountBSrv_ = pageDrawArgsBUav_ = pageArgCountBUav_ = {};
@@ -357,10 +347,7 @@ void VirtualShadowMap::EnsureShaderResources(Renderer* renderer)
     // them the scatter defers nothing and every page draws single-pass as before.
     hzbBuildMat_ = makeCompute(L"shaders/vsm_hzb_build_cs.hlsl");
     hzbPostMat_  = makeCompute(L"shaders/vsm_hzb_post_cs.hlsl");
-    // Tessy N3: the cluster cull. Optional -- without it every caster stays on the classic page draw.
-    tessy_.tessyCullMat_ = makeCompute(L"shaders/tessy_vsm_cull_cs.hlsl");
-    // N6: the mesh shader draw's DispatchMesh arguments. Optional -- without it tessy.raster 1 draws through the VS.
-    tessy_.tessyMsArgsMat_ = makeCompute(L"shaders/tessy_ms_args_cs.hlsl");
+    tessy_.CreateShaders(renderer); // Tessy N3: the cluster cull, N6's DispatchMesh args (R20.3a: the page Tessy's)
 
     // Page cache: the gated depth-clear graphics PSO (depth-only, ALWAYS-write z=1.0, no vertex input;
     // VS drives from SV_VertexID/SV_InstanceID). Optional — a failure just falls back to whole-pool clear.
@@ -496,7 +483,7 @@ void VirtualShadowMap::EnsureRenderResources(Renderer* renderer, GpuScene* gpuSc
         !pageGroupCount_ || !pageScatterDyn_) { return; }
     // S5b.2: the pool pyramid + the pass-B set (its own heap; failure just keeps the feature off).
     EnsureHzbResources(renderer, groups, casters);
-    EnsureTessyResources(renderer); // Tessy N3: fixed sizes, its own heap; failure keeps tessy.vsm off
+    tessy_.Create(renderer); // Tessy N3: fixed sizes, its own heap; failure keeps tessy.vsm off
 
     // Resident-set readback ring (physOwner snapshots), persistently mapped.
     if (!residentReadback_[0])
@@ -826,88 +813,4 @@ void VirtualShadowMap::EnsureHzbResources(Renderer* renderer, std::uint32_t grou
     structuredSrv(pageGroupCountB_.Get(), cntElems, sizeof(std::uint32_t), pageGroupCountBSrv_);
     rawUav(pageDrawArgsB_.Get(), pageDrawArgsBUav_);
     rawUav(pageArgCountB_.Get(), pageArgCountBUav_);
-}
-
-// Tessy N3: fixed-size buffers (kTessyRunCap / kTessyVisibleCap), created once with the render resources. The
-// counters rest UAV like pageArgCount_; the survivors rest NPS (the draw's read) -- the pass declares both.
-void VirtualShadowMap::EnsureTessyResources(Renderer* renderer)
-{
-    if (!renderer || !renderer->GetDevice()) { return; }
-    if (tessy_.tessyRuns_ && tessy_.tessyVisible_ && tessy_.tessyStats_ && tessy_.tessyHeap_ && tessy_.tessyReadback_[0]) { return; }
-    ID3D12Device* dev = renderer->GetDevice();
-    if (!tessy_.tessyRuns_)
-    {
-        tessy_.tessyRuns_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, VsmPageTessy::kTessyRunCap * 4u, L"Tessy.Runs"),
-                          D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
-    }
-    if (!tessy_.tessyVisible_)
-    {
-        tessy_.tessyVisible_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, VsmPageTessy::kTessyVisibleCap * 4u, L"Tessy.Visible"),
-                             D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, nullptr);
-    }
-    if (!tessy_.tessyStats_)
-    {
-        tessy_.tessyStats_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, VsmPageTessy::kTessyStatsUints, L"Tessy.Stats"),
-                           D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
-    }
-    if (!tessy_.tessyRuns_ || !tessy_.tessyVisible_ || !tessy_.tessyStats_) { return; }
-    if (!tessy_.tessyReadback_[0])
-    {
-        D3D12_HEAP_PROPERTIES rb{}; rb.Type = D3D12_HEAP_TYPE_READBACK;
-        D3D12_RESOURCE_DESC rd{};
-        rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        rd.Width = VsmPageTessy::kTessyStatsUints * sizeof(std::uint32_t);
-        rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
-        rd.Format = DXGI_FORMAT_UNKNOWN; rd.SampleDesc.Count = 1;
-        rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; rd.Flags = D3D12_RESOURCE_FLAG_NONE;
-        for (UINT i = 0; i < render::kFrameCount; ++i)
-        {
-            if (SUCCEEDED(gpu::CreateCommittedResource(dev, &rb, D3D12_HEAP_FLAG_NONE, &rd,
-                    D3D12_RESOURCE_STATE_COPY_DEST, nullptr, MemTag::ShadowTessy, L"Tessy.StatsReadback", IID_PPV_ARGS(tessy_.tessyReadback_[i].GetAddressOf()))))
-            {
-                void* p = nullptr;
-                if (SUCCEEDED(tessy_.tessyReadback_[i]->Map(0, nullptr, &p))) { tessy_.tessyReadbackPtr_[i] = static_cast<const std::uint32_t*>(p); }
-            }
-            tessy_.tessyReadbackFrame_[i] = 0;
-        }
-    }
-    if (!tessy_.tessyHeap_)
-    {
-        D3D12_DESCRIPTOR_HEAP_DESC hd{};
-        hd.NumDescriptors = 4;
-        hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-        hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-        if (FAILED(gpu::CreateDescriptorHeap(dev, &hd, MemTag::ShadowTessy, L"Tessy.VsmHeap", IID_PPV_ARGS(tessy_.tessyHeap_.GetAddressOf()))) || !tessy_.tessyHeap_)
-        {
-            tessy_.tessyHeap_.Reset();
-            return;
-        }
-        const UINT incr = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-        const D3D12_CPU_DESCRIPTOR_HANDLE base = tessy_.tessyHeap_->GetCPUDescriptorHandleForHeapStart();
-        tessy_.tessyRunsUav_ = { base.ptr };
-        tessy_.tessyVisibleUav_ = { base.ptr + incr };
-        tessy_.tessyVisibleSrv_ = { base.ptr + 2u * incr };
-        tessy_.tessyStatsUav_ = { base.ptr + 3u * incr };
-        D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-        ud.Format = DXGI_FORMAT_UNKNOWN;
-        ud.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-        ud.Buffer.NumElements = VsmPageTessy::kTessyRunCap;
-        ud.Buffer.StructureByteStride = 4u * sizeof(std::uint32_t);
-        dev->CreateUnorderedAccessView(tessy_.tessyRuns_.Get(), nullptr, &ud, tessy_.tessyRunsUav_);
-        ud.Buffer.NumElements = VsmPageTessy::kTessyVisibleCap;
-        dev->CreateUnorderedAccessView(tessy_.tessyVisible_.Get(), nullptr, &ud, tessy_.tessyVisibleUav_);
-        D3D12_SHADER_RESOURCE_VIEW_DESC sd{};
-        sd.Format = DXGI_FORMAT_UNKNOWN;
-        sd.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
-        sd.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-        sd.Buffer.NumElements = VsmPageTessy::kTessyVisibleCap;
-        sd.Buffer.StructureByteStride = 4u * sizeof(std::uint32_t);
-        dev->CreateShaderResourceView(tessy_.tessyVisible_.Get(), &sd, tessy_.tessyVisibleSrv_);
-        D3D12_UNORDERED_ACCESS_VIEW_DESC rd{};
-        rd.Format = DXGI_FORMAT_R32_TYPELESS;
-        rd.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-        rd.Buffer.NumElements = VsmPageTessy::kTessyStatsUints;
-        rd.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-        dev->CreateUnorderedAccessView(tessy_.tessyStats_.Get(), nullptr, &rd, tessy_.tessyStatsUav_);
-    }
 }

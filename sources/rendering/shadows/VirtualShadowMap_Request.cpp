@@ -105,7 +105,7 @@ void VirtualShadowMap::PollPageRequestDebug(Renderer* renderer)
     if (!requests_.Poll(renderer, RequestLayout(), views_)) { return; }
     char buf[384];
     // Tessy N0/N3 on the same throttle: the (page, caster) pairs and where they went (frame N - 3).
-    const TessyStats& t = tessy_.tessyStatsLast_;
+    const TessyStats& t = tessy_.Stats();
     if (t.valid)
     {
         std::snprintf(buf, sizeof(buf),
