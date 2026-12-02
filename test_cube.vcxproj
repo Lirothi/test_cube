@@ -1037,6 +1037,8 @@
     <ClInclude Include="sources/rendering/core/GBufferBindingGuard.h" />
     <ClInclude Include="sources/rhi/GbvListMode.h" />
     <ClInclude Include="sources/rendering/shadows/VirtualShadowMap.h" />
+    <ClInclude Include="sources/rendering/shadows/VsmLayout.h" />
+    <ClInclude Include="sources/rendering/shadows/VsmSettings.h" />
     <ClInclude Include="sources/rendering/shadows/SdsmShadows.h" />
     <ClInclude Include="sources/rendering/shadows/ShadowAtlasPacker.h" />
     <ClInclude Include="sources/rendering/shadows/LocalShadowCache.h" />

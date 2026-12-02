@@ -2381,6 +2381,12 @@
     <ClInclude Include="sources/rendering/shadows/VirtualShadowMap.h">
       <Filter>sources\rendering\shadows</Filter>
     </ClInclude>
+    <ClInclude Include="sources/rendering/shadows/VsmLayout.h">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/rendering/shadows/VsmSettings.h">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClInclude>
     <ClInclude Include="sources/rendering/renderables/InstanceTypes.h">
       <Filter>sources\rendering\renderables</Filter>
     </ClInclude>
