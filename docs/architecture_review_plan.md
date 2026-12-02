@@ -8021,6 +8021,36 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
     берёт у контроллера, приходит параметром конструктора. Готово: в `EditorController.h` нет `class Mcp`; заголовок
     контроллера не включает нужное только хостам; `TestMcpDrivesTheSameRoad` PASS; `tools/model_reaper.vcxproj`
     пересобран.
+    **R21.2 сделано (2026-12-02)** — `981768af`. Шесть хостов — каждый в своей паре `.h/.cpp` в
+    `editor/intent/hosts/`: `McpImportHost`, `McpDistHost`, `McpLevelHost`, `McpPlayHost`, `McpModelHost`,
+    `McpThumbnailHost`.
+    - Что хост брал у контроллера через `owner_`, приходит в конструктор. Ссылками: окно Import и его флаг, флаг окна
+      сборки, документ и строка статуса, Command Bar и флаг прогрева модели, реестр ассетов и кэш миниатюр, флаг
+      Play. Колбэками — вызовы в закрытое контроллера: `RequestOpenLevelPath` (без камеры и без окна
+      «несохранённое»), «запрос уровня в пути» (`pendingLevelAction_`), запрос Play и `UpdateThumbnailEnvironment`.
+    - Тела перенесены дословно, кроме `owner_.x_` → `x_` и этих вызовов. Скрипт установки (scratchpad
+      `r212_install.py`) сверил каждую строку старых тел с новыми файлами: не нашлись дословно только 38 строк —
+      конструкторы, `owner_`, встроенные объявления, ставшие внешними определениями, и вызовы, ставшие колбэками.
+    - `NormalizeLevelPath` и `LevelFileExists` из безымянного пространства `EditorController.cpp` — в
+      `editor/EditorLevelPath.h/.cpp` (`editorlevel::`, тела дословно): хост уровня называет уровень так же, как
+      редактор. `EditorController.cpp` берёт их `using`-объявлениями, вызовы не тронуты.
+    - `EditorController.h`: `class Mcp` нет. Он больше не включает `editor/dist/DistBuildJob.h`: `dist::` называл
+      только хост сборки. Остальное, что нужно хостам (окна, Command Bar, реестр, кэш), контроллер держит сам членами.
+    Готово R21.2:
+    - Debug, Release_Editor и Release собираются без предупреждений, `tools/model_reaper.vcxproj` пересобран;
+      `check_*.py` — 0; `intent_regression` (с `TestMcpDrivesTheSameRoad`) и `inspector_regression` PASS; семь новых
+      заголовков и `EditorController.h` собираются сами (проверка scratchpad `hdr_selfcheck.py` не знала путей
+      `third_party/imgui` — `EditorController.h` и нетронутый `AssetThumbnailCache.h` падали на `imgui.h`; пути
+      добавлены);
+    - живьём через MCP своего редактора, старый exe (R21.1) против нового (scratchpad `r212_live.py`): `list_staging`,
+      `import_status`, `build_dist_status`, `open_level` fog_spot_test и обратно с блоком `level` из `get_readouts`,
+      `play` / повторный `play` («Already playing» — `Playing()` читает флаг по ссылке) / `stop`, `model {status}`,
+      `thumbnails` ящика — из очереди до «ready» через `Tick` хоста. Все 13 ответов у двух exe совпадают; в логах
+      ошибок и предупреждений нет.
+    Не покрыто — дороги хостов, которые пишут. `import_asset` (пишет `models/`), `build_dist` (пишет `dist/`) и
+    `save_level` — только по слову владельца; `model {ask|run|stop}` — с живым llama-server. Тела перенесены дословно,
+    сверка строк — выше. Адрес — следующий прогон гейта R17.5 (`model`, настоящий сервер) и первая сборка
+    дистрибутива или импорт по слову владельца.
   - **R21.3 — `ContentBrowserPanel.cpp` (4045 строк) и `ImportPanel.cpp` (3808)**: разрез определения по
     ответственности, как R10.3 для Инспектора; функция `ContentBrowserPanel.cpp:2852` (1190 строк) — по фазам. Готово: в
     `sources/editor` нет файла длиннее 2500 строк и функции длиннее 750, кроме названных в «Сделано» с причиной.
