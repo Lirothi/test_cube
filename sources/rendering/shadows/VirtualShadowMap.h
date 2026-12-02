@@ -394,6 +394,8 @@ private:
     void BindPageDraw(const PageRenderFrame& fr, RenderContext& ctx, bool maskedActive);
     void RecordPageSingleDraw(const PageRenderFrame& fr, RenderContext& ctx, bool maskedActive);
     void RecordPageLoop(const PageRenderFrame& fr, const std::uint32_t* residentSet);
+    // PrepareRenderPass' declarations (R20.3d): the pass's uses at its points, up to the consume.
+    void DeclarePageRenderUses(RenderGraphPassContext& ctx, GpuScene* gpuScene, PageRenderDecisions& d);
     std::uint32_t   renderGroups_ = 0;           // mesh-group count pageDrawArgs_ is sized for
     std::uint32_t   scatterGroups_ = 0;          // mesh-group count pageGroupCount_ is sized for
     std::uint32_t   renderCasters_ = 0;          // caster count pageVisibleList_ is sized for

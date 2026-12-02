@@ -150,6 +150,19 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
         tessy_.StampReadback(d, ctx.renderer->GetCurrentFrameIndex(), hzb_.LastRenderFrame());
     }
 
+    DeclarePageRenderUses(ctx, gpuScene, d); // R20.3d: the pass's uses at its points, up to the consume
+    if (!d.hzb) { return d; }
+
+    // S5b.2, after pass A's draw: the pyramid, the post cull, pass B's setup, pass B, the counters' restore (R20.3b).
+    hzb_.UseAfterDraw(d, ctx, { pagePool_.Get(), perPageDirty_.Get(), pageVisibleList_.Get() });
+    return d;
+}
+
+// PrepareRenderPass, R20.3d: the pass's resource uses at its points -- the base (the setup's and the scatter's inputs
+// and outputs), the scatter's write and read, the page cache's copy and read, the consume (the draw's args, streams
+// and the pool as the depth target) -- and the points' ids into `d` for the record.
+void VirtualShadowMap::DeclarePageRenderUses(RenderGraphPassContext& ctx, GpuScene* gpuScene, PageRenderDecisions& d)
+{
     d.pointBase = ctx.usePoint ? *ctx.usePoint : 0u;
     hzb_.UseAtBase(d, ctx); // S5b.2: the scatter's reads and writes of the HZB's (R20.3b)
     ctx.Use(gpuScene->Cull().IndirectArgsBuffer(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -216,11 +229,6 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
     ctx.Use(pageVisibleList_.Get(), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
     ctx.Use(pagePool_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
     tessy_.UseAtConsume(d, ctx); // Tessy N3: the draw's args, the readback's source, the survivors (R20.3a)
-    if (!d.hzb) { return d; }
-
-    // S5b.2, after pass A's draw: the pyramid, the post cull, pass B's setup, pass B, the counters' restore (R20.3b).
-    hzb_.UseAfterDraw(d, ctx, { pagePool_.Get(), perPageDirty_.Get(), pageVisibleList_.Get() });
-    return d;
 }
 
 void VirtualShadowMap::PollHzbStats(Renderer* renderer)
