@@ -18,6 +18,7 @@
 #include "rendering/shadows/FrameRings.h"          // R19.3.0: Ring, UavRing
 #include "rendering/shadows/ShadowCullValidator.h" // R19.1: the cull validator's state
 #include "rendering/shadows/TessyClusterTables.h"  // R19.2a: Tessy's cluster tables
+#include "rendering/shadows/CasterMegaBuffer.h"    // R19.8a: the casters' merged geometry
 #include "rendering/shadows/TessyAtlas.h"          // R19.2b: the Tessy atlas
 #include "rendering/shadows/CameraIndirectGBuffer.h" // R19.3: the camera's indirect G-buffer
 #include "rendering/shadows/IndirectShadowDraws.h"   // R19.4: the shadow draws
@@ -71,7 +72,7 @@ public:
     const IndirectShadowDraws& Draws() const { return draws_; }
     TessyAtlas& Atlas() { return tessyAtlas_; }
     const TessyAtlas& Atlas() const { return tessyAtlas_; }
-    const TessyClusterTables& Tables() const { return tessyTables_; }
+    const TessyClusterTables& Tables() const { return mega_.tessyTables_; }
     ShadowCullValidator& Validator() { return validator_; }
 
     // GI→VSM (Step 3): one entry per folded GPU-instanced caster. The scatter compute (Step 4)
@@ -339,21 +340,21 @@ public:
     // common MeshManager/PNTUV case); otherwise the VSM path falls back to per-group binding. The
     // per-group offsets are in vertices / indices (added into the draw args by the setup shader).
     void EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsCommandList* cl); // one-time build on `cl`
-    bool MegaReady() const { return megaReady_; }
+    bool MegaReady() const { return mega_.megaReady_; }
     // True once after UpdateForFrame rebuilt a changed caster set mid-session (an editor setEnabled / spawn): that
     // Rebuild drops the mega buffers, and only an upload batch on the idle GPU (Scene) can make them again.
     bool TakeMegaRebuildRequest()
     {
-        const bool wanted = megaRebuildRequest_ && megaWanted_ && !megaBuilt_;
-        megaRebuildRequest_ = false;
+        const bool wanted = mega_.megaRebuildRequest_ && mega_.megaWanted_ && !mega_.megaBuilt_;
+        mega_.megaRebuildRequest_ = false;
         return wanted;
     }
-    ID3D12Resource* MegaVertexBuffer() const { return megaVB_.Get(); }
-    ID3D12Resource* MegaIndexBuffer() const { return megaIB_.Get(); }
-    UINT MegaVertexBytes() const { return megaVBBytes_; }
-    UINT MegaIndexBytes() const { return megaIBBytes_; }
-    UINT MegaStride() const { return megaStride_; }
-    DXGI_FORMAT MegaIndexFormat() const { return megaIndexFormat_; }
+    ID3D12Resource* MegaVertexBuffer() const { return mega_.megaVB_.Get(); }
+    ID3D12Resource* MegaIndexBuffer() const { return mega_.megaIB_.Get(); }
+    UINT MegaVertexBytes() const { return mega_.megaVBBytes_; }
+    UINT MegaIndexBytes() const { return mega_.megaIBBytes_; }
+    UINT MegaStride() const { return mega_.megaStride_; }
+    DXGI_FORMAT MegaIndexFormat() const { return mega_.megaIndexFormat_; }
     // Per-(group,lod) mega ranges as an SRV (static, region 0). A CB array would cap the group
     // count at the CB's compile-time size; this is sized by numMeshGroups_ (see groupLodMega_).
     D3D12_CPU_DESCRIPTOR_HANDLE GroupLodMegaSrv() const;
@@ -375,7 +376,7 @@ public:
     using TessyMeshlet = TessyClusterTables::TessyMeshlet;
     using TessyClusterLod = TessyClusterTables::TessyClusterLod;
     // The tables, the mega buffers they index and their SRVs exist (a level with clusters, mega ready).
-    bool TessyReady() const { return tessyTables_.Ready() && megaReady_; }
+    bool TessyReady() const { return mega_.tessyTables_.Ready() && mega_.megaReady_; }
     D3D12_CPU_DESCRIPTOR_HANDLE TessyClusterSrv() const { return TessySrv(0); }      // StructuredBuffer<TessyCluster>
     D3D12_CPU_DESCRIPTOR_HANDLE TessyVgSrv() const { return TessySrv(1); }           // StructuredBuffer<uint2> per virtual group
     D3D12_CPU_DESCRIPTOR_HANDLE MegaVertexRawSrv() const { return TessySrv(2); }     // ByteAddressBuffer
@@ -539,22 +540,14 @@ private:
     std::vector<GiCaster> giCasters_;
     std::uint32_t         giFoldableInstances_ = 0; // Σ instance counts of ALL foldable GI (pre-cap); change-detector for UpdateForFrame
 
-    // Rung 2 mega-buffer: all group meshes concatenated into one VB/IB (see EnsureMegaBuffer).
-    // megaWanted_ = layout is uniform + within limits (set in Rebuild); megaBuilt_ = the one-time
-    // GPU copy has run (one-shot, success or fail); megaReady_ = built + usable.
-    // Step 6b part 2: on the wrapper. The old ComPtr was Reset() on a level change, which
-    // freed the buffer WITHOUT unregistering it — a measured leak (net climbed 2->5).
-    GpuResource megaVB_;
-    GpuResource megaIB_;
-    std::vector<std::uint32_t> baseVertex_;   // per group: its MESH's vertex offset into megaVB_ (B3: submesh groups share it)
-    std::vector<std::uint32_t> startIndex_;   // per group: its MESH's index offset into megaIB_ (the group's submesh range rides in the args)
+    // R19.8a: the casters' merged geometry -- the mega VB/IB, its layout and copy list, the per-(group, LOD) ranges into
+    // it and their ring, Tessy's cluster tables over it (CasterMegaBuffer.h).
+    CasterMegaBuffer mega_;
+    using MegaCopy = CasterMegaBuffer::MegaCopy; // R19.8a: the record is the merged geometry's
     // Per-view shadow LOD (cull-view layout: [cascades | spots | point-faces | clipmap]); = the view's
     // tier base LOD (tier / g_shadowLodTierStride) + g_shadowLodBias, UNclamped per mesh (the mega
     // table clamps per mesh). Consumed by the VSM setup CB + the Legacy per-view index-buffer bind.
     std::vector<std::uint32_t> viewLod_;
-    // Per (group, lod) mega geometry, flat 4 uints/entry: {megaAbsStart, lodRelStart, indexCount,
-    // baseVertex}, pre-clamped to the mesh's available LODs. numMeshGroups_ * kMaxShadowLods entries.
-    std::vector<std::uint32_t> groupLodMega_;
     // Chunked-terrain LOD: per-group ABSOLUTE LOD override (-1 = none), refreshed every frame from
     // the chunked objects' camera tiers (see RefreshCasterLods). Consumed ONLY by the setup
     // shader's brute-force fallback since the per-instance table below took over the scatter path.
@@ -567,27 +560,12 @@ private:
     bool casterLodsChanged_ = false;           // see ConsumeCasterLodsChanged
     // GPU homes for the tables above. Mega is static (region 0, written at Rebuild); the override
     // and per-caster tables are per-frame (region f, rewritten by RefreshCasterLods).
-    Ring groupLodMegaBuf_;
     Ring groupLodOverrideBuf_;
     Ring casterLodBuf_;
     // mesh -> its FIRST caster group (snapshot of Rebuild's meshToGroup), so the per-frame override
     // refresh can map a chunked mesh's slot ordinal to its group id without re-deriving the layout.
     std::unordered_map<const Mesh*, std::uint32_t> meshFirstGroup_;
-    // B3: mega copy list per UNIQUE mesh (submesh groups share one VB slice). Per-view shadow LOD: the
-    // mesh's IB slot concatenates its first `lodCount` LOD index buffers ([LOD0|LOD1|...]), so different
-    // shadow views can draw different LODs of the same mesh from one mega buffer. The VB (shared across
-    // LODs) is copied once; `lodCount` = mesh LOD count for static casters, 1 for GI-only (LOD0) meshes.
-    // N7: `dag` = the mesh's cluster DAG index buffer follows its LODs ([LOD0|LOD1|...|DAG]).
-    struct MegaCopy { const Mesh* mesh = nullptr; UINT vbBytes = 0; UINT lodCount = 1; bool dag = false; };
-    std::vector<MegaCopy> megaCopy_;
-    // Tessy N2: the CPU tables (tessyTables_.Build, after the mega layout) and their GPU homes (Upload, EnsureMegaBuffer).
-    std::unordered_map<const Mesh*, std::uint32_t> tessyDagBase_; // N7: a mesh's DAG IB in the mega IB (indices)
     D3D12_CPU_DESCRIPTOR_HANDLE TessySrv(UINT slot) const;
-    TessyClusterTables tessyTables_; // R19.2a: the cluster tables, their GPU copies, upload and SRV heap
-    UINT megaVBBytes_ = 0, megaIBBytes_ = 0, megaStride_ = 0;
-    DXGI_FORMAT megaIndexFormat_ = DXGI_FORMAT_R32_UINT;
-    bool megaWanted_ = false, megaBuilt_ = false, megaReady_ = false;
-    bool megaRebuildRequest_ = false; // UpdateForFrame's mid-session Rebuild (TakeMegaRebuildRequest)
     int builtShadowLod_ = 0; // render::g_shadowLodBias snapshot the caster geometry was built with
     bool builtShadowLodBiasNearTier_ = false; // render::g_shadowLodBiasNearTier snapshot
     int builtShadowLodTierStride_ = 1; // normalized render::g_shadowLodTierStride snapshot
