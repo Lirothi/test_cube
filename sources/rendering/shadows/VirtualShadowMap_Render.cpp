@@ -82,8 +82,8 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::ComputePageRenderDecisio
     d.windDirtyMaxLevel = windAnimating
         ? vsm::ClipmapWindLevels() : 0u;
 
-    d.useMega = gpuScene->MegaReady() &&
-                gpuScene->MegaVertexBuffer() && gpuScene->MegaIndexBuffer();
+    d.useMega = gpuScene->Mega().MegaReady() &&
+                gpuScene->Mega().MegaVertexBuffer() && gpuScene->Mega().MegaIndexBuffer();
 
     const std::uint32_t activeCasters = gpuScene->ActiveCasterCount();
     Material* pageMat = gpuScene->Draws().IndirectShadowPageMaterial();
@@ -625,8 +625,8 @@ void VirtualShadowMap::RecordPageSetup(const PageRenderFrame& fr)
         // a placeholder unless the buckets are diverted this frame (the shader reads it only then).
         { physOwnerSrv_, rung0ArgsSrv_, boundsSrv, casterGroupSrv, physOwnerPrevSrv_, casterMetaSrv,
           pageGroupCountSrv_, perGroupSrv, pageScatterDynSrv_,
-          gpuScene->GroupLodMegaSrv(), gpuScene->GroupLodOverrideSrv(f), pageGroupCountSrv_, viewsSrv,
-          dec.tessy ? gpuScene->TessyVgSrv() : physOwnerSrv_ },
+          gpuScene->Mega().GroupLodMegaSrv(), gpuScene->GroupLodOverrideSrv(f), pageGroupCountSrv_, viewsSrv,
+          dec.tessy ? gpuScene->Mega().TessyVgSrv() : physOwnerSrv_ },
         // u4 = the compacted-args counter. Its descriptor must be valid even when compaction is off
         // (the root signature declares the range); the shader only touches it when gCompactArgs != 0,
         // so a stand-in on the OOM path is never read. u5/u6 (Tessy N3): the runs and the counters, stand-ins
@@ -812,14 +812,14 @@ void VirtualShadowMap::BindPageDraw(const PageRenderFrame& fr, RenderContext& ct
     if (useMega)
     {
         D3D12_VERTEX_BUFFER_VIEW vbv{};
-        vbv.BufferLocation = gpuScene->MegaVertexBuffer()->GetGPUVirtualAddress();
-        vbv.SizeInBytes = gpuScene->MegaVertexBytes();
-        vbv.StrideInBytes = gpuScene->MegaStride();
+        vbv.BufferLocation = gpuScene->Mega().MegaVertexBuffer()->GetGPUVirtualAddress();
+        vbv.SizeInBytes = gpuScene->Mega().MegaVertexBytes();
+        vbv.StrideInBytes = gpuScene->Mega().MegaStride();
         cl->IASetVertexBuffers(0, 1, &vbv);
         D3D12_INDEX_BUFFER_VIEW ibv{};
-        ibv.BufferLocation = gpuScene->MegaIndexBuffer()->GetGPUVirtualAddress();
-        ibv.SizeInBytes = gpuScene->MegaIndexBytes();
-        ibv.Format = gpuScene->MegaIndexFormat();
+        ibv.BufferLocation = gpuScene->Mega().MegaIndexBuffer()->GetGPUVirtualAddress();
+        ibv.SizeInBytes = gpuScene->Mega().MegaIndexBytes();
+        ibv.Format = gpuScene->Mega().MegaIndexFormat();
         cl->IASetIndexBuffer(&ibv);
     }
 }
@@ -970,7 +970,7 @@ void VirtualShadowMap::RecordHzbPassB(Renderer* renderer, ID3D12GraphicsCommandL
             [&](std::uint8_t* dst) { writeSetupCB(dst, 1u); },
             { physOwnerSrv_, physOwnerSrv_, boundsSrv, gpuScene->CasterGroupSrv(), physOwnerPrevSrv_, gpuScene->CasterMetaSrv(f),
               pageGroupCountSrv_, gpuScene->PerGroupSrv(), pageScatterDynSrv_,
-              gpuScene->GroupLodMegaSrv(), gpuScene->GroupLodOverrideSrv(f), hzb_.GroupCountBSrv(), viewsSrv, physOwnerSrv_ },
+              gpuScene->Mega().GroupLodMegaSrv(), gpuScene->GroupLodOverrideSrv(f), hzb_.GroupCountBSrv(), viewsSrv, physOwnerSrv_ },
             { hzb_.DrawArgsBUav(), perPageDirtyUav_, perPageDirtyUav_, perPageDirtyUav_,
               dec.compactArgs ? hzb_.ArgCountBUav() : perPageDirtyUav_, perPageDirtyUav_, perPageDirtyUav_, requests_.Uav(), allocator_.PageDetailUav() },
             noSampler,

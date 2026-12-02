@@ -497,14 +497,14 @@ bool IndirectShadowDraws::RecordIndirectShadowDraws(GpuScene& scene, Renderer* r
         viewSlot - render::kShadowViewCascades < localCompactViews_)
     {
         D3D12_VERTEX_BUFFER_VIEW vbv{};
-        vbv.BufferLocation = scene.MegaVertexBuffer()->GetGPUVirtualAddress();
-        vbv.SizeInBytes = scene.MegaVertexBytes();
-        vbv.StrideInBytes = scene.MegaStride();
+        vbv.BufferLocation = scene.Mega().MegaVertexBuffer()->GetGPUVirtualAddress();
+        vbv.SizeInBytes = scene.Mega().MegaVertexBytes();
+        vbv.StrideInBytes = scene.Mega().MegaStride();
         cl->IASetVertexBuffers(0, 1, &vbv);
         D3D12_INDEX_BUFFER_VIEW ibv{};
-        ibv.BufferLocation = scene.MegaIndexBuffer()->GetGPUVirtualAddress();
-        ibv.SizeInBytes = scene.MegaIndexBytes();
-        ibv.Format = scene.MegaIndexFormat();
+        ibv.BufferLocation = scene.Mega().MegaIndexBuffer()->GetGPUVirtualAddress();
+        ibv.SizeInBytes = scene.Mega().MegaIndexBytes();
+        ibv.Format = scene.Mega().MegaIndexFormat();
         cl->IASetIndexBuffer(&ibv);
         const std::uint32_t local = viewSlot - render::kShadowViewCascades;
         const render::FrameUavRing& cargs = staticRows ? scene.Cull().LocalStaticArgs() : scene.Cull().LocalArgs();     // S7

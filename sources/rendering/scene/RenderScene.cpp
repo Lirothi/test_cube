@@ -961,7 +961,7 @@ void RenderScene::PrepareViews(Renderer* renderer)
     {
         // Without a pool yet every request is uncached and asks for one (grown at the next reconcile).
         const bool cacheOn = !vsmLocal && render::g_localShadowCache && render::g_localShadowCompact &&
-                             gpuScene_.MegaReady();
+                             gpuScene_.Mega().MegaReady();
         localShadowCache_.BeginFrame(renderer ? renderer->GetTotalFrameNumber() : 0ull, gpuScene_.LocalStaticVersion());
         // `view` names the key: its matrices and resolution (a point block's: its +X face's, the other five follow it).
         const auto request = [this](const SceneView& view, std::uint32_t id, bool linearDepth, bool pointBlock,
@@ -1507,7 +1507,7 @@ void RenderScene::Render(Renderer* renderer) {
     gpuScene_.UpdateForFrame(renderer, objects_, idle);
     // A caster-set change mid-session (the editor's setEnabled / spawn) was just rebuilt, and that drops the mega VB/IB:
     // without it the local views lose their compaction and the Tessy atlas path, VSM its single-draw page render.
-    if (gpuScene_.TakeMegaRebuildRequest()) { RebuildShadowMegaBuffer(*renderer); }
+    if (gpuScene_.Mega().TakeMegaRebuildRequest()) { RebuildShadowMegaBuffer(*renderer); }
     {
         CPU_SCOPE(ProfilerScopes::kSceneRenderPolls);
         gpuScene_.PollValidation(renderer); // Step 4: one-shot GPU-vs-CPU cull-count check when ready

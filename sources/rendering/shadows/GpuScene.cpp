@@ -210,7 +210,6 @@ D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::BoundsSrv(UINT frameIndex) const { return 
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::CasterGroupSrv() const { return casterGroup_.Srv(0); }
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::CasterMetaSrv(UINT frameIndex) const { return casterMeta_.Srv(frameIndex); }
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::PerGroupSrv() const { return perGroup_.Srv(0); }
-D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::GroupLodMegaSrv() const { return mega_.groupLodMegaBuf_.Srv(0); }
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::GroupLodOverrideSrv(UINT f) const { return groupLodOverrideBuf_.Srv(f); }
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::PerGroupVgSrv(UINT f) const { return perGroupVg_.Srv(f); }
 
@@ -368,8 +367,8 @@ void GpuScene::RefreshVirtualGroups(Renderer* renderer)
         // Ranges are STATIC per (group, lod) -- groupLodMega_ already carries them, mesh-IB-relative:
         // [.1] = start within that LOD's own index buffer, [.2] = index count.
         const size_t o = static_cast<size_t>(vg) * 4u;
-        const std::uint32_t count = (o + 2 < mega_.groupLodMega_.size()) ? mega_.groupLodMega_[o + 2] : 0u;
-        const std::uint32_t start = (o + 1 < mega_.groupLodMega_.size()) ? mega_.groupLodMega_[o + 1] : 0u;
+        const std::uint32_t count = (o + 2 < mega_.GroupLodRanges().size()) ? mega_.GroupLodRanges()[o + 2] : 0u;
+        const std::uint32_t start = (o + 1 < mega_.GroupLodRanges().size()) ? mega_.GroupLodRanges()[o + 1] : 0u;
         dst[vg * 4 + 0] = base;
         dst[vg * 4 + 1] = count;
         dst[vg * 4 + 2] = start;
@@ -378,7 +377,7 @@ void GpuScene::RefreshVirtualGroups(Renderer* renderer)
     }
 
     // S4: the camera's buckets (CameraIndirectGBuffer::RefreshCamGroups, R19.7) -- the scene's caster tables handed in.
-    camGbuf_.RefreshCamGroups(renderer, f, { casterGroupCpu_, casterLod_, casterCamCpu_, casterFadeCpu_, mega_.groupLodMega_,
+    camGbuf_.RefreshCamGroups(renderer, f, { casterGroupCpu_, casterLod_, casterCamCpu_, casterFadeCpu_, mega_.GroupLodRanges(),
                                              count_, numMeshGroups_, numVirtualGroups_ });
 }
 
@@ -483,7 +482,7 @@ void GpuScene::UploadCasterLods(Renderer* renderer)
         }
         // Tessy N7e: the lamps' atlases cut the cluster DAG (tessy.lod) at tessy.lodShadowTexels -- a change of either
         // draws other geometry into every cached static picture.
-        const float atlasDagKey = (tessy::g_enabled && tessy::g_atlas && tessy::g_lod && mega_.tessyTables_.DagGroups() > 0u)
+        const float atlasDagKey = (tessy::g_enabled && tessy::g_atlas && tessy::g_lod && mega_.Tables().DagGroups() > 0u)
                                       ? std::max(tessy::g_lodShadowTexels, 0.01f) : 0.0f;
         if (atlasDagKey != atlasDagKey_)
         {
@@ -593,24 +592,11 @@ void GpuScene::Rebuild(Renderer* renderer,
 
     BuildGroupTables_(renderer, casterCount, cs); // (3)-(4): group meshes, ranges, per-view LOD, the static uploads, the masks
 
-    BuildMegaLayout_(cs.staticGroups); // R19.6b: the mega layout (Tessy's tables need its starts)
-    // Tessy N2: needs the mega-absolute starts the block above wrote.
-    mega_.tessyTables_.Build(cs.meshPath, { .megaWanted = mega_.megaWanted_, .numMeshGroups = numMeshGroups_, .numStaticGroups = numStaticGroups_,
-                                   .groupMesh = groupMesh_, .groupLodMega = mega_.groupLodMega_, .dagBase = mega_.tessyDagBase_,
-                                   .glassOnly = [this](std::uint32_t g) { return g < groupGbuf_.size() && groupGbuf_[g].glassOnly; } });
-
-    // Per-(group,lod) mega ranges -> their SRV. Written LAST because the mega block above patches
-    // groupLodMega_ in place (absolute starts + base vertex). Static region 0: it only changes when
-    // the caster set is rebuilt, which is when this runs.
-    if (numMeshGroups_ > 0 &&
-        render::EnsureFrameRing(renderer, mega_.groupLodMegaBuf_, mega_.groupLodMega_.size() / 4u,
-                   4 * sizeof(std::uint32_t), L"ShadowGpuData.GroupLodMega"))
-    {
-        if (std::uint8_t* dst = mega_.groupLodMegaBuf_.Region(0))
-        {
-            std::memcpy(dst, mega_.groupLodMega_.data(), mega_.groupLodMega_.size() * sizeof(std::uint32_t));
-        }
-    }
+    mega_.BuildLayout(groupMesh_, numMeshGroups_, cs.staticGroups); // R19.6b: the mega layout (Tessy's tables need its starts)
+    // Tessy N2: needs the mega-absolute starts the layout wrote.
+    mega_.BuildTables(cs.meshPath, groupMesh_, numMeshGroups_, numStaticGroups_,
+                      [this](std::uint32_t g) { return g < groupGbuf_.size() && groupGbuf_[g].glassOnly; });
+    mega_.UploadGroupLodRanges(renderer, numMeshGroups_); // R19.8a: written last -- the layout patched them in place
     // The LOD tables are per-frame, but they must be VALID before the first RefreshCasterLods of
     // the new caster set — a rebuild can land between two frames' refreshes. Neutral defaults:
     // no chunk override, every caster at LOD0 (never coarser than any receiver for one frame).
@@ -1025,7 +1011,7 @@ void GpuScene::BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterS
     // --- Per (group, lod) draw ranges, mesh-IB-relative (the VSM setup CB's gGroupLodMega). Filled for
     // EVERY group/lod here so the non-mega fallback works; the mega block below adds the absolute mega
     // start (.x) + baseVertex (.w). Entry = {megaAbsStart, lodRelStart, indexCount, baseVertex}.
-    mega_.groupLodMega_.assign(static_cast<size_t>(numMeshGroups_) * render::kMaxShadowLods * 4u, 0u);
+    std::vector<std::uint32_t> groupLodMega(static_cast<size_t>(numMeshGroups_) * render::kMaxShadowLods * 4u, 0u);
     for (std::uint32_t g = 0; g < numMeshGroups_; ++g)
     {
         const Mesh* m = (g < groupMesh_.size()) ? groupMesh_[g] : nullptr;
@@ -1048,10 +1034,11 @@ void GpuScene::BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterS
                 if (g < groupGbuf_.size() && groupGbuf_[g].glassOnly) { count = 0u; }
             }
             const size_t o = (static_cast<size_t>(g) * render::kMaxShadowLods + L) * 4u;
-            mega_.groupLodMega_[o + 1] = lodRel;
-            mega_.groupLodMega_[o + 2] = count;
+            groupLodMega[o + 1] = lodRel;
+            groupLodMega[o + 2] = count;
         }
     }
+    mega_.SetGroupLodRanges(std::move(groupLodMega)); // R19.8a: the merged geometry's (its layout adds the mega starts)
 
     // S3.6 keeps a CPU copy: the per-frame virtual-group bucketing needs caster -> group without
     // reading back the GPU buffer.
@@ -1104,122 +1091,6 @@ void GpuScene::BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterS
     }
     // C2: the per-group shadow-mask table (IndirectShadowDraws::FinishGroupMasks, R19.7).
     draws_.FinishGroupMasks(renderer, numMeshGroups_);
-}
-
-// R19.6b: Rebuild's mega-buffer layout stage (body unchanged). `staticGroups`: the groups below it are static (all LODs).
-void GpuScene::BuildMegaLayout_(std::uint32_t staticGroups)
-{
-    // Rung 2 mega-buffer layout: concatenate all group meshes into one VB + one IB so the VSM
-    // per-page render binds geometry once + issues a single ExecuteIndirect(maxCount=groups) per
-    // page. Only when every group shares a vertex stride + R32 index format (the MeshManager/PNTUV
-    // case); else megaWanted_ stays false and the VSM path keeps its per-group binding. The GPU copy
-    // itself is deferred to EnsureMegaBuffer (needs a command list). Offsets are in vertices/indices.
-    // Don't free megaVB_/megaIB_ here: Rebuild can run mid-game (editor spawn/delete, not GPU-idle),
-    // and a freed buffer might still be referenced by an in-flight frame. Clearing megaReady_ makes
-    // RecordPageRender fall back to per-group binding; EnsureMegaBuffer (GPU-idle level load only)
-    // frees + reallocates. So a mid-game caster change just drops the mega opt until the next load.
-    mega_.megaWanted_ = mega_.megaBuilt_ = mega_.megaReady_ = false;
-    mega_.tessyTables_.Invalidate(); // Tessy N2: the tables follow the mega buffers (EnsureMegaBuffer uploads both)
-    mega_.megaVBBytes_ = mega_.megaIBBytes_ = mega_.megaStride_ = 0;
-    mega_.tessyDagBase_.clear();
-    mega_.megaIndexFormat_ = DXGI_FORMAT_R32_UINT;
-    mega_.baseVertex_.assign(numMeshGroups_, 0u);
-    mega_.startIndex_.assign(numMeshGroups_, 0u);
-    mega_.megaCopy_.clear();
-    // NO group cap here any more. This used to bail above vsm::kMaxMeshGroups because the VSM setup
-    // shader addressed the per-(group,lod) ranges through a CB array of that fixed size; they are an
-    // SRV now (groupLodMegaBuf_ -> t9), sized by numMeshGroups_. The mega layout itself never had a
-    // 64 dependency -- it iterates megaCopy_ per UNIQUE MESH, and baseVertex_/startIndex_ are sized
-    // by the group count. Keeping the gate would have cost the >64 case its fast path for nothing.
-    if (numMeshGroups_ > 0)
-    {
-        // Per-view shadow LOD: lay the mega buffer out per UNIQUE mesh — one VB copy + its LOD index
-        // buffers concatenated ([LOD0|LOD1|...]) — so different shadow views draw different LODs of the
-        // same mesh from one buffer. A static mesh contributes all its LODs; a GI-only mesh just LOD0.
-        // The per-(group, lod) start/count/baseVertex land in groupLodMega_ for the VSM setup shader.
-        bool uniform = true;
-        UINT stride0 = 0;
-        DXGI_FORMAT fmt0 = DXGI_FORMAT_UNKNOWN;
-        std::unordered_map<const Mesh*, std::uint32_t> meshSlot; // mesh -> megaCopy_ ordinal
-        for (std::uint32_t g = 0; g < numMeshGroups_; ++g)
-        {
-            const Mesh* m = groupMesh_[g];
-            ID3D12Resource* vb = m ? m->GetVertexBufferResource() : nullptr;
-            ID3D12Resource* ib = m ? m->GetIndexBufferResource() : nullptr; // LOD0 exists for any mesh
-            if (!vb || !ib) { uniform = false; break; }
-            if (meshSlot.empty()) { stride0 = m->GetVertexStride(); fmt0 = m->GetIndexFormat(); }
-            else if (m->GetVertexStride() != stride0 || m->GetIndexFormat() != fmt0) { uniform = false; break; }
-            if (meshSlot.find(m) == meshSlot.end())
-            {
-                // Static-used meshes carry all LODs; GI-only meshes just LOD0 (they draw whole-buffer).
-                // Static groups precede GI groups, so first-see order classifies correctly.
-                const UINT lodCount = (g < staticGroups) ? m->GetLodCount() : 1u;
-                meshSlot.emplace(m, static_cast<std::uint32_t>(mega_.megaCopy_.size()));
-                const bool dag = g < staticGroups && m->HasDag() && m->GetDagIndexBufferResource() != nullptr; // N7
-                mega_.megaCopy_.push_back(MegaCopy{ m, static_cast<UINT>(vb->GetDesc().Width), lodCount, dag });
-            }
-        }
-        if (uniform && stride0 > 0 && fmt0 == DXGI_FORMAT_R32_UINT) // consolidated path is R32-only
-        {
-            const UINT idxBytes = 4u;
-            std::vector<std::uint32_t> meshBaseVertex(mega_.megaCopy_.size(), 0u); // in vertices, into megaVB_
-            // meshLodIBBase[m][L] = index offset of mesh m's LOD-L IB within megaIB_ (kMaxShadowLods deep;
-            // entries past lodCount reuse the coarsest present LOD's base, matching ClampExplicitLod).
-            std::vector<std::array<std::uint32_t, render::kMaxShadowLods>> meshLodIBBase(mega_.megaCopy_.size());
-            UINT voff = 0, ioff = 0;
-            for (size_t mi = 0; mi < mega_.megaCopy_.size(); ++mi)
-            {
-                const MegaCopy& mc = mega_.megaCopy_[mi];
-                meshBaseVertex[mi] = voff / stride0; // exact: width is stride*count
-                UINT lodBase = ioff / idxBytes;
-                std::uint32_t lastBase = lodBase;
-                for (std::uint32_t L = 0; L < render::kMaxShadowLods; ++L)
-                {
-                    if (L < mc.lodCount)
-                    {
-                        meshLodIBBase[mi][L] = lodBase;
-                        lastBase = lodBase;
-                        lodBase += mc.mesh->GetLodIndexCount(L); // advance past this LOD's IB
-                    }
-                    else { meshLodIBBase[mi][L] = lastBase; } // clamp: coarsest present LOD
-                }
-                if (mc.dag) // N7: the cluster DAG's index buffer after the LODs
-                {
-                    mega_.tessyDagBase_[mc.mesh] = lodBase;
-                    lodBase += mc.mesh->GetDagIndexCount();
-                }
-                voff += mc.vbBytes;
-                ioff += (lodBase - (ioff / idxBytes)) * idxBytes; // total indices of all this mesh's LODs
-            }
-            // Add the mega-absolute start (.x) + baseVertex (.w) to each group's per-LOD entries (the
-            // lod-relative start + count were filled mesh-relative in the pre-pass above). GI groups use
-            // the mesh's LOD0 base at every LOD index (they draw the whole LOD0 buffer). megaStart =
-            // this LOD's mega base + the lod-relative submesh offset already stored in .y.
-            for (std::uint32_t g = 0; g < numMeshGroups_; ++g)
-            {
-                const Mesh* m = groupMesh_[g];
-                const std::uint32_t mo = meshSlot[m];
-                mega_.baseVertex_[g] = meshBaseVertex[mo];
-                mega_.startIndex_[g] = meshLodIBBase[mo][0];
-                const bool isStatic = (g < staticGroups);
-                for (std::uint32_t L = 0; L < render::kMaxShadowLods; ++L)
-                {
-                    const UINT cl = m->ClampExplicitLod(L);
-                    const size_t o = (static_cast<size_t>(g) * render::kMaxShadowLods + L) * 4u;
-                    const std::uint32_t lodBase = isStatic ? meshLodIBBase[mo][cl] : meshLodIBBase[mo][0];
-                    mega_.groupLodMega_[o + 0] = lodBase + mega_.groupLodMega_[o + 1]; // mega base + lod-relative start
-                    mega_.groupLodMega_[o + 3] = meshBaseVertex[mo];
-                }
-            }
-            mega_.megaVBBytes_ = voff; mega_.megaIBBytes_ = ioff;
-            mega_.megaStride_ = stride0; mega_.megaIndexFormat_ = fmt0;
-            mega_.megaWanted_ = (mega_.megaVBBytes_ > 0 && mega_.megaIBBytes_ > 0);
-        }
-        else
-        {
-            mega_.megaCopy_.clear();
-        }
-    }
 }
 
 // R19.6b: Rebuild's GPU-driven buffer stage (body unchanged) -- sized by the caster set it just built.
@@ -1298,7 +1169,7 @@ std::uint32_t GpuScene::UpdateForFrame(Renderer* renderer,
         const bool midSession = instances_.Valid() || bounds_.Valid();
         if (midSession) { idle.Ensure(); } // R8.1: the frame's one GPU-idle point (the reconciles may have waited already)
         Rebuild(renderer, objects);
-        mega_.megaRebuildRequest_ = midSession;
+        mega_.RequestRebuild(midSession);
         forceContentRefresh_ = false; // this frame's mover signal already covers the rebuild
         lastMoverCount_ = count_; // full rebuild -> treat everything as changed (don't skip VSM)
         return count_;
@@ -1626,12 +1497,9 @@ void GpuScene::Reset()
     groupMesh_.clear();
     giCasters_.clear();            // GI reservation dropped; next Rebuild re-enumerates + refreshes obj*
     giFoldableInstances_ = 0;
-    mega_.megaCopy_.clear();             // mesh pointers dangle across a level unload
-    mega_.tessyDagBase_.clear();         // N7: so do these
+    mega_.Reset(); // R19.8a: the copy list, the DAG bases, the flags, Tessy's tables (the GPU copies stay)
     camGbuf_.Reset(); // R19.7: the merged commands, the buckets, the frame's decisions
     forceContentRefresh_ = false;
-    mega_.megaWanted_ = mega_.megaReady_ = false; // groupMesh_ gone; next Rebuild frees + rebuilds the mega buffers
-    mega_.tessyTables_.Reset();                          // Tessy N2: the tables go with them (the GPU copies stay until replaced)
     validator_.Reset(); // R19.1: the check, its camera row and its deferred entries
     logFramesRemaining_ = 5;
     // S4: the group materials point into the objects being dropped.
@@ -1644,74 +1512,7 @@ void GpuScene::Reset()
 
 void GpuScene::EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsCommandList* cl)
 {
-    if (!renderer || !renderer->GetDevice() || !cl || mega_.megaBuilt_ || !mega_.megaWanted_) { return; }
-    mega_.megaBuilt_ = true; // one-shot: never re-attempt (a failed alloc falls back to per-group binding)
-
-    auto makeBuf = [&](UINT bytes, GpuResource& out, const wchar_t* name) -> bool
-    {
-        // Reset now unregisters as well as frees — the previous ComPtr::Reset() dropped the
-        // prior level's buffer while leaving its registry entry behind (measured: net 2 -> 5).
-        // EnsureMegaBuffer runs GPU-idle (a load, or after UpdateForFrame's wait); the old buffer goes to the service
-        // anyway (R16.9), so a caller without that wait cannot free it under a frame in flight.
-        render::deferred::Retire(std::move(out), "shadow mega buffer");
-        D3D12_HEAP_PROPERTIES heap{};
-        heap.Type = D3D12_HEAP_TYPE_DEFAULT;
-        D3D12_RESOURCE_DESC desc{};
-        desc.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        desc.Width = bytes;
-        desc.Height = 1; desc.DepthOrArraySize = 1; desc.MipLevels = 1;
-        desc.Format = DXGI_FORMAT_UNKNOWN;
-        desc.SampleDesc.Count = 1;
-        desc.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        desc.Flags = D3D12_RESOURCE_FLAG_NONE;
-        Microsoft::WRL::ComPtr<ID3D12Resource> buf;
-        HRESULT hr = gpu::CreateCommittedResource(renderer->GetDevice(),
-            &heap, D3D12_HEAP_FLAG_NONE, &desc,
-            D3D12_RESOURCE_STATE_COMMON, nullptr, MemTag::ShadowGpuData, name, IID_PPV_ARGS(buf.GetAddressOf()));
-        if (FAILED(hr) || !buf) { return false; }
-        // Geometry is never transitioned, so it rests where it is created.
-        out.Attach(renderer->Declarations(), std::move(buf), D3D12_RESOURCE_STATE_COMMON, name);
-        return true;
-    };
-    if (!makeBuf(mega_.megaVBBytes_, mega_.megaVB_, L"ShadowGpuData.MegaVB") ||
-        !makeBuf(mega_.megaIBBytes_, mega_.megaIB_, L"ShadowGpuData.MegaIB"))
-    {
-        mega_.megaVB_.Reset(); mega_.megaIB_.Reset();
-        return; // fall back to per-group binding
-    }
-
-    // Concatenate each group's mesh VB/IB into the mega buffers. This runs on the GPU-idle
-    // level-load CL, where the mesh buffers (created in COMMON) + the freshly-created mega buffers
-    // are all in COMMON, so the copies rely on implicit COMMON->COPY_SOURCE / COMMON->COPY_DEST
-    // promotion — no barriers, and robust whether a mesh is fresh this load or a cached reuse. The
-    // load CL's execute+fence (before any frame renders) is the write->read sync; the mega buffers
-    // decay back to COMMON and the per-page draw's IA bind promotes them to VERTEX_/INDEX_BUFFER.
-    // B3: one copy per UNIQUE mesh (submesh groups share their mesh's slice).
-    UINT voff = 0, ioff = 0;
-    for (const MegaCopy& mc : mega_.megaCopy_)
-    {
-        ID3D12Resource* vb = mc.mesh ? mc.mesh->GetVertexBufferResource() : nullptr;
-        if (vb) { cl->CopyBufferRegion(mega_.megaVB_.Get(), voff, vb, 0, mc.vbBytes); }
-        voff += mc.vbBytes;
-        // Concatenate this mesh's LOD index buffers ([LOD0|LOD1|...]); layout in Rebuild matched this
-        // order (meshLodIBBase). Each LOD IB is COMMON (Mesh::AddLod) so the copy implicitly promotes.
-        for (std::uint32_t L = 0; mc.mesh && L < mc.lodCount; ++L)
-        {
-            ID3D12Resource* ib = mc.mesh->GetLodIndexBufferResource(L);
-            const UINT bytes = mc.mesh->GetLodIndexCount(L) * 4u; // R32 indices
-            if (ib && bytes > 0) { cl->CopyBufferRegion(mega_.megaIB_.Get(), ioff, ib, 0, bytes); }
-            ioff += bytes;
-        }
-        if (mc.mesh && mc.dag) // N7: the cluster DAG's indices (COMMON, as the LOD IBs)
-        {
-            const UINT bytes = mc.mesh->GetDagIndexCount() * 4u;
-            if (bytes > 0) { cl->CopyBufferRegion(mega_.megaIB_.Get(), ioff, mc.mesh->GetDagIndexBufferResource(), 0, bytes); }
-            ioff += bytes;
-        }
-    }
-    mega_.megaReady_ = true;
-    if (mega_.tessyTables_.Upload(renderer->GetDevice(), renderer->Declarations(), cl,
-                            { .ready = mega_.megaReady_, .vb = mega_.megaVB_.Get(), .vbBytes = mega_.megaVBBytes_, .ib = mega_.megaIB_.Get(), .ibBytes = mega_.megaIBBytes_ }))
+    if (mega_.EnsureMegaBuffer(renderer, cl)) // R19.8a: the merged geometry's one-time build; true = Tessy's tables went up
     {
         tessyAtlas_.EnsureResources(renderer->GetDevice(), renderer->Declarations()); // N4: once, fixed sizes
     }
@@ -1731,9 +1532,4 @@ std::uint32_t GpuScene::CountCpuTailCasters(
         n += std::max<std::uint32_t>(1u, obj->GetInstanceCasterCount());
     }
     return n;
-}
-
-D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::TessySrv(UINT slot) const
-{
-    return mega_.megaReady_ ? mega_.tessyTables_.Srv(slot) : D3D12_CPU_DESCRIPTOR_HANDLE{};
 }

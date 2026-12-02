@@ -1328,13 +1328,13 @@ namespace
                               "\"padNeedCm\":%u,\"padGotCm\":%u,\"padMaxOffCm\":%u,\"padDCm\":%u,\"padFCm\":%u}",
                               tessy::g_enabled_game ? "true" : "false", tessy::g_debugView_game, sg.Atlas().TessyViewVerdict(),
                               sg.Camera().TessyGBufferVerdict(), sg.Camera().TessyGBufferRuns(), tessy::g_lod_game ? "true" : "false",
-                              sg.Tables().DagGroups(), sg.Tables().DagClusters(), sg.Camera().TessyCameraDagThisFrame() ? "true" : "false",
+                              sg.Mega().Tables().DagGroups(), sg.Mega().Tables().DagClusters(), sg.Camera().TessyCameraDagThisFrame() ? "true" : "false",
                               as[0], as[1], as[2], as[3], as[4], as[5], as[6], as[7], as[16],
                               sg.Atlas().TessySunVerdict(), as[8], as[9], as[10], as[11], as[12], t.rectCulled,
                               t.valid ? "true" : "false", t.tessyOn ? "true" : "false", tessy::g_vsm_game ? "true" : "false",
                               scene_.Vsm().TessyOffReason(), t.tessyMs ? "true" : "false", tessy::g_vsmMeshShader_game ? 1u : 0u,
-                              scene_.Vsm().TessyMsOffReason(), sg.Tables().GroupsWith(), sg.Tables().GroupsTotal(),
-                              sg.Tables().ClusterCount(), t.wholePairs, t.wholeTris, t.tessyPairs, t.tessyWholeTris, t.runs,
+                              scene_.Vsm().TessyMsOffReason(), sg.Mega().Tables().GroupsWith(), sg.Mega().Tables().GroupsTotal(),
+                              sg.Mega().Tables().ClusterCount(), t.wholePairs, t.wholeTris, t.tessyPairs, t.tessyWholeTris, t.runs,
                               t.clustersTested, t.clusters, t.records, t.clusterTris, t.clustersLost, t.runsLost,
                               t.padMisses, t.padMissMaxUm, t.padNeedCm, t.padGotCm, t.padMaxOffCm, t.padDCm, t.padFCm);
                 out += tessyItem;

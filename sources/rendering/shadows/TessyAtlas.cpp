@@ -253,10 +253,10 @@ D3D12_GPU_DESCRIPTOR_HANDLE TessyAtlas::TessyAtlasDrawTable(GpuScene& scene, Ren
         tbl[n++] = scene.InstanceReadSrv(f);
         if (scene.Draws().MaskedShadowsActive()) { tbl[n++] = scene.CasterGroupSrv(); tbl[n++] = scene.Draws().GroupMaskSrv(); }
         tbl[n++] = Descriptor(f, 4u);
-        tbl[n++] = scene.MegaVertexRawSrv();
-        tbl[n++] = scene.TessyMeshletSrv();
-        tbl[n++] = scene.TessyClusterVertsSrv();
-        tbl[n++] = scene.TessyClusterTrisSrv();
+        tbl[n++] = scene.Mega().MegaVertexRawSrv();
+        tbl[n++] = scene.Mega().TessyMeshletSrv();
+        tbl[n++] = scene.Mega().TessyClusterVertsSrv();
+        tbl[n++] = scene.Mega().TessyClusterTrisSrv();
         tbl[n++] = Descriptor(f, 5u);
         if (scene.Draws().MaskedShadowsActive() && !scene.Draws().MaskedShadowsBindless())
         {
@@ -393,17 +393,17 @@ void TessyAtlas::RecordTessyAtlasCull(GpuScene& scene, Renderer* renderer, ID3D1
     rc.cbv[1] = cb1.gpu;
     // A volatile table has no holes: the placeholders the cull uses where a frame has no pyramid / no run table.
     const D3D12_CPU_DESCRIPTOR_HANDLE prevHzb = (camHzb && scene.Camera().HzbPrevSrv().ptr != 0) ? scene.Camera().HzbPrevSrv() : renderer->GetDeferredForFrame().shadowSRV;
-    rc.srvTable[0] = renderer->StageSrvUavTable({ scene.InstanceReadSrv(f), sun ? frustumSrv : scene.Cull().ViewFrustums().Srv(f), scene.TessyClusterSrv(), scene.TessyVgSrv(), scene.GroupLodMegaSrv(),
-                                                  scene.Camera().TessyVgRun().Valid() ? scene.Camera().TessyVgRun().Srv(f) : scene.TessyVgSrv(), // read by the camera's runs alone
-                                                  prevHzb, scene.TessyClusterLodSrv(), scene.TessyDagGroupSrv(), scene.CasterLodSrv(f),
-                                                  scene.TessyDagLevelSrv(), scene.TessyDagSphereSrv(),
-                                                  scene.Cull().ViewDag().Valid() ? scene.Cull().ViewDag().Srv(f) : scene.TessyDagSphereSrv(), // N7e: t12
+    rc.srvTable[0] = renderer->StageSrvUavTable({ scene.InstanceReadSrv(f), sun ? frustumSrv : scene.Cull().ViewFrustums().Srv(f), scene.Mega().TessyClusterSrv(), scene.Mega().TessyVgSrv(), scene.Mega().GroupLodMegaSrv(),
+                                                  scene.Camera().TessyVgRun().Valid() ? scene.Camera().TessyVgRun().Srv(f) : scene.Mega().TessyVgSrv(), // read by the camera's runs alone
+                                                  prevHzb, scene.Mega().TessyClusterLodSrv(), scene.Mega().TessyDagGroupSrv(), scene.CasterLodSrv(f),
+                                                  scene.Mega().TessyDagLevelSrv(), scene.Mega().TessyDagSphereSrv(),
+                                                  scene.Cull().ViewDag().Valid() ? scene.Cull().ViewDag().Srv(f) : scene.Mega().TessyDagSphereSrv(), // N7e: t12
                                                   // t13: the runs' command order, read by the camera's runs alone
-                                                  scene.Camera().TessyRunCmds().Valid() ? scene.Camera().TessyRunCmds().Srv(f) : scene.TessyVgSrv(),
+                                                  scene.Camera().TessyRunCmds().Valid() ? scene.Camera().TessyRunCmds().Srv(f) : scene.Mega().TessyVgSrv(),
                                                   // t14 / t15: tessy.clusterCull's matrices -- the partitions (the sun's
                                                   // row set), the lamps' views (placeholders where unread)
-                                                  partitionSrv.ptr != 0 ? partitionSrv : scene.TessyVgSrv(),
-                                                  scene.Cull().ViewRect().Valid() ? scene.Cull().ViewRect().Srv(f) : scene.TessyVgSrv() }).gpu;
+                                                  partitionSrv.ptr != 0 ? partitionSrv : scene.Mega().TessyVgSrv(),
+                                                  scene.Cull().ViewRect().Valid() ? scene.Cull().ViewRect().Srv(f) : scene.Mega().TessyVgSrv() }).gpu;
     rc.uavTable[0] = renderer->StageSrvUavTable({ scene.Cull().CullUavs()[kArgsSet[rowSet] * render::kFrameCount + f], scene.Cull().CullUavs()[kListSet[rowSet] * render::kFrameCount + f],
                                                   Descriptor(f, 0u), Descriptor(f, 1u), Descriptor(f, 2u),
                                                   Descriptor(f, 3u), Descriptor(f, 6u) }).gpu;
@@ -481,13 +481,13 @@ void TessyAtlas::DecideAtlas(GpuScene& scene, ShadowCull::CullDecisions& dec, bo
                              RenderGraphPassContext& ctx)
 {
     Material* atlasMat = scene.Draws().TessyAtlasMeshMaterial();
-    dec.tessyAtlas = tessy::g_enabled && tessy::g_atlas && dec.localCompact && !readbackWanted && scene.TessyReady() &&
+    dec.tessyAtlas = tessy::g_enabled && tessy::g_atlas && dec.localCompact && !readbackWanted && scene.Mega().TessyReady() &&
                      tessyAtlasCullMat_ && atlasMat && atlasMat->GetPipelineState() && tessyAtlasHeap_ &&
                      dec.localViews <= render::kShadowViewCeiling && ctx.renderer &&
                      ctx.renderer->RhiDevice().DispatchMeshCommandSignature() != nullptr;
     scene.Draws().SetTessyAtlasFrame(dec.tessyAtlas);
     // Tessy N7e: the atlas views cut the cluster DAG (tessy.lod) by each view's light and texels (cull_.viewDag_).
-    dec.tessyAtlasDag = dec.tessyAtlas && tessy::g_lod && scene.Tables().DagGroups() > 0u && viewDagValid;
+    dec.tessyAtlasDag = dec.tessyAtlas && tessy::g_lod && scene.Mega().Tables().DagGroups() > 0u && viewDagValid;
     if (!readbackWanted && dec.tessyAtlasDag != tessyAtlasDagLogged_)
     {
         LOG_INFO(logging::LogCategory::RenderShadow, "tessy.lod: the lamps' atlases draw {} (frame {})",
@@ -499,7 +499,7 @@ void TessyAtlas::DecideAtlas(GpuScene& scene, ShadowCull::CullDecisions& dec, bo
             : !tessy::g_atlas ? "off (tessy.atlas 0)"
             : !dec.localCompact ? "classic -- no compacted atlas views this frame (VSM, or the compaction is off)"
             : readbackWanted ? nullptr // the one validation frame: not an event
-            : !scene.TessyReady() ? "classic -- no caster mesh has clusters"
+            : !scene.Mega().TessyReady() ? "classic -- no caster mesh has clusters"
             : (!atlasMat || !tessyAtlasCullMat_) ? "classic -- no atlas mesh shader PSO (no mesh shader tier, or it failed)"
             : "classic -- the buffers or the DispatchMesh signature are missing";
         if (verdict && verdict != tessyAtlasLogged_)
@@ -515,7 +515,7 @@ void TessyAtlas::DecideView(GpuScene& scene, ShadowCull::CullDecisions& dec, boo
 {
     Material* viewMat = scene.Draws().MaskedShadowsActive() ? tessyViewMaskedMat_.get() : tessyViewMat_.get();
     const bool viewPso = tessyAtlasCullMat_ && viewMat && viewMat->GetPipelineState();
-    dec.tessyView = wanted && scene.TessyReady() && viewPso && tessyAtlasHeap_ && ctx.renderer &&
+    dec.tessyView = wanted && scene.Mega().TessyReady() && viewPso && tessyAtlasHeap_ && ctx.renderer &&
                     ctx.renderer->RhiDevice().DispatchMeshCommandSignature() != nullptr;
     tessyViewFrame_ = dec.tessyView;
     tessyViewMode_ = tessy::g_debugView;
@@ -523,7 +523,7 @@ void TessyAtlas::DecideView(GpuScene& scene, ShadowCull::CullDecisions& dec, boo
         : !tessy::g_enabled ? "off (tessy.enabled 0)"
         : tessy::g_debugView == 0u ? "off"
         : !dec.gbuffer ? "off -- the camera's indirect G-buffer is off this frame (the view reads its cull row)"
-        : !scene.TessyReady() ? "off -- no caster mesh has clusters"
+        : !scene.Mega().TessyReady() ? "off -- no caster mesh has clusters"
         : !viewPso ? "off -- no cluster view PSO (no mesh shader tier, or it failed)"
         : "off -- the buffers or the DispatchMesh signature are missing";
     if (tessyViewVerdict_ != tessyViewLogged_)
@@ -543,7 +543,7 @@ void TessyAtlas::DecideSun(GpuScene& scene, ShadowCull::DirectionalCullDecisions
     // tessy.lod turns the partitions' clusters on for itself, as it does the camera's: the cut reaches the shadow only
     // through them.
     const bool sunWanted = tessy::g_sdsm || scene.Camera().TessyCameraDagThisFrame();
-    dec.tessySun = tessy::g_enabled && sunWanted && scene.TessyReady() && pso && tessyAtlasHeap_ &&
+    dec.tessySun = tessy::g_enabled && sunWanted && scene.Mega().TessyReady() && pso && tessyAtlasHeap_ &&
                    views <= render::kShadowViewCeiling && ctx.renderer->RhiDevice().DispatchMeshCommandSignature() != nullptr;
     tessySunFrame_ = dec.tessySun;
     dec.tessySunClear = dec.tessySun && !tessyCountersCleared_;
@@ -556,7 +556,7 @@ void TessyAtlas::DecideSun(GpuScene& scene, ShadowCull::DirectionalCullDecisions
     tessySunVerdict_ = dec.tessySun ? (dec.tessySunDag ? "on (the camera's DAG cut)" : "on")
         : !tessy::g_enabled ? "off (tessy.enabled 0)"
         : !sunWanted ? "off (tessy.sdsm 0)"
-        : !scene.TessyReady() ? "classic -- no caster mesh has clusters"
+        : !scene.Mega().TessyReady() ? "classic -- no caster mesh has clusters"
         : !pso ? "classic -- no atlas mesh shader PSO (no mesh shader tier, or it failed)"
         : "classic -- the buffers or the DispatchMesh signature are missing";
     if (tessySunVerdict_ != tessySunLogged_)

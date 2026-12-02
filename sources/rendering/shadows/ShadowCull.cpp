@@ -287,7 +287,7 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
         dec.localCompact = render::g_localShadowCompact && !render::VsmActive() && views > 0u &&
                            scene.Draws().LocalCompactReady() &&
                            localArgs_.Valid() && localCounts_.Valid() &&
-                           scene.MegaReady() && scene.MegaVertexBuffer() && scene.MegaIndexBuffer() && scene.GroupLodMegaSrv().ptr != 0;
+                           scene.Mega().MegaReady() && scene.Mega().MegaVertexBuffer() && scene.Mega().MegaIndexBuffer() && scene.Mega().GroupLodMegaSrv().ptr != 0;
         dec.localViews = dec.localCompact ? views : 0u;
         // Local-light plan S7: the local views' static casters in their own rows, for the shadow cache. Never on the
         // validation-readback frame (decided the same way below): the CPU reference counts every caster in one row.
@@ -806,7 +806,7 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
     if (dec.localCompact)
     {
         scene.Draws().RecordLocalArgsCompact(renderer, cl, dec.localViews, /*staticRows=*/false, scene.VirtualGroupCount(),
-                                             scene.GroupLodMegaSrv(), cullUav_.data());
+                                             scene.Mega().GroupLodMegaSrv(), cullUav_.data());
     }
     if (dec.localSplit) // S7: the static rows the same way, once the cull's adds on them have landed
     {
@@ -817,7 +817,7 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
             renderer->UAVBarrier(cl, staticArgs_.buffer.Get());
         }
         scene.Draws().RecordLocalArgsCompact(renderer, cl, dec.localViews, /*staticRows=*/true, scene.VirtualGroupCount(),
-                                             scene.GroupLodMegaSrv(), cullUav_.data());
+                                             scene.Mega().GroupLodMegaSrv(), cullUav_.data());
     }
     if (dec.tessyAtlas || dec.tessyView || dec.tessyGBuffer)
     {

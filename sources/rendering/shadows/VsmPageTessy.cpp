@@ -156,8 +156,8 @@ void VsmPageTessy::Decide(VsmPageRenderDecisions& d, GpuScene* gpuScene) const
     d.tessyOffReason = !(tessy::g_enabled && tessy::g_vsm) ? ""
         : !d.scatterActive ? "the page scatter is off"
         : !d.singleDraw ? "the single-draw page render is off"
-        : !gpuScene->TessyReady() ? "no caster mesh has clusters (or the mega buffer is off)"
-        : gpuScene->MegaStride() != sizeof(VertexPNTUV) ? "the mega vertex buffer is not VertexPNTUV"
+        : !gpuScene->Mega().TessyReady() ? "no caster mesh has clusters (or the mega buffer is off)"
+        : gpuScene->Mega().MegaStride() != sizeof(VertexPNTUV) ? "the mega vertex buffer is not VertexPNTUV"
         : (!tessyCullMat_ || !tessyCullMat_->GetPipelineState()) ? "the cluster cull PSO failed"
         : (!tessyMat || !tessyMat->GetPipelineState()) ? "the VSM_TESSY PSO failed"
         : (!d.tessyStats || !tessyRuns_ || !tessyVisible_ || tessyRunsUav_.ptr == 0) ? "the cluster buffers are missing"
@@ -172,7 +172,7 @@ void VsmPageTessy::Decide(VsmPageRenderDecisions& d, GpuScene* gpuScene) const
         : "";
     d.tessyMs = d.tessy && tessy::g_vsmMeshShader && d.tessyMsOffReason[0] == '\0';
     d.tessyMsCull = d.tessyMs ? (tessy::g_vsmMsCull & 1u) : 0u;
-    d.tessyLod = d.tessy && tessy::g_lod && gpuScene->Tables().DagGroups() > 0u; // N7c
+    d.tessyLod = d.tessy && tessy::g_lod && gpuScene->Mega().Tables().DagGroups() > 0u; // N7c
     // The clipmap pages cut the DAG with the CAMERA's eye and threshold while the camera draws that cut (the SDSM
     // partitions' tessy.sunCut rule). Cut by its own texels, a coarser level drew a coarser surface than the receiver's
     // -- up to tessy.lodShadowTexels of ITS texels above it -- and SMRT's rays, which walk out of the receiver's level into
@@ -221,7 +221,7 @@ bool VsmPageTessy::Prepare(VsmPageRenderDecisions& d, Renderer* renderer, GpuSce
         if (switched)
         {
             LOG_INFO(logging::LogCategory::RenderShadow, "tessy.lod: VSM pages (clipmap and local) draw {} ({} groups with a DAG); "
-                     "page cache flushed", d.tessyLod ? "the cluster DAG's cut" : "the discrete LODs' clusters", gpuScene->Tables().DagGroups());
+                     "page cache flushed", d.tessyLod ? "the cluster DAG's cut" : "the discrete LODs' clusters", gpuScene->Mega().Tables().DagGroups());
         }
     }
     // Tessy N3 (plan 4.7): a switch of the path re-renders every page once. The depth must come out the same either
@@ -334,10 +334,10 @@ void VsmPageTessy::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl,
                 std::memcpy(dst, &c, sizeof(c));
             },
             // t4/t5: the mega buffers, read only by the pad's validator (tessy.validate); t6-t8 the DAG (N7c).
-            { gpuScene->InstanceReadSrv(f), gpuScene->TessyClusterSrv(), gpuScene->TessyVgSrv(),
-              gpuScene->GroupLodMegaSrv(), gpuScene->MegaVertexRawSrv(), gpuScene->MegaIndexSrv(),
-              gpuScene->TessyClusterLodSrv(), gpuScene->TessyDagGroupSrv(), gpuScene->TessyDagLevelSrv(),
-              gpuScene->TessyDagSphereSrv() },
+            { gpuScene->InstanceReadSrv(f), gpuScene->Mega().TessyClusterSrv(), gpuScene->Mega().TessyVgSrv(),
+              gpuScene->Mega().GroupLodMegaSrv(), gpuScene->Mega().MegaVertexRawSrv(), gpuScene->Mega().MegaIndexSrv(),
+              gpuScene->Mega().TessyClusterLodSrv(), gpuScene->Mega().TessyDagGroupSrv(), gpuScene->Mega().TessyDagLevelSrv(),
+              gpuScene->Mega().TessyDagSphereSrv() },
             { tessyRunsUav_, in.pageVisibleListUav, in.pageProjUav, tessyVisibleUav_, tessyStatsUav_ },
             D3D12_GPU_DESCRIPTOR_HANDLE{},
             kTessyCullGroups * kComputeDispatchGroupSize, kComputeDispatchGroupSize, // numthreads(8, 8): one group per slot
@@ -387,12 +387,12 @@ void VsmPageTessy::RecordDraw(Renderer* renderer, ID3D12GraphicsCommandList* cl,
         }
         tbl[n++] = pageProjSrv;                     // t3 masked / t1
         tbl[n++] = tessyVisibleSrv_;
-        tbl[n++] = gpuScene->MegaVertexRawSrv();
-        tbl[n++] = gpuScene->MegaIndexSrv();
-        tbl[n++] = gpuScene->TessyClusterSrv();
-        tbl[n++] = gpuScene->TessyMeshletSrv();
-        tbl[n++] = gpuScene->TessyClusterVertsSrv();
-        tbl[n++] = gpuScene->TessyClusterTrisSrv();
+        tbl[n++] = gpuScene->Mega().MegaVertexRawSrv();
+        tbl[n++] = gpuScene->Mega().MegaIndexSrv();
+        tbl[n++] = gpuScene->Mega().TessyClusterSrv();
+        tbl[n++] = gpuScene->Mega().TessyMeshletSrv();
+        tbl[n++] = gpuScene->Mega().TessyClusterVertsSrv();
+        tbl[n++] = gpuScene->Mega().TessyClusterTrisSrv();
         if (maskedActive && !gpuScene->Draws().MaskedShadowsBindless())
         {
             const std::uint32_t albedos = gpuScene->Draws().MaskedAlbedoCount();

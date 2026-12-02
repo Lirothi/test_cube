@@ -100,7 +100,7 @@ void DeveloperWindow::DrawTessyTab(Scene& scene)
                           "tessy.lodShadowTexels (a switch flushes the page cache and the lamps' static cache).\n"
                           "--set=tessy.lod:0|1, tessy.lodShadowTexels:<x>, tessy.lodBand:0|1 (the camera's level band)");
     ImGui::SameLine();
-    ImGui::TextDisabled("(%u groups, %u clusters)", scene.Gpu().Tables().DagGroups(), scene.Gpu().Tables().DagClusters());
+    ImGui::TextDisabled("(%u groups, %u clusters)", scene.Gpu().Mega().Tables().DagGroups(), scene.Gpu().Mega().Tables().DagClusters());
     ImGui::Indent();
     ImGui::SetNextItemWidth(220.0f);
     GRAPHICS_CONTROL(TessyLodPixelError, "tessyLodPixelError",
@@ -135,8 +135,8 @@ void DeveloperWindow::DrawTessyTab(Scene& scene)
         const GpuScene& sg = scene.Gpu();
         const auto& ts = scene.Vsm().GetTessyStats();
         ImGui::Text("tessy: clusters for %u of %u caster groups (%u clusters, %llu KB)",
-                    sg.Tables().GroupsWith(), sg.Tables().GroupsTotal(), sg.Tables().ClusterCount(),
-                    static_cast<unsigned long long>((sg.Tables().Bytes() + 1023u) / 1024u));
+                    sg.Mega().Tables().GroupsWith(), sg.Mega().Tables().GroupsTotal(), sg.Mega().Tables().ClusterCount(),
+                    static_cast<unsigned long long>((sg.Mega().Tables().Bytes() + 1023u) / 1024u));
         if (tessy::g_vsm_game && scene.Vsm().TessyOffReason()[0] != '\0')
         {
             ImGui::TextColored(ImVec4(1.0f, 0.7f, 0.3f, 1.0f), "tessy: classic path -- %s", scene.Vsm().TessyOffReason());

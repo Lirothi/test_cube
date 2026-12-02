@@ -366,7 +366,7 @@ void CameraIndirectGBuffer::RecordCamCullPost(GpuScene& scene, Renderer* rendere
             RenderContext& rc = h.ref();
             rc.cbv[0] = cb0.gpu;
             rc.cbv[1] = cb1.gpu;
-            rc.srvTable[0] = renderer->StageSrvUavTable({ scene.InstanceReadSrv(f), scene.TessyClusterSrv(), tessyVgRun_.Srv(f), camHzbCurSrv_,
+            rc.srvTable[0] = renderer->StageSrvUavTable({ scene.InstanceReadSrv(f), scene.Mega().TessyClusterSrv(), tessyVgRun_.Srv(f), camHzbCurSrv_,
                                                           scene.Atlas().Descriptor(f, 7u) }).gpu;
             rc.uavTable[0] = renderer->StageSrvUavTable({ scene.Atlas().Descriptor(f, 0u), scene.Atlas().Descriptor(f, 1u),
                                                           scene.Atlas().Descriptor(f, 2u), scene.Atlas().Descriptor(f, 3u) }).gpu;
@@ -580,7 +580,7 @@ void CameraIndirectGBuffer::RecordTessyGBufferDraws_(GpuScene& scene, Renderer* 
     if (f >= render::kFrameCount || !meshSig || !tessyGroupSurface_.Valid()) { return; }
     const D3D12_GPU_DESCRIPTOR_HANDLE table = renderer->StageSrvUavTable({
         scene.InstanceReadSrv(f), scene.Inputs().casterFade.Srv(f), scene.CasterLodSrv(f),
-        scene.Atlas().Descriptor(f, 4u), scene.MegaVertexRawSrv(), scene.TessyMeshletSrv(), scene.TessyClusterVertsSrv(), scene.TessyClusterTrisSrv(),
+        scene.Atlas().Descriptor(f, 4u), scene.Mega().MegaVertexRawSrv(), scene.Mega().TessyMeshletSrv(), scene.Mega().TessyClusterVertsSrv(), scene.Mega().TessyClusterTrisSrv(),
         scene.Atlas().Descriptor(f, 5u), tessyGroupSurface_.Srv(f) }).gpu;
     const float viewport[2] = { static_cast<float>(renderer->GetRenderWidth()), static_cast<float>(renderer->GetRenderHeight()) };
     std::uint32_t viewportBits[2];
@@ -758,7 +758,7 @@ void CameraIndirectGBuffer::DecideTessy(GpuScene& scene, ShadowCull::CullDecisio
                                         RenderGraphPassContext& ctx)
 {
     EnsureTessyMaterials(ctx.renderer, scene.VirtualGroupCount());
-    const bool filled = scene.TessyReady() && FillTessyForFrame(ctx.renderer, scene.VirtualGroupCount(), scene.StaticGroupCount(), scene.Inputs().groupGbuf);
+    const bool filled = scene.Mega().TessyReady() && FillTessyForFrame(ctx.renderer, scene.VirtualGroupCount(), scene.StaticGroupCount(), scene.Inputs().groupGbuf);
     const bool readbackWanted = scene.Validator().Idle() && !scene.IsGiIndirectActive() &&
                                 ctx.renderer->GetTotalFrameNumber() > render::kFrameCount;
     const bool wireframe = ctx.renderer->GetWireframeMode();
@@ -766,7 +766,7 @@ void CameraIndirectGBuffer::DecideTessy(GpuScene& scene, ShadowCull::CullDecisio
     // Each run culled by `split` groups (tessy.camSplit), a row each: pass A's rows are rows x split.
     const std::uint32_t split = std::clamp(tessy::g_camSplit, 1u, TessyAtlas::kTessyCamSplitMax);
     // N7d: the DAG's cut reaches the camera only through the clusters, so tessy.lod turns them on for itself.
-    const bool dagWanted = tessy::g_lod && scene.Tables().DagGroups() > 0u;
+    const bool dagWanted = tessy::g_lod && scene.Mega().Tables().DagGroups() > 0u;
     dec.tessyGBuffer = tessy::g_enabled && (tessy::g_gbuffer || dagWanted) && dec.gbuffer && !readbackWanted && !wireframe &&
                        filled && tessyGbufTwins_ > 0 && scene.Atlas().CullKernelReady() &&
                        rows <= TessyAtlas::kTessyCamRunsMax && rows * split <= render::kShadowViewCeiling && scene.VirtualGroupCount() <= 0x10000u &&
@@ -809,7 +809,7 @@ void CameraIndirectGBuffer::DecideTessy(GpuScene& scene, ShadowCull::CullDecisio
         : !dec.gbuffer ? "classic -- the camera's indirect G-buffer is off this frame"
         : readbackWanted ? nullptr // the one validation frame: not an event
         : wireframe ? "classic -- wireframe"
-        : !scene.TessyReady() ? "classic -- no caster mesh has clusters"
+        : !scene.Mega().TessyReady() ? "classic -- no caster mesh has clusters"
         : tessyGbufTwins_ == 0 ? "classic -- no G-buffer PSO run has a mesh shader twin (no mesh shader tier, raster.bindless off, or the builds failed)"
         : "classic -- the buffers, the kernel or the DispatchMesh signature are missing";
     if (verdict) { tessyGbufVerdict_ = verdict; }

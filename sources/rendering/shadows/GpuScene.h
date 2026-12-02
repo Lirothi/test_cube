@@ -72,7 +72,8 @@ public:
     const IndirectShadowDraws& Draws() const { return draws_; }
     TessyAtlas& Atlas() { return tessyAtlas_; }
     const TessyAtlas& Atlas() const { return tessyAtlas_; }
-    const TessyClusterTables& Tables() const { return mega_.tessyTables_; }
+    CasterMegaBuffer& Mega() { return mega_; } // R19.8a: the merged geometry, Tessy's tables over it
+    const CasterMegaBuffer& Mega() const { return mega_; }
     ShadowCullValidator& Validator() { return validator_; }
 
     // GI→VSM (Step 3): one entry per folded GPU-instanced caster. The scatter compute (Step 4)
@@ -333,31 +334,9 @@ public:
     // frame's per-view cull output). Empty until Rebuild.
     const std::vector<const Mesh*>& GroupMeshes() const { return groupMesh_; }
 
-    // Rung 2 mega-buffer (VSM per-page draws): all caster mesh groups concatenated into ONE VB + ONE
-    // IB, so the per-page render binds geometry ONCE and issues a single ExecuteIndirect(maxCount=
-    // groups) per page instead of a bind + draw per (page, mesh-group) — ~4x fewer CPU calls, same
-    // frame, no latency. Ready only when every group shares a vertex stride + R32 index format (the
-    // common MeshManager/PNTUV case); otherwise the VSM path falls back to per-group binding. The
-    // per-group offsets are in vertices / indices (added into the draw args by the setup shader).
+    // R19.8a: the merged geometry's one-time build on `cl` (CasterMegaBuffer::EnsureMegaBuffer), then Tessy's atlas
+    // resources once the cluster tables went up with it.
     void EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsCommandList* cl); // one-time build on `cl`
-    bool MegaReady() const { return mega_.megaReady_; }
-    // True once after UpdateForFrame rebuilt a changed caster set mid-session (an editor setEnabled / spawn): that
-    // Rebuild drops the mega buffers, and only an upload batch on the idle GPU (Scene) can make them again.
-    bool TakeMegaRebuildRequest()
-    {
-        const bool wanted = mega_.megaRebuildRequest_ && mega_.megaWanted_ && !mega_.megaBuilt_;
-        mega_.megaRebuildRequest_ = false;
-        return wanted;
-    }
-    ID3D12Resource* MegaVertexBuffer() const { return mega_.megaVB_.Get(); }
-    ID3D12Resource* MegaIndexBuffer() const { return mega_.megaIB_.Get(); }
-    UINT MegaVertexBytes() const { return mega_.megaVBBytes_; }
-    UINT MegaIndexBytes() const { return mega_.megaIBBytes_; }
-    UINT MegaStride() const { return mega_.megaStride_; }
-    DXGI_FORMAT MegaIndexFormat() const { return mega_.megaIndexFormat_; }
-    // Per-(group,lod) mega ranges as an SRV (static, region 0). A CB array would cap the group
-    // count at the CB's compile-time size; this is sized by numMeshGroups_ (see groupLodMega_).
-    D3D12_CPU_DESCRIPTOR_HANDLE GroupLodMegaSrv() const;
     // Shadow LOD to bind a mesh's own index buffer at, for the per-page/per-view geometry FALLBACK
     // (mega off) and the Legacy per-view path. `cullView` indexes the cull-view layout; clamp per mesh
     // at the call site via Mesh::ClampExplicitLod. Returns 0 if out of range.
@@ -365,32 +344,6 @@ public:
     // S3.6: per VIRTUAL group (group * kMaxShadowLods + receiverLod). Per-frame: the .x base moves
     // as instances migrate between LODs. {base, indexCount, lodRelStartIndex, casterCount}.
     D3D12_CPU_DESCRIPTOR_HANDLE PerGroupVgSrv(UINT frameIndex) const;
-
-    // ---- Tessy N2 (docs/tessy_plan.md): the cluster tables ---------------------------------------
-    // Built by every Rebuild beside the mega layout (a cluster's index range is mega-absolute) and put on
-    // the GPU by EnsureMegaBuffer, WHATEVER the tessy.* knobs say: a switch allocates nothing and waits
-    // for nothing (plan 4.7). A group whose mesh has no clusters (a v3 .mesh.bin) gets an empty range
-    // and stays on the classic path in the same frame (plan 4.8). Mirrors tessy_common.hlsli.
-    // R19.2a: the cluster tables' records are TessyClusterTables' (TessyClusterTables.h).
-    using TessyCluster = TessyClusterTables::TessyCluster;
-    using TessyMeshlet = TessyClusterTables::TessyMeshlet;
-    using TessyClusterLod = TessyClusterTables::TessyClusterLod;
-    // The tables, the mega buffers they index and their SRVs exist (a level with clusters, mega ready).
-    bool TessyReady() const { return mega_.tessyTables_.Ready() && mega_.megaReady_; }
-    D3D12_CPU_DESCRIPTOR_HANDLE TessyClusterSrv() const { return TessySrv(0); }      // StructuredBuffer<TessyCluster>
-    D3D12_CPU_DESCRIPTOR_HANDLE TessyVgSrv() const { return TessySrv(1); }           // StructuredBuffer<uint2> per virtual group
-    D3D12_CPU_DESCRIPTOR_HANDLE MegaVertexRawSrv() const { return TessySrv(2); }     // ByteAddressBuffer
-    D3D12_CPU_DESCRIPTOR_HANDLE MegaIndexSrv() const { return TessySrv(3); }         // StructuredBuffer<uint>
-    D3D12_CPU_DESCRIPTOR_HANDLE TessyClusterVertsSrv() const { return TessySrv(4); } // StructuredBuffer<uint> (N6)
-    D3D12_CPU_DESCRIPTOR_HANDLE TessyClusterTrisSrv() const { return TessySrv(5); }  // StructuredBuffer<uint> (N6)
-    D3D12_CPU_DESCRIPTOR_HANDLE TessyMeshletSrv() const { return TessySrv(6); }      // StructuredBuffer<uint4> (N6)
-    // N7: the cluster DAG. Per cluster of the table (zero for a discrete LOD's) its Mesh::ClusterLod; per mesh group
-    // {first DAG cluster, count, first level, levels} (count 0: no DAG); per level {first cluster, count, min lodError,
-    // max parentError} (the errors as float bits) -- the clusters of a level are contiguous and the levels in order.
-    D3D12_CPU_DESCRIPTOR_HANDLE TessyClusterLodSrv() const { return TessySrv(7); }   // StructuredBuffer<ClusterLod>
-    D3D12_CPU_DESCRIPTOR_HANDLE TessyDagGroupSrv() const { return TessySrv(8); }     // StructuredBuffer<uint4> per mesh group
-    D3D12_CPU_DESCRIPTOR_HANDLE TessyDagLevelSrv() const { return TessySrv(9); }     // StructuredBuffer<uint4>
-    D3D12_CPU_DESCRIPTOR_HANDLE TessyDagSphereSrv() const { return TessySrv(10); }   // StructuredBuffer<float4> per mesh group
 
 private:
     // R19.3.0: the two ring kinds are render::FrameRing / FrameUavRing (FrameRings.h); the names stay.
@@ -453,7 +406,6 @@ private:
     void CollectStaticCasters_(const std::vector<std::unique_ptr<RenderableObjectBase>>& objects, size_t casterCount, CasterSet& cs);
     void FoldGiCasters_(const std::vector<std::unique_ptr<RenderableObjectBase>>& objects, size_t casterCount, CasterSet& cs);
     void BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterSet& cs);
-    void BuildMegaLayout_(std::uint32_t staticGroups);
     void AllocateFrameBuffers_(Renderer* renderer);
     void RebuildUnifiedDescriptors(Renderer* renderer);     // per-region SRVs for the unified instance/bounds buffers
 
@@ -543,7 +495,6 @@ private:
     // R19.8a: the casters' merged geometry -- the mega VB/IB, its layout and copy list, the per-(group, LOD) ranges into
     // it and their ring, Tessy's cluster tables over it (CasterMegaBuffer.h).
     CasterMegaBuffer mega_;
-    using MegaCopy = CasterMegaBuffer::MegaCopy; // R19.8a: the record is the merged geometry's
     // Per-view shadow LOD (cull-view layout: [cascades | spots | point-faces | clipmap]); = the view's
     // tier base LOD (tier / g_shadowLodTierStride) + g_shadowLodBias, UNclamped per mesh (the mega
     // table clamps per mesh). Consumed by the VSM setup CB + the Legacy per-view index-buffer bind.
@@ -565,7 +516,6 @@ private:
     // mesh -> its FIRST caster group (snapshot of Rebuild's meshToGroup), so the per-frame override
     // refresh can map a chunked mesh's slot ordinal to its group id without re-deriving the layout.
     std::unordered_map<const Mesh*, std::uint32_t> meshFirstGroup_;
-    D3D12_CPU_DESCRIPTOR_HANDLE TessySrv(UINT slot) const;
     int builtShadowLod_ = 0; // render::g_shadowLodBias snapshot the caster geometry was built with
     bool builtShadowLodBiasNearTier_ = false; // render::g_shadowLodBiasNearTier snapshot
     int builtShadowLodTierStride_ = 1; // normalized render::g_shadowLodTierStride snapshot
