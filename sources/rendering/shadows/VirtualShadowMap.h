@@ -22,6 +22,7 @@
 #include "rendering/shadows/VsmSettings.h" // R20.1a: the knobs
 #include "rendering/shadows/VsmPageRequests.h" // R20.1: the page requests
 #include "rendering/shadows/VsmLightCache.h" // R20.2a: the per-light page cache
+#include "rendering/shadows/VsmPageAllocator.h" // R20.2b: the page allocation
 #include "core/threading/Knob.h" // game thread plan G5: knobs with a game twin
 class Renderer;
 class Material;
@@ -201,7 +202,7 @@ public:
     // init (page table zeroed, all physical pages freed). Cross-level pool content is garbage:
     // the new level's views reuse the same view slots, so its virtual page ids collide with
     // resident entries whose depths were rendered under the OLD level's viewProj/casters.
-    void InvalidateAllPages() { allocInitialized_ = false; hzbInvalidate_ = true; }
+    void InvalidateAllPages() { allocator_.allocInitialized_ = false; hzbInvalidate_ = true; }
 
     // S5b.2: the counters of frame N - kFrameCount -- [0] (caster, page) pairs the scatter
     // deferred, [1] pairs pass B drew, [2] pairs past the deferred-list capacity (drawn in A).
@@ -265,13 +266,12 @@ public:
     // used the slot, kFrameCount ago) and moves vsm::g_dynamicLodBias. Once per frame on the main thread, after
     // BeginFrame waited on the slot and before any pass records (they read vsm::LocalRefDist()).
     void UpdateDynamicResolution(Renderer* renderer);
-    struct DynamicResStats { float poolLoad = 0.0f; float lodBias = 0.0f; std::int32_t refused = 0; bool valid = false;
-                             bool settling = false; };
-    const DynamicResStats& DynamicRes() const { return dynamicRes_; }
+    using DynamicResStats = VsmPageAllocator::DynamicResStats; // R20.2b: the record is the allocator's
+    const DynamicResStats& DynamicRes() const { return allocator_.dynamicRes_; }
     // S10e: the pool has not settled -- requests were refused, or the bias is still moving. The skip-when-still update
     // must not freeze it then: the controller learns only from frames that allocate, and the pages the old bias asked
     // for give way only to pages a frame requests (the allocate pass's LRU eviction).
-    bool DynamicResSettling() const { return dynamicRes_.valid && dynamicRes_.settling; }
+    bool DynamicResSettling() const { return allocator_.dynamicRes_.valid && allocator_.dynamicRes_.settling; }
 
     // Local-light plan S10c (UE's per-light VSM cache): which LIGHT each VSM view holds. Scene hands this frame's
     // (SetViewOwners, from the shadow slots); the request pass's builder compares it with what the pool's pages were
@@ -360,34 +360,11 @@ private:
     D3D12_CPU_DESCRIPTOR_HANDLE pageTableSrv_{};
     D3D12_CPU_DESCRIPTOR_HANDLE pageTableUav_{};
 
-    // Step 20: persistent (cross-frame — this IS the cache) page-allocation state. All DEFAULT-heap
-    // RWStructuredBuffer<uint>, kept in UNORDERED_ACCESS. physOwner/physLastFrame/free-list/LRU
-    // survive level switches with the pool + page table.
-    GpuResource physOwner_;     // [kPoolPageCount] physical -> virtual owner / INVALID
-    GpuResource physLastFrame_; // [kPoolPageCount] physical -> last requested frame
-    GpuResource freeList_;      // [kPoolPageCount] free physical indices (rebuilt per frame)
-    GpuResource needsRender_;   // [kPoolPageCount] pages allocated this frame (Step 22 input)
-    GpuResource allocCounters_; // [4] free / needs / fail / resident
-    GpuResource levelBounds_;   // vsm::LevelBoundsWords: the rect each (view, mip) has pages in (vsm_page_bounds_cs.hlsl)
-    GpuResource pageDetail_;    // [kPoolPageCount] what each page is asked for as (ditto)
-    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> allocUavHeap_; // the alloc-state UAVs + the bounds' SRV
-    D3D12_CPU_DESCRIPTOR_HANDLE physOwnerUav_{};
-    D3D12_CPU_DESCRIPTOR_HANDLE physLastFrameUav_{};
-    D3D12_CPU_DESCRIPTOR_HANDLE freeListUav_{};
-    D3D12_CPU_DESCRIPTOR_HANDLE needsRenderUav_{};
-    D3D12_CPU_DESCRIPTOR_HANDLE allocCountersUav_{};
-    D3D12_CPU_DESCRIPTOR_HANDLE levelBoundsUav_{};
-    D3D12_CPU_DESCRIPTOR_HANDLE levelBoundsSrv_{};
-    D3D12_CPU_DESCRIPTOR_HANDLE pageDetailUav_{};
-    bool allocInitialized_ = false; // one-shot page-table/owner init done
+    // R20.2b: the page allocation -- the physical pages' buffers and views, the kernels, the counters' readback and
+    // the dynamic resolution (VsmPageAllocator.h). The page table above stays with the pool.
+    VsmPageAllocator allocator_;
 
     void EnsureShaderResources(Renderer* renderer); // lazily create all VSM compute PSOs
-    std::shared_ptr<Material> allocInitMat_;         // vsm_page_alloc_init_cs.hlsl
-    std::shared_ptr<Material> allocTouchMat_;        // vsm_page_alloc_touch_cs.hlsl
-    std::shared_ptr<Material> allocFreeMat_;         // vsm_page_alloc_freelist_cs.hlsl
-    std::shared_ptr<Material> allocMapMat_;          // vsm_page_alloc_map_cs.hlsl
-    std::shared_ptr<Material> allocBoundsMat_;       // vsm_page_bounds_cs.hlsl
-    std::shared_ptr<Material> allocPropagateMat_;    // vsm_page_propagate_cs.hlsl (clipmap LOD fallback)
     std::shared_ptr<Material> pageSetupMat_;         // vsm_page_setup_cs.hlsl (Step 22)
     std::shared_ptr<Material> pageScatterMat_;       // vsm_page_scatter_cs.hlsl (spatial scatter cull)
     std::shared_ptr<Material> pageScatterClearMat_;  // vsm_page_scatter_clear_cs.hlsl (zero the counts)
@@ -554,20 +531,10 @@ private:
     Microsoft::WRL::ComPtr<ID3D12Resource> residentReadback_[render::kFrameCount];
     const std::uint32_t* residentReadbackPtr_[render::kFrameCount] = {};
     bool residentReadbackValid_[render::kFrameCount] = {};
-    // Plan S10e: the alloc counters of each frame slot (16 bytes, persistently mapped), the LOD bias that frame used
-    // (UE's LastGlobalResolutionLodBias comes back with its counters the same way), and the controller's state.
-    Microsoft::WRL::ComPtr<ID3D12Resource> countersReadback_[render::kFrameCount];
-    const std::uint32_t* countersReadbackPtr_[render::kFrameCount] = {};
-    bool countersReadbackValid_[render::kFrameCount] = {};
-    float countersLodBias_[render::kFrameCount] = {};
-    std::uint64_t lastFrameOverBudget_ = 0;
-    bool poolOverflowLogged_ = false;
-    DynamicResStats dynamicRes_{};
     // R20.2a: the per-light page cache -- the views' lights, the remap, the parked views, the pan, the distant lights
     // (VsmLightCache.h).
     VsmLightCache lightCache_;
     bool RemapReady() const; // the remap pass can run: the plans' `remapReady` (VirtualShadowMap_PageTable.cpp)
-    std::shared_ptr<Material> allocRemapMat_;        // vsm_page_alloc_remap_cs.hlsl (S10c)
 
     // R20.1: the page requests -- the bitfield, its kernels, the debug readback and its stats (VsmPageRequests.h).
     VsmPageRequests requests_;

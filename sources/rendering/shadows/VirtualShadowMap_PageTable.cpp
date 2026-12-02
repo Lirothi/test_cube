@@ -20,9 +20,9 @@ void VirtualShadowMap::RecordPageAllocate(Renderer* renderer, ID3D12GraphicsComm
                                           const PageRequestPoints& pts,
                                           const vsm::ClipmapSquares* squares)
 {
-    if (!renderer || !cl || !IsAllocated() || !allocCounters_ || !allocUavHeap_) { return; }
+    if (!renderer || !cl || !IsAllocated() || !allocator_.allocCounters_ || !allocator_.allocUavHeap_) { return; }
     // Creation happens in EnsureFrameResources, before the graph runs (barrier plan step 4).
-    if (!allocInitMat_ || !allocTouchMat_ || !allocFreeMat_ || !allocMapMat_) { return; }
+    if (!allocator_.allocInitMat_ || !allocator_.allocTouchMat_ || !allocator_.allocFreeMat_ || !allocator_.allocMapMat_) { return; }
 
     const std::uint32_t numEntries = PageTableEntries();
     const std::uint32_t numPages = vsm::kPoolPageCount;
@@ -37,23 +37,23 @@ void VirtualShadowMap::RecordPageAllocate(Renderer* renderer, ID3D12GraphicsComm
     // Plan S9e: the remap rides this frame's request slot (bits.w of every view, RecordPageRequest wrote it); the clipmap's
     // pan the same (bits.z).
     const UINT frameSlot = renderer->GetCurrentFrameIndex();
-    if ((pts.remap || pts.pan) && allocRemapMat_ && frameSlot < render::kFrameCount && viewDataSrv_[frameSlot * 2u].ptr != 0)
+    if ((pts.remap || pts.pan) && allocator_.allocRemapMat_ && frameSlot < render::kFrameCount && viewDataSrv_[frameSlot * 2u].ptr != 0)
     {
         struct RemapCB { std::uint32_t numPages, pass, numViews, pad0; };
         for (std::uint32_t pass = 0; pass < 2u; ++pass)
         {
-            RecordComputeDispatch(renderer, cl, allocRemapMat_.get(), static_cast<UINT>(sizeof(RemapCB)),
+            RecordComputeDispatch(renderer, cl, allocator_.allocRemapMat_.get(), static_cast<UINT>(sizeof(RemapCB)),
                 [&](std::uint8_t* dst)
                 {
                     const RemapCB c{ vsm::kPoolPageCount, pass, views_, 0u };
                     std::memcpy(dst, &c, sizeof(c));
                 },
                 { viewDataSrv_[frameSlot * 2u] },
-                { physOwnerUav_, pageTableUav_, physOwnerPrevUav_ },
+                { allocator_.physOwnerUav_, pageTableUav_, physOwnerPrevUav_ },
                 D3D12_GPU_DESCRIPTOR_HANDLE{},
                 vsm::kPoolPageCount, 1,
                 pageTable_.Get());
-            renderer->UAVBarrier(cl, physOwner_.Get());
+            renderer->UAVBarrier(cl, allocator_.physOwner_.Get());
             renderer->UAVBarrier(cl, physOwnerPrev_.Get());
         }
     }
@@ -72,67 +72,67 @@ void VirtualShadowMap::RecordPageAllocate(Renderer* renderer, ID3D12GraphicsComm
 
     // Pass 0 (one-shot): clear the page table + mark all physical pages free. Persists across
     // frames + level switches (the pool IS the cache), so this runs exactly once.
-    if (!allocInitialized_)
+    if (!allocator_.allocInitialized_)
     {
-        RecordComputeDispatch(renderer, cl, allocInitMat_.get(), cbSize, writeCB,
+        RecordComputeDispatch(renderer, cl, allocator_.allocInitMat_.get(), cbSize, writeCB,
             {},
-            { pageTableUav_, physOwnerUav_, physLastFrameUav_ },
+            { pageTableUav_, allocator_.physOwnerUav_, allocator_.physLastFrameUav_ },
             noSampler,
             vsm::kClearRowGroups * kComputeDispatchGroupSize, // the helper divides by 8; the shader's group is 64 x 1, its rows VSM_CLEAR_ROW_THREADS
             (numEntries + vsm::kClearRowGroups * 64u - 1u) / (vsm::kClearRowGroups * 64u) * kComputeDispatchGroupSize,
             pageTable_.Get());
-        renderer->UAVBarrier(cl, physOwner_.Get());
-        renderer->UAVBarrier(cl, physLastFrame_.Get());
-        allocInitialized_ = true;
+        renderer->UAVBarrier(cl, allocator_.physOwner_.Get());
+        renderer->UAVBarrier(cl, allocator_.physLastFrame_.Get());
+        allocator_.allocInitialized_ = true;
     }
 
     // Touch and allocate go by the words of the request's summary (the helper divides by 8; their group is 64 x 1).
     const std::uint32_t wordThreads = (SummaryWords() + 63u) / 64u * kComputeDispatchGroupSize;
 
     // Pass 1 (touch): keep resident+requested pages alive (LRU) + reset this frame's counters.
-    RecordComputeDispatch(renderer, cl, allocTouchMat_.get(), cbSize, writeCB,
+    RecordComputeDispatch(renderer, cl, allocator_.allocTouchMat_.get(), cbSize, writeCB,
         {},
-        { requests_.Uav(), pageTableUav_, physLastFrameUav_, allocCountersUav_ },
+        { requests_.Uav(), pageTableUav_, allocator_.physLastFrameUav_, allocator_.allocCountersUav_ },
         noSampler,
         wordThreads, 1,
-        physLastFrame_.Get());
-    renderer->UAVBarrier(cl, allocCounters_.Get());
+        allocator_.physLastFrame_.Get());
+    renderer->UAVBarrier(cl, allocator_.allocCounters_.Get());
 
     // Pass 2 (build free list): UE's available list -- free the pages older than the LRU age, then list the empty
     // pages and the cached ones nobody asked for this frame in the order pass 3 takes them (empty first, then least
     // recently requested). ONE group of 1024 threads sorts the whole pool in groupshared, two pages a thread.
     static_assert(vsm::kPoolPageCount == 2048u, "vsm_page_alloc_freelist_cs.hlsl and vsm_page_bounds_cs.hlsl walk the pool as 1024 threads x 2");
-    RecordComputeDispatch(renderer, cl, allocFreeMat_.get(), cbSize, writeCB,
+    RecordComputeDispatch(renderer, cl, allocator_.allocFreeMat_.get(), cbSize, writeCB,
         {},
-        { physOwnerUav_, physLastFrameUav_, pageTableUav_, freeListUav_, allocCountersUav_,
-          dirtyKnown ? perPageDirtyUav_ : freeListUav_ }, // unread when !dirtyKnown (the CB turns the rule off)
+        { allocator_.physOwnerUav_, allocator_.physLastFrameUav_, pageTableUav_, allocator_.freeListUav_, allocator_.allocCountersUav_,
+          dirtyKnown ? perPageDirtyUav_ : allocator_.freeListUav_ }, // unread when !dirtyKnown (the CB turns the rule off)
         noSampler,
         1, 1,
-        freeList_.Get());
-    renderer->UAVBarrier(cl, allocCounters_.Get());
+        allocator_.freeList_.Get());
+    renderer->UAVBarrier(cl, allocator_.allocCounters_.Get());
     renderer->UAVBarrier(cl, pageTable_.Get());
-    renderer->UAVBarrier(cl, physOwner_.Get());
+    renderer->UAVBarrier(cl, allocator_.physOwner_.Get());
 
     // Pass 3 (allocate): map each requested-but-not-resident page to a free physical page + append
     // it to the needs-render list.
-    RecordComputeDispatch(renderer, cl, allocMapMat_.get(), cbSize, writeCB,
+    RecordComputeDispatch(renderer, cl, allocator_.allocMapMat_.get(), cbSize, writeCB,
         {},
-        { requests_.Uav(), pageTableUav_, physOwnerUav_, physLastFrameUav_, freeListUav_, needsRenderUav_, allocCountersUav_ },
+        { requests_.Uav(), pageTableUav_, allocator_.physOwnerUav_, allocator_.physLastFrameUav_, allocator_.freeListUav_, allocator_.needsRenderUav_, allocator_.allocCountersUav_ },
         noSampler,
         wordThreads, 1,
-        needsRender_.Get());
-    renderer->UAVBarrier(cl, physOwner_.Get());
+        allocator_.needsRender_.Get());
+    renderer->UAVBarrier(cl, allocator_.physOwner_.Get());
 
     // The rect each (view, mip) has pages in, after this frame's mappings: the propagate below and the scatter walk inside it.
-    if (allocBoundsMat_)
+    if (allocator_.allocBoundsMat_)
     {
-        RecordComputeDispatch(renderer, cl, allocBoundsMat_.get(), cbSize, writeCB,
+        RecordComputeDispatch(renderer, cl, allocator_.allocBoundsMat_.get(), cbSize, writeCB,
             {},
-            { physOwnerUav_, levelBoundsUav_, requests_.Uav(), pageDetailUav_ },
+            { allocator_.physOwnerUav_, allocator_.levelBoundsUav_, requests_.Uav(), allocator_.pageDetailUav_ },
             noSampler,
             1, 1,
-            levelBounds_.Get());
-        renderer->UAVBarrier(cl, pageDetail_.Get());
+            allocator_.levelBounds_.Get());
+        renderer->UAVBarrier(cl, allocator_.pageDetail_.Get());
     }
 
     // Pass 4 (propagate): give every UNMAPPED clipmap page a pointer to the nearest mapped page of
@@ -143,7 +143,7 @@ void VirtualShadowMap::RecordPageAllocate(Renderer* renderer, ID3D12GraphicsComm
     // Gated on SMRT being ON. Nothing else reads the fallback bit -- every existing consumer tests
     // "mapped here" (bit 31), which these entries never set -- so with SMRT off this dispatch would
     // be pure cost for output nobody reads.
-    if (vsm::g_smrtRayCount > 0u && allocPropagateMat_ && allocBoundsMat_ && squares && squares->count > 0)
+    if (vsm::g_smrtRayCount > 0u && allocator_.allocPropagateMat_ && allocator_.allocBoundsMat_ && squares && squares->count > 0)
     {
         renderer->UAVBarrier(cl, pageTable_.Get());
 
@@ -171,10 +171,10 @@ void VirtualShadowMap::RecordPageAllocate(Renderer* renderer, ID3D12GraphicsComm
             std::memcpy(dst, &c, sizeof(c));
         };
         const std::uint32_t propagateThreads = squares->count * vsm::kClipmapPages;
-        RecordComputeDispatch(renderer, cl, allocPropagateMat_.get(),
+        RecordComputeDispatch(renderer, cl, allocator_.allocPropagateMat_.get(),
             static_cast<UINT>(sizeof(PropagateCB)), writePropagateCB,
             {},
-            { pageTableUav_, levelBoundsUav_ },
+            { pageTableUav_, allocator_.levelBoundsUav_ },
             noSampler,
             (propagateThreads + 63u) / 64u * kComputeDispatchGroupSize, 1, // the helper divides by 8; the shader's group is 64 x 1
             pageTable_.Get());
@@ -186,25 +186,25 @@ void VirtualShadowMap::RecordPageAllocate(Renderer* renderer, ID3D12GraphicsComm
     {
         renderer->EmitPoint(cl, pts.countersCopy);
         const UINT f = renderer->GetCurrentFrameIndex();
-        if (f < render::kFrameCount && countersReadback_[f])
+        if (f < render::kFrameCount && allocator_.countersReadback_[f])
         {
-            cl->CopyBufferRegion(countersReadback_[f].Get(), 0, allocCounters_.Get(), 0, 4ull * sizeof(std::uint32_t));
-            countersReadbackValid_[f] = true;
-            countersLodBias_[f] = vsm::g_dynamicLodBias;
+            cl->CopyBufferRegion(allocator_.countersReadback_[f].Get(), 0, allocator_.allocCounters_.Get(), 0, 4ull * sizeof(std::uint32_t));
+            allocator_.countersReadbackValid_[f] = true;
+            allocator_.countersLodBias_[f] = vsm::g_dynamicLodBias;
         }
         renderer->EmitPoint(cl, pts.countersRestore);
     }
 
     // Step 20 debug: sample the request bitfield + alloc counters a few frames later.
     requests_.RecordDebugReadback(renderer, cl, { pts.readback, pts.readbackCopy, pts.readbackRestore }, RequestLayout(),
-                                  allocCounters_.Get(), physOwner_.Get()); // R20.1
+                                  allocator_.allocCounters_.Get(), allocator_.physOwner_.Get()); // R20.1
 }
 
 // R20.2a: the remap pass can run -- the pool, its kernel, last frame's owners (the pan and the views' remap both need
 // it; without it the pages stay put and the lights that moved re-render).
 bool VirtualShadowMap::RemapReady() const
 {
-    return IsAllocated() && allocRemapMat_ && allocRemapMat_->GetPipelineState() && physOwnerPrev_ &&
+    return IsAllocated() && allocator_.allocRemapMat_ && allocator_.allocRemapMat_->GetPipelineState() && physOwnerPrev_ &&
            physOwnerPrevUav_.ptr != 0;
 }
 
@@ -228,17 +228,17 @@ void VirtualShadowMap::UpdateDynamicResolution(Renderer* renderer)
 {
     if (!renderer) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
-    if (f >= render::kFrameCount || !countersReadbackValid_[f] || !countersReadbackPtr_[f]) { return; }
+    if (f >= render::kFrameCount || !allocator_.countersReadbackValid_[f] || !allocator_.countersReadbackPtr_[f]) { return; }
     // The slot's frame retired (BeginFrame waited on it): read what its allocation saw, then let this frame's copy
     // overwrite it. UE's message carries the free count (negative when requests were refused) and the bias it used.
-    countersReadbackValid_[f] = false;
-    const std::int32_t freePages = static_cast<std::int32_t>(countersReadbackPtr_[f][0]);
-    const float usedBias = countersLodBias_[f];
+    allocator_.countersReadbackValid_[f] = false;
+    const std::int32_t freePages = static_cast<std::int32_t>(allocator_.countersReadbackPtr_[f][0]);
+    const float usedBias = allocator_.countersLodBias_[f];
     const float pool = static_cast<float>(vsm::kPoolPageCount);
     const float load = 1.0f - static_cast<float>(freePages) / pool;
-    dynamicRes_.poolLoad = load;
-    dynamicRes_.refused = freePages < 0 ? -freePages : 0;
-    dynamicRes_.valid = true;
+    allocator_.dynamicRes_.poolLoad = load;
+    allocator_.dynamicRes_.refused = freePages < 0 ? -freePages : 0;
+    allocator_.dynamicRes_.valid = true;
 
     const float maxLoad = vsm::g_dynamicResMaxPoolLoad;
     const float maxBias = std::max(vsm::g_dynamicResMaxLodBias, 0.0f);
@@ -254,13 +254,13 @@ void VirtualShadowMap::UpdateDynamicResolution(Renderer* renderer)
         const float ratio = load / maxLoad;
         const float target = std::max(0.0f, usedBias + (ratio > 0.0f ? std::log2(ratio) : -maxBias));
         wanted = std::clamp(target, 0.0f, maxBias);
-        if (load <= maxLoad && frame - lastFrameOverBudget_ > kFramesBeforeUp)
+        if (load <= maxLoad && frame - allocator_.lastFrameOverBudget_ > kFramesBeforeUp)
         {
             bias += (target - bias) * kUpLerp;
         }
         else if (load > maxLoad)
         {
-            lastFrameOverBudget_ = frame;
+            allocator_.lastFrameOverBudget_ = frame;
             bias += (target - bias) * kDownLerp;
         }
         bias = std::clamp(bias, 0.0f, maxBias);
@@ -272,25 +272,25 @@ void VirtualShadowMap::UpdateDynamicResolution(Renderer* renderer)
     // Settling while pages are refused, or while the bias is still a step away from where the load wants it (the up
     // path waits kFramesBeforeUp frames first: a frozen update would freeze it at its peak).
     constexpr float kSettledBias = 0.05f;
-    dynamicRes_.settling = dynamicRes_.refused > 0 || std::abs(wanted - bias) > kSettledBias ||
+    allocator_.dynamicRes_.settling = allocator_.dynamicRes_.refused > 0 || std::abs(wanted - bias) > kSettledBias ||
                            std::abs(bias - usedBias) > kSettledBias;
     vsm::g_dynamicLodBias = bias;
-    dynamicRes_.lodBias = bias;
+    allocator_.dynamicRes_.lodBias = bias;
 
     // UE warns once per overflow episode (the same wording's facts): requests the pool could not serve read as lit.
-    if (dynamicRes_.refused > 0)
+    if (allocator_.dynamicRes_.refused > 0)
     {
-        if (!poolOverflowLogged_)
+        if (!allocator_.poolOverflowLogged_)
         {
             LOG_WARNING(logging::LogCategory::RenderShadow,
                         "VSM page pool overflow: {} page allocations were not served this frame (pool {} pages) -- the "
                         "pages read as lit until the dynamic resolution bias ({:.2f}, max {:.2f}) catches up",
-                        dynamicRes_.refused, vsm::kPoolPageCount, bias, maxBias);
-            poolOverflowLogged_ = true;
+                        allocator_.dynamicRes_.refused, vsm::kPoolPageCount, bias, maxBias);
+            allocator_.poolOverflowLogged_ = true;
         }
     }
     else
     {
-        poolOverflowLogged_ = false;
+        allocator_.poolOverflowLogged_ = false;
     }
 }

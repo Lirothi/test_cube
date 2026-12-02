@@ -21,13 +21,13 @@ VirtualShadowMap::PageRequestPoints VirtualShadowMap::PrepareRequestPass(
     ctx.NextPoint();
     pts.alloc = ctx.usePoint ? *ctx.usePoint : 0u;
     ctx.Use(pageTable_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(physOwner_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(physLastFrame_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(freeList_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(needsRender_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(allocCounters_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(levelBounds_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(pageDetail_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ctx.Use(allocator_.physOwner_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ctx.Use(allocator_.physLastFrame_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ctx.Use(allocator_.freeList_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ctx.Use(allocator_.needsRender_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ctx.Use(allocator_.allocCounters_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ctx.Use(allocator_.levelBounds_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ctx.Use(allocator_.pageDetail_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     // The free list reads the last render's per-page verdict (a page redrawn for nobody goes).
     if (perPageDirty_) { ctx.Use(perPageDirty_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
     // Plan S10c: the page remap moves last frame's owners too (the render pass declares it back to a read).
@@ -38,15 +38,15 @@ VirtualShadowMap::PageRequestPoints VirtualShadowMap::PrepareRequestPass(
     if (pts.remap || pts.pan) { ctx.Use(physOwnerPrev_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
     // Plan S10e: the counters into this frame's readback slot after the allocation, every frame, and back.
     pts.counters = ctx.renderer && ctx.renderer->GetCurrentFrameIndex() < render::kFrameCount &&
-                   countersReadback_[ctx.renderer->GetCurrentFrameIndex()] != nullptr;
+                   allocator_.countersReadback_[ctx.renderer->GetCurrentFrameIndex()] != nullptr;
     if (pts.counters)
     {
         ctx.NextPoint();
         pts.countersCopy = ctx.usePoint ? *ctx.usePoint : 0u;
-        ctx.Use(allocCounters_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+        ctx.Use(allocator_.allocCounters_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
         ctx.NextPoint();
         pts.countersRestore = ctx.usePoint ? *ctx.usePoint : 0u;
-        ctx.Use(allocCounters_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        ctx.Use(allocator_.allocCounters_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     }
     // The debug readback runs on exactly one frame; the decision is taken HERE and travels in
     // `pts.readback`, so declaration and record cannot evaluate it twice.
@@ -55,14 +55,14 @@ VirtualShadowMap::PageRequestPoints VirtualShadowMap::PrepareRequestPass(
     ctx.NextPoint();
     pts.readbackCopy = ctx.usePoint ? *ctx.usePoint : 0u;
     ctx.Use(requests_.Buffer(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-    ctx.Use(allocCounters_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-    ctx.Use(physOwner_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
+    ctx.Use(allocator_.allocCounters_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+    ctx.Use(allocator_.physOwner_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
     // ...and back to canonical — RecordDebugReadback no longer parks them in COPY_SOURCE.
     ctx.NextPoint();
     pts.readbackRestore = ctx.usePoint ? *ctx.usePoint : 0u;
     ctx.Use(requests_.Buffer(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(allocCounters_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(physOwner_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
+    ctx.Use(allocator_.allocCounters_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ctx.Use(allocator_.physOwner_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
     return pts;
 }
 
