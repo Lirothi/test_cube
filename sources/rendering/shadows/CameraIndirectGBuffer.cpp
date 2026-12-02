@@ -289,7 +289,7 @@ CameraIndirectGBuffer::CamCullPostDecisions CameraIndirectGBuffer::PrepareCamCul
     ctx.Use(camArgsB_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.Use(camVisibleListB_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.Use(camDeferred_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-    ctx.Use(scene.cull_.deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    scene.Cull().UseDeferredCount(ctx, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.Use(camHzbCur_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     // A6: pass B's merged commands -- the decision RecordCamCullPost (scene, expand) and the G-buffer B
     // pass (draws) both read.
@@ -317,16 +317,10 @@ CameraIndirectGBuffer::CamCullPostDecisions CameraIndirectGBuffer::PrepareCamCul
     {
         scene.Atlas().UseForDraws(ctx, /*camDeferred=*/false);
     }
-    scene.EnsureHzbStatsReadback(ctx.renderer);
-    dec.stats = scene.cull_.hzbStatsReadback_ != nullptr;
-    if (dec.stats)
-    {
-        ctx.Use(scene.cull_.deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
-        scene.cull_.hzbStatsFrame_[f] = ctx.renderer->GetTotalFrameNumber(); // cross-frame state: the builder's
-    }
+    dec.stats = scene.Cull().PrepareHzbStatsCopy(ctx); // the counters out to the readout, the frame stamped
     ctx.NextPoint();
     dec.restore = ctx.usePoint ? *ctx.usePoint : 0u;
-    if (dec.stats) { ctx.Use(scene.cull_.deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
+    if (dec.stats) { scene.Cull().UseDeferredCount(ctx, D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
     return dec;
 }
 
@@ -335,7 +329,7 @@ void CameraIndirectGBuffer::RecordCamCullPost(GpuScene& scene, Renderer* rendere
 {
     if (!renderer || !cl || !dec.active) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
-    const std::uint32_t numCasters = scene.cull_.cullCastersThisFrame_;
+    const std::uint32_t numCasters = scene.Cull().CastersThisFrame();
     const std::uint32_t numGroups = scene.numVirtualGroups_;
 
     renderer->EmitPoint(cl, dec.base);
@@ -356,8 +350,8 @@ void CameraIndirectGBuffer::RecordCamCullPost(GpuScene& scene, Renderer* rendere
             rc.cbv[1] = cb1.gpu;
             rc.srvTable[0] = renderer->StageSrvUavTable({ scene.BoundsReadSrv(f), scene.casterGroup_.Srv(0), perGroupVgCam_.Srv(f), scene.CasterLodSrv(f),
                                                           scene.casterFade_.Srv(f), camHzbCurSrv_ }).gpu;
-            rc.uavTable[0] = renderer->StageSrvUavTable({ scene.cull_.cullUav_[10 * render::kFrameCount + f], scene.cull_.cullUav_[11 * render::kFrameCount + f],
-                                                          scene.cull_.cullUav_[9 * render::kFrameCount + f], scene.cull_.cullUav_[4 * render::kFrameCount + f] }).gpu;
+            rc.uavTable[0] = renderer->StageSrvUavTable({ scene.Cull().CullUavs()[10 * render::kFrameCount + f], scene.Cull().CullUavs()[11 * render::kFrameCount + f],
+                                                          scene.Cull().CullUavs()[9 * render::kFrameCount + f], scene.Cull().CullUavs()[4 * render::kFrameCount + f] }).gpu;
             rc.samplerTable[0] = D3D12_GPU_DESCRIPTOR_HANDLE{};
             camCullPostMat_->Bind(cl, rc);
             // numthreads(8, 8, 1), x walks the deferred list: at most one entry per caster, and the
@@ -365,7 +359,7 @@ void CameraIndirectGBuffer::RecordCamCullPost(GpuScene& scene, Renderer* rendere
             const UINT groupsX = (numCasters + kComputeDispatchGroupSize - 1u) / kComputeDispatchGroupSize;
             if (groupsX > 0) { cl->Dispatch(groupsX, 1, 1); }
             renderer->UAVBarrier(cl, camArgsB_.buffer.Get());
-            if (cmdMerge_[1]) { scene.RecordGBufferCommandExpand(renderer, cl, /*passB=*/true); } // A6: pass B's merged commands
+            if (cmdMerge_[1]) { RecordCommandExpand(renderer, cl, /*passB=*/true, scene.Cull().CullUavs()); } // A6: pass B's merged commands
         }
     }
     // Tessy N5: the clusters pass A deferred, against this frame's pyramid -> each run's pass-B row (after pass A's).
@@ -408,8 +402,7 @@ void CameraIndirectGBuffer::RecordCamCullPost(GpuScene& scene, Renderer* rendere
     renderer->EmitPoint(cl, dec.consume);
     if (dec.stats)
     {
-        cl->CopyBufferRegion(scene.cull_.hzbStatsReadback_.Get(), static_cast<UINT64>(f) * GpuScene::kHzbStatsBytes,
-                             scene.cull_.deferredCount_.buffer.Get(), static_cast<UINT64>(f) * scene.cull_.deferredCount_.regionBytes, GpuScene::kHzbStatsBytes);
+        scene.Cull().RecordHzbStatsCopy(cl, f);
     }
     renderer->EmitPoint(cl, dec.restore);
 }
@@ -417,7 +410,7 @@ void CameraIndirectGBuffer::RecordCamCullPost(GpuScene& scene, Renderer* rendere
 bool CameraIndirectGBuffer::GBufferIndirectReady(const GpuScene& scene) const
 {
     return scene.eligibleCasterCount_ > 0 && camArgs_.Valid() && camVisibleList_.Valid() &&
-           scene.cull_.cullMat_ && scene.cull_.cullClearMat_ && scene.numVirtualGroups_ > 0 && scene.Draws().IndirectDrawReady(scene);
+           scene.Cull().KernelsReady() && scene.numVirtualGroups_ > 0 && scene.Draws().IndirectDrawReady(scene);
 }
 
 bool CameraIndirectGBuffer::RecordIndirectGBufferDraws(GpuScene& scene, Renderer* renderer,

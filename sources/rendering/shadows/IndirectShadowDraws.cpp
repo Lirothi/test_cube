@@ -456,7 +456,7 @@ bool IndirectShadowDraws::IndirectDrawReady(const GpuScene& scene) const
 {
     return indirectShadowMat_ && indirectShadowMat_->GetPipelineState() &&
            scene.count_ > 0 && scene.numMeshGroups_ > 0 && !scene.groupMesh_.empty() &&
-           scene.cull_.indirectArgs_.Valid() && scene.cull_.visibleList_.Valid() && scene.instances_.Valid();
+           scene.Cull().IndirectArgs().Valid() && scene.Cull().VisibleList().Valid() && scene.instances_.Valid();
 }
 
 bool IndirectShadowDraws::RecordIndirectShadowDraws(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
@@ -472,9 +472,9 @@ bool IndirectShadowDraws::RecordIndirectShadowDraws(GpuScene& scene, Renderer* r
     ID3D12CommandSignature* sig = renderer->RhiDevice().DrawIndexedCommandSignature();
     if (!sig) { return false; }
     // S5b: pass B's pair has cascade rows only, laid out exactly like the main pair's first rows.
-    if (passB && (viewSlot >= render::CascadeHzb::kCascades || !scene.cull_.indirectArgsB_.Valid() || !scene.cull_.visibleListB_.Valid())) { return false; }
-    const GpuScene::UavRing& args = passB ? scene.cull_.indirectArgsB_ : scene.cull_.indirectArgs_;
-    const GpuScene::UavRing& list = passB ? scene.cull_.visibleListB_ : scene.cull_.visibleList_;
+    if (passB && (viewSlot >= render::CascadeHzb::kCascades || !scene.Cull().IndirectArgsB().Valid() || !scene.Cull().VisibleListB().Valid())) { return false; }
+    const GpuScene::UavRing& args = passB ? scene.Cull().IndirectArgsB() : scene.Cull().IndirectArgs();
+    const GpuScene::UavRing& list = passB ? scene.Cull().VisibleListB() : scene.Cull().VisibleList();
 
     // Bind the depth-only indirect PSO + root args: b1 = light viewProj, t0 = instance buffer
     // SRV for this frame's region. C2: with masked groups present, the masked PSO also reads
@@ -512,7 +512,7 @@ bool IndirectShadowDraws::RecordIndirectShadowDraws(GpuScene& scene, Renderer* r
 
     // Slot 1 = this frame's visible-list region as a per-instance stream; each draw's
     // StartInstanceLocation (baked by the cull) offsets into it.
-    const GpuScene::UavRing& visible = staticRows ? scene.cull_.staticVisibleList_ : list; // S7: the static rows' own list
+    const GpuScene::UavRing& visible = staticRows ? scene.Cull().StaticVisibleList() : list; // S7: the static rows' own list
     D3D12_VERTEX_BUFFER_VIEW visVBV{};
     visVBV.BufferLocation = visible.buffer->GetGPUVirtualAddress() +
                             static_cast<UINT64>(f) * visible.regionBytes;
@@ -537,8 +537,8 @@ bool IndirectShadowDraws::RecordIndirectShadowDraws(GpuScene& scene, Renderer* r
         ibv.Format = scene.megaIndexFormat_;
         cl->IASetIndexBuffer(&ibv);
         const std::uint32_t local = viewSlot - render::kShadowViewCascades;
-        const GpuScene::UavRing& cargs = staticRows ? scene.cull_.localStaticArgs_ : scene.cull_.localArgs_;     // S7
-        const GpuScene::UavRing& ccounts = staticRows ? scene.cull_.localStaticCounts_ : scene.cull_.localCounts_;
+        const GpuScene::UavRing& cargs = staticRows ? scene.Cull().LocalStaticArgs() : scene.Cull().LocalArgs();     // S7
+        const GpuScene::UavRing& ccounts = staticRows ? scene.Cull().LocalStaticCounts() : scene.Cull().LocalCounts();
         renderer->ExecuteIndirect(cl, sig, scene.numVirtualGroups_, cargs.buffer.Get(),
             static_cast<UINT64>(f) * cargs.regionBytes +
                 static_cast<UINT64>(local) * scene.numVirtualGroups_ * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS),
@@ -560,7 +560,7 @@ bool IndirectShadowDraws::RecordIndirectShadowDraws(GpuScene& scene, Renderer* r
                 tctx.srvTable[0] = table;
                 const std::uint32_t row = (staticRows ? render::kShadowViewCeiling : 0u) + local;
                 // The mesh shader's triangle cull on the view's viewport (the face / spot rectangle, UpdateViewFrustums).
-                const float texels = viewSlot < scene.cull_.cpuViewRect_.size() ? scene.cull_.cpuViewRect_[viewSlot].size.x : 0.0f;
+                const float texels = scene.Cull().ViewRectTexels(viewSlot);
                 std::uint32_t texelBits;
                 std::memcpy(&texelBits, &texels, sizeof(texelBits));
                 tctx.constants[0] = { row, texels > 0.0f ? (tessy::g_vsmMsCull & 1u) : 0u, texelBits, texelBits };

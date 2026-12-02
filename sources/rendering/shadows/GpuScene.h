@@ -91,22 +91,9 @@ public:
     std::uint32_t UpdateForFrame(Renderer* renderer,
                                  const std::vector<std::unique_ptr<RenderableObjectBase>>& objects, GpuIdlePoint& idle);
 
-    // Per-frame upload of the active shadow views' frustum planes into this frame's region.
-    // `frustums[i]` may be null (inactive view slot → reject-all sentinel so the cull emits
-    // zero for it). `count` is the fixed view-slot count (stable view->slot mapping for the cull).
-    // Local-light plan S9e: `local[i]` (null = none) is a spot / point-face slot's light bounds and UE hull, packed
-    // beside its 6 planes (render::kLocalView*Slot); a local slot without one is uploaded without them.
-    void UpdateViewFrustums(Renderer* renderer, const Frustum* const* frustums, size_t count,
-                            const render::LocalViewCull* const* local = nullptr);
     // One bit per cull view slot (render::kShadowViewCeiling of them, whole uint4s: shadow_cull_cs reads it as
     // uint4 gWindRigid[]).
     using ViewMask = ShadowCull::ViewMask; // R19.5
-    // Local-light shadow plan S9: how many cull views this frame actually uses -- VSM's whole prefix
-    // (render::kVsmShadowViews) and, past it, up to the last occupied extra spot / point-face slot. The
-    // clear and the cull walk only these (each view costs its row of args plus one frustum test per
-    // caster); a slot past it is never drawn from. Clamped to [kVsmShadowViews, the rows the last Rebuild made].
-    // Plan S9e: BuiltViewCount() -- render::MaxShadowViews() at that Rebuild; a capacity growth rebuilds.
-    void SetActiveViewCount(std::uint32_t views);
     std::uint32_t BuiltViewCount() const { return builtViews_; }
 
     // Rung 0 / Step 4: record the GPU cull for this frame — a clear dispatch (init the per-
@@ -157,10 +144,6 @@ public:
     // cull for pass A and after the camera post cull for pass B). Groups the merged path cannot take
     // (table PSOs, textureless materials) keep the per-group ExecuteIndirect.
     bool FillGBufferCommandsForFrame(Renderer* renderer) { return camGbuf_.FillCommandsForFrame(renderer, groupGbuf_); }
-    void RecordGBufferCommandExpand(Renderer* renderer, ID3D12GraphicsCommandList* cl, bool passB)
-    {
-        camGbuf_.RecordCommandExpand(renderer, cl, passB, cull_.cullUav_.data());
-    }
     // NO `InvalidateGroupMaterials()` HERE ANY MORE, and do not bring it back. It set a flag that
     // made the next UpdateForFrame run Rebuild -- which clears `megaReady_` with nothing to put it
     // back, dropping the VSM page render onto its per-page loop for the rest of the session. Its
@@ -189,10 +172,6 @@ public:
     {
         return cull_.SetSdsmHzbViews(renderer, frameNumber, wantOn, contentRes, draws_.IndirectDrawReady(*this));
     }
-    // The counters of frame N - kFrameCount, mapped when its fence has passed: per cascade,
-    // casters the main cull deferred and casters pass B drew (the cut = the difference).
-    void PollHzbStats(Renderer* renderer);
-    void PollTessyAtlasStats(Renderer* renderer); // Tessy N4: the atlas cull's counters, the same way (TessyAtlas::PollStats)
     static constexpr std::uint32_t TessyAtlasRowSetCap() { return kTessyAtlasRowSetCap; }
 
     // Step 4 (temporary): once, a few frames after the cull first runs, read back the GPU
@@ -279,7 +258,6 @@ public:
     // cull compute (Step 4) / indirect VS (Step 5); unused in Steps 1-2.
     D3D12_CPU_DESCRIPTOR_HANDLE InstanceSrv(UINT frameIndex) const;
     D3D12_CPU_DESCRIPTOR_HANDLE BoundsSrv(UINT frameIndex) const;
-    D3D12_CPU_DESCRIPTOR_HANDLE ViewFrustumSrv(UINT frameIndex) const;
     // Per-caster mesh-group id SRV (static, region 0). Used by the VSM per-page cull to bucket each
     // visible caster into its mesh-group's draw slice. {0} until Rebuild.
     D3D12_CPU_DESCRIPTOR_HANDLE CasterGroupSrv() const;
@@ -490,7 +468,6 @@ private:
     void BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterSet& cs);
     void BuildMegaLayout_(std::uint32_t staticGroups);
     void AllocateFrameBuffers_(Renderer* renderer);
-    void RebuildCullDescriptors(Renderer* renderer);        // per-region UAVs for args/visible/counts
     void RebuildUnifiedDescriptors(Renderer* renderer);     // per-region SRVs for the unified instance/bounds buffers
 
     Ring instances_;     // per-caster InstancePerObject
@@ -558,7 +535,6 @@ private:
     std::uint32_t eligibleCasterCount_ = 0;
     static constexpr UINT kHzbStatsBytes = ShadowCull::kHzbStatsBytes; // R19.5
     static_assert(kHzbStatsBytes == ShadowCullValidator::kCountersBytes, "the validation readback holds the counters");
-    void EnsureHzbStatsReadback(Renderer* renderer);
 
     // GI→VSM (Step 2/4): DEFAULT-heap mirrors of instances_/bounds_ (kFrameCount regions x count_).
     // RecordCull copies the upload ring's static region into these each frame and (Step 4) scatters

@@ -204,7 +204,6 @@ static void FillChunkBounds(const RenderableObject* ro, size_t slot,
 
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::InstanceSrv(UINT frameIndex) const { return instances_.Srv(frameIndex); }
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::BoundsSrv(UINT frameIndex) const { return bounds_.Srv(frameIndex); }
-D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::ViewFrustumSrv(UINT frameIndex) const { return cull_.viewFrustums_.Srv(frameIndex); }
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::CasterGroupSrv() const { return casterGroup_.Srv(0); }
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::CasterMetaSrv(UINT frameIndex) const { return casterMeta_.Srv(frameIndex); }
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::PerGroupSrv() const { return perGroup_.Srv(0); }
@@ -246,7 +245,7 @@ void GpuScene::RefreshCasterLods(Renderer* renderer,
     const std::vector<std::unique_ptr<RenderableObjectBase>>& objects,
     const Math::float3& cameraPos, bool cameraOcclusionValid, std::uint64_t frameNumber)
 {
-    cull_.lastCameraPos_ = DirectX::XMFLOAT3(cameraPos.x, cameraPos.y, cameraPos.z);
+    cull_.SetLastCameraPos(DirectX::XMFLOAT3(cameraPos.x, cameraPos.y, cameraPos.z));
     groupLodOverride_.assign(std::max<size_t>(numMeshGroups_, 1), -1);
     // count_ includes the GI tail. The default is EXACT LOD0, not plain 0: a GI group only has
     // LOD0 geometry registered (its GroupLodMega rows past lod 0 are empty), so letting the
@@ -517,7 +516,7 @@ D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::CasterLodSrv(UINT f) const { return caster
 bool GpuScene::IsGiIndirectActive() const
 {
     return render::g_giIndirectShadowsEnabled && !giCasters_.empty() &&
-           cull_.giScatterMat_ && cull_.giScatterMat_->GetPipelineState();
+           cull_.GiScatterReady();
 }
 bool GpuScene::IsGiFoldedActive(const RenderableObjectBase* obj) const
 {
@@ -1233,45 +1232,7 @@ void GpuScene::AllocateFrameBuffers_(Renderer* renderer)
     // S3.6: the indirect args are indexed per (view, VIRTUAL group).
     const size_t groups = std::max<size_t>(numVirtualGroups_, 1);
     const size_t casters = std::max<size_t>(count_, 1); // TOTAL (static + GI): visible-list + unified width
-    // P12.1. This buffer USED to declare NON_PIXEL_SHADER_RESOURCE and drifted: --canonical-check
-    // reported it off-canonical on some levels and not others, and flipping the label alone merely
-    // reversed the report. The cause is that it had TWO last-touchers, not one. RecordCull closes
-    // by leaving it in INDIRECT_ARGUMENT (below), while VirtualShadowMap::PrepareRenderPass borrows
-    // it as an SRV -- so whichever ran last decided the resting state, and whether the VSM page
-    // render pass exists at all depends on VsmActive() && IsAllocated() && no skip-when-still. Hence
-    // one level rested INDIRECT_ARGUMENT and another NON_PIXEL_SHADER_RESOURCE.
-    //
-    // The fix is the rule its two siblings below already follow: DECLARE THE STATE THE OWNER LEAVES
-    // IT IN, and make every borrower hand it back. This is an indirect-argument buffer, the cull
-    // ends there, and VSM now restores it at its consume point (VirtualShadowMap.cpp). Compare
-    // VSM.PageDrawArgs, which declares INDIRECT_ARGUMENT and never drifted.
-    EnsureUavRing(renderer, cull_.indirectArgs_, numViews * groups * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, L"ShadowGpuData.IndirectArgs");
-    EnsureUavRing(renderer, cull_.visibleList_, numViews * casters * sizeof(std::uint32_t), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, L"ShadowGpuData.VisibleList");
-    EnsureUavRing(renderer, cull_.indirectCounts_, numViews * sizeof(std::uint32_t), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, L"ShadowGpuData.IndirectCounts");
-    // Local-light plan S6a: the atlas local views' compacted rows (non-empty records, mega offsets) and their counts,
-    // written by shadow_args_compact_cs after the cull, read by ExecuteIndirect -- they rest where the draws read them.
-    // Both are RAW views per region, and a RAW view's first element must sit on 16 bytes: 138 views x 4 B = 552 put
-    // region 1 of the counts at element 138, which the debug layer rejects (and Release crashed on), so round up.
-    {
-        const size_t localViews = numViews - render::kShadowViewCascades;
-        const auto align16 = [](size_t bytes) { return (bytes + 15u) & ~static_cast<size_t>(15u); };
-        EnsureUavRing(renderer, cull_.localArgs_, align16(localViews * groups * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS)), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, L"ShadowGpuData.LocalArgs");
-        EnsureUavRing(renderer, cull_.localCounts_, align16(localViews * sizeof(std::uint32_t)), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, L"ShadowGpuData.LocalCounts");
-        // S7: the same pair again for the local views' STATIC casters (the cull's split rows) and its compacted twin.
-        EnsureUavRing(renderer, cull_.staticArgs_, align16(localViews * groups * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS)), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, L"ShadowGpuData.StaticArgs");
-        EnsureUavRing(renderer, cull_.staticVisibleList_, align16(localViews * casters * sizeof(std::uint32_t)), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, L"ShadowGpuData.StaticVisibleList");
-        EnsureUavRing(renderer, cull_.localStaticArgs_, align16(localViews * groups * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS)), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, L"ShadowGpuData.LocalStaticArgs");
-        EnsureUavRing(renderer, cull_.localStaticCounts_, align16(localViews * sizeof(std::uint32_t)), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, L"ShadowGpuData.LocalStaticCounts");
-    }
-    // S5b: the cascade HZB cull's buffers -- cascade rows only, otherwise the layout of the pair
-    // above. The counters rest in UAV (the cull-clear zeroes them every frame, tested or not).
-    {
-        const size_t hzbViews = render::CascadeHzb::kCascades;
-        EnsureUavRing(renderer, cull_.deferredList_, hzbViews * casters * sizeof(std::uint32_t), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, L"ShadowGpuData.DeferredList");
-        EnsureUavRing(renderer, cull_.deferredCount_, kHzbStatsBytes, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, L"ShadowGpuData.DeferredCount");
-        EnsureUavRing(renderer, cull_.indirectArgsB_, hzbViews * groups * sizeof(D3D12_DRAW_INDEXED_ARGUMENTS), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT, L"ShadowGpuData.IndirectArgsB");
-        EnsureUavRing(renderer, cull_.visibleListB_, hzbViews * casters * sizeof(std::uint32_t), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER, L"ShadowGpuData.VisibleListB");
-    }
+    cull_.AllocateFrameBuffers(renderer, numViews, groups, casters); // R19.7: the cull's rings (P12.1, S6a, S7, S5b)
     camGbuf_.AllocateFrameBuffers(renderer, groups, casters); // R19.7: S4's pair, S5's deferred list and pass B, A6's commands
     // Step 2 (GI→VSM): DEFAULT-heap mirrors of instances_/bounds_, sized to `casters` per region.
     // RecordCull copies the ring's region into these each frame (verbatim at this step; Step 4 also
@@ -1281,7 +1242,7 @@ void GpuScene::AllocateFrameBuffers_(Renderer* renderer)
     // Instantiate the shared DRAW_INDEXED indirect command signature so it exists post-load.
     renderer->RhiDevice().DrawIndexedCommandSignature();
     // Step 4: per-region UAVs for the cull outputs (depend on the just-decided sizes).
-    RebuildCullDescriptors(renderer);
+    cull_.RebuildDescriptors(renderer, camGbuf_); // R19.7: the cull's UAV table (the camera's rings in it)
     RebuildUnifiedDescriptors(renderer); // Step 2: per-region SRVs onto the unified buffers
 }
 
@@ -1523,124 +1484,6 @@ std::uint32_t GpuScene::UpdateForFrame(Renderer* renderer,
     return uploaded;
 }
 
-void GpuScene::SetActiveViewCount(std::uint32_t views)
-{
-    // S9e: never past the rows the last rebuild made (a capacity growth rebuilds them before the frame that uses it).
-    cull_.activeViews_ = std::clamp<std::uint32_t>(views, render::kVsmShadowViews, std::max(builtViews_, render::kVsmShadowViews));
-}
-
-void GpuScene::UpdateViewFrustums(Renderer* renderer, const Frustum* const* frustums, size_t count,
-                                       const render::LocalViewCull* const* local)
-{
-    if (!renderer) { return; }
-    if (count == 0 || !frustums)
-    {
-        cull_.viewFrustumCount_ = 0;
-        return;
-    }
-
-    if (!EnsureRing(renderer, cull_.viewFrustums_, count, sizeof(render::ShadowViewFrustum), L"ShadowGpuData.ViewFrustums"))
-    {
-        cull_.viewFrustumCount_ = 0;
-        return;
-    }
-    cull_.viewFrustumCount_ = static_cast<std::uint32_t>(count);
-
-    // Build into a CPU mirror (kept for Step 4 validation), then upload to this frame's region.
-    // The frustum buffer is fully rewritten each frame (views move every frame). An inactive/
-    // invalid slot gets a reject-all sentinel plane (0,0,0,-1): signedDist=-1, projRadius=0 ->
-    // culled, so the cull emits zero for that slot (matches a cleared shadow view).
-    cull_.cpuViewFrustums_.assign(count, render::ShadowViewFrustum{});
-    for (size_t i = 0; i < count; ++i)
-    {
-        render::ShadowViewFrustum vf{};
-        const Frustum* f = frustums[i];
-        if (f && f->IsValid() && render::IsLocalShadowView(static_cast<unsigned>(i)))
-        {
-            // Plan S9e: a spot / point face -- its 6 planes, the light's sphere and cone, UE's hull (the shader reads them
-            // by these slots). A perspective light view has exactly 6 planes; more would be dropped, which only culls less.
-            const DirectX::XMFLOAT4 acceptAll(0.0f, 0.0f, 0.0f, 1.0f);
-            const Math::float4* p = f->Planes();
-            const int n = std::min<int>(f->PlaneCount(), static_cast<int>(render::kLocalViewFrustumPlanes));
-            for (int j = 0; j < static_cast<int>(render::kLocalViewFrustumPlanes); ++j)
-            {
-                vf.planes[j] = j < n ? DirectX::XMFLOAT4(p[j].x, p[j].y, p[j].z, p[j].w) : acceptAll;
-            }
-            const render::LocalViewCull none{};
-            const render::LocalViewCull& lc = (local && local[i]) ? *local[i] : none;
-            vf.planes[render::kLocalViewSphereSlot] = lc.sphere;
-            vf.planes[render::kLocalViewConeSlot] = lc.cone;
-            for (std::uint32_t j = 0; j < render::kLocalViewHullPlanes; ++j)
-            {
-                vf.planes[render::kLocalViewHullFirst + j] = j < lc.hullCount ? lc.hull[j] : acceptAll;
-            }
-        }
-        else if (f && f->IsValid())
-        {
-            // S14: PlaneCount() real planes (6 for a box/perspective view, up to 12 for a cascade's
-            // convex cull volume), the rest padded with the accept-all plane (0,0,0,+1): signedDist
-            // = +1, projRadius = 0 -> passes, so the shader can loop the full fixed array.
-            const Math::float4* p = f->Planes();
-            const int n = std::min<int>(f->PlaneCount(), static_cast<int>(render::kShadowViewPlanes));
-            for (int j = 0; j < n; ++j)
-            {
-                vf.planes[j] = DirectX::XMFLOAT4(p[j].x, p[j].y, p[j].z, p[j].w);
-            }
-            for (int j = n; j < static_cast<int>(render::kShadowViewPlanes); ++j)
-            {
-                vf.planes[j] = DirectX::XMFLOAT4(0.0f, 0.0f, 0.0f, 1.0f);
-            }
-        }
-        else
-        {
-            vf.planes[0] = DirectX::XMFLOAT4(0.0f, 0.0f, 0.0f, -1.0f);
-        }
-        cull_.cpuViewFrustums_[i] = vf;
-    }
-
-    const UINT region = renderer->GetCurrentFrameIndex();
-    if (region < render::kFrameCount)
-    {
-        auto* base = reinterpret_cast<render::ShadowViewFrustum*>(cull_.viewFrustums_.Region(region));
-        std::memcpy(base, cull_.cpuViewFrustums_.data(), count * sizeof(render::ShadowViewFrustum));
-    }
-    // Tessy N7e: per view, the eye (the light) and its texels per unit at distance 1 over tessy.lodShadowTexels -- the
-    // lamps' atlases cut the cluster DAG by it (tessy_atlas_cull_cs ViewDag); w 0 = no cut (not a local view, VSM).
-    if (EnsureRing(renderer, cull_.viewDag_, count, sizeof(DirectX::XMFLOAT4), L"ShadowGpuData.ViewDag"))
-    {
-        cull_.cpuViewDag_.assign(count, DirectX::XMFLOAT4{ 0.0f, 0.0f, 0.0f, 0.0f });
-        const float texels = std::max(tessy::g_lodShadowTexels, 0.01f);
-        for (size_t i = 0; i < count; ++i)
-        {
-            if (!local || !local[i] || !render::IsLocalShadowView(static_cast<unsigned>(i))) { continue; }
-            DirectX::XMFLOAT4 d = local[i]->dag;
-            d.w /= texels;
-            cull_.cpuViewDag_[i] = d;
-        }
-        if (region < render::kFrameCount)
-        {
-            std::memcpy(cull_.viewDag_.Region(region), cull_.cpuViewDag_.data(), count * sizeof(DirectX::XMFLOAT4));
-        }
-    }
-    // Tessy: per view, the matrix the lamp's atlas draw projects with and its viewport -- the cluster cull drops a cluster
-    // whose box holds no texel centre of it (tessy_atlas_cull_cs ViewRects; size 0 = no test: not a lamp's view).
-    static_assert(sizeof(TessyViewRectGpu) == 80, "tessy_atlas_cull_cs.hlsl TessyViewRect");
-    if (EnsureRing(renderer, cull_.viewRect_, count, sizeof(TessyViewRectGpu), L"ShadowGpuData.ViewRect"))
-    {
-        cull_.cpuViewRect_.assign(count, TessyViewRectGpu{});
-        for (size_t i = 0; i < count; ++i)
-        {
-            if (!local || !local[i] || !render::IsLocalShadowView(static_cast<unsigned>(i))) { continue; }
-            cull_.cpuViewRect_[i].viewProj = local[i]->viewProj;
-            cull_.cpuViewRect_[i].size = DirectX::XMFLOAT4(local[i]->rectTexels, local[i]->rectTexels, 0.0f, 0.0f);
-        }
-        if (region < render::kFrameCount)
-        {
-            std::memcpy(cull_.viewRect_.Region(region), cull_.cpuViewRect_.data(), count * sizeof(TessyViewRectGpu));
-        }
-    }
-}
-
 // ---- Step 4: GPU cull dispatch + validation --------------------------------
 
 void GpuScene::EnsureShaderResources(Renderer* renderer)
@@ -1650,235 +1493,17 @@ void GpuScene::EnsureShaderResources(Renderer* renderer)
     if (!renderer || !renderer->GetMaterialManager()) { return; }
 
     auto* mm = renderer->GetMaterialManager();
-    {
-        Material::ComputeDesc cd{};
-        cd.shaderFile = L"shaders/shadow_cull_clear_cs.hlsl";
-        cd.csEntry = "CSMain";
-        cull_.cullClearMat_ = mm->GetOrCreateCompute(renderer, cd);
-    }
-    {
-        Material::ComputeDesc cd{};
-        cd.shaderFile = L"shaders/shadow_cull_cs.hlsl";
-        cd.csEntry = "CSMain";
-        cull_.cullMat_ = mm->GetOrCreateCompute(renderer, cd);
-    }
-    // S5b: the cascade HZB post cull. Optional -- without it the main cull never defers.
-    {
-        Material::ComputeDesc cd{};
-        cd.shaderFile = L"shaders/shadow_cull_post_cs.hlsl";
-        cd.csEntry = "CSMain";
-        cull_.cullPostMat_ = mm->GetOrCreateCompute(renderer, cd);
-        if (!cull_.cullPostMat_ || !cull_.cullPostMat_->GetPipelineState())
-        {
-            LOG_ERROR(logging::LogCategory::RenderShadow, "shadow_cull_post_cs.hlsl did not build a PSO; cascade HZB cull off");
-            cull_.cullPostMat_.reset();
-        }
-    }
+    const bool cullOk = cull_.CreateShaders(renderer); // R19.7: the cull's kernels (clear, cull, post, GI scatter)
     camGbuf_.CreateShaders(renderer); // R19.7: the camera's post culls and the merged G-buffer's expand kernel
-    // Step 4 (GI→VSM): the GI-scatter compute that folds each GPU-instanced object's per-instance
-    // transforms into the unified caster buffers. Optional — a failure just leaves GI on the CPU tail.
-    {
-        Material::ComputeDesc cd{};
-        cd.shaderFile = L"shaders/shadow_gi_scatter_cs.hlsl";
-        cd.csEntry = "CSMain";
-        cull_.giScatterMat_ = mm->GetOrCreateCompute(renderer, cd);
-    }
     // R19.7: the draws' PSOs are IndirectShadowDraws::CreateShaders' (the args compaction, the indirect depth PSOs and
     // their twins, the atlas clusters' mesh shaders); false = the plain indirect PSO failed.
     const bool drawOk = draws_.CreateShaders(renderer);
     // R19.7: the cluster cull kernels and the cluster view's PSOs are TessyAtlas::CreateShaders'.
     tessyAtlas_.CreateShaders(renderer);
 
-    const bool cullOk = cull_.cullClearMat_ && cull_.cullClearMat_->GetPipelineState() &&
-                        cull_.cullMat_ && cull_.cullMat_->GetPipelineState();
-    if (!cullOk)
-    {
-        LOG_ERROR(logging::LogCategory::RenderShadow, "cull compute PSO creation FAILED (shader compile?)");
-        cull_.cullClearMat_.reset();
-        cull_.cullMat_.reset();
-    }
-    if (!cull_.giScatterMat_ || !cull_.giScatterMat_->GetPipelineState())
-    {
-        LOG_ERROR(logging::LogCategory::RenderShadow, "GI-scatter PSO creation FAILED (GI stays on the CPU tail)");
-        cull_.giScatterMat_.reset();
-    }
     if (cullOk && drawOk)
     {
         LOG_INFO(logging::LogCategory::RenderShadow, "shaders ready: cull (clear+cull) + indirect-shadow PSOs created");
-    }
-}
-
-void GpuScene::RebuildCullDescriptors(Renderer* renderer)
-{
-    cull_.cullUav_.fill({});
-    cull_.cullUavHeap_.Reset();
-    if (!renderer || !renderer->GetDevice()) { return; }
-    if (!cull_.indirectArgs_.Valid() || !cull_.visibleList_.Valid() || !cull_.indirectCounts_.Valid()) { return; }
-
-    ID3D12Device* dev = renderer->GetDevice();
-    D3D12_DESCRIPTOR_HEAP_DESC hd{};
-    hd.NumDescriptors = static_cast<UINT>(kCullUavSets * render::kFrameCount);
-    hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
-    if (FAILED(gpu::CreateDescriptorHeap(dev, &hd, MemTag::ShadowGpuData, L"ShadowGpuData.CullUavHeap", IID_PPV_ARGS(cull_.cullUavHeap_.GetAddressOf()))) || !cull_.cullUavHeap_)
-    {
-        cull_.cullUavHeap_.Reset();
-        return;
-    }
-    const UINT incr = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
-    const D3D12_CPU_DESCRIPTOR_HANDLE base = cull_.cullUavHeap_->GetCPUDescriptorHandleForHeapStart();
-    auto slotHandle = [&](UINT slot) { D3D12_CPU_DESCRIPTOR_HANDLE h{ base.ptr + static_cast<SIZE_T>(slot) * incr }; return h; };
-
-    for (UINT f = 0; f < render::kFrameCount; ++f)
-    {
-        // args: RAW UAV covering region f (byte-addressable for InterlockedAdd + Store).
-        {
-            D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-            ud.Format = DXGI_FORMAT_R32_TYPELESS;
-            ud.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-            ud.Buffer.FirstElement = static_cast<UINT64>(f) * (cull_.indirectArgs_.regionBytes / 4);
-            ud.Buffer.NumElements = static_cast<UINT>(cull_.indirectArgs_.regionBytes / 4);
-            ud.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-            const D3D12_CPU_DESCRIPTOR_HANDLE h = slotHandle(f);
-            dev->CreateUnorderedAccessView(cull_.indirectArgs_.buffer.Get(), nullptr, &ud, h);
-            cull_.cullUav_[f] = h;
-        }
-        // visibleList: structured uint UAV, region f.
-        {
-            D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-            ud.Format = DXGI_FORMAT_UNKNOWN;
-            ud.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-            ud.Buffer.FirstElement = static_cast<UINT64>(f) * (cull_.visibleList_.regionBytes / 4);
-            ud.Buffer.NumElements = static_cast<UINT>(cull_.visibleList_.regionBytes / 4);
-            ud.Buffer.StructureByteStride = sizeof(std::uint32_t);
-            const D3D12_CPU_DESCRIPTOR_HANDLE h = slotHandle(render::kFrameCount + f);
-            dev->CreateUnorderedAccessView(cull_.visibleList_.buffer.Get(), nullptr, &ud, h);
-            cull_.cullUav_[render::kFrameCount + f] = h;
-        }
-        // counts: structured uint UAV, region f.
-        {
-            D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-            ud.Format = DXGI_FORMAT_UNKNOWN;
-            ud.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-            ud.Buffer.FirstElement = static_cast<UINT64>(f) * (cull_.indirectCounts_.regionBytes / 4);
-            ud.Buffer.NumElements = static_cast<UINT>(cull_.indirectCounts_.regionBytes / 4);
-            ud.Buffer.StructureByteStride = sizeof(std::uint32_t);
-            const D3D12_CPU_DESCRIPTOR_HANDLE h = slotHandle(2 * render::kFrameCount + f);
-            dev->CreateUnorderedAccessView(cull_.indirectCounts_.buffer.Get(), nullptr, &ud, h);
-            cull_.cullUav_[2 * render::kFrameCount + f] = h;
-        }
-        // S5b: the cascade HZB cull's four. A ring that failed to allocate leaves its slot at the
-        // args UAV, so a table is never bound with a hole (dec.hzb is false then and the shader
-        // does not touch u2/u3 beyond the counters, which alias the args harmlessly).
-        const auto structuredUint = [&](const UavRing& ring, std::size_t set)
-        {
-            const D3D12_CPU_DESCRIPTOR_HANDLE h = slotHandle(static_cast<UINT>(set * render::kFrameCount + f));
-            if (ring.Valid())
-            {
-                D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-                ud.Format = DXGI_FORMAT_UNKNOWN;
-                ud.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-                ud.Buffer.FirstElement = static_cast<UINT64>(f) * (ring.regionBytes / 4);
-                ud.Buffer.NumElements = static_cast<UINT>(ring.regionBytes / 4);
-                ud.Buffer.StructureByteStride = sizeof(std::uint32_t);
-                dev->CreateUnorderedAccessView(ring.buffer.Get(), nullptr, &ud, h);
-                cull_.cullUav_[set * render::kFrameCount + f] = h;
-            }
-            else
-            {
-                cull_.cullUav_[set * render::kFrameCount + f] = cull_.cullUav_[f];
-            }
-        };
-        structuredUint(cull_.deferredList_, 3);
-        structuredUint(cull_.deferredCount_, 4);
-        {
-            const D3D12_CPU_DESCRIPTOR_HANDLE h = slotHandle(5 * render::kFrameCount + f);
-            if (cull_.indirectArgsB_.Valid())
-            {
-                D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-                ud.Format = DXGI_FORMAT_R32_TYPELESS;
-                ud.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-                ud.Buffer.FirstElement = static_cast<UINT64>(f) * (cull_.indirectArgsB_.regionBytes / 4);
-                ud.Buffer.NumElements = static_cast<UINT>(cull_.indirectArgsB_.regionBytes / 4);
-                ud.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-                dev->CreateUnorderedAccessView(cull_.indirectArgsB_.buffer.Get(), nullptr, &ud, h);
-                cull_.cullUav_[5 * render::kFrameCount + f] = h;
-            }
-            else
-            {
-                cull_.cullUav_[5 * render::kFrameCount + f] = cull_.cullUav_[f];
-            }
-        }
-        structuredUint(cull_.visibleListB_, 6);
-        // S4: the camera's args (RAW) + visible list.
-        {
-            const D3D12_CPU_DESCRIPTOR_HANDLE h = slotHandle(7 * render::kFrameCount + f);
-            if (camGbuf_.CamArgs().Valid())
-            {
-                D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-                ud.Format = DXGI_FORMAT_R32_TYPELESS;
-                ud.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-                ud.Buffer.FirstElement = static_cast<UINT64>(f) * (camGbuf_.CamArgs().regionBytes / 4);
-                ud.Buffer.NumElements = static_cast<UINT>(camGbuf_.CamArgs().regionBytes / 4);
-                ud.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-                dev->CreateUnorderedAccessView(camGbuf_.CamArgs().buffer.Get(), nullptr, &ud, h);
-                cull_.cullUav_[7 * render::kFrameCount + f] = h;
-            }
-            else
-            {
-                cull_.cullUav_[7 * render::kFrameCount + f] = cull_.cullUav_[f];
-            }
-        }
-        structuredUint(camGbuf_.CamVisibleList(), 8);
-        // S5: the camera's deferred list, pass B's args (RAW) + visible list.
-        structuredUint(camGbuf_.CamDeferred(), 9);
-        {
-            const D3D12_CPU_DESCRIPTOR_HANDLE h = slotHandle(10 * render::kFrameCount + f);
-            if (camGbuf_.CamArgsB().Valid())
-            {
-                D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-                ud.Format = DXGI_FORMAT_R32_TYPELESS;
-                ud.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-                ud.Buffer.FirstElement = static_cast<UINT64>(f) * (camGbuf_.CamArgsB().regionBytes / 4);
-                ud.Buffer.NumElements = static_cast<UINT>(camGbuf_.CamArgsB().regionBytes / 4);
-                ud.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-                dev->CreateUnorderedAccessView(camGbuf_.CamArgsB().buffer.Get(), nullptr, &ud, h);
-                cull_.cullUav_[10 * render::kFrameCount + f] = h;
-            }
-            else
-            {
-                cull_.cullUav_[10 * render::kFrameCount + f] = cull_.cullUav_[f];
-            }
-        }
-        structuredUint(camGbuf_.CamVisibleListB(), 11);
-        // A6: the merged G-buffer's command buffers (RAW; the expand kernel writes them).
-        const auto rawUav = [&](const UavRing& ring, std::size_t set)
-        {
-            const D3D12_CPU_DESCRIPTOR_HANDLE h = slotHandle(static_cast<UINT>(set * render::kFrameCount + f));
-            if (ring.Valid())
-            {
-                D3D12_UNORDERED_ACCESS_VIEW_DESC ud{};
-                ud.Format = DXGI_FORMAT_R32_TYPELESS;
-                ud.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-                ud.Buffer.FirstElement = static_cast<UINT64>(f) * (ring.regionBytes / 4);
-                ud.Buffer.NumElements = static_cast<UINT>(ring.regionBytes / 4);
-                ud.Buffer.Flags = D3D12_BUFFER_UAV_FLAG_RAW;
-                dev->CreateUnorderedAccessView(ring.buffer.Get(), nullptr, &ud, h);
-                cull_.cullUav_[set * render::kFrameCount + f] = h;
-            }
-            else
-            {
-                cull_.cullUav_[set * render::kFrameCount + f] = cull_.cullUav_[f];
-            }
-        };
-        rawUav(camGbuf_.CamCmds(), 12);
-        rawUav(camGbuf_.CamCmdsB(), 13);
-        rawUav(cull_.localArgs_, 14);   // S6a
-        rawUav(cull_.localCounts_, 15);
-        rawUav(cull_.staticArgs_, 16);  // S7
-        structuredUint(cull_.staticVisibleList_, 17);
-        rawUav(cull_.localStaticArgs_, 18);
-        rawUav(cull_.localStaticCounts_, 19);
     }
 }
 
@@ -1978,7 +1603,7 @@ void GpuScene::RebuildUnifiedDescriptors(Renderer* renderer)
 
 void GpuScene::PollValidation(Renderer* renderer)
 {
-    if (renderer) { validator_.Poll(renderer->GetTotalFrameNumber(), cull_.indirectArgs_.regionBytes, camGbuf_.CamArgs().regionBytes); }
+    if (renderer) { validator_.Poll(renderer->GetTotalFrameNumber(), cull_.IndirectArgsRegionBytes(), camGbuf_.CamArgs().regionBytes); }
 }
 
 void GpuScene::Reset()
@@ -1989,13 +1614,12 @@ void GpuScene::Reset()
     // the allocations when their capacity still suffices.
     count_ = 0;
     staticCount_ = 0;
-    cull_.viewFrustumCount_ = 0;
+    cull_.Reset(); // R19.7: its view slots, the frustums' mirror, the cascade pyramids' state
     numMeshGroups_ = 0;
     numVirtualGroups_ = 0;
     cpuInstances_.clear();
     cpuBounds_.clear();
     pending_.clear();
-    cull_.cpuViewFrustums_.clear();
     groupMesh_.clear();
     giCasters_.clear();            // GI reservation dropped; next Rebuild re-enumerates + refreshes obj*
     giFoldableInstances_ = 0;
@@ -2007,12 +1631,6 @@ void GpuScene::Reset()
     tessyTables_.Reset();                          // Tessy N2: the tables go with them (the GPU copies stay until replaced)
     validator_.Reset(); // R19.1: the check, its camera row and its deferred entries
     logFramesRemaining_ = 5;
-    // S5b: the pyramids hold the OLD level's tiles; the next frames' culls treat every caster as
-    // visible until a fresh build lands (two-pass makes even a stale pyramid safe, but there is no
-    // reason to test against it).
-    cull_.cascadeHzb_.Invalidate();
-    cull_.hzbCullThisFrame_ = false;
-    cull_.hzbStats_.fill(0);
     // S4: the group materials point into the objects being dropped.
     groupGbuf_.clear();
     casterEligible_.clear();
@@ -2110,22 +1728,6 @@ std::uint32_t GpuScene::CountCpuTailCasters(
         n += std::max<std::uint32_t>(1u, obj->GetInstanceCasterCount());
     }
     return n;
-}
-
-// R19.5: the stats readback is ShadowCull's; these two keep the old names for the passes that still call them.
-void GpuScene::EnsureHzbStatsReadback(Renderer* renderer)
-{
-    cull_.EnsureHzbStatsReadback(renderer ? renderer->GetDevice() : nullptr);
-}
-
-void GpuScene::PollHzbStats(Renderer* renderer)
-{
-    if (renderer) { cull_.PollHzbStats(renderer->GetTotalFrameNumber()); }
-}
-
-void GpuScene::PollTessyAtlasStats(Renderer* renderer)
-{
-    if (renderer) { tessyAtlas_.PollStats(renderer->GetTotalFrameNumber()); }
 }
 
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::TessySrv(UINT slot) const

@@ -1511,8 +1511,8 @@ void RenderScene::Render(Renderer* renderer) {
     {
         CPU_SCOPE(ProfilerScopes::kSceneRenderPolls);
         gpuScene_.PollValidation(renderer); // Step 4: one-shot GPU-vs-CPU cull-count check when ready
-        gpuScene_.PollHzbStats(renderer);   // S5b: the cascade HZB cull's counters of frame N - 3
-        gpuScene_.PollTessyAtlasStats(renderer); // Tessy N4: the atlas cluster cull's counters of frame N - 3
+        gpuScene_.Cull().PollHzbStats(renderer->GetTotalFrameNumber()); // S5b: the cascade HZB cull's counters of frame N - 3
+        gpuScene_.Atlas().PollStats(renderer->GetTotalFrameNumber()); // Tessy N4: the atlas cluster cull's counters of N - 3
         vsm_.PollPageRequestDebug(renderer);  // Step 19: one-shot page-request count log when ready
         vsm_.UpdateDynamicResolution(renderer); // S10e: the page pool's load of frame N - kFrameCount -> the local mip bias
         vsm_.PollHzbStats(renderer);          // S5b.2: the light-space two-pass counters of frame N - 3
@@ -1713,7 +1713,7 @@ void RenderScene::Render(Renderer* renderer) {
             gpuScene_.Cull().SetLocalWindRigid(rigid);
             gpuScene_.Cull().SetLocalStaticDrawn(staticDrawn);
         }
-        gpuScene_.UpdateViewFrustums(renderer, frustums.data(), frustums.size(), shadowViews_.LocalViewCullPtr().data());
+        gpuScene_.Cull().UpdateViewFrustums(renderer, frustums.data(), frustums.size(), shadowViews_.LocalViewCullPtr().data());
         // Plan S9: the cull walks VSM's prefix and, past it, only up to the last occupied extra slot.
         {
             unsigned activeViews = render::kVsmShadowViews;
@@ -1726,7 +1726,7 @@ void RenderScene::Render(Renderer* renderer) {
                 activeViews = std::max(activeViews,
                                        render::ShadowViewPointFaceSlot(static_cast<unsigned>(pointFaceCount) - 1u) + 1u);
             }
-            gpuScene_.SetActiveViewCount(activeViews);
+            gpuScene_.Cull().SetActiveViewCount(activeViews, gpuScene_.BuiltViewCount());
         }
 
         // Occlusion plan S5b: this frame's cascade light matrices for the light-space HZB cull
