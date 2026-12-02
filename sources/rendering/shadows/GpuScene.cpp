@@ -48,6 +48,23 @@
 #include "shaders/shared/shadow_cull.h" // ShadowCullCB's fields, once (R5.3)
 #include "shaders/shared/tessy_atlas_cull.h" // AtlasCullCB's fields, once (R5.3)
 
+// R19.7: GpuScene's static helpers -- none of them touches the scene -- are this file's own.
+static bool IsCaster(const RenderableObjectBase* obj);
+// GI→VSM (Step 3): a GPU-instanced caster eligible to be folded into the caster set (casts
+// shadow, has a valid per-instance transform SRV + count + mesh). Distinct from IsCaster,
+// which excludes GPU-instanced casters.
+static bool IsGiFoldable(const RenderableObjectBase* obj);
+static void FillInstance(const RenderableObjectBase* obj, render::InstancePerObject& out);
+// S4: the record of caster slot `ordinal` (a submesh) with THAT submesh's material slot params
+// (GBufferRenderable::FillInstanceDataForSlot); other objects fall back to FillInstance.
+static void FillInstanceSlot(const RenderableObjectBase* obj, size_t ordinal, render::InstancePerObject& out);
+// The material slot a mesh's submesh `ordinal` draws with, clamped to the object's slot count
+// (the CPU per-submesh loop's rule).
+static std::uint32_t MaterialSlotOf(const Mesh* mesh, size_t ordinal, size_t slotCount);
+// The caster's world AABB, verbatim — deliberately NOT padded for the wind sway (see the
+// definition for the rationale and the measured cost of padding).
+static void FillBounds(const RenderableObjectBase* obj, render::CasterBounds& out);
+
 // ---- Caster filtering + fills ----------------------------------------------
 
 // B3: a caster object registers one caster SLOT per submesh of its mesh — the cull/args/draw
@@ -62,7 +79,7 @@ static size_t CasterSlots(const RenderableObjectBase* obj)
     return n > 0 ? n : 1u;
 }
 
-bool GpuScene::IsCaster(const RenderableObjectBase* obj)
+bool IsCaster(const RenderableObjectBase* obj)
 {
     // Match SceneRenderQueue's visibility predicate. A visibility change changes the count seen by
     // UpdateForFrame, which rebuilds this cache before VSM or indirect draws consume it. In no-editor
@@ -80,7 +97,7 @@ bool GpuScene::IsCaster(const RenderableObjectBase* obj)
     return obj->CastsShadow() || ro->ShadowSwitchedOff();
 }
 
-bool GpuScene::IsGiFoldable(const RenderableObjectBase* obj)
+bool IsGiFoldable(const RenderableObjectBase* obj)
 {
     // A GPU-instanced caster we can fold into the consolidated caster set (Step 3): it casts
     // shadow, exposes a per-instance transform SRV + non-zero instance count, and has a mesh.
@@ -90,7 +107,7 @@ bool GpuScene::IsGiFoldable(const RenderableObjectBase* obj)
     return ro && ro->GetMesh() != nullptr;
 }
 
-void GpuScene::FillInstance(const RenderableObjectBase* obj, render::InstancePerObject& out)
+void FillInstance(const RenderableObjectBase* obj, render::InstancePerObject& out)
 {
     std::memset(&out, 0, sizeof(out));
     if (!obj) { return; }
@@ -113,7 +130,7 @@ void GpuScene::FillInstance(const RenderableObjectBase* obj, render::InstancePer
     }
 }
 
-std::uint32_t GpuScene::MaterialSlotOf(const Mesh* mesh, size_t ordinal, size_t slotCount)
+std::uint32_t MaterialSlotOf(const Mesh* mesh, size_t ordinal, size_t slotCount)
 {
     // GBufferRenderable::Render's clamp: submesh -> its materialSlot, the last slot past the end.
     const std::vector<Mesh::Submesh>* subs = mesh ? &mesh->GetSubmeshes() : nullptr;
@@ -122,7 +139,7 @@ std::uint32_t GpuScene::MaterialSlotOf(const Mesh* mesh, size_t ordinal, size_t 
     return slot;
 }
 
-void GpuScene::FillInstanceSlot(const RenderableObjectBase* obj, size_t ordinal, render::InstancePerObject& out)
+void FillInstanceSlot(const RenderableObjectBase* obj, size_t ordinal, render::InstancePerObject& out)
 {
     const GBufferRenderable* gb = obj ? obj->As<GBufferRenderable>() : nullptr;
     const RenderableObject* ro = obj ? obj->As<RenderableObject>() : nullptr;
@@ -148,7 +165,7 @@ void GpuScene::NoteWindCaster(float windStrength, float trunkStiff)
     windSpeedK_ = std::max(windSpeedK_, amp * (0.55f * 2.15f * (stiffInv + 0.9f) + 0.15f * 2.7f * 1.65f));
 }
 
-void GpuScene::FillBounds(const RenderableObjectBase* obj, render::CasterBounds& out)
+void FillBounds(const RenderableObjectBase* obj, render::CasterBounds& out)
 {
     std::memset(&out, 0, sizeof(out));
     if (!obj) { return; }
@@ -352,7 +369,7 @@ void GpuScene::RefreshVirtualGroups(Renderer* renderer)
 
     draws_.CountVgCasters(casterGroupCpu_, casterLod_, count_, numMeshGroups_, numVirtualGroups_); // R19.7
 
-    if (!EnsureRing(renderer, perGroupVg_, numVirtualGroups_, 4 * sizeof(std::uint32_t),
+    if (!render::EnsureFrameRing(renderer, perGroupVg_, numVirtualGroups_, 4 * sizeof(std::uint32_t),
                     L"ShadowGpuData.PerGroupVg"))
     {
         return;
@@ -414,7 +431,7 @@ bool GpuScene::LocalMovableTouches(const Math::float3& centre, float radius) con
 void GpuScene::UploadCasterLods(Renderer* renderer)
 {
     if (!renderer || groupLodOverride_.empty()) { return; }
-    if (!EnsureRing(renderer, groupLodOverrideBuf_, groupLodOverride_.size(),
+    if (!render::EnsureFrameRing(renderer, groupLodOverrideBuf_, groupLodOverride_.size(),
                     sizeof(std::int32_t), L"ShadowGpuData.GroupLodOverride"))
     {
         return;
@@ -427,7 +444,7 @@ void GpuScene::UploadCasterLods(Renderer* renderer)
     }
     // The per-instance table rides its own ring with the same WAR discipline.
     if (casterLod_.empty() ||
-        !EnsureRing(renderer, casterLodBuf_, casterLod_.size(),
+        !render::EnsureFrameRing(renderer, casterLodBuf_, casterLod_.size(),
                     sizeof(std::uint32_t), L"ShadowGpuData.CasterLod"))
     {
         return;
@@ -490,7 +507,7 @@ void GpuScene::UploadCasterLods(Renderer* renderer)
     }
     // S4: the camera flags + crossfade tables, same ring discipline (rewritten every frame).
     if (!casterCamCpu_.empty() &&
-        EnsureRing(renderer, casterCam_, casterCamCpu_.size(), sizeof(std::uint32_t), L"ShadowGpuData.CasterCam"))
+        render::EnsureFrameRing(renderer, casterCam_, casterCamCpu_.size(), sizeof(std::uint32_t), L"ShadowGpuData.CasterCam"))
     {
         if (std::uint8_t* dst = casterCam_.Region(f))
         {
@@ -498,7 +515,7 @@ void GpuScene::UploadCasterLods(Renderer* renderer)
         }
     }
     if (!casterFadeCpu_.empty() &&
-        EnsureRing(renderer, casterFade_, casterFadeCpu_.size(), sizeof(float), L"ShadowGpuData.CasterFade"))
+        render::EnsureFrameRing(renderer, casterFade_, casterFadeCpu_.size(), sizeof(float), L"ShadowGpuData.CasterFade"))
     {
         if (std::uint8_t* dst = casterFade_.Region(f))
         {
@@ -566,8 +583,8 @@ void GpuScene::Rebuild(Renderer* renderer,
         if (IsCaster(obj.get())) { casterCount += CasterSlots(obj.get()); }
     }
 
-    if (!EnsureRing(renderer, instances_, casterCount, sizeof(render::InstancePerObject), L"ShadowGpuData.Instances") ||
-        !EnsureRing(renderer, bounds_, casterCount, sizeof(render::CasterBounds), L"ShadowGpuData.Bounds"))
+    if (!render::EnsureFrameRing(renderer, instances_, casterCount, sizeof(render::InstancePerObject), L"ShadowGpuData.Instances") ||
+        !render::EnsureFrameRing(renderer, bounds_, casterCount, sizeof(render::CasterBounds), L"ShadowGpuData.Bounds"))
     {
         count_ = 0;
         cpuInstances_.clear();
@@ -600,7 +617,7 @@ void GpuScene::Rebuild(Renderer* renderer,
     // groupLodMega_ in place (absolute starts + base vertex). Static region 0: it only changes when
     // the caster set is rebuilt, which is when this runs.
     if (numMeshGroups_ > 0 &&
-        EnsureRing(renderer, groupLodMegaBuf_, groupLodMega_.size() / 4u,
+        render::EnsureFrameRing(renderer, groupLodMegaBuf_, groupLodMega_.size() / 4u,
                    4 * sizeof(std::uint32_t), L"ShadowGpuData.GroupLodMega"))
     {
         if (std::uint8_t* dst = groupLodMegaBuf_.Region(0))
@@ -1056,13 +1073,13 @@ void GpuScene::BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterS
 
     // Upload the static cull inputs (region 0; never rewritten after Rebuild). CasterGroup is sized
     // to the TOTAL count_ so Step 4's cull (numCasters=count_) can read the GI ids' group.
-    if (EnsureRing(renderer, casterGroup_, std::max<std::uint32_t>(count_, 1u), sizeof(std::uint32_t), L"ShadowGpuData.CasterGroup") &&
+    if (render::EnsureFrameRing(renderer, casterGroup_, std::max<std::uint32_t>(count_, 1u), sizeof(std::uint32_t), L"ShadowGpuData.CasterGroup") &&
         count_ > 0)
     {
         std::memcpy(casterGroup_.Region(0), casterGroupId.data(), count_ * sizeof(std::uint32_t));
     }
     // Per-caster meta (dynamic flag + first-slot object slot count; region 0, static after Rebuild).
-    if (EnsureRing(renderer, casterMeta_, std::max<std::uint32_t>(count_, 1u), sizeof(std::uint32_t), L"ShadowGpuData.CasterMeta") &&
+    if (render::EnsureFrameRing(renderer, casterMeta_, std::max<std::uint32_t>(count_, 1u), sizeof(std::uint32_t), L"ShadowGpuData.CasterMeta") &&
         count_ > 0)
     {
         // Every region, not just 0: the SRV is per-frame now and a frame that has not been
@@ -1080,7 +1097,7 @@ void GpuScene::BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterS
     // CS seeds the indirect args' StartIndexLocation from .z so submesh groups draw their range;
     // .w sizes the per-LOD instance buckets in the VSM scatter (each of a group's kMaxShadowLods
     // buckets must be able to hold the WHOLE group, since an instance can land in any one of them).
-    if (EnsureRing(renderer, perGroup_, std::max<size_t>(numMeshGroups_, 1), 4 * sizeof(std::uint32_t), L"ShadowGpuData.PerGroup") &&
+    if (render::EnsureFrameRing(renderer, perGroup_, std::max<size_t>(numMeshGroups_, 1), 4 * sizeof(std::uint32_t), L"ShadowGpuData.PerGroup") &&
         numMeshGroups_ > 0)
     {
         auto* pg = reinterpret_cast<std::uint32_t*>(perGroup_.Region(0));
@@ -1093,7 +1110,7 @@ void GpuScene::BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterS
         }
     }
 
-    BuildGBufferCommandOrder_(); // A6: groupGbuf_ and groupMesh_ are final here
+    camGbuf_.BuildCommandOrder(numVirtualGroups_, numStaticGroups_, groupGbuf_, groupMesh_); // A6: groupGbuf_, groupMesh_ final
     if (cs.maskedOverflow)
     {
         LOG_WARNING(logging::LogCategory::RenderShadow,
@@ -1237,8 +1254,8 @@ void GpuScene::AllocateFrameBuffers_(Renderer* renderer)
     // Step 2 (GI→VSM): DEFAULT-heap mirrors of instances_/bounds_, sized to `casters` per region.
     // RecordCull copies the ring's region into these each frame (verbatim at this step; Step 4 also
     // scatters GI casters into them). Their per-region SRVs feed the cull (bounds) + indirect VS (t0).
-    EnsureUavRing(renderer, instancesUnified_, casters * sizeof(render::InstancePerObject), kInstancesReadState, L"ShadowGpuData.InstancesUnified");
-    EnsureUavRing(renderer, boundsUnified_, casters * sizeof(render::CasterBounds), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, L"ShadowGpuData.BoundsUnified");
+    render::EnsureFrameUavRing(renderer, instancesUnified_, casters * sizeof(render::InstancePerObject), kInstancesReadState, L"ShadowGpuData.InstancesUnified");
+    render::EnsureFrameUavRing(renderer, boundsUnified_, casters * sizeof(render::CasterBounds), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, L"ShadowGpuData.BoundsUnified");
     // Instantiate the shared DRAW_INDEXED indirect command signature so it exists post-load.
     renderer->RhiDevice().DrawIndexedCommandSignature();
     // Step 4: per-region UAVs for the cull outputs (depend on the just-decided sizes).

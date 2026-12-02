@@ -1744,7 +1744,8 @@ void RenderScene::Render(Renderer* renderer) {
             const UINT content = (tile > 2u * border) ? (tile - 2u * border) : tile;
             const bool wantOn = renderCascadeConfig_.hzbCull && !render::VsmActive() && render::g_indirectShadowsEnabled &&
                                 shadowViews_.Cascades()[0].frustum.IsValid();
-            gpuScene_.SetCascadeHzbViews(renderer, lightViewProj.data(), renderer->GetTotalFrameNumber(), wantOn, content);
+            gpuScene_.Cull().SetCascadeHzbViews(renderer, lightViewProj.data(), renderer->GetTotalFrameNumber(), wantOn, content,
+                                                gpuScene_.Draws().IndirectDrawReady(gpuScene_));
         }
 
         // S15: everything the GPU analysis needs that only the CPU knows. AFTER UpdateViewFrustums,

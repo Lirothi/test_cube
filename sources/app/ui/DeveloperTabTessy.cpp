@@ -143,7 +143,7 @@ void DeveloperWindow::DrawTessyTab(Scene& scene)
         }
         const auto& as = sg.Atlas().TessyAtlasStats();
         ImGui::Text("meshlet records: atlases %u + static %u, camera %u (cap %u a row set)",
-                    as[0], as[1], as[2], GpuScene::TessyAtlasRowSetCap());
+                    as[0], as[1], as[2], TessyAtlas::kTessyAtlasRowSetCap);
         ImGui::Text("%u views did not fit; %u clusters tested; %u camera clusters deferred to pass B (HZB) "
                     "(frame N-3, the last frame a cluster row ran)", as[3], as[4], as[5]);
         ImGui::Text("camera pass A: %.3f M triangles, %u DAG clusters (the DAG's cut %s)", as[6] * 1e-6, as[7],

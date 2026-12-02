@@ -156,8 +156,14 @@ public:
     // pyramids. Identical machinery; the only difference is that the matrices come from the
     // GPU-written CB rather than from CascadeHzb's CPU history.
     CullPostDecisions PrepareSdsmCullPostPass(RenderGraphPassContext& ctx, D3D12_GPU_VIRTUAL_ADDRESS hzbCB);
+    // Once per frame from Scene, after UpdateCascades and UpdateViewFrustums: this frame's
+    // cascade light view-projections (forward-Z), whether the knob + mode want the test, and
+    // the tile content size the pyramids are built over. Creates the pyramids on first use.
     void SetCascadeHzbViews(Renderer* renderer, const Math::mat4* lightViewProj, std::uint64_t frameNumber, bool wantOn,
                             UINT contentRes, bool indirectReady);
+    // S15: the SDSM twin. Same pyramids, same residency, same PrevValid bookkeeping -- but the
+    // matrices are the analyze pass's, not the CPU's. Returns what the analyze has to put in the
+    // CascadeHzbCB block it writes, so the two cannot disagree about whether the test is on.
     SdsmHzbState SetSdsmHzbViews(Renderer* renderer, std::uint64_t frameNumber, bool wantOn, UINT contentRes, bool indirectReady);
     void EnsureHzbStatsReadback(ID3D12Device* dev);
     void PollHzbStats(std::uint64_t now); // the counters of frame now - kFrameCount

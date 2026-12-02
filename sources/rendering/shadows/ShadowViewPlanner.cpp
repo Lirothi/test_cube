@@ -1173,7 +1173,8 @@ void ShadowViewPlanner::UpdateSdsmFrameParams(const ShadowPlanInputs& in, Render
     {
         const bool wantHzb = in.cascadeConfig.hzbCull && render::g_indirectShadowsEnabled;
         const GpuScene::SdsmHzbState hzb =
-            in.gpuScene.SetSdsmHzbViews(renderer, renderer->GetTotalFrameNumber(), wantHzb, contentRes);
+            in.gpuScene.Cull().SetSdsmHzbViews(renderer, renderer->GetTotalFrameNumber(), wantHzb, contentRes,
+                                               in.gpuScene.Draws().IndirectDrawReady(in.gpuScene));
         for (int c = 0; c < 4; ++c)
         {
             cb.hzbPrevValid[c] = hzb.prevValid[c];

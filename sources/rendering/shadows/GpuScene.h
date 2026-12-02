@@ -181,14 +181,6 @@ public:
 
     std::uint32_t GBufferIndirectEligibleCasters() const { return eligibleCasterCount_; }
     std::uint32_t VirtualGroupCount() const { return numVirtualGroups_; }
-    // Texture streaming plan A6, the merged path: with raster.bindless the groups whose PSO is the
-    // GBUFFER_BINDLESS permutation draw with ONE ExecuteIndirect per PSO from 64-byte commands
-    // ({VBV, IBV, CBV(b2), CONSTANT(b0) = LOD, DRAW_INDEXED}). The CPU writes the static part of
-    // every command per frame in PSO-sorted order (FillGBufferCommandsForFrame, from PrepareCullPass),
-    // and a kernel pairs it with the cull's draw counts (RecordGBufferCommandExpand, after the camera
-    // cull for pass A and after the camera post cull for pass B). Groups the merged path cannot take
-    // (table PSOs, textureless materials) keep the per-group ExecuteIndirect.
-    bool FillGBufferCommandsForFrame(Renderer* renderer) { return camGbuf_.FillCommandsForFrame(renderer, groupGbuf_); }
     // NO `InvalidateGroupMaterials()` HERE ANY MORE, and do not bring it back. It set a flag that
     // made the next UpdateForFrame run Rebuild -- which clears `megaReady_` with nothing to put it
     // back, dropping the VSM page render onto its per-page loop for the rest of the session. Its
@@ -201,23 +193,7 @@ public:
     using CameraHzbParams = CameraIndirectGBuffer::CameraHzbParams;
     static_assert(sizeof(CameraHzbParams) == 288, "CameraHzbCB layout");
     using CamCullPostDecisions = CameraIndirectGBuffer::CamCullPostDecisions; // R19.7: the record is CameraIndirectGBuffer's
-    // Once per frame from Scene, after UpdateCascades and UpdateViewFrustums: this frame's
-    // cascade light view-projections (forward-Z), whether the knob + mode want the test, and
-    // the tile content size the pyramids are built over. Creates the pyramids on first use.
-    void SetCascadeHzbViews(Renderer* renderer, const Math::mat4* lightViewProj, std::uint64_t frameNumber,
-                            bool wantOn, UINT contentRes)
-    {
-        cull_.SetCascadeHzbViews(renderer, lightViewProj, frameNumber, wantOn, contentRes, draws_.IndirectDrawReady(*this));
-    }
-    // S15: the SDSM twin. Same pyramids, same residency, same PrevValid bookkeeping -- but the
-    // matrices are the analyze pass's, not the CPU's. Returns what the analyze has to put in the
-    // CascadeHzbCB block it writes, so the two cannot disagree about whether the test is on.
     using SdsmHzbState = ShadowCull::SdsmHzbState; // R19.5
-    SdsmHzbState SetSdsmHzbViews(Renderer* renderer, std::uint64_t frameNumber, bool wantOn, UINT contentRes)
-    {
-        return cull_.SetSdsmHzbViews(renderer, frameNumber, wantOn, contentRes, draws_.IndirectDrawReady(*this));
-    }
-    static constexpr std::uint32_t TessyAtlasRowSetCap() { return TessyAtlas::kTessyAtlasRowSetCap; }
 
     // Step 4 (temporary): once, a few frames after the cull first runs, read back the GPU
     // InstanceCounts and compare per-view totals against a CPU frustum cull of the same
@@ -378,10 +354,6 @@ public:
     UINT MegaIndexBytes() const { return megaIBBytes_; }
     UINT MegaStride() const { return megaStride_; }
     DXGI_FORMAT MegaIndexFormat() const { return megaIndexFormat_; }
-    std::uint32_t GroupBaseVertex(std::uint32_t g) const { return g < baseVertex_.size() ? baseVertex_[g] : 0u; }
-    std::uint32_t GroupStartIndex(std::uint32_t g) const { return g < startIndex_.size() ? startIndex_[g] : 0u; }
-    // Per-view LOD for the VSM setup CB (44 views, fixed) — see viewLod_.
-    const std::vector<std::uint32_t>& ViewLod() const { return viewLod_; }
     // Per-(group,lod) mega ranges as an SRV (static, region 0). A CB array would cap the group
     // count at the CB's compile-time size; this is sized by numMeshGroups_ (see groupLodMega_).
     D3D12_CPU_DESCRIPTOR_HANDLE GroupLodMegaSrv() const;
@@ -423,33 +395,7 @@ private:
     // R19.3.0: the two ring kinds are render::FrameRing / FrameUavRing (FrameRings.h); the names stay.
     using Ring = render::FrameRing;
     using UavRing = render::FrameUavRing;
-    static bool EnsureRing(Renderer* renderer, Ring& ring, size_t elements, UINT stride, const wchar_t* name)
-    {
-        return render::EnsureFrameRing(renderer, ring, elements, stride, name);
-    }
-    static void ReleaseRing(Renderer* renderer, Ring& ring) { render::ReleaseFrameRing(renderer, ring); }
-    static bool EnsureUavRing(Renderer* renderer, UavRing& ring, size_t regionBytes, D3D12_RESOURCE_STATES canonical,
-                              const wchar_t* name)
-    {
-        return render::EnsureFrameUavRing(renderer, ring, regionBytes, canonical, name);
-    }
-    static void ReleaseUavRing(Renderer* renderer, UavRing& ring) { render::ReleaseFrameUavRing(renderer, ring); }
 
-    static bool IsCaster(const RenderableObjectBase* obj);
-    // GI→VSM (Step 3): a GPU-instanced caster eligible to be folded into the caster set (casts
-    // shadow, has a valid per-instance transform SRV + count + mesh). Distinct from IsCaster,
-    // which excludes GPU-instanced casters.
-    static bool IsGiFoldable(const RenderableObjectBase* obj);
-    static void FillInstance(const RenderableObjectBase* obj, render::InstancePerObject& out);
-    // S4: the record of caster slot `ordinal` (a submesh) with THAT submesh's material slot params
-    // (GBufferRenderable::FillInstanceDataForSlot); other objects fall back to FillInstance.
-    static void FillInstanceSlot(const RenderableObjectBase* obj, size_t ordinal, render::InstancePerObject& out);
-    // The material slot a mesh's submesh `ordinal` draws with, clamped to the object's slot count
-    // (the CPU per-submesh loop's rule).
-    static std::uint32_t MaterialSlotOf(const Mesh* mesh, size_t ordinal, size_t slotCount);
-    // The caster's world AABB, verbatim — deliberately NOT padded for the wind sway (see the
-    // definition for the rationale and the measured cost of padding).
-    static void FillBounds(const RenderableObjectBase* obj, render::CasterBounds& out);
 
 public:
     // Per-caster shadow LOD (the caster==receiver contract, per INSTANCE): refresh casterLod_ (one
@@ -546,7 +492,6 @@ private:
     Ring casterCam_;                              // per frame uint, region f
     Ring casterFade_;                             // per frame float, region f
     using GBufferCmdRun = CameraIndirectGBuffer::GBufferCmdRun; // R19.3
-    void BuildGBufferCommandOrder_() { camGbuf_.BuildCommandOrder(numVirtualGroups_, numStaticGroups_, groupGbuf_, groupMesh_); }
     std::uint32_t eligibleCasterCount_ = 0;
     static constexpr UINT kHzbStatsBytes = ShadowCull::kHzbStatsBytes; // R19.5
     static_assert(kHzbStatsBytes == ShadowCullValidator::kCountersBytes, "the validation readback holds the counters");

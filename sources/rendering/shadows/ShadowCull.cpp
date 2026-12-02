@@ -250,7 +250,7 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
     // streaming swaps and fades). Main-thread builder, before any shadow pass records.
     scene.Draws().RefreshGroupMaskForFrame(ctx.renderer, scene.MeshGroupCount());
     // A6: the merged G-buffer's static command part (VBV/IBV/SurfaceParams/LOD per command).
-    scene.FillGBufferCommandsForFrame(ctx.renderer);
+    scene.Camera().FillCommandsForFrame(ctx.renderer, scene.Inputs().groupGbuf);
     if (!indirectArgs_.Valid() || !visibleList_.Valid() || !indirectCounts_.Valid()) { return dec; }
     if (!scene.Inputs().bounds.Valid() || !viewFrustums_.Valid() || !scene.Inputs().casterGroup.Valid() || !scene.Inputs().perGroup.Valid() ||
         !scene.Inputs().perGroupVg.Valid()) { return dec; }

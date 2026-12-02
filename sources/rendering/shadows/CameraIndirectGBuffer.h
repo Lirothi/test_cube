@@ -142,6 +142,13 @@ public:
     // kCullUavSets x kFrameCount), the throttled stats line.
     void BuildCommandOrder(std::uint32_t numVirtualGroups, std::uint32_t numStaticGroups, const std::vector<GroupGbuf>& groupGbuf,
                            const std::vector<const Mesh*>& groupMesh);
+    // Texture streaming plan A6, the merged path: with raster.bindless the groups whose PSO is the
+    // GBUFFER_BINDLESS permutation draw with ONE ExecuteIndirect per PSO from 64-byte commands
+    // ({VBV, IBV, CBV(b2), CONSTANT(b0) = LOD, DRAW_INDEXED}). The CPU writes the static part of
+    // every command per frame in PSO-sorted order (FillCommandsForFrame, from PrepareCullPass),
+    // and a kernel pairs it with the cull's draw counts (RecordCommandExpand, after the camera
+    // cull for pass A and after the camera post cull for pass B). Groups the merged path cannot take
+    // (table PSOs, textureless materials) keep the per-group ExecuteIndirect.
     bool FillCommandsForFrame(Renderer* renderer, const std::vector<GroupGbuf>& groupGbuf);
     void RecordCommandExpand(Renderer* renderer, ID3D12GraphicsCommandList* cl, bool passB, const D3D12_CPU_DESCRIPTOR_HANDLE* cullUav);
     void RecordStats(bool passB, std::uint32_t mergedCalls, std::uint32_t mergedCmds, std::uint32_t perGroupDraws) const;
