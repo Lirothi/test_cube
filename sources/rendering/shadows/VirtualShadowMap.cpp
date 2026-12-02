@@ -44,9 +44,7 @@ void VirtualShadowMap::EnsureResources(Renderer* renderer)
     // Plan S9e: every view-sized thing below takes the capacity's view count NOW, and keeps it until the next re-create.
     views_ = vsm::MaxVirtualViews();
     lightCache_.Create(views_); // R20.2a: every view's light none, nothing parked or remapped, no distant view
-    history_.prevViewVp_.assign(views_, DirectX::XMFLOAT4X4{});
-    history_.prevViewVpValid_ = false;
-    history_.prevWindRigid_.assign(views_, 0u);
+    history_.Create(views_); // R20.3c: last frame's matrices and rigid flags, none yet
 
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -290,9 +288,7 @@ void VirtualShadowMap::ReleaseResources()
     // S10c: the pool is gone, so is every view's light (a fresh pool starts with nothing to remap). Plan S9e: and the
     // view count with it -- the next EnsureResources sizes everything by the capacity of that moment.
     lightCache_.Release(); // R20.2a
-    history_.prevViewVp_.clear();
-    history_.prevViewVpValid_ = false;
-    history_.prevWindRigid_.clear();
+    history_.Release(); // R20.3c
     viewData_.Reset(); // S9e (releasing unmaps)
     viewDataPtr_ = nullptr;
     viewDataHeap_.Reset();

@@ -622,6 +622,7 @@
     <ClCompile Include="sources/rendering/shadows/VsmPageAllocator.cpp" />
     <ClCompile Include="sources/rendering/shadows/VsmPageTessy.cpp" />
     <ClCompile Include="sources/rendering/shadows/VsmPageHzb.cpp" />
+    <ClCompile Include="sources/rendering/shadows/VsmPageHistory.cpp" />
     <ClCompile Include="sources/rendering/shadows/VsmBuffers.cpp" />
     <ClCompile Include="sources/rendering/shadows/VirtualShadowMap_PageTable.cpp" />
     <ClCompile Include="sources/rendering/shadows/VirtualShadowMap_Render.cpp" />
