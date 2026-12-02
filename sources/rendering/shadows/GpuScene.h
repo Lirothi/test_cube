@@ -60,6 +60,10 @@ class Mesh;
 // from the active shadow views.
 class GpuScene
 {
+    friend class ShadowCull; // R19.7 diff 1: its binders still reach the scene's state directly (diff 2: accessors)
+    friend class CameraIndirectGBuffer; // R19.7 diff 1: its binders still reach the scene's state directly (diff 2: accessors)
+    friend class TessyAtlas; // R19.7 diff 1: its binders still reach the scene's state directly (diff 2: accessors)
+    friend class IndirectShadowDraws; // R19.7 diff 1: its binders still reach the scene's state directly (diff 2: accessors)
 public:
     // Full (re)build of the per-caster buffers for a caster set — call at level load, under
     // GPU idle. Assigns caster ids = enumeration order over `objects` (shadow casters only).
@@ -120,67 +124,7 @@ public:
     // `giCasterIdx` is the FILTERED caster list, not a re-derivable hint: the declaration walk and
     // the record walk have to skip exactly the same entries, and the only way to guarantee that is
     // for the record to iterate what the declaration produced.
-    struct CullDecisions
-    {
-        bool active = false;      // every gate RecordCull used to re-check
-        bool useUnified = false;  // the DEFAULT-heap instance/bounds mirror is usable this frame
-        bool giOn = false;        // GI folding runs, so the scatter fills the GI region
-        bool readback = false;    // the one-shot validation readback runs on this frame
-        // Occlusion plan S5b: the cascade views' casters are tested against last frame's light
-        // pyramids and the hidden ones deferred (never on a validation-readback frame: the CPU
-        // reference is the frustum alone). Also what the three S5b passes gate on this frame.
-        bool hzb = false;
-        // Occlusion plan S4: the cull also fills the camera's args + visible list this frame.
-        bool gbuffer = false;
-        // Occlusion plan S5: ...and tests them against last frame's camera pyramid, deferring
-        // the hidden ones (the previous pyramid was valid; the three S5 passes run).
-        bool camHzb = false;
-        // Local-light plan S6a: the atlas local views' rows are compacted after the cull (cull_.localArgs_ / cull_.localCounts_)
-        // for one ExecuteIndirect per view; `localViews` = how many views from render::kShadowViewCascades.
-        bool localCompact = false;
-        std::uint32_t localViews = 0;
-        // Local-light plan S7: the cull splits the local views' static casters into their own rows this frame.
-        bool localSplit = false;
-        // Tessy N4: the atlas views' records of groups with clusters go cluster by cluster (tessy_atlas_cull_cs, before
-        // the compaction; the draw is RecordIndirectShadowDraws'). Needs localCompact, a mesh shader, never the
-        // validation-readback frame (the cull's args are compared with a CPU count there).
-        bool tessyAtlas = false;
-        bool tessyAtlasDag = false;   // N7e: ...and a group with a cluster DAG takes its cut (tessy.lod) by each view's light
-        bool tessyAtlasStats = false; // its counters go to the readback at the consume point
-        // The cluster view (tessy::g_debugView): the camera row's clusters as records (the same kernel, row set 2),
-        // drawn in colour by Main_DebugDraw (RecordTessyView). While it is on the camera's two-pass HZB stays off.
-        bool tessyView = false;
-        // Tessy N5 (tessy::g_gbuffer): the camera row through the same kernel BY PSO RUN -- culled by the camera
-        // frustum, its rows zeroed for the classic G-buffer, one row per merged run (`tessyCamRows` of them) -- and
-        // each run's mesh shader twin draws them in pass A (RecordIndirectGBufferDraws). Never on the validation frame.
-        bool tessyGBuffer = false;
-        std::uint32_t tessyCamRows = 0;
-        std::uint32_t tessyCamSplit = 1; // groups a run (tessy.camSplit): pass A's rows are tessyCamRows x this
-        // ...and with the camera's two-pass HZB on this frame, its clusters last frame's pyramid hid go to the deferred
-        // list (TessyCamDeferred) for Main_CamCullPost's retest (tessy_camera_post_cs.hlsl) and Main_GBufferB's draw.
-        bool tessyCamHzb = false;
-        // N7d (tessy::g_lod): the camera's runs draw a mesh group with a cluster DAG by the DAG's cut, each caster its own
-        // -- the camera (LastCameraPos) and LodSelect's pixels per unit / lod.pixelError, taken by the builder. tessy.lod
-        // turns the cluster G-buffer on for it.
-        bool tessyCamDag = false;
-        float tessyDagCam[4] = {};
-        float tessyWind0[4] = {}; // the frame's wind, as the views' PerView carry it (the clusters' sway pad)
-        float tessyWind1[4] = {};
-        // Plan S9e: SetLocalRadiusThreshold's values, taken by the builder (the record may run on a worker).
-        Math::float3 localCamPos = Math::float3(0.0f, 0.0f, 0.0f);
-        float localRadiusSq = 0.0f;
-        ViewMask localWindRigid{};      // SetLocalWindRigid's, likewise
-        ViewMask tessyStaticViews{};    // SetLocalStaticDrawn's (Tessy N4: the static rows' cluster cull)
-        std::uint32_t base = 0;         // cull outputs -> UAV
-        std::uint32_t unifiedCopy = 0;  // unified instance/bounds -> COPY_DEST
-        std::uint32_t giWrite = 0;      // ...-> UAV for the scatter
-        std::uint32_t giRead = 0;       // each folded object's instance buffer -> NPS
-        std::uint32_t giRestore = 0;    // ...and back to its owner's canonical
-        std::uint32_t unifiedRead = 0;  // unified instance/bounds -> NPS for the cull + the draws
-        std::uint32_t valCopy = 0;      // indirect args -> COPY_SOURCE for the readback
-        std::uint32_t consume = 0;      // args -> INDIRECT_ARGUMENT, visible list -> vertex stream
-        tc::inl_vector<std::uint16_t, vsm::kMaxMeshGroups> giCasterIdx;
-    };
+    using CullDecisions = ShadowCull::CullDecisions; // R19.7: the record is ShadowCull's
     // NOT const: it commits this frame's cross-frame state — the one-shot validation snapshot and
     // the readback buffer — the way an AddPass2 builder is supposed to, instead of leaving it to
     // the record body where an inner allocation failure could skip a point that was declared.
@@ -206,35 +150,7 @@ public:
     // No shader edit was needed for this and that is the point: the clear's loop covers
     // [0, gNumViews) rows and the cull's loop [0, gNumViews) views, so a smaller gNumViews IS the
     // sub-range. Legacy and VSM pass the same CB they always did and are byte-identical.
-    struct DirectionalCullDecisions
-    {
-        bool active = false;
-        std::uint32_t views = 0;                   // how many directional slots to re-cull
-        D3D12_CPU_DESCRIPTOR_HANDLE planeSrv{};    // the GPU-written planes (SdsmShadows::FrustumSrv)
-        // S15 + occlusion S5b: the GPU-written CascadeHzbCB (SdsmShadows::CullCbAddress). Non-zero
-        // turns the two-pass occlusion cull on for the mode -- the cull defers whatever LAST
-        // frame's tile pyramid hid, and the post pair below cleans up the bad guesses.
-        D3D12_GPU_VIRTUAL_ADDRESS hzbCB = 0;
-        bool hzb = false;
-        // Tessy (tessy.sdsm): the partitions' records of groups with clusters go cluster by cluster -- the atlas kernel's
-        // row set 3 against the same planes, after the re-cull; Main_SdsmShadow draws them (RecordTessySunDraw). Pass B
-        // (the casters last frame's tile pyramid hid) stays classic.
-        bool tessySun = false;
-        bool tessySunStats = false;                // its counters go to the readback at the consume point
-        bool tessySunClear = false;                // its counters need their own clear (the main cull's cleared none)
-        // tessy.lod: the camera draws the DAG's cut this frame, and the partitions cut it with the camera's eye and
-        // threshold (`tessyDagCam`): a caster then draws the clusters its receiver drew (the caster/receiver contract).
-        bool tessySunDag = false;
-        float tessyDagCam[4] = {};
-        // tessy.clusterCull: the partitions' matrices (SdsmShadows::PartitionSrv) and their viewport, the tile's content
-        // rect (Renderer::ShadowTileContentTexels), filled by the pass builder.
-        D3D12_CPU_DESCRIPTOR_HANDLE partitionSrv{};
-        float tileTexels = 0.0f;
-        float tessyWind0[4] = {};                  // the frame's wind (the clusters' sway pad), filled by the pass builder
-        float tessyWind1[4] = {};
-        std::uint32_t base = 0;                    // args/visible list -> UAV
-        std::uint32_t consume = 0;                 // args -> INDIRECT_ARGUMENT, list -> vertex stream
-    };
+    using DirectionalCullDecisions = ShadowCull::DirectionalCullDecisions; // R19.7: the record is ShadowCull's
     DirectionalCullDecisions PrepareDirectionalCullPass(RenderGraphPassContext& ctx,
                                                         D3D12_CPU_DESCRIPTOR_HANDLE planeSrv,
                                                         std::uint32_t views,
@@ -326,18 +242,7 @@ public:
     // Decided by PrepareCullPass: the main cull deferred against the previous pyramid this frame,
     // so Main_HzbA / Main_CamCullPost / Main_GBufferB run.
     bool CamHzbThisFrame() const { return camGbuf_.camHzbThisFrame_; }
-    struct CamCullPostDecisions
-    {
-        bool active = false;
-        bool stats = false;
-        std::uint32_t base = 0;     // pyramid readable, the pair + deferred list UAV
-        std::uint32_t consume = 0;  // args -> INDIRECT_ARGUMENT, list -> vertex stream, counters -> COPY_SOURCE
-        std::uint32_t restore = 0;  // counters -> UAV
-        // Tessy N5: the camera clusters' post pass runs too (the cluster buffers UAV at base, back at consume).
-        bool tessy = false;
-        float tessyWind0[4] = {}; // the frame's wind, the clusters' sway pad (filled by the pass builder, as the cull's)
-        float tessyWind1[4] = {};
-    };
+    using CamCullPostDecisions = CameraIndirectGBuffer::CamCullPostDecisions; // R19.7: the record is CameraIndirectGBuffer's
     CamCullPostDecisions PrepareCamCullPostPass(RenderGraphPassContext& ctx);
     void RecordCamCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl, const CamCullPostDecisions& dec);
     // The readout: this frame's deferred (weighted) and pass-B entries of frame N - kFrameCount.

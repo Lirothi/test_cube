@@ -14,7 +14,10 @@
 
 #include "rendering/core/RenderConstants.h" // render::kFrameCount
 #include "rhi/ResourceDeclarations.h"       // GpuResource
+#include "rendering/shadows/ShadowCull.h"         // R19.7: the culls' decisions its binders take
 
+class GpuScene;
+class Renderer;
 class Material;
 
 class TessyAtlas
@@ -89,4 +92,14 @@ public:
     std::array<std::uint64_t, render::kFrameCount> tessyAtlasStatsFrame_{};
     std::array<std::uint32_t, kTessyAtlasCounterBytes / 4u> tessyAtlasStats_{};
     static_assert(kTessyAtlasCounterBytes % 16u == 0u, "the counter buffer's RAW views start on 16 bytes");
+    // R19.7: the binders, moved from GpuScene (they read the scene through `scene`).
+    void RecordTessySunCull_(Renderer* renderer, ID3D12GraphicsCommandList* cl, const ShadowCull::DirectionalCullDecisions& dec,
+                                        bool empty, GpuScene& scene);
+    void RecordTessySunDraw(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t partition,
+                                       D3D12_GPU_VIRTUAL_ADDRESS viewCB, GpuScene& scene);
+    D3D12_GPU_DESCRIPTOR_HANDLE TessyAtlasDrawTable(Renderer* renderer, UINT f, GpuScene& scene);
+    bool RecordTessyView(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB, GpuScene& scene);
+    void RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsCommandList* cl, const ShadowCull::CullDecisions& dec,
+                                         std::uint32_t rowSet, D3D12_CPU_DESCRIPTOR_HANDLE frustumSrv, bool empty,
+                                         D3D12_CPU_DESCRIPTOR_HANDLE partitionSrv, float sunTexels, GpuScene& scene);
 };

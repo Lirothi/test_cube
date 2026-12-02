@@ -17,16 +17,32 @@
 #include "shaders/shared/shader_types.h"
 #include "shaders/shared/camera_hzb.h"    // CameraHzbParams's fields, once (R5.3)
 
+class GpuScene;
 class Material;
 class MaterialData;
 class Mesh;
 class Renderer;
+struct RenderGraphPassContext;
 
 class CameraIndirectGBuffer
 {
 public:
     using Ring = render::FrameRing;
     using UavRing = render::FrameUavRing;
+
+    // R19.7: the camera's post cull's decisions (were GpuScene's).
+    struct CamCullPostDecisions
+    {
+        bool active = false;
+        bool stats = false;
+        std::uint32_t base = 0;     // pyramid readable, the pair + deferred list UAV
+        std::uint32_t consume = 0;  // args -> INDIRECT_ARGUMENT, list -> vertex stream, counters -> COPY_SOURCE
+        std::uint32_t restore = 0;  // counters -> UAV
+        // Tessy N5: the camera clusters' post pass runs too (the cluster buffers UAV at base, back at consume).
+        bool tessy = false;
+        float tessyWind0[4] = {}; // the frame's wind, the clusters' sway pad (filled by the pass builder, as the cull's)
+        float tessyWind1[4] = {};
+    };
 
     // Occlusion plan S4: per static group the MaterialData (textures + surface params) and the indirect PSO of the FIRST
     // object that defined the group (GpuScene::groupGbuf_, filled by Rebuild).
@@ -126,4 +142,13 @@ public:
     bool FillCommandsForFrame(Renderer* renderer, const std::vector<GroupGbuf>& groupGbuf);
     void RecordCommandExpand(Renderer* renderer, ID3D12GraphicsCommandList* cl, bool passB, const D3D12_CPU_DESCRIPTOR_HANDLE* cullUav);
     void RecordStats(bool passB, std::uint32_t mergedCalls, std::uint32_t mergedCmds, std::uint32_t perGroupDraws) const;
+    // R19.7: the binders, moved from GpuScene (they read the scene through `scene`).
+    CamCullPostDecisions PrepareCamCullPostPass(RenderGraphPassContext& ctx, GpuScene& scene);
+    void RecordCamCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl, const CamCullPostDecisions& dec, GpuScene& scene);
+    bool GBufferIndirectReady(const GpuScene& scene) const;
+    bool RecordIndirectGBufferDraws(Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                               D3D12_GPU_VIRTUAL_ADDRESS viewCB, bool wireframe,
+                                               std::uint32_t vgBegin, std::uint32_t vgEnd, bool passB, GpuScene& scene);
+    void RecordTessyGBufferDraws_(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB,
+                                             bool wireframe, std::uint32_t rowFirst, std::uint32_t slices, GpuScene& scene);
 };

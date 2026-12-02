@@ -16,6 +16,7 @@
 
 #include "rendering/shadows/FrameRings.h" // render::FrameRing
 
+class GpuScene;
 class Material;
 class MaterialData;
 class Renderer;
@@ -91,4 +92,10 @@ public:
     std::vector<const MaterialData*> groupMaskMd_;
     std::uint32_t maskedGroupCount_ = 0; // every masked group, cap or not
     UINT groupMaskRegion_ = 0;
+    // R19.7: the binders, moved from GpuScene (they read the scene through `scene`).
+    bool SdsmDrawReady(const GpuScene& scene) const;
+    bool IndirectDrawReady(const GpuScene& scene) const;
+    bool RecordIndirectShadowDraws(Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                              std::uint32_t viewSlot, D3D12_GPU_VIRTUAL_ADDRESS viewCB,
+                                              bool passB, bool staticRows, bool linearDepth, GpuScene& scene);
 };
