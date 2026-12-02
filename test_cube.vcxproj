@@ -330,6 +330,11 @@
     <ClCompile Include="sources/editor/ui/ContentBrowserFiles.cpp" />
     <ClCompile Include="sources/editor/ui/ContentBrowserModals.cpp" />
     <ClCompile Include="sources/editor/ui/ImportPanel.cpp" />
+    <ClCompile Include="sources/editor/ui/ImportPanelManifest.cpp" />
+    <ClCompile Include="sources/editor/ui/ImportPanelSources.cpp" />
+    <ClCompile Include="sources/editor/ui/ImportPanelWrite.cpp" />
+    <ClCompile Include="sources/editor/ui/ImportPanelDetails.cpp" />
+    <ClCompile Include="sources/editor/ui/ImportPanelJobs.cpp" />
     <ClCompile Include="sources/editor/ui/BuildDistributionPanel.cpp" />
     <ClCompile Include="sources/editor/dist/DistBuildJob.cpp" />
     <ClCompile Include="sources/editor/ui/MeshEditorPreviewScene.cpp" />
@@ -758,6 +763,7 @@
     <ClInclude Include="sources/editor/ui/ContentBrowserPanel.h" />
     <ClInclude Include="sources/editor/ui/ContentBrowserInternal.h" />
     <ClInclude Include="sources/editor/ui/ImportPanel.h" />
+    <ClInclude Include="sources/editor/ui/ImportPanelInternal.h" />
     <ClInclude Include="sources/editor/ui/BuildDistributionPanel.h" />
     <ClInclude Include="sources/editor/dist/DistBuildJob.h" />
     <ClInclude Include="sources/editor/ui/MeshEditorPreviewScene.h" />

@@ -29,7 +29,7 @@ ALLOW = {
         "core/diagnostics/ArtifactWriter.cpp",
         "app/BootTools.cpp",            # three harness outputs that own their FILE* (moved from main.cpp, R3.2d)
         "assets/AssetImporter.h",       # the importer's own log stream
-        "editor/ui/ImportPanel.cpp",
+        "editor/ui/ImportPanelJobs.cpp",  # the import job hands the importer its log path (from ImportPanel.cpp, R21.3)
     ),
 }
 
