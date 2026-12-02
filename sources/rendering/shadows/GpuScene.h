@@ -535,11 +535,6 @@ private:
     static constexpr std::uint32_t kTessyCamDeferCap = TessyAtlas::kTessyCamDeferCap;
     TessyAtlas tessyAtlas_; // R19.2b: the atlas's buffers, heap, materials, the frame's decisions, the stats readback
     CameraIndirectGBuffer camGbuf_; // R19.3: the camera's indirect G-buffer -- its rows, HZB, merged commands, Tessy twins
-    void EnsureTessyGBufferMaterials_(Renderer* renderer) { camGbuf_.EnsureTessyMaterials(renderer, numVirtualGroups_); }
-    bool FillTessyGBufferForFrame_(Renderer* renderer) // this frame's VgRun and the groups' SurfaceParams
-    {
-        return camGbuf_.FillTessyForFrame(renderer, numVirtualGroups_, numStaticGroups_, groupGbuf_);
-    }
     static_assert(kTessyAtlasCounterBytes / 4u == 84u, "TessyAtlasStats() returns the whole counter buffer");
     std::vector<std::uint8_t> casterWindy_;      // per caster: its object sways in the wind (base strength)
     std::vector<std::uint8_t> localDynamicPrev_; // per caster: last frame's movable bit (a change = a new static set)
