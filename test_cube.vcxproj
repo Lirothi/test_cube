@@ -328,6 +328,7 @@
     <ClCompile Include="sources/editor/ui/ContentBrowserViews.cpp" />
     <ClCompile Include="sources/editor/ui/ContentBrowserThumbnails.cpp" />
     <ClCompile Include="sources/editor/ui/ContentBrowserFiles.cpp" />
+    <ClCompile Include="sources/editor/ui/ContentBrowserModals.cpp" />
     <ClCompile Include="sources/editor/ui/ImportPanel.cpp" />
     <ClCompile Include="sources/editor/ui/BuildDistributionPanel.cpp" />
     <ClCompile Include="sources/editor/dist/DistBuildJob.cpp" />

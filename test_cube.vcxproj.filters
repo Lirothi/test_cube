@@ -420,6 +420,9 @@
     <ClCompile Include="sources/editor/ui/ContentBrowserFiles.cpp">
       <Filter>sources\editor\ui</Filter>
     </ClCompile>
+    <ClCompile Include="sources/editor/ui/ContentBrowserModals.cpp">
+      <Filter>sources\editor\ui</Filter>
+    </ClCompile>
     <ClCompile Include="sources/editor/ui/ImportPanel.cpp">
       <Filter>sources\editor\ui</Filter>
     </ClCompile>

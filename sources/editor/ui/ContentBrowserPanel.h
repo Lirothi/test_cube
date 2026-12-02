@@ -15,6 +15,13 @@
 class AssetThumbnailCache;
 class EditorExtensionRegistry;
 class Renderer;
+struct ImVec2;
+namespace contentbrowser // ContentBrowserInternal.h: what Draw's phases hand each other
+{
+    struct BrowserIconAtlas;
+    struct ContentBrowserUiRequest;
+    struct ThumbnailProvider;
+}
 
 struct ContentBrowserCollection
 {
@@ -107,6 +114,30 @@ private:
     void EnsureSelectedFolder(const AssetRegistry& registry);
     void SelectFolder(const AssetRegistry& registry, const std::string& folderPath, bool addHistory);
     void NavigateHistory(const AssetRegistry& registry, int delta);
+
+    // R21.3: Draw's phases, in its order. ContentBrowserPanel.cpp draws the window's parts; ContentBrowserModals.cpp
+    // carries out what they asked for this frame and draws the modals that opened.
+    void EnsureIconAtlas(Renderer& renderer, contentbrowser::BrowserIconAtlas& icons);
+    void DrawNavigationBar(AssetRegistry& registry, EditorAssetId& selectedAsset, ContentBrowserAction& action,
+        bool& requestNewCollection);
+    void DrawSources(AssetRegistry& registry, EditorAssetId& selectedAsset,
+        contentbrowser::ContentBrowserUiRequest& uiRequest, bool& requestNewCollection,
+        const contentbrowser::BrowserIconAtlas& icons, const contentbrowser::ThumbnailProvider& thumbs,
+        const ImVec2& workspaceSize);
+    void DrawAssetView(AssetRegistry& registry, EditorAssetId& selectedAsset, const EditorExtensionRegistry& extensions,
+        EditorSceneDocument& document, EditorObjectId selectedObject, ContentBrowserAction& action,
+        contentbrowser::ContentBrowserUiRequest& uiRequest, bool& requestNewCollection,
+        const contentbrowser::BrowserIconAtlas& icons, const contentbrowser::ThumbnailProvider& thumbs,
+        const ImVec2& workspaceSize);
+    void ApplyUiRequest(AssetRegistry& registry, EditorAssetId& selectedAsset,
+        const contentbrowser::ContentBrowserUiRequest& uiRequest);
+    void DrawNewFolderModal(AssetRegistry& registry);
+    void DrawDeleteFolderModal(AssetRegistry& registry);
+    void DrawDeleteAssetModal(AssetRegistry& registry, EditorAssetId& selectedAsset);
+    void DrawMaterialFileModal(AssetRegistry& registry, EditorAssetId& selectedAsset, EditorSceneDocument& document,
+        Renderer& renderer);
+    void DrawMoveFailedModal();
+    void DrawNewCollectionModal(bool requestNewCollection);
 
     char searchBuffer_[256] = {};
     char sourceSearchBuffer_[128] = {};
