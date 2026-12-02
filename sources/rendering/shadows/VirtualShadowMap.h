@@ -26,6 +26,7 @@
 #include "rendering/shadows/VsmPageRenderDecisions.h" // R20.3: the page render's decisions
 #include "rendering/shadows/VsmPageTessy.h" // R20.3a: the page render's Tessy
 #include "rendering/shadows/VsmPageHzb.h" // R20.3b: the pages' HZB occlusion
+#include "rendering/shadows/VsmPageHistory.h" // R20.3c: the page render's history
 #include "core/threading/Knob.h" // game thread plan G5: knobs with a game twin
 class Renderer;
 class Material;
@@ -338,20 +339,9 @@ private:
     // R20.3a: the page render's Tessy -- the cluster cull's runs, survivors and counters, their views, the counters'
     // readback, the two kernels and last frame's decisions (VsmPageTessy.h).
     VsmPageTessy tessy_;
-    // vsm.windPageMarks' cross-frame state (PrepareRenderPass): last frame's camera xz (the fade's centre), the wind it drew
-    // (time, direction, amplitude, frequency, gust), and the levels / reach it swayed -- a change of those redraws every page
-    // once, since a page drawn swaying keeps that pose until something dirties it.
-    bool windPrevValid_ = false;
-    float windPrevCam_[2] = {};
-    float windPrevState_[6] = {};
-    std::uint32_t windPrevLevels_ = 0u;
-    float windPrevReach_ = 0.0f;
-    float windPrevSlice_ = 0.0f;
-    // vsm.windSliceTexels: per clipmap level, the slice of the wind's clock it last took, the pose it took then and the
-    // camera xz it took it at (and the one before).
-    std::int64_t windLevelSlice_[vsm::kNumClipmapLevels] = {};
-    DirectX::XMFLOAT4 windLevelPose_[vsm::kNumClipmapLevels * 3] = {};
-    float windLevelCam_[vsm::kNumClipmapLevels][4] = {};
+    // R20.3c: the page render's history -- the wind's cross-frame state and each clipmap level's pose, last frame's
+    // per-view matrices and rigid flags (VsmPageHistory.h).
+    VsmPageHistory history_;
     // R20.3b: the pages' light-space two-pass HZB occlusion (S5b.2) -- the pool pyramid, the deferred pairs, pass B's
     // buffers, the two kernels, the cross-frame validity and the counters' readback (VsmPageHzb.h).
     VsmPageHzb hzb_;
@@ -364,13 +354,6 @@ private:
     std::uint32_t   renderGroups_ = 0;           // mesh-group count pageDrawArgs_ is sized for
     std::uint32_t   scatterGroups_ = 0;          // mesh-group count pageGroupCount_ is sized for
     std::uint32_t   renderCasters_ = 0;          // caster count pageVisibleList_ is sized for
-    // Last frame's per-view matrices (page cache: a moved view re-renders wholesale; see
-    // gViewDirtyMask in vsm_page_setup_cs.hlsl).
-    std::vector<DirectX::XMFLOAT4X4> prevViewVp_; // views_ (plan S9e)
-    // render::g_localShadowWindRange: each view's rigid flag last frame -- a change redraws the view once, so no page keeps a
-    // swayed pose under a rigid light (or the reverse). views_, follows the remap like prevViewVp_.
-    std::vector<std::uint8_t> prevWindRigid_;
-    bool prevViewVpValid_ = false;
     bool            cacheWarmup_ = true;         // force one full render until physOwnerPrev_ is valid (else garbage)
     HistoryStats historyStats_{};                // the readout's (History)
     // Single-draw page render: last logged reason the path was unavailable while g_pageDrawSingle
