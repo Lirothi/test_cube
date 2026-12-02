@@ -7600,8 +7600,12 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
     - вкладки Developer Controls, через которые теперь идут вызовы (Visibility, CSM, Tessy), проверены живьём через MCP
       своего редактора. Они рисуются с живыми значениями: «indirect gbuffer: ON this frame, 3942 eligible caster
       slots», «camera G-buffer: on (6 of 6 PSO runs have a mesh shader twin)», DAG — 249 групп, 21800 кластеров.
-    Не покрыто: полный `--scene-stress-gbv` после R19.7 — только по слову владельца (В20); последний был на
-    `31ca128a`, до R19.7.
+    **Полный `--scene-stress-gbv` после R19.7 (В20; запущен по слову владельца 2026-12-02).** Debug на HEAD `218b1951`
+    (R19.7 и заголовки R20.1a), копия exe на своём рабочем столе, рядом ничего не собиралось. `--scene-stress-gbv=12
+    --gbv-selftest=1@Skybox` — «CLEAN after 12 iterations (601.8 s)». В логе одно сообщение GBV — `id=935` от
+    инъекции в `Skybox`; `id=1044` встречается только в строке Info о пути G-буфера под GBV. Валидатор — 2 PASS,
+    MISMATCH, Fatal и assert нет, «thread roles: clean», «live objects at exit: none», «session end: clean shutdown»
+    (730 с всего). Mem tags — NOT JUDGED (меньше 150 итераций; их судит Release-стресс выше). Не покрыто: ничего.
   - **R19.8 — мега-буфер и LOD кастеров — свои типы** (добавлено 2026-12-02 по итогу R19.7; M). Помимо самой сцены, у
     `GpuScene` (92 метода) остались две семьи:
     - мега-буфер: `megaVB_`/`megaIB_`, раскладка, `EnsureMegaBuffer`, SRV таблиц Tessy поверх него (~22 метода);
