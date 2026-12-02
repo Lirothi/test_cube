@@ -2417,6 +2417,9 @@
     <ClInclude Include="sources/rendering/shadows/VsmPageRenderDecisions.h">
       <Filter>sources\rendering\shadows</Filter>
     </ClInclude>
+    <ClInclude Include="sources/rendering/shadows/VsmPageHzb.h">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClInclude>
     <ClInclude Include="sources/rendering/shadows/VsmBuffers.h">
       <Filter>sources\rendering\shadows</Filter>
     </ClInclude>
