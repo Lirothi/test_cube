@@ -96,16 +96,16 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::ComputePageRenderDecisio
     // Tessy N3. The counters run every frame they exist (N0's pair counter); the cluster path needs the scatter
     // (runs are made from its buckets), the single draw (the packed page id the VS reads), the tables and the mega
     // buffers they index (a 52-byte vertex: the VS fetches it by hand), the cull and both draw PSOs, the buffers.
-    d.tessyStats = tessyStats_ && tessyStatsUav_.ptr != 0;
+    d.tessyStats = tessy_.tessyStats_ && tessy_.tessyStatsUav_.ptr != 0;
     Material* tessyMat = gpuScene->Draws().IndirectShadowTessyMaterial();
     d.tessyOffReason = !(tessy::g_enabled && tessy::g_vsm) ? ""
         : !d.scatterActive ? "the page scatter is off"
         : !d.singleDraw ? "the single-draw page render is off"
         : !gpuScene->TessyReady() ? "no caster mesh has clusters (or the mega buffer is off)"
         : gpuScene->MegaStride() != sizeof(VertexPNTUV) ? "the mega vertex buffer is not VertexPNTUV"
-        : (!tessyCullMat_ || !tessyCullMat_->GetPipelineState()) ? "the cluster cull PSO failed"
+        : (!tessy_.tessyCullMat_ || !tessy_.tessyCullMat_->GetPipelineState()) ? "the cluster cull PSO failed"
         : (!tessyMat || !tessyMat->GetPipelineState()) ? "the VSM_TESSY PSO failed"
-        : (!d.tessyStats || !tessyRuns_ || !tessyVisible_ || tessyRunsUav_.ptr == 0) ? "the cluster buffers are missing"
+        : (!d.tessyStats || !tessy_.tessyRuns_ || !tessy_.tessyVisible_ || tessy_.tessyRunsUav_.ptr == 0) ? "the cluster buffers are missing"
         : "";
     d.tessy = tessy::g_enabled && tessy::g_vsm && d.tessyOffReason[0] == '\0';
     // N6: the mesh shader rasterizer, when asked for and everything it needs exists (the signature is PrepareRenderPass's).
@@ -113,7 +113,7 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::ComputePageRenderDecisio
     d.tessyMsOffReason = (!d.tessy || !tessy::g_vsmMeshShader) ? ""
         : !tessyMeshMat ? "no mesh shader PSO (no mesh shader tier, or it failed)"
         : !tessyMeshMat->GetPipelineState() ? "the mesh shader PSO failed"
-        : (!tessyMsArgsMat_ || !tessyMsArgsMat_->GetPipelineState()) ? "the DispatchMesh args PSO failed"
+        : (!tessy_.tessyMsArgsMat_ || !tessy_.tessyMsArgsMat_->GetPipelineState()) ? "the DispatchMesh args PSO failed"
         : "";
     d.tessyMs = d.tessy && tessy::g_vsmMeshShader && d.tessyMsOffReason[0] == '\0';
     d.tessyMsCull = d.tessyMs ? (tessy::g_vsmMsCull & 1u) : 0u;
@@ -158,21 +158,21 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
         d.tessyMs = false;
         d.tessyMsOffReason = "the DISPATCH_MESH command signature failed";
     }
-    tessyOffReason_ = d.tessyOffReason; // the readout's (the builder's cross-frame state)
-    tessyMsOffReason_ = d.tessyMsOffReason;
+    tessy_.tessyOffReason_ = d.tessyOffReason; // the readout's (the builder's cross-frame state)
+    tessy_.tessyMsOffReason_ = d.tessyMsOffReason;
     // N7c: the DAG's cut and the discrete LOD draw different geometry -- a page cached under one is stale under the other,
     // and so is one cached at another tessy.lodShadowTexels.
     const float lodKey = d.tessyLod ? std::max(tessy::g_lodShadowTexels, 0.01f) : 0.0f;
-    if (lodKey != tessyLodKeyLast_ || d.tessyLodCamCut != tessyLodCamCutLast_)
+    if (lodKey != tessy_.tessyLodKeyLast_ || d.tessyLodCamCut != tessy_.tessyLodCamCutLast_)
     {
-        const bool switched = (lodKey != 0.0f) != (tessyLodKeyLast_ != 0.0f);
-        if (d.tessyLodCamCut != tessyLodCamCutLast_)
+        const bool switched = (lodKey != 0.0f) != (tessy_.tessyLodKeyLast_ != 0.0f);
+        if (d.tessyLodCamCut != tessy_.tessyLodCamCutLast_)
         {
             LOG_INFO(logging::LogCategory::RenderShadow, "tessy.lod: the VSM clipmap pages cut the DAG {}; page cache flushed",
                      d.tessyLodCamCut ? "with the camera's eye (the receiver's clusters)" : "by their own texels");
         }
-        tessyLodKeyLast_ = lodKey;
-        tessyLodCamCutLast_ = d.tessyLodCamCut;
+        tessy_.tessyLodKeyLast_ = lodKey;
+        tessy_.tessyLodCamCutLast_ = d.tessyLodCamCut;
         InvalidateAllPages();
         if (switched)
         {
@@ -187,11 +187,11 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
     hzbThisFrame_ = d.hzb;
     // Tessy N3 (plan 4.7): a switch of the path re-renders every page once. The depth must come out the same either
     // way, but a measurement right after a switch would otherwise read a pool half drawn by the other path.
-    if (d.tessy != tessyLast_ || d.tessyMs != tessyMsLast_)
+    if (d.tessy != tessy_.tessyLast_ || d.tessyMs != tessy_.tessyMsLast_)
     {
         d.forceAll = 1u;
-        tessyLast_ = d.tessy;
-        tessyMsLast_ = d.tessyMs;
+        tessy_.tessyLast_ = d.tessy;
+        tessy_.tessyMsLast_ = d.tessyMs;
     }
     // vsm.windPageMarks: which of the wind's pages the wind redraws. The shadow VS sways a vertex by the camera's xz distance,
     // to 0 at the fade's end (writeSetupCB's windFade: g_windRange while some levels are rigid, no fade when none is), so a
@@ -293,22 +293,22 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
     // An event per change of the verdict: whether tessy.vsm draws clusters, and if not, why.
     {
         const char* verdict = d.tessy ? "on" : !tessy::g_enabled ? "off (tessy.enabled 0)"
-                            : (tessy::g_vsm ? tessyOffReason_ : "off (tessy.vsm 0)");
-        if (verdict != tessyLoggedReason_ && ctx.renderer)
+                            : (tessy::g_vsm ? tessy_.tessyOffReason_ : "off (tessy.vsm 0)");
+        if (verdict != tessy_.tessyLoggedReason_ && ctx.renderer)
         {
             LOG_INFO(logging::LogCategory::RenderShadow, "tessy.vsm: {}{} (frame {})", d.tessy ? "" : "classic path -- ",
                      verdict, ctx.renderer->GetTotalFrameNumber());
-            tessyLoggedReason_ = verdict;
+            tessy_.tessyLoggedReason_ = verdict;
         }
         // N6: and how they are rasterized.
         const char* raster = !d.tessy ? nullptr : d.tessyMs ? "mesh shader"
-                           : (tessy::g_vsmMeshShader ? tessyMsOffReason_ : "vertex shader (tessy.raster 0)");
-        if (raster && raster != tessyMsLoggedReason_ && ctx.renderer)
+                           : (tessy::g_vsmMeshShader ? tessy_.tessyMsOffReason_ : "vertex shader (tessy.raster 0)");
+        if (raster && raster != tessy_.tessyMsLoggedReason_ && ctx.renderer)
         {
             LOG_INFO(logging::LogCategory::RenderShadow, "tessy.raster: {}{} (frame {})",
                      (d.tessyMs || !tessy::g_vsmMeshShader) ? "" : "vertex shader -- ", raster,
                      ctx.renderer->GetTotalFrameNumber());
-            tessyMsLoggedReason_ = raster;
+            tessy_.tessyMsLoggedReason_ = raster;
         }
     }
     // Plan S10c: nothing re-renders a parked view (its light has no cull view to draw from), so this render clears
@@ -342,11 +342,11 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
         lastRenderFrame_ = ctx.renderer->GetTotalFrameNumber();
         // Tessy: the counters' readback stamp, as the HZB counters' below.
         const UINT tf = ctx.renderer->GetCurrentFrameIndex();
-        if (d.tessyStats && tf < render::kFrameCount && tessyReadback_[tf])
+        if (d.tessyStats && tf < render::kFrameCount && tessy_.tessyReadback_[tf])
         {
-            tessyReadbackFrame_[tf] = lastRenderFrame_;
-            tessyReadbackOn_[tf] = d.tessy;
-            tessyReadbackMs_[tf] = d.tessyMs;
+            tessy_.tessyReadbackFrame_[tf] = lastRenderFrame_;
+            tessy_.tessyReadbackOn_[tf] = d.tessy;
+            tessy_.tessyReadbackMs_[tf] = d.tessyMs;
         }
         if (d.hzb)
         {
@@ -382,11 +382,11 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
     if (pageArgCount_) { ctx.Use(pageArgCount_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
     // Tessy N3: the counters (cleared + counted by the setup, the cull) and the cull's runs and survivors -- all
     // written as UAVs between this point and the consume point; the cull reads the page outputs through theirs.
-    if (d.tessyStats) { ctx.Use(tessyStats_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
+    if (d.tessyStats) { ctx.Use(tessy_.tessyStats_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
     if (d.tessy)
     {
-        ctx.Use(tessyRuns_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        ctx.Use(tessyVisible_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        ctx.Use(tessy_.tessyRuns_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+        ctx.Use(tessy_.tessyVisible_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     }
 
     // Spatial scatter cull (directional clipmap views only).
@@ -440,8 +440,8 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
     ctx.Use(pageVisibleList_.Get(), D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER);
     ctx.Use(pagePool_.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
     // Tessy N3: the counters are the cluster draw's args and the readback's source; the survivors its VS input.
-    if (d.tessyStats) { ctx.Use(tessyStats_.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE); }
-    if (d.tessy) { ctx.Use(tessyVisible_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE); }
+    if (d.tessyStats) { ctx.Use(tessy_.tessyStats_.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE); }
+    if (d.tessy) { ctx.Use(tessy_.tessyVisible_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE); }
     if (!d.hzb) { return d; }
 
     // ---- S5b.2, after pass A's draw: the pyramid of the pages pass A rendered ----
@@ -496,8 +496,8 @@ void VirtualShadowMap::PollHzbStats(Renderer* renderer)
     // Tessy N0/N3: the same slot rule for the cluster counters (byte layout: tessy_vsm_cull_cs.hlsl).
     for (UINT s = 0; s < render::kFrameCount; ++s)
     {
-        if (tessyReadbackFrame_[s] != want || want == 0 || !tessyReadbackPtr_[s]) { continue; }
-        const std::uint32_t* c = tessyReadbackPtr_[s];
+        if (tessy_.tessyReadbackFrame_[s] != want || want == 0 || !tessy_.tessyReadbackPtr_[s]) { continue; }
+        const std::uint32_t* c = tessy_.tessyReadbackPtr_[s];
         TessyStats t{};
         t.records = c[1];
         t.clusters = c[24];
@@ -518,16 +518,16 @@ void VirtualShadowMap::PollHzbStats(Renderer* renderer)
         t.padDCm = c[18];
         t.padFCm = c[19];
         t.rectCulled = c[25];
-        t.tessyOn = tessyReadbackOn_[s];
-        t.tessyMs = tessyReadbackMs_[s];
+        t.tessyOn = tessy_.tessyReadbackOn_[s];
+        t.tessyMs = tessy_.tessyReadbackMs_[s];
         t.valid = true;
-        tessyStatsLast_ = t;
-        tessyReadbackFrame_[s] = 0;
+        tessy_.tessyStatsLast_ = t;
+        tessy_.tessyReadbackFrame_[s] = 0;
         if (t.clustersLost > 0u)
         {
             LOG_WARNING_THROTTLED(std::chrono::seconds(5), logging::LogCategory::RenderShadow,
                 "tessy: {} surviving clusters did not fit the {}-cluster list this frame -- their shadow is missing",
-                t.clustersLost, kTessyVisibleCap);
+                t.clustersLost, VsmPageTessy::kTessyVisibleCap);
         }
         break;
     }
@@ -728,9 +728,9 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
     if (dec.tessyStats)
     {
         const UINT zero[4] = { 0u, 0u, 0u, 0u };
-        cl->ClearUnorderedAccessViewUint(renderer->StageSrvUavTable({ tessyStatsUav_ }).gpu,
-                                         tessyStatsUav_, tessyStats_.Get(), zero, 0, nullptr);
-        renderer->UAVBarrier(cl, tessyStats_.Get());
+        cl->ClearUnorderedAccessViewUint(renderer->StageSrvUavTable({ tessy_.tessyStatsUav_ }).gpu,
+                                         tessy_.tessyStatsUav_, tessy_.tessyStats_.Get(), zero, 0, nullptr);
+        renderer->UAVBarrier(cl, tessy_.tessyStats_.Get());
     }
 
     // --- Spatial scatter cull (directional clipmap): clear the per (page, group) counters, then let
@@ -897,7 +897,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
             if (passB == 0u)
             {
                 cb.tessy = (dec.tessy ? 1u : 0u) | (dec.tessyStats ? 2u : 0u);
-                cb.tessyRunCap = kTessyRunCap;
+                cb.tessyRunCap = VsmPageTessy::kTessyRunCap;
             }
             // Fallback flat LOD (mega off): the per-page bind can't know each page's view, so all pages
             // use one LOD = the near directional (clipmap level 0) view's LOD.
@@ -929,7 +929,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
         // under the same rule (gTessy's bits say which the shader touches).
         { pageDrawArgsUav_, pageProjUav_, pageVisibleListUav_, perPageDirtyUav_,
           pageArgCountUav_.ptr != 0 ? pageArgCountUav_ : perPageDirtyUav_,
-          dec.tessy ? tessyRunsUav_ : perPageDirtyUav_, dec.tessyStats ? tessyStatsUav_ : perPageDirtyUav_, requests_.Uav(), allocator_.PageDetailUav() },
+          dec.tessy ? tessy_.tessyRunsUav_ : perPageDirtyUav_, dec.tessyStats ? tessy_.tessyStatsUav_ : perPageDirtyUav_, requests_.Uav(), allocator_.PageDetailUav() },
         D3D12_GPU_DESCRIPTOR_HANDLE{},
         vsm::kPoolPageCount, 1,
         pageDrawArgs_.Get());
@@ -942,8 +942,8 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
     if (dec.tessy)
     {
         GPU_SCOPE(cl, ProfilerScopes::kVsmTessyCull);
-        renderer->UAVBarrier(cl, tessyRuns_.Get());
-        renderer->UAVBarrier(cl, tessyStats_.Get());
+        renderer->UAVBarrier(cl, tessy_.tessyRuns_.Get());
+        renderer->UAVBarrier(cl, tessy_.tessyStats_.Get());
         struct CullCB
         {
             std::uint32_t runCap, groups, windPad, validate, msCull, msMeshlets;
@@ -956,10 +956,10 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
             float dagCam[4];         // ... and threshold (GpuScene::TessyDagCamThisFrame), a 16-byte row of its own
         };
         static_assert(offsetof(CullCB, dagCam) == 48, "tessy_vsm_cull_cs.hlsl CullCB: gDagCam starts a 16-byte row");
-        RecordComputeDispatch(renderer, cl, tessyCullMat_.get(), static_cast<UINT>(sizeof(CullCB)),
+        RecordComputeDispatch(renderer, cl, tessy_.tessyCullMat_.get(), static_cast<UINT>(sizeof(CullCB)),
             [&](std::uint8_t* dst)
             {
-                const CullCB c{ kTessyRunCap, kTessyCullGroups, std::min(tessy::g_vsmWindPad, 2u),
+                const CullCB c{ VsmPageTessy::kTessyRunCap, VsmPageTessy::kTessyCullGroups, std::min(tessy::g_vsmWindPad, 2u),
                                 tessy::g_vsmValidate ? 1u : 0u, dec.tessyMsCull, dec.tessyMs ? 1u : 0u,
                                 dec.tessyLod ? 1u : 0u, tessy::g_lodShadowTexels, tessy::g_clusterCull ? 1u : 0u,
                                 dec.tessyLodCamCut ? 1u : 0u, 0.01f, 0u,
@@ -971,17 +971,17 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
               gpuScene->GroupLodMegaSrv(), gpuScene->MegaVertexRawSrv(), gpuScene->MegaIndexSrv(),
               gpuScene->TessyClusterLodSrv(), gpuScene->TessyDagGroupSrv(), gpuScene->TessyDagLevelSrv(),
               gpuScene->TessyDagSphereSrv() },
-            { tessyRunsUav_, pageVisibleListUav_, pageProjUav_, tessyVisibleUav_, tessyStatsUav_ },
+            { tessy_.tessyRunsUav_, pageVisibleListUav_, pageProjUav_, tessy_.tessyVisibleUav_, tessy_.tessyStatsUav_ },
             D3D12_GPU_DESCRIPTOR_HANDLE{},
-            kTessyCullGroups * kComputeDispatchGroupSize, kComputeDispatchGroupSize, // numthreads(8, 8): one group per slot
-            tessyVisible_.Get());
-        renderer->UAVBarrier(cl, tessyStats_.Get());
+            VsmPageTessy::kTessyCullGroups * kComputeDispatchGroupSize, kComputeDispatchGroupSize, // numthreads(8, 8): one group per slot
+            tessy_.tessyVisible_.Get());
+        renderer->UAVBarrier(cl, tessy_.tessyStats_.Get());
         // N6: the count -> DispatchMesh's (x, y, 1) at TessyStats bytes 80..91, and the last row's tail marked dead.
         if (dec.tessyMs)
         {
-            RecordComputeDispatch(renderer, cl, tessyMsArgsMat_.get(), {}, { tessyStatsUav_, tessyVisibleUav_ },
-                                  D3D12_GPU_DESCRIPTOR_HANDLE{}, 1u, 1u, tessyStats_.Get());
-            renderer->UAVBarrier(cl, tessyVisible_.Get());
+            RecordComputeDispatch(renderer, cl, tessy_.tessyMsArgsMat_.get(), {}, { tessy_.tessyStatsUav_, tessy_.tessyVisibleUav_ },
+                                  D3D12_GPU_DESCRIPTOR_HANDLE{}, 1u, 1u, tessy_.tessyStats_.Get());
+            renderer->UAVBarrier(cl, tessy_.tessyVisible_.Get());
         }
     }
 
@@ -1027,9 +1027,9 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
     // whole pool is cleared.
     renderer->EmitPoint(cl, dec.pointConsume);
     // Tessy N0/N3: the counters are final here (setup and cull are behind the point) -- out to this slot's readback.
-    if (dec.tessyStats && tessyReadback_[f])
+    if (dec.tessyStats && tessy_.tessyReadback_[f])
     {
-        cl->CopyBufferRegion(tessyReadback_[f].Get(), 0, tessyStats_.Get(), 0, kTessyStatsUints * sizeof(std::uint32_t));
+        cl->CopyBufferRegion(tessy_.tessyReadback_[f].Get(), 0, tessy_.tessyStats_.Get(), 0, VsmPageTessy::kTessyStatsUints * sizeof(std::uint32_t));
     }
     cl->OMSetRenderTargets(0, nullptr, FALSE, &poolDsv_);
     if (caching)
@@ -1188,7 +1188,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
                 tbl[n++] = gpuScene->Draws().GroupMaskSrv();   // t2
             }
             tbl[n++] = pageProjSrv_;                    // t3 masked / t1
-            tbl[n++] = tessyVisibleSrv_;
+            tbl[n++] = tessy_.tessyVisibleSrv_;
             tbl[n++] = gpuScene->MegaVertexRawSrv();
             tbl[n++] = gpuScene->MegaIndexSrv();
             tbl[n++] = gpuScene->TessyClusterSrv();
@@ -1205,12 +1205,12 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
             tessyMat->Bind(cl, tctx, false);
             if (dec.tessyMs)
             {
-                renderer->ExecuteIndirect(cl, renderer->RhiDevice().DispatchMeshCommandSignature(), 1, tessyStats_.Get(), 80, nullptr, 0);
+                renderer->ExecuteIndirect(cl, renderer->RhiDevice().DispatchMeshCommandSignature(), 1, tessy_.tessyStats_.Get(), 80, nullptr, 0);
             }
             else
             {
                 cl->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-                renderer->ExecuteIndirect(cl, renderer->RhiDevice().DrawCommandSignature(), 1, tessyStats_.Get(), 0, nullptr, 0);
+                renderer->ExecuteIndirect(cl, renderer->RhiDevice().DrawCommandSignature(), 1, tessy_.tessyStats_.Get(), 0, nullptr, 0);
             }
         }
         if (dec.hzb)

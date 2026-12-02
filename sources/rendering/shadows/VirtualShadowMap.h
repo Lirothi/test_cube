@@ -23,6 +23,7 @@
 #include "rendering/shadows/VsmPageRequests.h" // R20.1: the page requests
 #include "rendering/shadows/VsmLightCache.h" // R20.2a: the per-light page cache
 #include "rendering/shadows/VsmPageAllocator.h" // R20.2b: the page allocation
+#include "rendering/shadows/VsmPageTessy.h" // R20.3a: the page render's Tessy
 #include "core/threading/Knob.h" // game thread plan G5: knobs with a game twin
 class Renderer;
 class Material;
@@ -155,34 +156,7 @@ public:
         float tessyDagCam[4] = {};
     };
 
-    // Tessy N0/N3 counters of frame N - kFrameCount (tessy_vsm_cull_cs.hlsl names the bytes). Pairs = (page, caster)
-    // instances; "whole" = drawn as the whole mesh, "tessy" = handed to the cluster cull (`tessyWholeTris` = what they
-    // would have cost drawn whole).
-    struct TessyStats
-    {
-        std::uint32_t clusters = 0;        // drawn
-        std::uint32_t records = 0;         // the draw's instances / mesh shader groups: clusters on the VS path, meshlets on the MS's
-        std::uint32_t runs = 0;            // (page x bucket) runs the setup appended
-        std::uint32_t wholePairs = 0;
-        std::uint32_t wholeTris = 0;
-        std::uint32_t tessyPairs = 0;
-        std::uint32_t tessyWholeTris = 0;
-        std::uint32_t clustersTested = 0;
-        std::uint32_t clusterTris = 0;     // the drawn clusters' triangles
-        std::uint32_t clustersLost = 0;    // past the visible-cluster buffer (a hole: must stay 0)
-        std::uint32_t runsLost = 0;        // past the run list (drawn whole instead: no hole)
-        std::uint32_t padMisses = 0;       // tessy.validate: clusters whose swayed vertices left the padded box
-        std::uint32_t padMissMaxUm = 0;    // ...and by how far at most, in micrometres
-        std::uint32_t padNeedCm = 0;       // tessy.validate: the boxes' growth the sway needed (six faces, summed, cm)
-        std::uint32_t padGotCm = 0;        // ...and the growth the pad gave them: the bound's slack is the ratio
-        std::uint32_t padMaxOffCm = 0;     // tessy.validate: sum of each cluster's largest true vertex displacement
-        std::uint32_t padDCm = 0;          // ...of its shear bound D
-        std::uint32_t padFCm = 0;          // ...and of its flutter bound F
-        std::uint32_t rectCulled = 0;      // tessy.clusterCull: clusters that held no texel centre of their page
-        bool tessyOn = false;              // that frame drew clusters
-        bool tessyMs = false;              // ...through the mesh shader (N6)
-        bool valid = false;
-    };
+    using TessyStats = VsmPageTessy::TessyStats; // R20.3a: the record is the page Tessy's (VsmPageTessy.h)
 
     // Registers this frame's exact resource uses AND returns the decisions they were derived
     // from. Call only on frames the pass will record (the AddPass2 builder gates both at once).
@@ -209,11 +183,11 @@ public:
     const std::array<std::uint32_t, 4>& HzbStats() const { return hzbStats_; }
     void PollHzbStats(Renderer* renderer); // once per frame, main thread (the Tessy counters too)
     bool HzbCullThisFrame() const { return hzbThisFrame_; }
-    const TessyStats& GetTessyStats() const { return tessyStatsLast_; }
+    const TessyStats& GetTessyStats() const { return tessy_.tessyStatsLast_; }
     // Why tessy.vsm is not drawing clusters this frame (empty when it is, or when the knob is off).
-    const char* TessyOffReason() const { return tessyOffReason_; }
+    const char* TessyOffReason() const { return tessy_.tessyOffReason_; }
     // N6: why tessy.raster 1 draws through the VS this frame (empty when the mesh shader draws, or the knob is 0).
-    const char* TessyMsOffReason() const { return tessyMsOffReason_; }
+    const char* TessyMsOffReason() const { return tessy_.tessyMsOffReason_; }
 
     D3D12_CPU_DESCRIPTOR_HANDLE PagePoolDsv() const { return poolDsv_; }     // render pages (Step 22)
     D3D12_CPU_DESCRIPTOR_HANDLE PagePoolSrv() const { return poolSrv_; }     // sample (Step 21)
@@ -414,36 +388,9 @@ private:
     // aligned — only element 0 is used.
     GpuResource pageArgCount_;
     D3D12_CPU_DESCRIPTOR_HANDLE pageArgCountUav_{};
-    // ---- Tessy N3: the cluster cull's runs, its survivors and the counters (+ the draw's args) ----
-    // Fixed capacities, allocated with the render resources whatever tessy.vsm says (a switch allocates nothing). A
-    // run past kTessyRunCap is drawn whole by the setup (never lost); a cluster past kTessyVisibleCap is lost and
-    // counted (TessyStats::clustersLost -- a warning, it must stay 0).
-    static constexpr std::uint32_t kTessyRunCap = 65536u;      // 1 MB
-    static constexpr std::uint32_t kTessyVisibleCap = 524288u; // 8 MB
-    static constexpr std::uint32_t kTessyStatsUints = 32u;     // tessy_vsm_cull_cs.hlsl names the bytes
-    static constexpr std::uint32_t kTessyCullGroups = 1024u;   // thread groups of the cull; each walks runs g, g + 1024, ...
-    GpuResource tessyRuns_;      // uint4 {page, first list entry, casters, virtual group}
-    GpuResource tessyVisible_;   // uint4 {list entry, cluster index, base vertex, 0} (tessy_common.hlsli)
-    GpuResource tessyStats_;     // [0..3] D3D12_DRAW_ARGUMENTS, the counters (TessyStats), [20..22] DISPATCH_MESH args
-    Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> tessyHeap_; // runs UAV, visible UAV, visible SRV, stats raw UAV
-    D3D12_CPU_DESCRIPTOR_HANDLE tessyRunsUav_{};
-    D3D12_CPU_DESCRIPTOR_HANDLE tessyVisibleUav_{};
-    D3D12_CPU_DESCRIPTOR_HANDLE tessyVisibleSrv_{};
-    D3D12_CPU_DESCRIPTOR_HANDLE tessyStatsUav_{};
-    Microsoft::WRL::ComPtr<ID3D12Resource> tessyReadback_[render::kFrameCount];
-    const std::uint32_t* tessyReadbackPtr_[render::kFrameCount] = {};
-    std::uint64_t tessyReadbackFrame_[render::kFrameCount] = {};
-    bool tessyReadbackOn_[render::kFrameCount] = {}; // that frame drew clusters
-    bool tessyReadbackMs_[render::kFrameCount] = {}; // ...through the mesh shader
-    TessyStats tessyStatsLast_{};
-    std::shared_ptr<Material> tessyCullMat_;          // tessy_vsm_cull_cs.hlsl
-    std::shared_ptr<Material> tessyMsArgsMat_;        // tessy_ms_args_cs.hlsl (N6)
-    bool tessyLast_ = false;                          // last frame's decision: a switch re-renders every page once
-    bool tessyMsLast_ = false;                        // ...and the rasterizer's (N6), the same rule
-    const char* tessyOffReason_ = "";
-    const char* tessyMsOffReason_ = "";
-    float tessyLodKeyLast_ = 0.0f; // N7c: the DAG cut as last frame took it (its texels, 0 = off; a change flushes the cache)
-    bool tessyLodCamCutLast_ = false; // ...and whether the clipmap pages took the camera's cut (a change flushes it too)
+    // R20.3a: the page render's Tessy -- the cluster cull's runs, survivors and counters, their views, the counters'
+    // readback, the two kernels and last frame's decisions (VsmPageTessy.h).
+    VsmPageTessy tessy_;
     // vsm.windPageMarks' cross-frame state (PrepareRenderPass): last frame's camera xz (the fade's centre), the wind it drew
     // (time, direction, amplitude, frequency, gust), and the levels / reach it swayed -- a change of those redraws every page
     // once, since a page drawn swaying keeps that pose until something dirties it.
@@ -458,8 +405,6 @@ private:
     std::int64_t windLevelSlice_[vsm::kNumClipmapLevels] = {};
     DirectX::XMFLOAT4 windLevelPose_[vsm::kNumClipmapLevels * 3] = {};
     float windLevelCam_[vsm::kNumClipmapLevels][4] = {};
-    const char* tessyLoggedReason_ = nullptr;         // the reason last logged (an event per change)
-    const char* tessyMsLoggedReason_ = nullptr;
     void EnsureTessyResources(Renderer* renderer);
     // ---- Occlusion plan S5b.2: the light-space two-pass HZB occlusion of the clipmap pages ----
     // The pool pyramid: R32_FLOAT at half the pool, 7 mips (8192 x 1024 -> 128 x 16), i.e. a self-contained
