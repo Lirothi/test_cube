@@ -328,7 +328,6 @@ public:
     // C2: masked-shadow bindings for the indirect draw call sites. When active, srvTable[0] must
     // carry {instances, casterGroup, groupMask} and srvTable[3] the masked albedo table.
     static constexpr std::uint32_t kMaxMaskedGroups = IndirectShadowDraws::kMaxMaskedGroups; // R19.4
-    void RefreshGroupMaskForFrame(Renderer* renderer) { draws_.RefreshGroupMaskForFrame(renderer, numMeshGroups_); }
 
     // Rung 2 / Step 22: mesh-group id -> Mesh* (VB/IB for the per-page indirect draws, reusing this
     // frame's per-view cull output). Empty until Rebuild.
@@ -509,10 +508,6 @@ private:
     std::vector<std::uint32_t> casterGroupCpu_; // caster -> REAL group id (Rebuild's mapping, kept)
                          // static, region 0. Seeds the cull-clear args with each view's LOD (Legacy + Rung0).
 
-    void RecordLocalArgsCompact(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t views, bool staticRows)
-    {
-        draws_.RecordLocalArgsCompact(renderer, cl, views, staticRows, numVirtualGroups_, GroupLodMegaSrv(), cull_.cullUav_.data());
-    }
     // ---- Tessy N4 (docs/tessy_plan.md): the atlas views' clusters -- the layout is TessyAtlas's (R19.2b) ----
     static constexpr std::uint32_t kTessyAtlasRowSets = TessyAtlas::kTessyAtlasRowSets;
     static constexpr std::uint32_t kTessyAtlasRowSetCap = TessyAtlas::kTessyAtlasRowSetCap;

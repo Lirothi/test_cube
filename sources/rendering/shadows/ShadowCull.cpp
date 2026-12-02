@@ -236,11 +236,9 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
     CullDecisions dec{};
     scene.camGbuf_.cmdFrameReady_ = false; // A6: decided below for this frame; a frame the cull skips has no merged draws
     scene.camGbuf_.cmdMerge_ = { false, false };
-    scene.draws_.localCompactFrame_ = false; // S6a: likewise -- a frame the cull skips has no compacted rows
+    scene.Draws().ResetCullFrame(); // S6a / S7: likewise -- a frame the cull skips has no compacted or static rows
     scene.tessyAtlas_.tessySunFrame_ = false;     // tessy.sdsm: decided by Main_SdsmCull's builder, after this one
     scene.tessyAtlas_.tessyCountersCleared_ = false;
-    scene.draws_.localCompactViews_ = 0;
-    scene.draws_.localSplitFrame_ = false;   // S7: and no static rows
     scene.tessyAtlas_.tessyViewFrame_ = false;    // Tessy: and no cluster view for Main_DebugDraw
     scene.camGbuf_.tessyGbufFrame_ = false;    // Tessy N5: and no cluster G-buffer
     scene.camGbuf_.tessyGbufRows_ = 0;
@@ -255,7 +253,7 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
     }
     // A6: this frame's GroupMask copy for the bindless masked PSO (heap indices change with
     // streaming swaps and fades). Main-thread builder, before any shadow pass records.
-    scene.RefreshGroupMaskForFrame(ctx.renderer);
+    scene.Draws().RefreshGroupMaskForFrame(ctx.renderer, scene.MeshGroupCount());
     // A6: the merged G-buffer's static command part (VBV/IBV/SurfaceParams/LOD per command).
     scene.FillGBufferCommandsForFrame(ctx.renderer);
     if (!indirectArgs_.Valid() || !visibleList_.Valid() || !indirectCounts_.Valid()) { return dec; }
@@ -317,12 +315,10 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
     {
         const std::uint32_t views = activeViews_ > render::kShadowViewCascades ? activeViews_ - render::kShadowViewCascades : 0u;
         dec.localCompact = render::g_localShadowCompact && !render::VsmActive() && views > 0u &&
-                           scene.draws_.localCompactMat_ && scene.draws_.localCompactMat_->GetPipelineState() &&
+                           scene.Draws().LocalCompactReady() &&
                            localArgs_.Valid() && localCounts_.Valid() &&
                            scene.MegaReady() && scene.megaVB_.Get() && scene.megaIB_.Get() && scene.GroupLodMegaSrv().ptr != 0;
         dec.localViews = dec.localCompact ? views : 0u;
-        scene.draws_.localCompactFrame_ = dec.localCompact;
-        scene.draws_.localCompactViews_ = dec.localViews;
         // Local-light plan S7: the local views' static casters in their own rows, for the shadow cache. Never on the
         // validation-readback frame (decided the same way below): the CPU reference counts every caster in one row.
         const bool readbackWanted = scene.validator_.Idle() && !scene.IsGiIndirectActive() &&
@@ -330,7 +326,7 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
         dec.localSplit = dec.localCompact && render::g_localShadowCache && !readbackWanted &&
                          staticArgs_.Valid() && staticVisibleList_.Valid() && localStaticArgs_.Valid() &&
                          localStaticCounts_.Valid();
-        scene.draws_.localSplitFrame_ = dec.localSplit;
+        scene.Draws().SetLocalFrame(dec.localCompact, dec.localViews, dec.localSplit);
         // Plan S9e: the radius threshold's inputs, this frame's (atlas modes only -- VSM caches pages, UE skips it there).
         dec.localCamPos = localCamPos_;
         dec.localRadiusSq = render::VsmActive() ? 0.0f : localRadiusThresholdSq_;
@@ -340,12 +336,12 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
         // Tessy N4: the atlas views' clusters. The mesh shader draws them (no VS path here), so it needs one; never on
         // the validation-readback frame (the kernel zeroes the records it takes, and the readback compares the rows
         // with a CPU count). The views' wind is filled in by the pass builder (SceneRenderer_Shadows.cpp BuildSunShadows).
-        Material* atlasMat = scene.Draws().MaskedShadowsActive() ? scene.draws_.tessyAtlasMeshMaskedMat_.get() : scene.draws_.tessyAtlasMeshMat_.get();
+        Material* atlasMat = scene.Draws().TessyAtlasMeshMaterial();
         dec.tessyAtlas = tessy::g_enabled && tessy::g_atlas && dec.localCompact && !readbackWanted && scene.TessyReady() &&
                          scene.tessyAtlas_.tessyAtlasCullMat_ && atlasMat && atlasMat->GetPipelineState() && scene.tessyAtlas_.tessyAtlasHeap_ &&
                          dec.localViews <= render::kShadowViewCeiling && ctx.renderer &&
                          ctx.renderer->RhiDevice().DispatchMeshCommandSignature() != nullptr;
-        scene.draws_.tessyAtlasFrame_ = dec.tessyAtlas;
+        scene.Draws().SetTessyAtlasFrame(dec.tessyAtlas);
         // Tessy N7e: the atlas views cut the cluster DAG (tessy.lod) by each view's light and texels (cull_.viewDag_).
         dec.tessyAtlasDag = dec.tessyAtlas && tessy::g_lod && scene.tessyTables_.DagGroups() > 0u && viewDag_.Valid();
         if (!readbackWanted && dec.tessyAtlasDag != scene.tessyAtlas_.tessyAtlasDagLogged_)
@@ -976,7 +972,8 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
     }
     if (dec.localCompact)
     {
-        scene.RecordLocalArgsCompact(renderer, cl, dec.localViews, /*staticRows=*/false);
+        scene.Draws().RecordLocalArgsCompact(renderer, cl, dec.localViews, /*staticRows=*/false, scene.VirtualGroupCount(),
+                                             scene.GroupLodMegaSrv(), cullUav_.data());
     }
     if (dec.localSplit) // S7: the static rows the same way, once the cull's adds on them have landed
     {
@@ -986,7 +983,8 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
             scene.Atlas().RecordTessyAtlasCull(scene, renderer, cl, dec, 1u);
             renderer->UAVBarrier(cl, staticArgs_.buffer.Get());
         }
-        scene.RecordLocalArgsCompact(renderer, cl, dec.localViews, /*staticRows=*/true);
+        scene.Draws().RecordLocalArgsCompact(renderer, cl, dec.localViews, /*staticRows=*/true, scene.VirtualGroupCount(),
+                                             scene.GroupLodMegaSrv(), cullUav_.data());
     }
     if (dec.tessyAtlas || dec.tessyView || dec.tessyGBuffer)
     {
@@ -1076,7 +1074,7 @@ ShadowCull::DirectionalCullDecisions ShadowCull::PrepareDirectionalCullPass(GpuS
     // the atlas mesh shader -- the cascade atlas has the local atlases' PSO state (D16, LESS_EQUAL, S6's bias). No
     // validation-frame gate: the readback compares the MAIN cull's rows, before this pass rewrites them.
     {
-        Material* const sunMat = scene.Draws().MaskedShadowsActive() ? scene.draws_.tessyAtlasMeshMaskedMat_.get() : scene.draws_.tessyAtlasMeshMat_.get();
+        Material* const sunMat = scene.Draws().TessyAtlasMeshMaterial();
         const bool pso = (scene.tessyAtlas_.tessyCameraCullMat_ || scene.tessyAtlas_.tessyAtlasCullMat_) && sunMat && sunMat->GetPipelineState();
         // tessy.lod turns the partitions' clusters on for itself, as it does the camera's: the cut reaches the shadow only
         // through them.

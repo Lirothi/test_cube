@@ -9,6 +9,7 @@
 #include <array>
 #include <cstdint>
 #include <memory>
+#include <mutex>
 #include <d3d12.h>
 #include <wrl/client.h>
 
@@ -84,7 +85,8 @@ public:
     const char* tessySunLogged_ = nullptr;
     const char* tessyViewLogged_ = nullptr;
     const char* tessyViewVerdict_ = "off";              // the cluster view's verdict, for Developer Controls
-    std::uint64_t tessyAtlasTableFrame_ = ~0ull;        // the draw table, staged once a frame (drawTablesMutex_)
+    std::uint64_t tessyAtlasTableFrame_ = ~0ull;        // the draw table, staged once a frame (drawTableMutex_)
+    std::mutex drawTableMutex_; // R19.7: the views stage it on workers in parallel (was IndirectShadowDraws' mutex)
     D3D12_GPU_DESCRIPTOR_HANDLE tessyAtlasTable_{};
     // The counters of frame N - kFrameCount: [0] [1] [2] the row sets' claimed records, [3] views that did not fit, [4]
     // clusters tested, ... [8..11] the SDSM rows' (logged every 5 s while a cluster row set runs).

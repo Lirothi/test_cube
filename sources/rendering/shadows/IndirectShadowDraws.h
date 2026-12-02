@@ -3,8 +3,9 @@
 // Architecture plan R19.4 (12.0, p. 6): the shadow draws as a type of their own, out of ShadowGpuData (R19.0's table:
 // indirectShadow*Mat_, groupMask*, masked*, drawTable*, localCompact*...) -- the draw PSOs, the per-group mask and the
 // masked albedos, the once-a-frame draw tables, the frame's compaction / split / atlas decisions, the per-virtual-group
-// caster counts -- and the methods that need only them. The state stays open (`draws_.x_`) while the culls that decide
-// it and the draws that bind the GPU scene (PrepareCullPass, RecordIndirectShadowDraws) are GpuScene's (R19.5, R19.6).
+// caster counts -- and the methods that need only them. R19.7: the draws themselves too (RecordIndirectShadowDraws, its
+// gates), and the state is private -- the rebuild hands the masks in and the cull its frame's decisions through the
+// methods below.
 
 #include <array>
 #include <cstdint>
@@ -62,8 +63,70 @@ public:
                                 std::uint32_t numVirtualGroups, D3D12_CPU_DESCRIPTOR_HANDLE groupLodMegaSrv,
                                 const D3D12_CPU_DESCRIPTOR_HANDLE* cullUav);
 
+    // R19.7: the shader resources, once with the GPU scene's (the args compaction, the indirect depth PSOs and their
+    // twins, the atlas clusters' mesh shaders). False when the plain indirect PSO failed.
+    bool CreateShaders(Renderer* renderer);
+    // R19.7: the scene's rebuild hands the per-group mask in: cleared, one group at a time (the group's first object's
+    // MaterialData; true = masked past kMaxMaskedGroups, so it casts solid on the table path), then sized to every
+    // mesh group (the rest opaque) and uploaded to region 0.
+    void BeginGroupMasks();
+    bool AddGroupMask(const MaterialData* md);
+    void FinishGroupMasks(Renderer* renderer, std::uint32_t numMeshGroups);
+    // A level unload: the staged tables, the masks, the MaterialData-owned handles (the GPU ring stays).
+    void Reset();
+    void InvalidateDrawTables() { ++drawTablesGeneration_; } // a rebuild replaced what the staged tables name
+    // S3.6: this frame's casters per virtual group (the scene's caster -> real group and LOD tables); 0 skips a draw.
+    void CountVgCasters(const std::vector<std::uint32_t>& casterGroup, const std::vector<std::uint32_t>& casterLod,
+                        std::uint32_t casters, std::uint32_t meshGroups, std::uint32_t virtualGroups);
+    std::uint32_t VgCasterCount(std::uint32_t vg) const { return vg < vgCasterCount_.size() ? vgCasterCount_[vg] : 0u; }
+    // The cull's decisions for the frame (PrepareCullPass, the main thread; the draws read them on workers): S6a's
+    // compaction and its views, S7's static rows, Tessy N4's atlas clusters. A frame the cull skips has none.
+    void ResetCullFrame() { localCompactFrame_ = false; localCompactViews_ = 0; localSplitFrame_ = false; }
+    void SetLocalFrame(bool compact, std::uint32_t views, bool split)
+    {
+        localCompactFrame_ = compact;
+        localCompactViews_ = views;
+        localSplitFrame_ = split;
+    }
+    void SetTessyAtlasFrame(bool on) { tessyAtlasFrame_ = on; }
+    bool LocalCompactReady() const;           // the compaction kernel built
+    Material* TessyAtlasMeshMaterial() const; // TESSY_ATLAS_MS, the masked twin when masked shadows are on
+
     static constexpr std::uint32_t kMaxMaskedGroups = 16; // matches gMaskAlbedo[16] in shadow_indirect_csm.hlsl
 
+    // R19.7: the binders, moved from GpuScene (they read the scene through `scene`).
+    // S15: the gate the mode's passes ask. SDSM draws with the LEGACY atlas PSOs.
+    bool SdsmDrawReady(const GpuScene& scene) const;
+    // Step 6: true when the indirect shadow draw path can run (PSO + buffers + group meshes
+    // ready, casters present). The shadow passes gate the ExecuteIndirect path on this.
+    bool IndirectDrawReady(const GpuScene& scene) const;
+    // Step 6: record the indirect depth-only shadow draws for ONE shadow view slot into the
+    // currently-bound depth target (the caller set the viewport via Bind*ShadowTarget). Binds
+    // the indirect PSO + instance SRV (t0) + visible-list per-instance vertex stream (slot 1) +
+    // b1 viewCB, then one ExecuteIndirect per mesh-group (empty groups draw 0 instances).
+    // `viewSlot` indexes the args/frustum layout (cascade i | 4+spot | 12+point-face). Returns
+    // false (drew nothing) if not ready. Thread-safe for the parallel per-view shadow CLs.
+    // S5b: `passB` draws the post cull's args/list (cascade rows only) instead of the main cull's.
+    // S15 needs no parameter here: an SDSM partition IS a view slot (its atlas tile and its args
+    // row carry the same index a cascade's do), and its projection arrives as `viewCB` like any
+    // other -- from a GPU-written block rather than a CPU upload, which this function cannot tell
+    // apart and does not need to.
+    // Local-light plan S7: `staticRows` draws a local view's STATIC casters (the cull's split rows, LocalSplitFrame());
+    // the default rows then hold only the movable ones. Off a split frame the default rows hold everything.
+    // Plan S4: `linearDepth` binds the atlas PSO's linear-depth twin (Material::LinearDepthVariant) -- a spot or point-face
+    // view whose viewCB BuildSpotShadowViewCB / BuildPointShadowViewCB built for it.
+    bool RecordIndirectShadowDraws(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                   std::uint32_t viewSlot, D3D12_GPU_VIRTUAL_ADDRESS viewCB, bool passB = false,
+                                   bool staticRows = false, bool linearDepth = false);
+    // R19.7: what GpuScene forwarded here (its readouts and the frame's switches), moved verbatim.
+    // S7: this frame the cull put the local views' static casters into their own rows (decided by PrepareCullPass on
+    // the main thread: the cache on, S6a's compaction on, not the validation-readback frame).
+    bool LocalSplitFrame() const { return localSplitFrame_; }
+    D3D12_CPU_DESCRIPTOR_HANDLE GroupMaskSrv() const { return groupMask_.Srv(groupMaskRegion_); }
+    const std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kMaxMaskedGroups>& MaskedAlbedoSrvs() const { return maskedAlbedoSrvs_; }
+    std::uint32_t MaskedAlbedoCount() const { return maskedAlbedoCount_; }
+
+private:
     std::vector<std::uint32_t> vgCasterCount_;  // per virtual group, this frame (0 => skip the draw)
     std::shared_ptr<Material> localCompactMat_;   // shadow_args_compact_cs.hlsl
     bool localCompactFrame_ = false;
@@ -113,35 +176,4 @@ public:
     std::vector<const MaterialData*> groupMaskMd_;
     std::uint32_t maskedGroupCount_ = 0; // every masked group, cap or not
     UINT groupMaskRegion_ = 0;
-    // R19.7: the binders, moved from GpuScene (they read the scene through `scene`).
-    // S15: the gate the mode's passes ask. SDSM draws with the LEGACY atlas PSOs.
-    bool SdsmDrawReady(const GpuScene& scene) const;
-    // Step 6: true when the indirect shadow draw path can run (PSO + buffers + group meshes
-    // ready, casters present). The shadow passes gate the ExecuteIndirect path on this.
-    bool IndirectDrawReady(const GpuScene& scene) const;
-    // Step 6: record the indirect depth-only shadow draws for ONE shadow view slot into the
-    // currently-bound depth target (the caller set the viewport via Bind*ShadowTarget). Binds
-    // the indirect PSO + instance SRV (t0) + visible-list per-instance vertex stream (slot 1) +
-    // b1 viewCB, then one ExecuteIndirect per mesh-group (empty groups draw 0 instances).
-    // `viewSlot` indexes the args/frustum layout (cascade i | 4+spot | 12+point-face). Returns
-    // false (drew nothing) if not ready. Thread-safe for the parallel per-view shadow CLs.
-    // S5b: `passB` draws the post cull's args/list (cascade rows only) instead of the main cull's.
-    // S15 needs no parameter here: an SDSM partition IS a view slot (its atlas tile and its args
-    // row carry the same index a cascade's do), and its projection arrives as `viewCB` like any
-    // other -- from a GPU-written block rather than a CPU upload, which this function cannot tell
-    // apart and does not need to.
-    // Local-light plan S7: `staticRows` draws a local view's STATIC casters (the cull's split rows, LocalSplitFrame());
-    // the default rows then hold only the movable ones. Off a split frame the default rows hold everything.
-    // Plan S4: `linearDepth` binds the atlas PSO's linear-depth twin (Material::LinearDepthVariant) -- a spot or point-face
-    // view whose viewCB BuildSpotShadowViewCB / BuildPointShadowViewCB built for it.
-    bool RecordIndirectShadowDraws(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
-                                   std::uint32_t viewSlot, D3D12_GPU_VIRTUAL_ADDRESS viewCB, bool passB = false,
-                                   bool staticRows = false, bool linearDepth = false);
-    // R19.7: what GpuScene forwarded here (its readouts and the frame's switches), moved verbatim.
-    // S7: this frame the cull put the local views' static casters into their own rows (decided by PrepareCullPass on
-    // the main thread: the cache on, S6a's compaction on, not the validation-readback frame).
-    bool LocalSplitFrame() const { return localSplitFrame_; }
-    D3D12_CPU_DESCRIPTOR_HANDLE GroupMaskSrv() const { return groupMask_.Srv(groupMaskRegion_); }
-    const std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kMaxMaskedGroups>& MaskedAlbedoSrvs() const { return maskedAlbedoSrvs_; }
-    std::uint32_t MaskedAlbedoCount() const { return maskedAlbedoCount_; }
 };

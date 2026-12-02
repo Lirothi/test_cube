@@ -351,18 +351,7 @@ void GpuScene::RefreshVirtualGroups(Renderer* renderer)
     const UINT f = renderer->GetCurrentFrameIndex();
     if (f >= render::kFrameCount) { return; }
 
-    draws_.vgCasterCount_.assign(numVirtualGroups_, 0u);
-    const std::uint32_t n = std::min<std::uint32_t>(count_,
-        static_cast<std::uint32_t>(std::min(casterGroupCpu_.size(), casterLod_.size())));
-    for (std::uint32_t c = 0; c < n; ++c)
-    {
-        const std::uint32_t g = casterGroupCpu_[c];
-        if (g >= numMeshGroups_) { continue; }
-        const std::uint32_t lod = casterLod_[c] & render::kCasterLodMask;
-        const std::uint32_t vg = g * render::kMaxShadowLods +
-            (lod < render::kMaxShadowLods ? lod : render::kMaxShadowLods - 1u);
-        ++draws_.vgCasterCount_[vg];
-    }
+    draws_.CountVgCasters(casterGroupCpu_, casterLod_, count_, numMeshGroups_, numVirtualGroups_); // R19.7
 
     if (!EnsureRing(renderer, perGroupVg_, numVirtualGroups_, 4 * sizeof(std::uint32_t),
                     L"ShadowGpuData.PerGroupVg"))
@@ -382,8 +371,8 @@ void GpuScene::RefreshVirtualGroups(Renderer* renderer)
         dst[vg * 4 + 0] = base;
         dst[vg * 4 + 1] = count;
         dst[vg * 4 + 2] = start;
-        dst[vg * 4 + 3] = draws_.vgCasterCount_[vg];
-        base += draws_.vgCasterCount_[vg];
+        dst[vg * 4 + 3] = draws_.VgCasterCount(vg);
+        base += draws_.VgCasterCount(vg);
     }
 
     // S4: the camera's buckets -- eligible, unskipped casters; a crossfading one in its own tier
@@ -392,6 +381,9 @@ void GpuScene::RefreshVirtualGroups(Renderer* renderer)
     camGbuf_.vgCamCount_.assign(numVirtualGroups_, 0u);
     camGbuf_.camListCount_ = 0;
     if (!camGbuf_.gbufferIndirectFrame_) { return; }
+    // The casters the shadow buckets walked (IndirectShadowDraws::CountVgCasters, R19.7), the same bound.
+    const std::uint32_t n = std::min<std::uint32_t>(count_,
+        static_cast<std::uint32_t>(std::min(casterGroupCpu_.size(), casterLod_.size())));
     const std::uint32_t nc = std::min<std::uint32_t>(n, static_cast<std::uint32_t>(std::min(casterCamCpu_.size(), casterFadeCpu_.size())));
     for (std::uint32_t c = 0; c < nc; ++c)
     {
@@ -597,7 +589,7 @@ void GpuScene::Rebuild(Renderer* renderer,
     const std::vector<std::unique_ptr<RenderableObjectBase>>& objects, bool sameGeometry)
 {
     if (!renderer) { return; }
-    ++draws_.drawTablesGeneration_; // the shadow views' staged tables name what this replaces
+    draws_.InvalidateDrawTables(); // the shadow views' staged tables name what this replaces
     // Scoped because a rebuild is never just its own cost: it resizes casterLod_, which reads as a
     // LOD change, which sets VSM forceAll -- a full page-pool re-render. In a trace that lands in
     // Pass_VsmPageRender, nowhere near here, so without this scope the cause is invisible.
@@ -730,12 +722,7 @@ void GpuScene::CollectStaticCasters_(const std::vector<std::unique_ptr<Renderabl
     // C2: per-group shadow-mask table, filled when a mesh is FIRST seen — the first object using
     // a (mesh, slot) defines the group's mask (an object overriding a shared mesh's slot keeps
     // the first object's shadow mask; same shared-mesh semantics as the mega buffer / RT BLAS).
-    std::vector<DirectX::XMUINT2>& groupMaskCpu = draws_.groupMaskCpu_; // per group: {albedo slot (~0 = opaque), asuint(cutoff)}
-    groupMaskCpu.clear();
-    draws_.groupMaskMd_.clear(); // A6: the masked groups' MaterialData, for the per-frame bindless refresh
-    draws_.maskedGroupCount_ = 0;
-    draws_.maskedAlbedoSrvs_.fill({});
-    draws_.maskedAlbedoCount_ = 0;
+    draws_.BeginGroupMasks(); // R19.7: the draws' per-group mask table, one group at a time below
     hasWindCasters_ = false; // W5: recomputed below over the static set + the folded GI objects
     windSpeedK_ = 0.0f;
     windOffsetK_ = 0.0f;
@@ -772,30 +759,8 @@ void GpuScene::CollectStaticCasters_(const std::vector<std::unique_ptr<Renderabl
                     }
                     cs.groupGbuf.push_back(gg);
                 }
-                DirectX::XMUINT2 gm{ 0xFFFFFFFFu, 0u };
-                const MaterialData* md = gb ? gb->GetMaterialDataForSlot(s) : nullptr;
-                const MaterialData* maskMd = nullptr;
-                if (md && md->alphaMask && md->hasAlbedo)
-                {
-                    // A6: the bindless masked PSO reads the albedo by heap index, refreshed per
-                    // frame from maskMd (RefreshGroupMaskForFrame) -- no cap. The table PSO keeps
-                    // the 16-slot cap below.
-                    maskMd = md;
-                    ++draws_.maskedGroupCount_;
-                    const float cutoff = md->ShadowAlphaCutoff(); // a glass split's is raised: dithered glass texels
-                    std::memcpy(&gm.y, &cutoff, sizeof(gm.y));
-                    if (draws_.maskedAlbedoCount_ < kMaxMaskedGroups)
-                    {
-                        draws_.maskedAlbedoSrvs_[draws_.maskedAlbedoCount_] = md->albedo.GetSRVCPU();
-                        gm.x = draws_.maskedAlbedoCount_++;
-                    }
-                    else
-                    {
-                        cs.maskedOverflow = true; // over the t3 table cap -> this group casts solid
-                    }
-                }
-                groupMaskCpu.push_back(gm);
-                draws_.groupMaskMd_.push_back(maskMd);
+                // C2: the group's shadow mask (IndirectShadowDraws::AddGroupMask, R19.7): true = masked past the table cap.
+                if (draws_.AddGroupMask(gb ? gb->GetMaterialDataForSlot(s) : nullptr)) { cs.maskedOverflow = true; }
             }
             nextGroup += static_cast<std::uint32_t>(slots);
         }
@@ -942,7 +907,6 @@ void GpuScene::FoldGiCasters_(const std::vector<std::unique_ptr<RenderableObject
 // per-(group, LOD) ranges, the static cull inputs' uploads, the mask table.
 void GpuScene::BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterSet& cs)
 {
-    std::vector<DirectX::XMUINT2>& groupMaskCpu = draws_.groupMaskCpu_; // per group: {albedo slot (~0 = opaque), asuint(cutoff)}
     // (3) group id -> Mesh*: static groups from the first-seen map (B3: a mesh's submesh groups
     // are contiguous and all map to it), then one per folded GI object.
     groupMesh_.assign(numMeshGroups_, nullptr);
@@ -1172,23 +1136,14 @@ void GpuScene::BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterS
         }
     }
 
-    // C2: per-group shadow-mask table (uint2; region 0, static like perGroup_). GI groups (and
-    // any group past the static set) are opaque.
-    groupMaskCpu.resize(numMeshGroups_, DirectX::XMUINT2{ 0xFFFFFFFFu, 0u });
-    draws_.groupMaskMd_.resize(numMeshGroups_, nullptr);
-    draws_.hasMaskedGroups_ = draws_.maskedGroupCount_ > 0;
     BuildGBufferCommandOrder_(); // A6: groupGbuf_ and groupMesh_ are final here
     if (cs.maskedOverflow)
     {
         LOG_WARNING(logging::LogCategory::RenderShadow,
                     "masked shadow groups exceed the albedo table cap; excess groups cast solid shadows on the table path (the bindless path has no cap)");
     }
-    draws_.groupMaskRegion_ = 0;
-    if (EnsureRing(renderer, draws_.groupMask_, std::max<size_t>(numMeshGroups_, 1), sizeof(DirectX::XMUINT2), L"ShadowGpuData.GroupMask") &&
-        numMeshGroups_ > 0)
-    {
-        std::memcpy(draws_.groupMask_.Region(0), groupMaskCpu.data(), numMeshGroups_ * sizeof(DirectX::XMUINT2));
-    }
+    // C2: the per-group shadow-mask table (IndirectShadowDraws::FinishGroupMasks, R19.7).
+    draws_.FinishGroupMasks(renderer, numMeshGroups_);
 }
 
 // R19.6b: Rebuild's mega-buffer layout stage (body unchanged). `staticGroups`: the groups below it are static (all LODs).
@@ -1799,19 +1754,6 @@ void GpuScene::EnsureShaderResources(Renderer* renderer)
             camGbuf_.gbufferCmdExpandMat_.reset();
         }
     }
-    // Local-light plan S6a: the atlas local views' args compaction. Optional -- without it a view keeps one
-    // ExecuteIndirect per mesh group.
-    {
-        Material::ComputeDesc cd{};
-        cd.shaderFile = L"shaders/shadow_args_compact_cs.hlsl";
-        cd.csEntry = "CSMain";
-        draws_.localCompactMat_ = mm->GetOrCreateCompute(renderer, cd);
-        if (!draws_.localCompactMat_ || !draws_.localCompactMat_->GetPipelineState())
-        {
-            LOG_ERROR(logging::LogCategory::RenderShadow, "shadow_args_compact_cs.hlsl did not build a PSO; local-light views keep one ExecuteIndirect per group");
-            draws_.localCompactMat_.reset();
-        }
-    }
     // Step 4 (GI→VSM): the GI-scatter compute that folds each GPU-instanced object's per-instance
     // transforms into the unified caster buffers. Optional — a failure just leaves GI on the CPU tail.
     {
@@ -1820,257 +1762,84 @@ void GpuScene::EnsureShaderResources(Renderer* renderer)
         cd.csEntry = "CSMain";
         cull_.giScatterMat_ = mm->GetOrCreateCompute(renderer, cd);
     }
-    // Step 5: the indirect depth-only shadow PSO. Depth-only (numRT 0, D16, LESS_EQUAL) mirroring
-    // ConfigureShadowPipeline; the PosOnly_InstCasterId layout binds the mesh vertex stream (slot
-    // 0) + the visible-list caster-id stream (slot 1, per-instance). Compiled now; drawn in Step 6.
+    // R19.7: the draws' PSOs are IndirectShadowDraws::CreateShaders' (the args compaction, the indirect depth PSOs and
+    // their twins, the atlas clusters' mesh shaders); false = the plain indirect PSO failed.
+    const bool drawOk = draws_.CreateShaders(renderer);
+    {
+        Material::ComputeDesc cd{};
+        cd.shaderFile = L"shaders/tessy_atlas_cull_cs.hlsl";
+        cd.csEntry = "CSMain";
+        tessyAtlas_.tessyAtlasCullMat_ = mm->GetOrCreateCompute(renderer, cd);
+        if (!tessyAtlas_.tessyAtlasCullMat_ || !tessyAtlas_.tessyAtlasCullMat_->GetPipelineState())
+        {
+            LOG_ERROR(logging::LogCategory::RenderShadow, "tessy_atlas_cull_cs.hlsl did not build a PSO (tessy.atlas off)");
+            tessyAtlas_.tessyAtlasCullMat_.reset();
+        }
+        // The camera row's twin: a handful of groups (the G-buffer's PSO runs), thousands of tests each.
+        cd.defines.emplace_back("TESSY_CULL_THREADS", "1024");
+        tessyAtlas_.tessyCameraCullMat_ = mm->GetOrCreateCompute(renderer, cd);
+        if (!tessyAtlas_.tessyCameraCullMat_ || !tessyAtlas_.tessyCameraCullMat_->GetPipelineState())
+        {
+            LOG_WARNING(logging::LogCategory::RenderShadow, "tessy_atlas_cull_cs.hlsl (1024 threads) did not build a PSO: the camera row takes the 256-thread kernel");
+            tessyAtlas_.tessyCameraCullMat_.reset();
+        }
+        // N5: the camera clusters' post pass (the two-pass HZB occlusion's retest).
+        Material::ComputeDesc pd{};
+        pd.shaderFile = L"shaders/tessy_camera_post_cs.hlsl";
+        pd.csEntry = "CSMain";
+        camGbuf_.tessyCameraPostMat_ = mm->GetOrCreateCompute(renderer, pd);
+        if (!camGbuf_.tessyCameraPostMat_ || !camGbuf_.tessyCameraPostMat_->GetPipelineState())
+        {
+            LOG_ERROR(logging::LogCategory::RenderShadow, "tessy_camera_post_cs.hlsl did not build a PSO (the camera clusters skip the HZB test)");
+            camGbuf_.tessyCameraPostMat_.reset();
+        }
+    }
+    // Tessy's cluster view: the TESSY_VIEW mesh shader -- the state the shadow PSOs' desc carried when it was made
+    // after them (R19.7: they are IndirectShadowDraws' now): shadow_indirect_csm.hlsl, MSMain, no input layout.
+    if (renderer->RhiDevice().SupportsMeshShaders())
     {
         Material::GraphicsDesc gd{};
         gd.shaderFile = L"shaders/shadow_indirect_csm.hlsl";
-        gd.vsEntry = "VSMain";
-        gd.psEntry = "PSMain";
-        // S6: the two ATLAS PSOs (Legacy CSM cascades, spot, point) carry the vertex normal and
-        // the SHADOW_DEPTH_BIAS permutation. The four VSM PSOs below deliberately do not -- each
-        // starts from a gd.defines.clear() and the position-only layout, so the VSM page render
-        // fetches position alone and this step costs it nothing at all.
-        gd.defines.emplace_back("SHADOW_DEPTH_BIAS", "1");
-        gd.inputLayoutKey = "PosNrm_InstCasterId";
-        gd.topologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
-        gd.numRT = 0;
-        gd.dsvFormat = DXGI_FORMAT_D16_UNORM;
-        gd.depth.DepthEnable = TRUE;
-        gd.depth.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
-        gd.depth.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
-        gd.raster.CullMode = D3D12_CULL_MODE_BACK;
-        gd.blend.RenderTarget[0].BlendEnable = FALSE;
-        draws_.indirectShadowMat_ = mm->GetOrCreateGraphics(renderer, gd);
-        // Plan S4: both atlas PSOs get the local views' linear-depth twin (the spot / point passes pick it per view).
-        if (draws_.indirectShadowMat_ && draws_.indirectShadowMat_->GetPipelineState())
-        {
-            mm->LinkLinearDepthVariant(renderer, *draws_.indirectShadowMat_);
-        }
-
-        // C2: the SHADOW_MASKED variant — selected by IndirectShadowMaterial() whenever the
-        // caster set contains alpha-masked groups (opaque groups early-out in its PS, so ONE
-        // PSO serves the whole set and the single-ExecuteIndirect structure stays). CULL_NONE:
-        // masked foliage is authored double-sided, and depth-only backface culling would drop
-        // casters. Failure is non-fatal — masked groups just cast solid shadows.
-        gd.inputLayoutKey = "PosNrmUV_InstCasterId";
-        gd.defines.emplace_back("SHADOW_MASKED", "1");
-        gd.raster.CullMode = D3D12_CULL_MODE_NONE;
-        draws_.indirectShadowMaskedMat_ = mm->GetOrCreateGraphics(renderer, gd);
-        if (!draws_.indirectShadowMaskedMat_ || !draws_.indirectShadowMaskedMat_->GetPipelineState())
-        {
-            LOG_ERROR(logging::LogCategory::RenderShadow, "masked indirect shadow PSO FAILED (masked casters cast solid shadows)");
-            draws_.indirectShadowMaskedMat_.reset();
-        }
-        else
-        {
-            mm->LinkLinearDepthVariant(renderer, *draws_.indirectShadowMaskedMat_); // plan S4
-        }
-
-        // Pool-format twins of the two PSOs above, for the VSM per-page LOOP fallback: same shader,
-        // same state, but the POOL's D32_FLOAT depth format (the Legacy atlases stay D16, and one
-        // PSO cannot serve two DSV formats). Optional like the masked variant — a failure only
-        // costs the loop fallback, which the single-draw path already covers.
-        gd.dsvFormat = DXGI_FORMAT_D32_FLOAT;
-        gd.defines.clear();
-        gd.inputLayoutKey = "PosOnly_InstCasterId";
-        gd.raster.CullMode = D3D12_CULL_MODE_BACK;
-        draws_.indirectShadowPoolMat_ = mm->GetOrCreateGraphics(renderer, gd);
-        if (!draws_.indirectShadowPoolMat_ || !draws_.indirectShadowPoolMat_->GetPipelineState())
-        {
-            LOG_ERROR(logging::LogCategory::RenderShadow, "pool-format indirect shadow PSO FAILED (per-page loop fallback off)");
-            draws_.indirectShadowPoolMat_.reset();
-        }
-        gd.defines.emplace_back("SHADOW_MASKED", "1");
-        gd.inputLayoutKey = "PosUV_InstCasterId";
-        gd.raster.CullMode = D3D12_CULL_MODE_NONE;
-        draws_.indirectShadowPoolMaskedMat_ = mm->GetOrCreateGraphics(renderer, gd);
-        if (!draws_.indirectShadowPoolMaskedMat_ || !draws_.indirectShadowPoolMaskedMat_->GetPipelineState())
-        {
-            LOG_ERROR(logging::LogCategory::RenderShadow, "pool-format masked indirect shadow PSO FAILED (per-page loop fallback off)");
-            draws_.indirectShadowPoolMaskedMat_.reset();
-        }
-
-        // Single-draw page render: the VSM_PAGE permutations, used only by the VSM per-page pass.
-        // Identical pipeline state to the pool pair above (D32 — they also draw into the pool) — the
-        // whole difference lives in the shader (page index unpacked from the caster id, projection +
-        // wind read from an SRV instead of the b1 root CBV, page borders emitted as SV_ClipDistance
-        // instead of a per-page scissor), so the input layouts are unchanged: the same uint arrives
-        // in CASTERID, only reinterpreted. Optional — on failure IndirectShadowPageMaterial()
-        // returns null and RecordPageRender stays on the per-page loop, so shadows remain correct
-        // either way.
-        gd.defines.clear();
-        gd.defines.emplace_back("VSM_PAGE", "1");
-        gd.inputLayoutKey = "PosOnly_InstCasterId";
-        gd.raster.CullMode = D3D12_CULL_MODE_BACK;
-        draws_.indirectShadowPageMat_ = mm->GetOrCreateGraphics(renderer, gd);
-        if (!draws_.indirectShadowPageMat_ || !draws_.indirectShadowPageMat_->GetPipelineState())
-        {
-            LOG_ERROR(logging::LogCategory::RenderShadow, "VSM_PAGE indirect shadow PSO FAILED (single-draw page render off)");
-            draws_.indirectShadowPageMat_.reset();
-        }
-
-        gd.defines.emplace_back("SHADOW_MASKED", "1");
-        gd.inputLayoutKey = "PosUV_InstCasterId";
-        gd.raster.CullMode = D3D12_CULL_MODE_NONE; // double-sided foliage, as above
-        draws_.indirectShadowPageMaskedMat_ = mm->GetOrCreateGraphics(renderer, gd);
-        if (!draws_.indirectShadowPageMaskedMat_ || !draws_.indirectShadowPageMaskedMat_->GetPipelineState())
-        {
-            LOG_ERROR(logging::LogCategory::RenderShadow, "VSM_PAGE masked indirect shadow PSO FAILED (single-draw page render off)");
-            draws_.indirectShadowPageMaskedMat_.reset();
-        }
-
-        // Tessy N3: the cluster twins -- the page PSOs' state, no input layout (the VS reads the mega buffers by
-        // SV_VertexID / SV_InstanceID). Optional: without them every caster stays on the classic page draw.
-        gd.defines.clear();
-        gd.defines.emplace_back("VSM_TESSY", "1");
+        gd.msEntry = "MSMain";
         gd.inputLayoutKey = "";
+        // The cluster view (tessy::g_debugView): the same mesh shader in colour over the lit frame -- the scene colour
+        // and the deferred depth (reversed-Z: GREATER_EQUAL, read only), nudged toward the camera by the slope so the
+        // very triangles the G-buffer drew pass the test; no shadow bias, no linear depth.
+        gd.defines.clear();
+        gd.defines.emplace_back("TESSY_ATLAS_MS", "1");
+        gd.defines.emplace_back("TESSY_VIEW", "1");
+        gd.numRT = 1;
+        gd.rtvFormats[0] = renderer->GetSceneColorFormat();
+        gd.dsvFormat = render::kDeferredDepthFormat;
+        gd.depth.DepthEnable = TRUE;
+        gd.depth.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
+        gd.depth.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
         gd.raster.CullMode = D3D12_CULL_MODE_BACK;
-        draws_.indirectShadowTessyMat_ = mm->GetOrCreateGraphics(renderer, gd);
-        if (!draws_.indirectShadowTessyMat_ || !draws_.indirectShadowTessyMat_->GetPipelineState())
+        gd.raster.DepthBias = 16;
+        gd.raster.SlopeScaledDepthBias = 1.0f;
+        tessyAtlas_.tessyViewMat_ = mm->GetOrCreateGraphics(renderer, gd);
+        if (!tessyAtlas_.tessyViewMat_ || !tessyAtlas_.tessyViewMat_->GetPipelineState())
         {
-            LOG_ERROR(logging::LogCategory::RenderShadow, "VSM_TESSY indirect shadow PSO FAILED (tessy.vsm off)");
-            draws_.indirectShadowTessyMat_.reset();
+            LOG_ERROR(logging::LogCategory::RenderShadow, "TESSY_VIEW mesh shader PSO FAILED (no cluster view)");
+            tessyAtlas_.tessyViewMat_.reset();
         }
         gd.defines.emplace_back("SHADOW_MASKED", "1");
-        gd.raster.CullMode = D3D12_CULL_MODE_NONE; // double-sided foliage, as above
-        draws_.indirectShadowTessyMaskedMat_ = mm->GetOrCreateGraphics(renderer, gd);
-        if (!draws_.indirectShadowTessyMaskedMat_ || !draws_.indirectShadowTessyMaskedMat_->GetPipelineState())
+        gd.raster.CullMode = D3D12_CULL_MODE_NONE;
+        tessyAtlas_.tessyViewMaskedMat_ = mm->GetOrCreateGraphics(renderer, gd);
+        if (!tessyAtlas_.tessyViewMaskedMat_ || !tessyAtlas_.tessyViewMaskedMat_->GetPipelineState())
         {
-            LOG_ERROR(logging::LogCategory::RenderShadow, "VSM_TESSY masked indirect shadow PSO FAILED (tessy.vsm off)");
-            draws_.indirectShadowTessyMaskedMat_.reset();
-        }
-
-        // Tessy N6: the mesh shader twins of the two above (MSMain, the same state, the same table). Only with a
-        // mesh shader tier; without them `tessy.raster` 1 draws through the VS path.
-        if (renderer->RhiDevice().SupportsMeshShaders())
-        {
-            gd.defines.clear();
-            gd.defines.emplace_back("VSM_TESSY", "1");
-            gd.defines.emplace_back("VSM_TESSY_MS", "1");
-            gd.msEntry = "MSMain";
-            gd.raster.CullMode = D3D12_CULL_MODE_BACK;
-            draws_.indirectShadowTessyMeshMat_ = mm->GetOrCreateGraphics(renderer, gd);
-            if (!draws_.indirectShadowTessyMeshMat_ || !draws_.indirectShadowTessyMeshMat_->GetPipelineState())
-            {
-                LOG_ERROR(logging::LogCategory::RenderShadow, "VSM_TESSY_MS mesh shader PSO FAILED (tessy.raster draws through the VS)");
-                draws_.indirectShadowTessyMeshMat_.reset();
-            }
-            gd.defines.emplace_back("SHADOW_MASKED", "1");
-            gd.raster.CullMode = D3D12_CULL_MODE_NONE;
-            draws_.indirectShadowTessyMeshMaskedMat_ = mm->GetOrCreateGraphics(renderer, gd);
-            if (!draws_.indirectShadowTessyMeshMaskedMat_ || !draws_.indirectShadowTessyMeshMaskedMat_->GetPipelineState())
-            {
-                LOG_ERROR(logging::LogCategory::RenderShadow, "VSM_TESSY_MS masked mesh shader PSO FAILED (tessy.raster draws through the VS)");
-                draws_.indirectShadowTessyMeshMaskedMat_.reset();
-            }
-            gd.msEntry = nullptr;
-        }
-
-        // Tessy N4: the atlas twins -- the ATLAS PSOs' state (D16, LESS_EQUAL, the S6 bias, the S4 linear-depth twins),
-        // drawn by a mesh shader. Only with a mesh shader tier: without them the atlas views stay classic.
-        {
-            Material::ComputeDesc cd{};
-            cd.shaderFile = L"shaders/tessy_atlas_cull_cs.hlsl";
-            cd.csEntry = "CSMain";
-            tessyAtlas_.tessyAtlasCullMat_ = mm->GetOrCreateCompute(renderer, cd);
-            if (!tessyAtlas_.tessyAtlasCullMat_ || !tessyAtlas_.tessyAtlasCullMat_->GetPipelineState())
-            {
-                LOG_ERROR(logging::LogCategory::RenderShadow, "tessy_atlas_cull_cs.hlsl did not build a PSO (tessy.atlas off)");
-                tessyAtlas_.tessyAtlasCullMat_.reset();
-            }
-            // The camera row's twin: a handful of groups (the G-buffer's PSO runs), thousands of tests each.
-            cd.defines.emplace_back("TESSY_CULL_THREADS", "1024");
-            tessyAtlas_.tessyCameraCullMat_ = mm->GetOrCreateCompute(renderer, cd);
-            if (!tessyAtlas_.tessyCameraCullMat_ || !tessyAtlas_.tessyCameraCullMat_->GetPipelineState())
-            {
-                LOG_WARNING(logging::LogCategory::RenderShadow, "tessy_atlas_cull_cs.hlsl (1024 threads) did not build a PSO: the camera row takes the 256-thread kernel");
-                tessyAtlas_.tessyCameraCullMat_.reset();
-            }
-            // N5: the camera clusters' post pass (the two-pass HZB occlusion's retest).
-            Material::ComputeDesc pd{};
-            pd.shaderFile = L"shaders/tessy_camera_post_cs.hlsl";
-            pd.csEntry = "CSMain";
-            camGbuf_.tessyCameraPostMat_ = mm->GetOrCreateCompute(renderer, pd);
-            if (!camGbuf_.tessyCameraPostMat_ || !camGbuf_.tessyCameraPostMat_->GetPipelineState())
-            {
-                LOG_ERROR(logging::LogCategory::RenderShadow, "tessy_camera_post_cs.hlsl did not build a PSO (the camera clusters skip the HZB test)");
-                camGbuf_.tessyCameraPostMat_.reset();
-            }
-        }
-        if (renderer->RhiDevice().SupportsMeshShaders())
-        {
-            gd.defines.clear();
-            gd.defines.emplace_back("TESSY_ATLAS_MS", "1");
-            gd.defines.emplace_back("SHADOW_DEPTH_BIAS", "1");
-            gd.msEntry = "MSMain";
-            gd.inputLayoutKey = "";
-            gd.dsvFormat = DXGI_FORMAT_D16_UNORM;
-            gd.depth.DepthFunc = D3D12_COMPARISON_FUNC_LESS_EQUAL;
-            gd.raster.CullMode = D3D12_CULL_MODE_BACK;
-            draws_.tessyAtlasMeshMat_ = mm->GetOrCreateGraphics(renderer, gd);
-            if (draws_.tessyAtlasMeshMat_ && draws_.tessyAtlasMeshMat_->GetPipelineState()) { mm->LinkLinearDepthVariant(renderer, *draws_.tessyAtlasMeshMat_); }
-            else
-            {
-                LOG_ERROR(logging::LogCategory::RenderShadow, "TESSY_ATLAS_MS mesh shader PSO FAILED (tessy.atlas off)");
-                draws_.tessyAtlasMeshMat_.reset();
-            }
-            gd.defines.emplace_back("SHADOW_MASKED", "1");
-            gd.raster.CullMode = D3D12_CULL_MODE_NONE;
-            draws_.tessyAtlasMeshMaskedMat_ = mm->GetOrCreateGraphics(renderer, gd);
-            if (draws_.tessyAtlasMeshMaskedMat_ && draws_.tessyAtlasMeshMaskedMat_->GetPipelineState()) { mm->LinkLinearDepthVariant(renderer, *draws_.tessyAtlasMeshMaskedMat_); }
-            else
-            {
-                LOG_ERROR(logging::LogCategory::RenderShadow, "TESSY_ATLAS_MS masked mesh shader PSO FAILED (tessy.atlas off)");
-                draws_.tessyAtlasMeshMaskedMat_.reset();
-            }
-            // The cluster view (tessy::g_debugView): the same mesh shader in colour over the lit frame -- the scene colour
-            // and the deferred depth (reversed-Z: GREATER_EQUAL, read only), nudged toward the camera by the slope so the
-            // very triangles the G-buffer drew pass the test; no shadow bias, no linear depth.
-            gd.defines.clear();
-            gd.defines.emplace_back("TESSY_ATLAS_MS", "1");
-            gd.defines.emplace_back("TESSY_VIEW", "1");
-            gd.numRT = 1;
-            gd.rtvFormats[0] = renderer->GetSceneColorFormat();
-            gd.dsvFormat = render::kDeferredDepthFormat;
-            gd.depth.DepthEnable = TRUE;
-            gd.depth.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ZERO;
-            gd.depth.DepthFunc = D3D12_COMPARISON_FUNC_GREATER_EQUAL;
-            gd.raster.CullMode = D3D12_CULL_MODE_BACK;
-            gd.raster.DepthBias = 16;
-            gd.raster.SlopeScaledDepthBias = 1.0f;
-            tessyAtlas_.tessyViewMat_ = mm->GetOrCreateGraphics(renderer, gd);
-            if (!tessyAtlas_.tessyViewMat_ || !tessyAtlas_.tessyViewMat_->GetPipelineState())
-            {
-                LOG_ERROR(logging::LogCategory::RenderShadow, "TESSY_VIEW mesh shader PSO FAILED (no cluster view)");
-                tessyAtlas_.tessyViewMat_.reset();
-            }
-            gd.defines.emplace_back("SHADOW_MASKED", "1");
-            gd.raster.CullMode = D3D12_CULL_MODE_NONE;
-            tessyAtlas_.tessyViewMaskedMat_ = mm->GetOrCreateGraphics(renderer, gd);
-            if (!tessyAtlas_.tessyViewMaskedMat_ || !tessyAtlas_.tessyViewMaskedMat_->GetPipelineState())
-            {
-                LOG_ERROR(logging::LogCategory::RenderShadow, "TESSY_VIEW masked mesh shader PSO FAILED (no cluster view)");
-                tessyAtlas_.tessyViewMaskedMat_.reset();
-            }
-            gd.msEntry = nullptr;
+            LOG_ERROR(logging::LogCategory::RenderShadow, "TESSY_VIEW masked mesh shader PSO FAILED (no cluster view)");
+            tessyAtlas_.tessyViewMaskedMat_.reset();
         }
     }
 
     const bool cullOk = cull_.cullClearMat_ && cull_.cullClearMat_->GetPipelineState() &&
                         cull_.cullMat_ && cull_.cullMat_->GetPipelineState();
-    const bool drawOk = draws_.indirectShadowMat_ && draws_.indirectShadowMat_->GetPipelineState();
     if (!cullOk)
     {
         LOG_ERROR(logging::LogCategory::RenderShadow, "cull compute PSO creation FAILED (shader compile?)");
         cull_.cullClearMat_.reset();
         cull_.cullMat_.reset();
-    }
-    if (!drawOk)
-    {
-        LOG_ERROR(logging::LogCategory::RenderShadow, "indirect shadow PSO creation FAILED (shader compile?)");
-        draws_.indirectShadowMat_.reset();
     }
     if (!cull_.giScatterMat_ || !cull_.giScatterMat_->GetPipelineState())
     {
@@ -2358,7 +2127,7 @@ void GpuScene::PollValidation(Renderer* renderer)
 
 void GpuScene::Reset()
 {
-    ++draws_.drawTablesGeneration_;
+    draws_.Reset(); // R19.7: its staged tables, the masks and the MaterialData-owned handles
     // Retain the GPU buffers + SRV descriptors across a level unload (a pass may reference an
     // SRV while frames are in flight). Only CPU-side state is dropped; the next Rebuild reuses
     // the allocations when their capacity still suffices.
@@ -2376,19 +2145,12 @@ void GpuScene::Reset()
     giFoldableInstances_ = 0;
     megaCopy_.clear();             // mesh pointers dangle across a level unload
     tessyDagBase_.clear();         // N7: so do these
-    draws_.groupMaskCpu_.clear();         // A6: same contract as the SRV handles below (MaterialData-owned)
-    draws_.groupMaskMd_.clear();
-    draws_.maskedGroupCount_ = 0;
-    draws_.groupMaskRegion_ = 0;
     camGbuf_.cmdOrder_.clear();             // A6: the merged commands point at materials the level owned
     camGbuf_.cmdGeom_.clear();
     camGbuf_.cmdRuns_.clear();
     camGbuf_.cmdFrameReady_ = false;
     camGbuf_.cmdMerge_ = { false, false };
     camGbuf_.cmdCountFrame_ = 0;
-    draws_.maskedAlbedoSrvs_.fill({});    // C2: MaterialData-owned SRV handles dangle across a level unload
-    draws_.maskedAlbedoCount_ = 0;
-    draws_.hasMaskedGroups_ = false;
     forceContentRefresh_ = false;
     megaWanted_ = megaReady_ = false; // groupMesh_ gone; next Rebuild frees + rebuilds the mega buffers
     tessyTables_.Reset();                          // Tessy N2: the tables go with them (the GPU copies stay until replaced)
