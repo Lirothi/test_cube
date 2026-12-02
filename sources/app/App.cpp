@@ -1284,6 +1284,16 @@ namespace
                               ps.perLevel[6], ps.perLevel[7], static_cast<long long>(owned), owners.size());
                 out += pagesItem;
             }
+            // Occlusion plan S5b.2: the VSM pages' light-space two-pass HZB cull -- whether this frame ran it, and its
+            // counters of frame N - 3 (VirtualShadowMap::PollHzbStats): the (caster, page) pairs the scatter deferred
+            // against last frame's pool pyramid, those pass B drew, those past the list's capacity (drawn in pass A).
+            {
+                const auto& vh = scene_.Vsm().HzbStats();
+                char hzbItem[128];
+                std::snprintf(hzbItem, sizeof(hzbItem), ",\"vsmHzb\":{\"on\":%s,\"deferred\":%u,\"drawnB\":%u,\"overflow\":%u}",
+                              scene_.Vsm().HzbCullThisFrame() ? "true" : "false", vh[0], vh[1], vh[2]);
+                out += hzbItem;
+            }
             // Tessy N0/N3: the VSM page render's (page, caster) pairs and their clusters, frame N - 3; the master switch,
             // the cluster view's verdict and the meshlet records of the cluster rows (atlases, S7's static, the view).
             {

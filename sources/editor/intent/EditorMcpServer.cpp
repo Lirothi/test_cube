@@ -704,6 +704,8 @@ namespace editormcp
                   "`vsmPages` is VSM's page sample as Developer Controls > VSM draws it (requested, resident, new, "
                   "failed, per mip level, the pool's pages with an owner; every 30 frames, a few frames old): "
                   "`valid` false until the first sample after VSM is allocated, and again after it is released. "
+                  "`vsmHzb` is its pages' two-pass HZB cull (vsm.hzbCull): `on` this frame, and of a frame a few "
+                  "back the pairs it deferred, those pass B drew and those past the list. "
                   "`history` adds that many of the newest frames, one row EACH (frame, adapted and "
                   "metered EV100, pre-exposure, pixel-probe mean rgb and max luminance, sun-probe "
                   "luminance) -- how a flicker is read: two calls land ~10 frames apart." },
