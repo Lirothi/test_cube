@@ -17,8 +17,7 @@
 #include "rendering/shadows/CascadeHzb.h"       // occlusion plan S5b: the cascade light-space pyramids
 #include "rendering/shadows/FrameRings.h"          // R19.3.0: Ring, UavRing
 #include "rendering/shadows/ShadowCullValidator.h" // R19.1: the cull validator's state
-#include "rendering/shadows/TessyClusterTables.h"  // R19.2a: Tessy's cluster tables
-#include "rendering/shadows/CasterMegaBuffer.h"    // R19.8a: the casters' merged geometry
+#include "rendering/shadows/CasterMegaBuffer.h"    // R19.8a: the casters' merged geometry and Tessy's tables over it
 #include "rendering/shadows/TessyAtlas.h"          // R19.2b: the Tessy atlas
 #include "rendering/shadows/CameraIndirectGBuffer.h" // R19.3: the camera's indirect G-buffer
 #include "rendering/shadows/IndirectShadowDraws.h"   // R19.4: the shadow draws
