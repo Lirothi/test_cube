@@ -224,7 +224,7 @@ ShadowCull::SdsmHzbState ShadowCull::SetSdsmHzbViews(Renderer* renderer, std::ui
 // LOOP path's masked PSO on purpose: it answers "does this caster set contain masked groups", and
 // both permutation pairs are built from the same source, so they succeed or fail together in
 // practice. A null here is handled by the caller (it keeps the per-page loop).
-ShadowCull::CullDecisions ShadowCull::PrepareCullPass(RenderGraphPassContext& ctx, GpuScene& scene)
+ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGraphPassContext& ctx)
 {
     // pass-flow S7a: this used to MIRROR RecordCull in body order, including every one of its
     // early returns, and the two shared a pair of predicate helpers so they could not drift.
@@ -340,7 +340,7 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(RenderGraphPassContext& ct
         // Tessy N4: the atlas views' clusters. The mesh shader draws them (no VS path here), so it needs one; never on
         // the validation-readback frame (the kernel zeroes the records it takes, and the readback compares the rows
         // with a CPU count). The views' wind is filled in by the pass builder (SceneRenderer_Shadows.cpp BuildSunShadows).
-        Material* atlasMat = scene.MaskedShadowsActive() ? scene.draws_.tessyAtlasMeshMaskedMat_.get() : scene.draws_.tessyAtlasMeshMat_.get();
+        Material* atlasMat = scene.Draws().MaskedShadowsActive() ? scene.draws_.tessyAtlasMeshMaskedMat_.get() : scene.draws_.tessyAtlasMeshMat_.get();
         dec.tessyAtlas = tessy::g_enabled && tessy::g_atlas && dec.localCompact && !readbackWanted && scene.TessyReady() &&
                          scene.tessyAtlas_.tessyAtlasCullMat_ && atlasMat && atlasMat->GetPipelineState() && scene.tessyAtlas_.tessyAtlasHeap_ &&
                          dec.localViews <= render::kShadowViewCeiling && ctx.renderer &&
@@ -372,7 +372,7 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(RenderGraphPassContext& ct
     // Tessy's cluster view: the same kernel on the camera's row (row set 2: no cull, nothing zeroed, each record
     // carrying its cluster), drawn in colour by Main_DebugDraw. Independent of the atlas path (VSM has no atlases).
     {
-        Material* viewMat = scene.MaskedShadowsActive() ? scene.tessyAtlas_.tessyViewMaskedMat_.get() : scene.tessyAtlas_.tessyViewMat_.get();
+        Material* viewMat = scene.Draws().MaskedShadowsActive() ? scene.tessyAtlas_.tessyViewMaskedMat_.get() : scene.tessyAtlas_.tessyViewMat_.get();
         const bool viewPso = scene.tessyAtlas_.tessyAtlasCullMat_ && viewMat && viewMat->GetPipelineState();
         dec.tessyView = tessyViewWanted && scene.TessyReady() && viewPso && scene.tessyAtlas_.tessyAtlasHeap_ && ctx.renderer &&
                         ctx.renderer->RhiDevice().DispatchMeshCommandSignature() != nullptr;
@@ -405,12 +405,12 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(RenderGraphPassContext& ct
         const bool wireframe = ctx.renderer->GetWireframeMode();
         const std::uint32_t rows = static_cast<std::uint32_t>(scene.camGbuf_.cmdRuns_.size());
         // Each run culled by `split` groups (tessy.camSplit), a row each: pass A's rows are rows x split.
-        const std::uint32_t split = std::clamp(tessy::g_camSplit, 1u, GpuScene::GpuScene::kTessyCamSplitMax);
+        const std::uint32_t split = std::clamp(tessy::g_camSplit, 1u, GpuScene::kTessyCamSplitMax);
         // N7d: the DAG's cut reaches the camera only through the clusters, so tessy.lod turns them on for itself.
         const bool dagWanted = tessy::g_lod && scene.tessyTables_.DagGroups() > 0u;
         dec.tessyGBuffer = tessy::g_enabled && (tessy::g_gbuffer || dagWanted) && dec.gbuffer && !readbackWanted && !wireframe &&
                            filled && scene.camGbuf_.tessyGbufTwins_ > 0 && scene.tessyAtlas_.tessyAtlasCullMat_ && scene.tessyAtlas_.tessyAtlasHeap_ &&
-                           rows <= GpuScene::GpuScene::kTessyCamRunsMax && rows * split <= render::kShadowViewCeiling && scene.numVirtualGroups_ <= 0x10000u &&
+                           rows <= GpuScene::kTessyCamRunsMax && rows * split <= render::kShadowViewCeiling && scene.numVirtualGroups_ <= 0x10000u &&
                            ctx.renderer->RhiDevice().DispatchMeshCommandSignature() != nullptr;
         dec.tessyCamRows = dec.tessyGBuffer ? rows : 0u;
         dec.tessyCamSplit = dec.tessyGBuffer ? split : 1u;
@@ -593,7 +593,7 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(RenderGraphPassContext& ct
         dec.unifiedRead = ctx.usePoint ? *ctx.usePoint : 0u;
         // The instances rest PIXEL | NON_PIXEL (kInstancesReadState): the indirect G-buffer's PIXEL shader reads its
         // material values out of them by caster id (gbuffer_indirect.hlsl), the shadow / G-buffer VS and the culls the rest.
-        ctx.Use(scene.instancesUnified_.buffer.Get(), GpuScene::GpuScene::kInstancesReadState);
+        ctx.Use(scene.instancesUnified_.buffer.Get(), GpuScene::kInstancesReadState);
         ctx.Use(scene.boundsUnified_.buffer.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     }
 
@@ -675,8 +675,8 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(RenderGraphPassContext& ct
     return dec;
 }
 
-void ShadowCull::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl,
-                               const CullDecisions& dec, GpuScene& scene)
+void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                            const CullDecisions& dec)
 {
     // pass-flow S7a: no gates. `dec` came from PrepareCullPass, which made every one of these
     // decisions once and declared from them. EnsureShaderResources stays a no-op safety net — it
@@ -953,7 +953,7 @@ void ShadowCull::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl,
     if (dec.tessyAtlas || dec.tessyView || dec.tessyGBuffer) // the claim cursors and counters of every row set start at zero
     {
         const UINT zero[4] = { 0u, 0u, 0u, 0u };
-        const D3D12_CPU_DESCRIPTOR_HANDLE counterUav = scene.TessyAtlasDescriptor(f, 3u);
+        const D3D12_CPU_DESCRIPTOR_HANDLE counterUav = scene.Atlas().Descriptor(f, 3u);
         cl->ClearUnorderedAccessViewUint(renderer->StageSrvUavTable({ counterUav }).gpu, counterUav,
                                          scene.tessyAtlas_.tessyAtlasCounter_.Get(), zero, 0, nullptr);
         renderer->UAVBarrier(cl, scene.tessyAtlas_.tessyAtlasCounter_.Get());
@@ -962,7 +962,7 @@ void ShadowCull::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl,
     {
         renderer->UAVBarrier(cl, visibleList_.buffer.Get());
         if (dec.localSplit && staticVisibleList_.Valid()) { renderer->UAVBarrier(cl, staticVisibleList_.buffer.Get()); }
-        scene.RecordTessyAtlasCull(renderer, cl, dec, 0u);
+        scene.Atlas().RecordTessyAtlasCull(scene, renderer, cl, dec, 0u);
         renderer->UAVBarrier(cl, indirectArgs_.buffer.Get());
     }
     // The camera row: N5's G-buffer (culled by the camera frustum, taken from the classic G-buffer, by PSO run -- before
@@ -972,7 +972,7 @@ void ShadowCull::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl,
         GPU_SCOPE(cl, ProfilerScopes::kTessyCameraCull);
         renderer->UAVBarrier(cl, scene.camGbuf_.camArgs_.buffer.Get());
         renderer->UAVBarrier(cl, scene.camGbuf_.camVisibleList_.buffer.Get());
-        scene.RecordTessyAtlasCull(renderer, cl, dec, GpuScene::GpuScene::kTessyCameraRowSet);
+        scene.Atlas().RecordTessyAtlasCull(scene, renderer, cl, dec, GpuScene::kTessyCameraRowSet);
     }
     if (dec.localCompact)
     {
@@ -983,7 +983,7 @@ void ShadowCull::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl,
         renderer->UAVBarrier(cl, staticArgs_.buffer.Get());
         if (dec.tessyAtlas)
         {
-            scene.RecordTessyAtlasCull(renderer, cl, dec, 1u);
+            scene.Atlas().RecordTessyAtlasCull(scene, renderer, cl, dec, 1u);
             renderer->UAVBarrier(cl, staticArgs_.buffer.Get());
         }
         scene.RecordLocalArgsCompact(renderer, cl, dec.localViews, /*staticRows=*/true);
@@ -1032,20 +1032,22 @@ void ShadowCull::RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl,
     renderer->EmitPoint(cl, dec.consume);
     if (dec.tessyAtlasStats) // Tessy N4: the atlas cull's counters, read kFrameCount frames later (PollTessyAtlasStats)
     {
-        cl->CopyBufferRegion(scene.tessyAtlas_.tessyAtlasStatsReadback_.Get(), static_cast<UINT64>(f) * GpuScene::GpuScene::kTessyAtlasCounterBytes, scene.tessyAtlas_.tessyAtlasCounter_.Get(),
-                             static_cast<UINT64>(f) * GpuScene::GpuScene::kTessyAtlasCounterBytes, GpuScene::GpuScene::kTessyAtlasCounterBytes);
+        cl->CopyBufferRegion(scene.tessyAtlas_.tessyAtlasStatsReadback_.Get(), static_cast<UINT64>(f) * GpuScene::kTessyAtlasCounterBytes, scene.tessyAtlas_.tessyAtlasCounter_.Get(),
+                             static_cast<UINT64>(f) * GpuScene::kTessyAtlasCounterBytes, GpuScene::kTessyAtlasCounterBytes);
     }
 }
 
-ShadowCull::DirectionalCullDecisions ShadowCull::PrepareDirectionalCullPass(
-    RenderGraphPassContext& ctx, D3D12_CPU_DESCRIPTOR_HANDLE planeSrv, std::uint32_t views,
-    D3D12_GPU_VIRTUAL_ADDRESS hzbCB, bool hzb, GpuScene& scene)
+ShadowCull::DirectionalCullDecisions ShadowCull::PrepareDirectionalCullPass(GpuScene& scene,
+                                                                            RenderGraphPassContext& ctx,
+                                                                            D3D12_CPU_DESCRIPTOR_HANDLE planeSrv,
+                                                                            std::uint32_t views,
+                                                                            D3D12_GPU_VIRTUAL_ADDRESS hzbCB, bool hzb)
 {
     DirectionalCullDecisions dec{};
     scene.tessyAtlas_.tessySunFrame_ = false; // Main_SdsmShadow reads it whatever this pass decides
     if (!ctx.renderer || planeSrv.ptr == 0 || views == 0) { return dec; }
     if (ctx.renderer->GetCurrentFrameIndex() >= render::kFrameCount) { return dec; }
-    if (!cullClearMat_ || !cullMat_ || scene.numVirtualGroups_ == 0 || !scene.IndirectDrawReady()) { return dec; }
+    if (!cullClearMat_ || !cullMat_ || scene.numVirtualGroups_ == 0 || !scene.Draws().IndirectDrawReady(scene)) { return dec; }
     if (!indirectArgs_.Valid() || !visibleList_.Valid() || !indirectCounts_.Valid()) { return dec; }
     dec.active = true;
     dec.views = views;
@@ -1074,7 +1076,7 @@ ShadowCull::DirectionalCullDecisions ShadowCull::PrepareDirectionalCullPass(
     // the atlas mesh shader -- the cascade atlas has the local atlases' PSO state (D16, LESS_EQUAL, S6's bias). No
     // validation-frame gate: the readback compares the MAIN cull's rows, before this pass rewrites them.
     {
-        Material* const sunMat = scene.MaskedShadowsActive() ? scene.draws_.tessyAtlasMeshMaskedMat_.get() : scene.draws_.tessyAtlasMeshMat_.get();
+        Material* const sunMat = scene.Draws().MaskedShadowsActive() ? scene.draws_.tessyAtlasMeshMaskedMat_.get() : scene.draws_.tessyAtlasMeshMat_.get();
         const bool pso = (scene.tessyAtlas_.tessyCameraCullMat_ || scene.tessyAtlas_.tessyAtlasCullMat_) && sunMat && sunMat->GetPipelineState();
         // tessy.lod turns the partitions' clusters on for itself, as it does the camera's: the cut reaches the shadow only
         // through them.
@@ -1143,8 +1145,8 @@ ShadowCull::DirectionalCullDecisions ShadowCull::PrepareDirectionalCullPass(
     return dec;
 }
 
-void ShadowCull::RecordSdsmCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl,
-                                       const CullPostDecisions& dec, D3D12_GPU_VIRTUAL_ADDRESS hzbCB, GpuScene& scene)
+void ShadowCull::RecordSdsmCullPost(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                    const CullPostDecisions& dec, D3D12_GPU_VIRTUAL_ADDRESS hzbCB)
 {
     if (!renderer || !cl || !dec.active || hzbCB == 0) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
@@ -1189,8 +1191,8 @@ void ShadowCull::RecordSdsmCullPost(Renderer* renderer, ID3D12GraphicsCommandLis
     renderer->EmitPoint(cl, dec.restore);
 }
 
-void ShadowCull::RecordDirectionalCull(Renderer* renderer, ID3D12GraphicsCommandList* cl,
-                                          const DirectionalCullDecisions& dec, GpuScene& scene)
+void ShadowCull::RecordDirectionalCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                       const DirectionalCullDecisions& dec)
 {
     if (!renderer || !cl || !dec.active) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
@@ -1212,12 +1214,12 @@ void ShadowCull::RecordDirectionalCull(Renderer* renderer, ID3D12GraphicsCommand
     // frame's args), the consume, and the SDSM counters' copy behind the main cull's in the frame's readback slot.
     const auto finish = [&](bool recull)
     {
-        if (dec.tessySun) { scene.RecordTessySunCull_(renderer, cl, dec, /*empty=*/!recull); }
+        if (dec.tessySun) { scene.Atlas().RecordTessySunCull_(scene, renderer, cl, dec, /*empty=*/!recull); }
         renderer->EmitPoint(cl, dec.consume);
         if (dec.tessySun && dec.tessySunStats)
         {
-            const UINT64 at = static_cast<UINT64>(f) * GpuScene::GpuScene::kTessyAtlasCounterBytes + GpuScene::GpuScene::kTessySunCounterOffset;
-            cl->CopyBufferRegion(scene.tessyAtlas_.tessyAtlasStatsReadback_.Get(), at, scene.tessyAtlas_.tessyAtlasCounter_.Get(), at, GpuScene::GpuScene::kTessySunCounterBytes);
+            const UINT64 at = static_cast<UINT64>(f) * GpuScene::kTessyAtlasCounterBytes + GpuScene::kTessySunCounterOffset;
+            cl->CopyBufferRegion(scene.tessyAtlas_.tessyAtlasStatsReadback_.Get(), at, scene.tessyAtlas_.tessyAtlasCounter_.Get(), at, GpuScene::kTessySunCounterBytes);
         }
     };
     if (numCasters == 0 || numGroups == 0)
@@ -1317,7 +1319,8 @@ void ShadowCull::RecordDirectionalCull(Renderer* renderer, ID3D12GraphicsCommand
     finish(true);
 }
 
-void ShadowCull::RecordCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl, const CullPostDecisions& dec, GpuScene& scene)
+void ShadowCull::RecordCullPost(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                const CullPostDecisions& dec)
 {
     if (!renderer || !cl || !dec.active) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();

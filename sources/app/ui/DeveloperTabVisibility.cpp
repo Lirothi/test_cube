@@ -123,7 +123,7 @@ void DeveloperWindow::DrawVisibilityTab(Renderer& renderer, Scene& scene, SceneR
     {
         const GpuScene& sg = scene.Gpu();
         ImGui::Text("indirect gbuffer: %s, %u eligible caster slots",
-                    sg.GBufferIndirectThisFrame() ? "ON this frame" : "off",
+                    sg.Camera().GBufferIndirectThisFrame() ? "ON this frame" : "off",
                     sg.GBufferIndirectEligibleCasters());
     }
     // Occlusion plan S5: the camera's two-pass HZB occlusion inside that G-buffer.
@@ -138,7 +138,7 @@ void DeveloperWindow::DrawVisibilityTab(Renderer& renderer, Scene& scene, SceneR
     {
         const GpuScene& sg = scene.Gpu();
         ImGui::Text("camera hzb cull: %s; deferred %u, drawn in pass B %u (fading casters twice, frame N-3)",
-                    sg.CamHzbThisFrame() ? "ON this frame" : "off", sg.CamHzbDeferred(), sg.CamHzbDrawnB());
+                    sg.Camera().CamHzbThisFrame() ? "ON this frame" : "off", sg.Cull().CamHzbDeferred(), sg.Cull().CamHzbDrawnB());
     }
 
     ImGui::Separator();

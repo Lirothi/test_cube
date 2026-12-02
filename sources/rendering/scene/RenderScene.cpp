@@ -370,7 +370,7 @@ void RenderScene::PrepareViewQueue(SceneView& view, uint32_t cameraLayerMask)
         // S4: stamp what the camera's frustum kept -- the registry offers the GPU camera cull
         // only these (an object outside carries stale verdicts, and this frame's counters below
         // count exactly this set as "in the frustum").
-        if (gpuScene_.GBufferIndirectThisFrame())
+        if (gpuScene_.Camera().GBufferIndirectThisFrame())
         {
             const std::uint64_t frame = frameNumber_;
             for (const SceneRenderQueue::BucketType type : { SceneRenderQueue::BucketType::OpaqueSimple,
@@ -421,7 +421,7 @@ void RenderScene::PrepareViewQueue(SceneView& view, uint32_t cameraLayerMask)
     // CPU buckets here -- after the counters (they ARE in the frustum), before the batching (a
     // batch must not re-collect them). Only on frames the indirect path runs; the registry's
     // camera cull then draws exactly these, with this frame's occlusion verdicts and chunk masks.
-    if (view.type == SceneView::Type::Camera && gpuScene_.GBufferIndirectThisFrame())
+    if (view.type == SceneView::Type::Camera && gpuScene_.Camera().GBufferIndirectThisFrame())
     {
         for (const SceneRenderQueue::BucketType type : { SceneRenderQueue::BucketType::OpaqueSimple,
                                                           SceneRenderQueue::BucketType::OpaqueComplex })
@@ -449,7 +449,7 @@ void RenderScene::ApplyOcclusion(SceneView& view, std::uint32_t& objectsOccluded
     // nothing). So they are not considered here: verdict cleared, chunk masks left as the frustum
     // made them, the GPU decides. Everything the CPU still draws -- and the lights -- stays with
     // the history. The knob is the S5 knob; `indirectQueries` is the pre-S6 A/B arm.
-    const bool gpuOwnsIndirect = gpuScene_.GBufferIndirectThisFrame() && render::g_gbufferHzbCullEnabled &&
+    const bool gpuOwnsIndirect = gpuScene_.Camera().GBufferIndirectThisFrame() && render::g_gbufferHzbCullEnabled &&
                                  !vis::g_occlusion.indirectQueries;
     std::uint32_t gpuOwned = 0;
     // Opaque buckets only in S3a: the transparent buckets are mirrored in the queue's sorted
@@ -1448,7 +1448,7 @@ void RenderScene::Render(Renderer* renderer) {
             f.Printf("occlusion method=%u individual=%u grouped=%u dropped=%u tested=%u latency=%u entries=%u ignored=%u lightsOccluded=%u gpuOwned=%u gpuHzbDeferred=%u gpuHzbDrawnB=%u vsmHzbDeferred=%u vsmHzbDrawnB=%u vsmHzbOverflow=%u\n",
                      os.method, os.queriesIndividual, os.queriesGrouped, os.queriesDropped, os.queriesTested,
                      os.latencyFrames, os.historyEntries, os.ignoredResults, os.lightsOccluded, os.gpuOwnedObjects,
-                     gpuScene_.CamHzbDeferred(), gpuScene_.CamHzbDrawnB(), vh[0], vh[1], vh[2]);
+                     gpuScene_.Cull().CamHzbDeferred(), gpuScene_.Cull().CamHzbDrawnB(), vh[0], vh[1], vh[2]);
         }
     }
     if (!renderer) {
@@ -1522,8 +1522,8 @@ void RenderScene::Render(Renderer* renderer) {
     // camera prepare (which drops eligible objects from its CPU buckets on such frames) and the
     // registry's per-frame tables (which fill the camera flags only then). The registry was
     // refreshed above, so its eligibility is this frame's.
-    const bool gbufferIndirect = render::g_indirectGBufferEnabled && gpuScene_.GBufferIndirectReady();
-    gpuScene_.SetGBufferIndirect(gbufferIndirect);
+    const bool gbufferIndirect = render::g_indirectGBufferEnabled && gpuScene_.Camera().GBufferIndirectReady(gpuScene_);
+    gpuScene_.Camera().SetGBufferIndirect(gbufferIndirect);
     frameData_.gbufferIndirect = gbufferIndirect;
     frameNumber_ = renderer->GetTotalFrameNumber(); // the stamp the camera prepare puts on visible objects
 
@@ -1683,7 +1683,7 @@ void RenderScene::Render(Renderer* renderer) {
             const float m00 = camView.proj.m.m[0][0];
             const float hfovDeg = m00 > 1e-6f ? DirectX::XMConvertToDegrees(2.0f * std::atan(1.0f / m00)) : 90.0f;
             const float share = std::max(render::g_localShadowRadiusThreshold, 0.0f) * (hfovDeg / 90.0f);
-            gpuScene_.SetLocalRadiusThreshold(camView.position, share * share);
+            gpuScene_.Cull().SetLocalRadiusThreshold(camView.position, share * share);
         }
         // render::g_localShadowWindRange: the slots of the lights past it (Scene::PrepareViews' verdicts). Tessy N4: and
         // the slots that draw their static rows this frame -- every view but a cache hit (PrepareViews' cacheMode).
@@ -1710,8 +1710,8 @@ void RenderScene::Render(Renderer* renderer) {
                 if (shadowViews_.PointViews()[i].windRigid) { mark(rigid, slot); }
                 if (drawsStatics(shadowViews_.PointViews()[i])) { mark(staticDrawn, slot); }
             }
-            gpuScene_.SetLocalWindRigid(rigid);
-            gpuScene_.SetLocalStaticDrawn(staticDrawn);
+            gpuScene_.Cull().SetLocalWindRigid(rigid);
+            gpuScene_.Cull().SetLocalStaticDrawn(staticDrawn);
         }
         gpuScene_.UpdateViewFrustums(renderer, frustums.data(), frustums.size(), shadowViews_.LocalViewCullPtr().data());
         // Plan S9: the cull walks VSM's prefix and, past it, only up to the last occupied extra slot.

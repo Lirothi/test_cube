@@ -153,9 +153,9 @@ bool IndirectShadowDraws::IndirectDrawReady(const GpuScene& scene) const
            scene.cull_.indirectArgs_.Valid() && scene.cull_.visibleList_.Valid() && scene.instances_.Valid();
 }
 
-bool IndirectShadowDraws::RecordIndirectShadowDraws(Renderer* renderer, ID3D12GraphicsCommandList* cl,
-                                              std::uint32_t viewSlot, D3D12_GPU_VIRTUAL_ADDRESS viewCB,
-                                              bool passB, bool staticRows, bool linearDepth, GpuScene& scene)
+bool IndirectShadowDraws::RecordIndirectShadowDraws(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                                    std::uint32_t viewSlot, D3D12_GPU_VIRTUAL_ADDRESS viewCB,
+                                                    bool passB, bool staticRows, bool linearDepth)
 {
     if (!renderer || !cl || !IndirectDrawReady(scene)) { return false; }
     // S7: the static rows exist only on a split frame, only for the compacted local views.
@@ -185,7 +185,7 @@ bool IndirectShadowDraws::RecordIndirectShadowDraws(Renderer* renderer, ID3D12Gr
             drawTable3_ = {};
             if (MaskedShadowsActive())
             {
-                drawTable0_ = renderer->StageSrvUavTable({ scene.InstanceReadSrv(f), scene.CasterGroupSrv(), scene.GroupMaskSrv() }).gpu;
+                drawTable0_ = renderer->StageSrvUavTable({ scene.InstanceReadSrv(f), scene.CasterGroupSrv(), GroupMaskSrv() }).gpu;
                 // A6: the bindless masked PSO has no albedo table -- GroupMask.x is the heap index.
                 if (!MaskedShadowsBindless()) { drawTable3_ = renderer->StageSrvUavTable(maskedAlbedoSrvs_, maskedAlbedoCount_).gpu; }
             }
@@ -247,7 +247,7 @@ bool IndirectShadowDraws::RecordIndirectShadowDraws(Renderer* renderer, ID3D12Gr
             ID3D12CommandSignature* const meshSig = renderer->RhiDevice().DispatchMeshCommandSignature();
             if (tm && meshSig && (!linearDepth || tml))
             {
-                const D3D12_GPU_DESCRIPTOR_HANDLE table = scene.TessyAtlasDrawTable(renderer, f);
+                const D3D12_GPU_DESCRIPTOR_HANDLE table = scene.Atlas().TessyAtlasDrawTable(scene, renderer, f);
                 auto tctxHandle = renderer->GetRenderContextPool()->Acquire();
                 RenderContext& tctx = tctxHandle.ref();
                 tctx.cbv[1] = viewCB;
@@ -260,7 +260,7 @@ bool IndirectShadowDraws::RecordIndirectShadowDraws(Renderer* renderer, ID3D12Gr
                 tctx.constants[0] = { row, texels > 0.0f ? (tessy::g_vsmMsCull & 1u) : 0u, texelBits, texelBits };
                 (tml ? tml : tm)->Bind(cl, tctx, false);
                 renderer->ExecuteIndirect(cl, meshSig, 1, scene.tessyAtlas_.tessyAtlasArgs_.Get(),
-                    static_cast<UINT64>(f) * GpuScene::GpuScene::kTessyAtlasArgsRegionBytes + static_cast<UINT64>(row) * 12u, nullptr, 0);
+                    static_cast<UINT64>(f) * GpuScene::kTessyAtlasArgsRegionBytes + static_cast<UINT64>(row) * 12u, nullptr, 0);
             }
         }
         return true;

@@ -214,15 +214,15 @@ D3D12_CPU_DESCRIPTOR_HANDLE TessyAtlas::Descriptor(UINT frame, UINT slot) const
 // rows 0..views against the analyze's 16 planes, kTessySunSplit 256-thread groups a partition (each a slice of its
 // virtual groups and its own run). The SDSM counters are cleared first (the main cull and the camera's post pass used the
 // rest of the region). `empty`: the re-cull did not run -- every run is written empty, so the draw reads nothing stale.
-void TessyAtlas::RecordTessySunCull_(Renderer* renderer, ID3D12GraphicsCommandList* cl, const ShadowCull::DirectionalCullDecisions& dec,
-                                        bool empty, GpuScene& scene)
+void TessyAtlas::RecordTessySunCull_(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                     const ShadowCull::DirectionalCullDecisions& dec, bool empty)
 {
     const UINT f = renderer->GetCurrentFrameIndex();
     GPU_SCOPE(cl, ProfilerScopes::kTessySunCull);
     if (dec.tessySunClear) // the main cull zeroed nothing this frame (no Tessy row set there): its own range
     {
         const UINT zero[4] = { 0u, 0u, 0u, 0u };
-        const D3D12_CPU_DESCRIPTOR_HANDLE counterUav = scene.TessyAtlasDescriptor(f, 8u);
+        const D3D12_CPU_DESCRIPTOR_HANDLE counterUav = Descriptor(f, 8u);
         cl->ClearUnorderedAccessViewUint(renderer->StageSrvUavTable({ counterUav }).gpu, counterUav, tessyAtlasCounter_.Get(), zero,
                                          0, nullptr);
         renderer->UAVBarrier(cl, tessyAtlasCounter_.Get());
@@ -233,33 +233,33 @@ void TessyAtlas::RecordTessySunCull_(Renderer* renderer, ID3D12GraphicsCommandLi
     for (int i = 0; i < 4; ++i) { sun.tessyWind0[i] = dec.tessyWind0[i]; sun.tessyWind1[i] = dec.tessyWind1[i]; }
     sun.tessyAtlasDag = dec.tessySunDag; // the camera's cut (RecordTessyAtlasCull: kFlagCameraCut)
     for (int i = 0; i < 4; ++i) { sun.tessyDagCam[i] = dec.tessyDagCam[i]; }
-    RecordTessyAtlasCull(renderer, cl, sun, GpuScene::GpuScene::kTessySunRowSet, dec.planeSrv, empty, dec.partitionSrv, dec.tileTexels, scene);
+    RecordTessyAtlasCull(scene, renderer, cl, sun, GpuScene::kTessySunRowSet, dec.planeSrv, empty, dec.partitionSrv, dec.tileTexels);
     renderer->UAVBarrier(cl, scene.cull_.indirectArgs_.buffer.Get());
     renderer->UAVBarrier(cl, tessyAtlasVisible_.Get());
     renderer->UAVBarrier(cl, tessyAtlasArgs_.Get());
 }
 
-void TessyAtlas::RecordTessySunDraw(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t partition,
-                                       D3D12_GPU_VIRTUAL_ADDRESS viewCB, GpuScene& scene)
+void TessyAtlas::RecordTessySunDraw(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                    std::uint32_t partition, D3D12_GPU_VIRTUAL_ADDRESS viewCB)
 {
     if (!tessySunFrame_ || !renderer || !cl || viewCB == 0 || partition >= render::kShadowViewCeiling) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
-    Material* const tm = scene.MaskedShadowsActive() ? scene.draws_.tessyAtlasMeshMaskedMat_.get() : scene.draws_.tessyAtlasMeshMat_.get();
+    Material* const tm = scene.Draws().MaskedShadowsActive() ? scene.draws_.tessyAtlasMeshMaskedMat_.get() : scene.draws_.tessyAtlasMeshMat_.get();
     ID3D12CommandSignature* const meshSig = renderer->RhiDevice().DispatchMeshCommandSignature();
     if (f >= render::kFrameCount || !tm || !meshSig) { return; }
     GPU_SCOPE(cl, ProfilerScopes::kTessySunDraw);
     auto ctxHandle = renderer->GetRenderContextPool()->Acquire();
     RenderContext& ctx = ctxHandle.ref();
     ctx.cbv[1] = viewCB;
-    ctx.srvTable[0] = TessyAtlasDrawTable(renderer, f, scene);
+    ctx.srvTable[0] = TessyAtlasDrawTable(scene, renderer, f);
     // The partition's kTessySunSplit runs (one per cull group), one DispatchMesh each: b0 names the run, the triangle
     // cull and the tile's content rect (BindShadowTarget's viewport).
     const float texels = renderer->ShadowTileContentTexels();
     std::uint32_t texelBits;
     std::memcpy(&texelBits, &texels, sizeof(texelBits));
-    for (std::uint32_t s = 0; s < GpuScene::GpuScene::kTessySunSplit; ++s)
+    for (std::uint32_t s = 0; s < GpuScene::kTessySunSplit; ++s)
     {
-        const std::uint32_t row = GpuScene::GpuScene::kTessySunRowSet * render::kShadowViewCeiling + partition * GpuScene::GpuScene::kTessySunSplit + s;
+        const std::uint32_t row = GpuScene::kTessySunRowSet * render::kShadowViewCeiling + partition * GpuScene::kTessySunSplit + s;
         ctx.constants[0] = { row, tessy::g_vsmMsCull & 1u, texelBits, texelBits };
         tm->Bind(cl, ctx, false);
         renderer->ExecuteIndirect(cl, meshSig, 1, tessyAtlasArgs_.Get(),
@@ -270,7 +270,7 @@ void TessyAtlas::RecordTessySunDraw(Renderer* renderer, ID3D12GraphicsCommandLis
 // The cluster draws' table (TESSY_ATLAS_MS, TESSY_VIEW), staged once a frame for every view under draws_.drawTablesMutex_ (the
 // views record on workers in parallel): Instances (+ CasterGroup, GroupMask), the records, the mega VB, the meshlet
 // tables, the runs (+ the masked albedos on the table path).
-D3D12_GPU_DESCRIPTOR_HANDLE TessyAtlas::TessyAtlasDrawTable(Renderer* renderer, UINT f, GpuScene& scene)
+D3D12_GPU_DESCRIPTOR_HANDLE TessyAtlas::TessyAtlasDrawTable(GpuScene& scene, Renderer* renderer, UINT f)
 {
     std::lock_guard<std::mutex> lock(scene.draws_.drawTablesMutex_);
     const std::uint64_t frame = renderer->GetTotalFrameNumber();
@@ -279,14 +279,14 @@ D3D12_GPU_DESCRIPTOR_HANDLE TessyAtlas::TessyAtlasDrawTable(Renderer* renderer, 
         std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 25> tbl{};
         size_t n = 0;
         tbl[n++] = scene.InstanceReadSrv(f);
-        if (scene.MaskedShadowsActive()) { tbl[n++] = scene.CasterGroupSrv(); tbl[n++] = scene.GroupMaskSrv(); }
-        tbl[n++] = scene.TessyAtlasDescriptor(f, 4u);
+        if (scene.Draws().MaskedShadowsActive()) { tbl[n++] = scene.CasterGroupSrv(); tbl[n++] = scene.Draws().GroupMaskSrv(); }
+        tbl[n++] = Descriptor(f, 4u);
         tbl[n++] = scene.MegaVertexRawSrv();
         tbl[n++] = scene.TessyMeshletSrv();
         tbl[n++] = scene.TessyClusterVertsSrv();
         tbl[n++] = scene.TessyClusterTrisSrv();
-        tbl[n++] = scene.TessyAtlasDescriptor(f, 5u);
-        if (scene.MaskedShadowsActive() && !scene.MaskedShadowsBindless())
+        tbl[n++] = Descriptor(f, 5u);
+        if (scene.Draws().MaskedShadowsActive() && !scene.Draws().MaskedShadowsBindless())
         {
             for (std::uint32_t a = 0; a < scene.draws_.maskedAlbedoCount_ && n < tbl.size(); ++a) { tbl[n++] = scene.draws_.maskedAlbedoSrvs_[a]; }
         }
@@ -298,14 +298,15 @@ D3D12_GPU_DESCRIPTOR_HANDLE TessyAtlas::TessyAtlasDrawTable(Renderer* renderer, 
 
 // Tessy's cluster view: the camera row's records (row set 2), one colour per cluster or meshlet, into the scene colour
 // and depth Main_DebugDraw bound (reversed-Z, read only). b0's bit 31 picks meshlets.
-bool TessyAtlas::RecordTessyView(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB, GpuScene& scene)
+bool TessyAtlas::RecordTessyView(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                 D3D12_GPU_VIRTUAL_ADDRESS viewCB)
 {
     if (!tessyViewFrame_ || !renderer || !cl || viewCB == 0) { return false; }
     const UINT f = renderer->GetCurrentFrameIndex();
-    Material* const m = scene.MaskedShadowsActive() ? tessyViewMaskedMat_.get() : tessyViewMat_.get();
+    Material* const m = scene.Draws().MaskedShadowsActive() ? tessyViewMaskedMat_.get() : tessyViewMat_.get();
     ID3D12CommandSignature* const meshSig = renderer->RhiDevice().DispatchMeshCommandSignature();
     if (f >= render::kFrameCount || !m || !meshSig) { return false; }
-    const D3D12_GPU_DESCRIPTOR_HANDLE table = TessyAtlasDrawTable(renderer, f, scene);
+    const D3D12_GPU_DESCRIPTOR_HANDLE table = TessyAtlasDrawTable(scene, renderer, f);
     auto ctxHandle = renderer->GetRenderContextPool()->Acquire();
     RenderContext& ctx = ctxHandle.ref();
     ctx.cbv[1] = viewCB;
@@ -314,7 +315,7 @@ bool TessyAtlas::RecordTessyView(Renderer* renderer, ID3D12GraphicsCommandList* 
     const std::uint32_t rows = scene.camGbuf_.tessyGbufFrame_ ? scene.camGbuf_.tessyGbufRows_ * scene.camGbuf_.tessyCamSplit_ : 1u;
     for (std::uint32_t r = 0; r < rows; ++r)
     {
-        const std::uint32_t row = GpuScene::GpuScene::kTessyCameraRowSet * render::kShadowViewCeiling + r;
+        const std::uint32_t row = GpuScene::kTessyCameraRowSet * render::kShadowViewCeiling + r;
         ctx.constants[0] = { row | (tessyViewMode_ == 2u ? 0x80000000u : tessyViewMode_ == 3u ? 0x40000000u : 0u), 0u, 0u, 0u };
         m->Bind(cl, ctx, false);
         renderer->ExecuteIndirect(cl, meshSig, 1, tessyAtlasArgs_.Get(),
@@ -327,13 +328,14 @@ bool TessyAtlas::RecordTessyView(Renderer* renderer, ID3D12GraphicsCommandList* 
 // cull's adds have landed and before the compaction reads the rows it zeroes), 2 the camera's row: for N5's G-buffer
 // culled by the camera frustum and taken from the classic draw, one group per PSO run (kFlagByRun); for the cluster
 // view alone no cull and nothing zeroed (the G-buffer still draws those rows). The camera's records carry their group.
-void TessyAtlas::RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsCommandList* cl, const ShadowCull::CullDecisions& dec,
-                                         std::uint32_t rowSet, D3D12_CPU_DESCRIPTOR_HANDLE frustumSrv, bool empty,
-                                         D3D12_CPU_DESCRIPTOR_HANDLE partitionSrv, float sunTexels, GpuScene& scene)
+void TessyAtlas::RecordTessyAtlasCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                      const ShadowCull::CullDecisions& dec, std::uint32_t rowSet,
+                                      D3D12_CPU_DESCRIPTOR_HANDLE frustumSrv, bool empty,
+                                      D3D12_CPU_DESCRIPTOR_HANDLE partitionSrv, float sunTexels)
 {
     const UINT f = renderer->GetCurrentFrameIndex();
-    const bool camera = rowSet == GpuScene::GpuScene::kTessyCameraRowSet;
-    const bool sun = rowSet == GpuScene::GpuScene::kTessySunRowSet; // tessy.sdsm: the SDSM partitions, rows 0.. of the main pair
+    const bool camera = rowSet == GpuScene::kTessyCameraRowSet;
+    const bool sun = rowSet == GpuScene::kTessySunRowSet; // tessy.sdsm: the SDSM partitions, rows 0.. of the main pair
     const bool byRun = camera && dec.tessyGBuffer;
     const std::uint32_t views = camera ? (byRun ? dec.tessyCamRows : 1u) : dec.localViews;
     if (f >= render::kFrameCount || views == 0u || rowSet >= kTessyAtlasRowSets || (sun && frustumSrv.ptr == 0)) { return; }
@@ -361,7 +363,7 @@ void TessyAtlas::RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsCommandL
     // the SDSM partitions' planes are their own buffer's 0..
     c.gFrustumFirst = camera ? (byRun ? render::MaxShadowViews() : 0u) : sun ? 0u : render::kShadowViewCascades;
     c.gPlanes = sun ? 16u : 6u;
-    c.gSplit = sun ? GpuScene::GpuScene::kTessySunSplit : byRun ? std::max(dec.tessyCamSplit, 1u) : 1u;
+    c.gSplit = sun ? GpuScene::kTessySunSplit : byRun ? std::max(dec.tessyCamSplit, 1u) : 1u;
     if (sun)
     {
         c.gCounterAt[0] = kTessySunCounterOffset; c.gCounterAt[1] = kTessySunCounterOffset + 4u;
@@ -431,8 +433,8 @@ void TessyAtlas::RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsCommandL
                                                   partitionSrv.ptr != 0 ? partitionSrv : scene.TessyVgSrv(),
                                                   scene.cull_.viewRect_.Valid() ? scene.cull_.viewRect_.Srv(f) : scene.TessyVgSrv() }).gpu;
     rc.uavTable[0] = renderer->StageSrvUavTable({ scene.cull_.cullUav_[kArgsSet[rowSet] * render::kFrameCount + f], scene.cull_.cullUav_[kListSet[rowSet] * render::kFrameCount + f],
-                                                  scene.TessyAtlasDescriptor(f, 0u), scene.TessyAtlasDescriptor(f, 1u), scene.TessyAtlasDescriptor(f, 2u),
-                                                  scene.TessyAtlasDescriptor(f, 3u), scene.TessyAtlasDescriptor(f, 6u) }).gpu;
+                                                  Descriptor(f, 0u), Descriptor(f, 1u), Descriptor(f, 2u),
+                                                  Descriptor(f, 3u), Descriptor(f, 6u) }).gpu;
     rc.samplerTable[0] = D3D12_GPU_DESCRIPTOR_HANDLE{};
     kernel->Bind(cl, rc);
     cl->Dispatch(views * c.gSplit, 1, 1); // one group per view (the camera: per run; the sun: kTessySunSplit per partition)

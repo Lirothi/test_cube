@@ -606,10 +606,6 @@
     <ClCompile Include="sources/rendering/renderables/ObjectWorldLinks.cpp" />
     <ClCompile Include="sources/rendering/renderables/RenderableObjectBase.cpp" />
     <ClCompile Include="sources/rendering/shadows/GpuScene.cpp" />
-    <ClCompile Include="sources/rendering/shadows/GpuScene_Cull.cpp" />
-    <ClCompile Include="sources/rendering/shadows/GpuScene_Camera.cpp" />
-    <ClCompile Include="sources/rendering/shadows/GpuScene_Draw.cpp" />
-    <ClCompile Include="sources/rendering/shadows/GpuScene_Tessy.cpp" />
     <ClCompile Include="sources/rendering/shadows/TessyClusterTables.cpp" />
     <ClCompile Include="sources/rendering/shadows/TessyAtlas.cpp" />
     <ClCompile Include="sources/rendering/shadows/FrameRings.cpp" />

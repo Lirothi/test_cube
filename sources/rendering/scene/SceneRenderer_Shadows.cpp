@@ -135,7 +135,7 @@ void SceneRenderer::Pass_ShadowCull(Renderer* renderer, RenderGraphPassContext c
     SetCommandListName(t.cl, ctx.pass);
     {
         GPU_SCOPE(t.cl, ProfilerScopes::kPassShadowCull);
-        frame_->gpuScene->RecordCull(renderer, t.cl, dec);
+        frame_->gpuScene->Cull().RecordCull(*frame_->gpuScene, renderer, t.cl, dec);
     }
     ctx.EndCL(t);
 }
@@ -257,7 +257,7 @@ void SceneRenderer::Pass_VsmPageRender(Renderer* renderer, RenderGraphPassContex
 bool SceneRenderer::IndirectShadowDrawsActive() const
 {
     return render::g_indirectShadowsEnabled && frame_ && frame_->gpuScene &&
-           frame_->gpuScene->IndirectDrawReady();
+           frame_->gpuScene->Draws().IndirectDrawReady(*frame_->gpuScene);
 }
 
 ID3D12Resource* SceneRenderer::LocalShadowPoolResource() const
@@ -482,7 +482,7 @@ void SceneRenderer::Pass_CSM(Renderer* renderer, RenderGraphPassContext ctx,
             {
                 // Cascade i -> shadow-view slot i (the frustum/args layout). Uses base-LOD
                 // geometry (the cull's args carry the base index count).
-                gpuScene->RecordIndirectShadowDraws(renderer, t.cl, static_cast<std::uint32_t>(cascadeIndex), viewCB);
+                gpuScene->Draws().RecordIndirectShadowDraws(*gpuScene, renderer, t.cl, static_cast<std::uint32_t>(cascadeIndex), viewCB);
                 // GPU-instanced casters: when the GI folding path is active (Ctrl+G, default on) they
                 // cast via the indirect cull/scatter like everything else, so skip them here. Otherwise
                 // (flag off, over the group cap, or scatter PSO failure) draw them through their own
@@ -608,7 +608,7 @@ void SceneRenderer::Pass_SdsmCull(Renderer* renderer, RenderGraphPassContext ctx
     SetCommandListName(t.cl, ctx.pass);
     {
         GPU_SCOPE(t.cl, ProfilerScopes::kPassShadowCull);
-        if (frame_->gpuScene) { frame_->gpuScene->RecordDirectionalCull(renderer, t.cl, dec); }
+        if (frame_->gpuScene) { frame_->gpuScene->Cull().RecordDirectionalCull(*frame_->gpuScene, renderer, t.cl, dec); }
     }
     ctx.EndCL(t);
 }
@@ -634,7 +634,7 @@ void SceneRenderer::Pass_SdsmCullPost(Renderer* renderer, RenderGraphPassContext
         GPU_SCOPE(t.cl, ProfilerScopes::kPassShadowCullPost);
         if (frame_->gpuScene && frame_->sdsm)
         {
-            frame_->gpuScene->RecordSdsmCullPost(renderer, t.cl, dec, frame_->sdsm->CullCbAddress());
+            frame_->gpuScene->Cull().RecordSdsmCullPost(*frame_->gpuScene, renderer, t.cl, dec, frame_->sdsm->CullCbAddress());
         }
     }
     ctx.EndCL(t);
@@ -683,10 +683,10 @@ void SceneRenderer::Pass_SdsmShadow(Renderer* renderer, RenderGraphPassContext c
             // The projection and the bias come from the block the ANALYSIS wrote, bound by address
             // as an ordinary root CBV. Pass B uses the same block: a different bias between the two
             // halves of one tile would seam the shadow down the middle.
-            gpuScene->RecordIndirectShadowDraws(renderer, t.cl, p, sdsm->ViewCbAddress(p), passB);
+            gpuScene->Draws().RecordIndirectShadowDraws(*gpuScene, renderer, t.cl, p, sdsm->ViewCbAddress(p), passB);
             // tessy.sdsm: the records Main_SdsmCull's cluster cull took out of row p, as the partition's meshlets (pass A
             // only: pass B's rows are the post cull's, classic).
-            if (!passB) { gpuScene->RecordTessySunDraw(renderer, t.cl, p, sdsm->ViewCbAddress(p)); }
+            if (!passB) { gpuScene->Atlas().RecordTessySunDraw(*gpuScene, renderer, t.cl, p, sdsm->ViewCbAddress(p)); }
         }
     }
     ctx.EndCL(t);
@@ -710,7 +710,7 @@ void SceneRenderer::Pass_CsmHzb(Renderer* renderer, RenderGraphPassContext ctx, 
         if (frame_->gpuScene)
         {
             const UINT tile = D.shadowRes / 2u;
-            frame_->gpuScene->CascadeHzbRef().RecordBuild(renderer, t.cl, D.shadowSRV, tile, render::kCascadeAtlasBorder);
+            frame_->gpuScene->Cull().CascadeHzbRef().RecordBuild(renderer, t.cl, D.shadowSRV, tile, render::kCascadeAtlasBorder);
         }
         // ...and the pyramids readable for the post cull and next frame's main cull.
         renderer->EmitPoint(t.cl, point + 1u);
@@ -725,7 +725,7 @@ void SceneRenderer::Pass_ShadowCullPost(Renderer* renderer, RenderGraphPassConte
     SetCommandListName(t.cl, ctx.pass);
     {
         GPU_SCOPE(t.cl, ProfilerScopes::kPassShadowCullPost);
-        if (frame_->gpuScene) { frame_->gpuScene->RecordCullPost(renderer, t.cl, dec); }
+        if (frame_->gpuScene) { frame_->gpuScene->Cull().RecordCullPost(*frame_->gpuScene, renderer, t.cl, dec); }
     }
     ctx.EndCL(t);
 }
@@ -757,7 +757,7 @@ void SceneRenderer::Pass_CSMPost(Renderer* renderer, RenderGraphPassContext ctx,
                                        csmCfg.scissorOptim ? &scRect : nullptr);
             if (gpuScene)
             {
-                gpuScene->RecordIndirectShadowDraws(renderer, t.cl, static_cast<std::uint32_t>(c), viewCB, /*passB=*/true);
+                gpuScene->Draws().RecordIndirectShadowDraws(*gpuScene, renderer, t.cl, static_cast<std::uint32_t>(c), viewCB, /*passB=*/true);
             }
         }
     }
@@ -825,7 +825,7 @@ void SceneRenderer::Pass_LocalShadowCache(Renderer* renderer, RenderGraphPassCon
                 r.y = view.cacheY;
                 r.size = view.shadowRes;
                 cache->BindTarget(t.cl, r, /*clear=*/true);
-                gpuScene->RecordIndirectShadowDraws(renderer, t.cl, slot, viewCB, /*passB=*/false, /*staticRows=*/true,
+                gpuScene->Draws().RecordIndirectShadowDraws(*gpuScene, renderer, t.cl, slot, viewCB, /*passB=*/false, /*staticRows=*/true,
                                                      linear);
             };
             const bool spotLinear = render::SpotShadowLinearDepth();   // plan S4: the spot pass's own encoding
@@ -879,7 +879,7 @@ void SceneRenderer::Pass_SpotShadows(Renderer* renderer, RenderGraphPassContext 
     // pass's barriers too, or the flip loses exactly the passes that record in parallel.
     Renderer::CompiledBarriers* const cmpBarriers = Renderer::CurrentThreadCompiledBarriers();
     render::LocalShadowCache* const cache = frame_->localShadowCache; // S7
-    const bool split = indirect && gpuScene && gpuScene->LocalSplitFrame();
+    const bool split = indirect && gpuScene && gpuScene->Draws().LocalSplitFrame();
     // Local-light plan S6b: several views per command list (render::g_localShadowViewsPerList). A list of one tiny view
     // cost the GPU ~8 us on its own -- its boundary, its heaps, its profiler timestamps -- which on demo (39 views) was
     // most of what local shadows cost; UE renders a whole atlas in one pass.
@@ -935,8 +935,8 @@ void SceneRenderer::Pass_SpotShadows(Renderer* renderer, RenderGraphPassContext 
                     // Spot slot i -> its cull-view slot (plan S9: VSM's prefix, then the atlas modes' extra spots).
                     const std::uint32_t viewSlot = render::ShadowViewSpotSlot(static_cast<unsigned>(lightIndex));
                     // S7: on a split frame the main rows hold the movables only; an uncached view draws its statics too.
-                    if (split && !copyStatics) { gpuScene->RecordIndirectShadowDraws(renderer, t.cl, viewSlot, viewCB, false, true, linear); }
-                    gpuScene->RecordIndirectShadowDraws(renderer, t.cl, viewSlot, viewCB, false, false, linear);
+                    if (split && !copyStatics) { gpuScene->Draws().RecordIndirectShadowDraws(*gpuScene, renderer, t.cl, viewSlot, viewCB, false, true, linear); }
+                    gpuScene->Draws().RecordIndirectShadowDraws(*gpuScene, renderer, t.cl, viewSlot, viewCB, false, false, linear);
                     // GPU-instanced casters: skip when the GI folding path is active (Ctrl+G) — the
                     // indirect cull draws them; otherwise (flag off / over-cap / PSO failure) draw here.
                     for (auto* obj : opaqueSimple)  { if (obj && obj->IsGpuInstancedCaster() && !gpuScene->IsGiFoldedActive(obj)) obj->RenderShadow(renderer, t.cl, view.view, view.proj, viewCB, 0, false, nullptr, linear); }
@@ -1038,7 +1038,7 @@ void SceneRenderer::Pass_PointShadows(Renderer* renderer, RenderGraphPassContext
     // pass's barriers too, or the flip loses exactly the passes that record in parallel.
     Renderer::CompiledBarriers* const cmpBarriers = Renderer::CurrentThreadCompiledBarriers();
     render::LocalShadowCache* const cache = frame_->localShadowCache; // S7
-    const bool split = indirect && gpuScene && gpuScene->LocalSplitFrame();
+    const bool split = indirect && gpuScene && gpuScene->Draws().LocalSplitFrame();
     // Plan S6b: several faces per command list, as the spot pass.
     const size_t perList = std::max<size_t>(render::g_localShadowViewsPerList, 1u);
     const size_t lists = (viewCount + perList - 1) / perList;
@@ -1088,8 +1088,8 @@ void SceneRenderer::Pass_PointShadows(Renderer* renderer, RenderGraphPassContext
                     // Point cube face k -> its cull-view slot (plan S9: VSM's prefix, then the extra faces).
                     const std::uint32_t viewSlot = render::ShadowViewPointFaceSlot(static_cast<unsigned>(faceIndex));
                     // S7: on a split frame the main rows hold the movables only; an uncached face draws its statics too.
-                    if (split && !copyStatics) { gpuScene->RecordIndirectShadowDraws(renderer, t.cl, viewSlot, viewCB, false, true, linear); }
-                    gpuScene->RecordIndirectShadowDraws(renderer, t.cl, viewSlot, viewCB, false, false, linear);
+                    if (split && !copyStatics) { gpuScene->Draws().RecordIndirectShadowDraws(*gpuScene, renderer, t.cl, viewSlot, viewCB, false, true, linear); }
+                    gpuScene->Draws().RecordIndirectShadowDraws(*gpuScene, renderer, t.cl, viewSlot, viewCB, false, false, linear);
                     // GPU-instanced casters: skip when the GI folding path is active (Ctrl+G) — the
                     // indirect cull draws them; otherwise (flag off / over-cap / PSO failure) draw here.
                     for (auto* obj : opaqueSimple)  { if (obj && obj->IsGpuInstancedCaster() && !gpuScene->IsGiFoldedActive(obj)) obj->RenderShadow(renderer, t.cl, view.view, view.proj, viewCB, 0, false, nullptr, linear); }
@@ -1180,7 +1180,7 @@ void SceneRenderer::BuildSunShadows(Renderer* renderer, GraphBuild& gb)
         [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
             if (!frame_->gpuScene) { return {}; }
             GpuScene::CullDecisions& dec = graphPass_.shadowCull; // read by the body (too big for its closure)
-            dec = frame_->gpuScene->PrepareCullPass(ctx);
+            dec = frame_->gpuScene->Cull().PrepareCullPass(*frame_->gpuScene, ctx);
             if (!dec.active) { return {}; }
             // Tessy: the clusters' sway pad takes the wind the views' PerView carry -- the atlas views', the camera's (N5).
             if ((dec.tessyAtlas || dec.tessyGBuffer || dec.tessyView) && frame_->wind)
@@ -1242,8 +1242,8 @@ void SceneRenderer::BuildSunShadows(Renderer* renderer, GraphBuild& gb)
         auto pCsmHzb = rg.AddPass2(RenderPass::Main_CsmHzb, { gb.pShadow },
             [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
                 GpuScene* sg = frame_->gpuScene;
-                if (!sg || !sg->CascadeHzbCullThisFrame() || decisions_.sunShadowsOff) { return {}; }
-                render::CascadeHzb& hzb = sg->CascadeHzbRef();
+                if (!sg || !sg->Cull().CascadeHzbCullThisFrame() || decisions_.sunShadowsOff) { return {}; }
+                render::CascadeHzb& hzb = sg->Cull().CascadeHzbRef();
                 const auto& DF = ctx.renderer->GetDeferredForFrame();
                 if (!hzb.Ready() || DF.shadow == nullptr || DF.shadowSRV.ptr == 0) { return {}; }
                 const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
@@ -1268,7 +1268,7 @@ void SceneRenderer::BuildSunShadows(Renderer* renderer, GraphBuild& gb)
         auto pCullPost = rg.AddPass2(RenderPass::Main_ShadowCullPost, { pCsmHzb },
             [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
                 if (!frame_->gpuScene || decisions_.sunShadowsOff) { return {}; }
-                const GpuScene::CullPostDecisions dec = frame_->gpuScene->PrepareCullPostPass(ctx);
+                const GpuScene::CullPostDecisions dec = frame_->gpuScene->Cull().PrepareCullPostPass(ctx);
                 if (!dec.active) { return {}; }
                 return [this, renderer, dec](RenderGraphPassContext c) {
                     CPU_SCOPE(ProfilerScopes::kPassShadowCullPost);
@@ -1278,7 +1278,7 @@ void SceneRenderer::BuildSunShadows(Renderer* renderer, GraphBuild& gb)
         gb.pShadow = rg.AddPass2(RenderPass::Main_CSMPost, { pCullPost }, /*mtDeps=*/{},
             { { D.shadow, D3D12_RESOURCE_STATE_DEPTH_WRITE } },
             [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
-                if (!frame_->cascadeViews || !frame_->gpuScene || !frame_->gpuScene->CascadeHzbCullThisFrame() ||
+                if (!frame_->cascadeViews || !frame_->gpuScene || !frame_->gpuScene->Cull().CascadeHzbCullThisFrame() ||
                     decisions_.sunShadowsOff) { return {}; }
                 ctx.UseDeclared(); // the CSM atlas -> DEPTH_WRITE, back from the pyramid build's read
                 const std::uint32_t atlasPoint = ctx.usePoint ? *ctx.usePoint : 0u;
@@ -1316,7 +1316,7 @@ void SceneRenderer::BuildLocalShadows(Renderer* renderer, GraphBuild& gb)
                 ? std::min(frame_->spotShadowViews->size(), frame_->lightManager->GetShadowedSpotCount()) : 0u;
             const size_t nFace = frame_->pointShadowViews
                 ? std::min(frame_->pointShadowViews->size(), frame_->lightManager->GetShadowedPointCount() * 6) : 0u;
-            const bool split = !render::VsmActive() && frame_->gpuScene && frame_->gpuScene->LocalSplitFrame() &&
+            const bool split = !render::VsmActive() && frame_->gpuScene && frame_->gpuScene->Draws().LocalSplitFrame() &&
                                IndirectShadowDrawsActive() && cache->Pool() && cache->CopyMaterial(renderer);
             size_t misses = 0;
             for (size_t i = 0; i < nSpot; ++i) { misses += (*frame_->spotShadowViews)[i].cacheMode == 2 ? 1u : 0u; }
@@ -1339,7 +1339,7 @@ void SceneRenderer::BuildLocalShadows(Renderer* renderer, GraphBuild& gb)
     const auto localCacheUse = [this, renderer](RenderGraphPassContext& ctx, bool indirect) -> bool
     {
         render::LocalShadowCache* cache = frame_->localShadowCache;
-        const bool use = indirect && cache && cache->Pool() && frame_->gpuScene && frame_->gpuScene->LocalSplitFrame() &&
+        const bool use = indirect && cache && cache->Pool() && frame_->gpuScene && frame_->gpuScene->Draws().LocalSplitFrame() &&
                          cache->CopyMaterial(renderer);
         if (use) { ctx.Use(cache->Pool(), render::LocalShadowCache::kRestState); }
         return use;
@@ -1500,7 +1500,7 @@ void SceneRenderer::BuildSdsmShadows(Renderer* renderer, GraphBuild& gb)
             [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
                 if (!frame_->sdsm || !frame_->gpuScene || decisions_.sunShadowsOff) { return {}; }
                 GpuScene::DirectionalCullDecisions& dec = graphPass_.sdsmCull; // read by the body
-                dec = frame_->gpuScene->PrepareDirectionalCullPass(ctx, frame_->sdsm->FrustumSrv(),
+                dec = frame_->gpuScene->Cull().PrepareDirectionalCullPass(*frame_->gpuScene, ctx, frame_->sdsm->FrustumSrv(),
                                                                     frame_->sdsm->FrameParams().partitions,
                                                                     frame_->sdsm->CullCbAddress(),
                                                                     decisions_.sdsmHzb);
@@ -1526,7 +1526,7 @@ void SceneRenderer::BuildSdsmShadows(Renderer* renderer, GraphBuild& gb)
         gb.pSdsmShadow = rg.AddPass2(RenderPass::Main_SdsmShadow, { gb.pSdsmCull }, /*mtDeps=*/{},
             { { D.shadow, D3D12_RESOURCE_STATE_DEPTH_WRITE } },
             [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
-                if (!frame_->sdsm || !frame_->gpuScene || !frame_->gpuScene->SdsmDrawReady() || decisions_.sunShadowsOff) { return {}; }
+                if (!frame_->sdsm || !frame_->gpuScene || !frame_->gpuScene->Draws().SdsmDrawReady(*frame_->gpuScene) || decisions_.sunShadowsOff) { return {}; }
                 ctx.UseDeclared(); // the CSM atlas -> DEPTH_WRITE
                 const std::uint32_t atlasPoint = ctx.usePoint ? *ctx.usePoint : 0u;
                 ctx.NextPoint();
@@ -1545,8 +1545,8 @@ void SceneRenderer::BuildSdsmShadows(Renderer* renderer, GraphBuild& gb)
             auto pSdsmHzb = rg.AddPass2(RenderPass::Main_CsmHzb, { gb.pSdsmShadow },
                 [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
                     GpuScene* sg = frame_->gpuScene;
-                    if (!sg || !sg->CascadeHzbCullThisFrame() || decisions_.sunShadowsOff) { return {}; }
-                    render::CascadeHzb& hzb = sg->CascadeHzbRef();
+                    if (!sg || !sg->Cull().CascadeHzbCullThisFrame() || decisions_.sunShadowsOff) { return {}; }
+                    render::CascadeHzb& hzb = sg->Cull().CascadeHzbRef();
                     const auto& DF = ctx.renderer->GetDeferredForFrame();
                     if (!hzb.Ready() || DF.shadow == nullptr || DF.shadowSRV.ptr == 0) { return {}; }
                     const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
@@ -1570,7 +1570,7 @@ void SceneRenderer::BuildSdsmShadows(Renderer* renderer, GraphBuild& gb)
                 [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
                     if (!frame_->gpuScene || !frame_->sdsm || decisions_.sunShadowsOff) { return {}; }
                     const GpuScene::CullPostDecisions dec =
-                        frame_->gpuScene->PrepareSdsmCullPostPass(ctx, frame_->sdsm->CullCbAddress());
+                        frame_->gpuScene->Cull().PrepareSdsmCullPostPass(ctx, frame_->sdsm->CullCbAddress());
                     if (!dec.active) { return {}; }
                     return [this, renderer, dec](RenderGraphPassContext c) {
                         CPU_SCOPE(ProfilerScopes::kPassShadowCullPost);
@@ -1580,7 +1580,7 @@ void SceneRenderer::BuildSdsmShadows(Renderer* renderer, GraphBuild& gb)
             gb.pSdsmShadow = rg.AddPass2(RenderPass::Main_CSMPost, { pSdsmCullPost }, /*mtDeps=*/{},
                 { { D.shadow, D3D12_RESOURCE_STATE_DEPTH_WRITE } },
                 [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
-                    if (!frame_->sdsm || !frame_->gpuScene || !frame_->gpuScene->CascadeHzbCullThisFrame() ||
+                    if (!frame_->sdsm || !frame_->gpuScene || !frame_->gpuScene->Cull().CascadeHzbCullThisFrame() ||
                         decisions_.sunShadowsOff) { return {}; }
                     ctx.UseDeclared(); // the atlas -> DEPTH_WRITE, back from the pyramid build's read
                     const std::uint32_t atlasPoint = ctx.usePoint ? *ctx.usePoint : 0u;
@@ -1628,13 +1628,13 @@ void SceneRenderer::DecideShadows(Renderer* renderer, const SceneFrameData& fram
     // DecideFrame, which is the ordering this relies on. False means Main_CSM stays in the graph
     // and the frame renders Legacy cascades, which is the right fallback: shadows, just not SDSM's.
     decisions_.sdsmActive = render::SdsmActive() && frame.sdsm != nullptr &&
-                            frame.gpuScene != nullptr && frame.gpuScene->SdsmDrawReady();
+                            frame.gpuScene != nullptr && frame.gpuScene->Draws().SdsmDrawReady(*frame.gpuScene);
     // The mode's own occlusion cull. Gated on the SAME knob as Legacy's (CascadeShadowConfig::
     // hzbCull) plus the indirect path, because it IS the same machinery -- the pyramids, the
     // deferred list and the pass-B pair are one set of resources serving whichever mode runs.
     decisions_.sdsmHzb = decisions_.sdsmActive && render::g_indirectShadowsEnabled &&
                          frame.cascadeConfig != nullptr && frame.cascadeConfig->hzbCull &&
-                         frame.gpuScene->CascadeHzbRef().Ready();
+                         frame.gpuScene->Cull().CascadeHzbRef().Ready();
     // S16: EVSM4. Scene allocated the moments atlas (or failed to); this is the last gate, and
     // every consumer -- the conversion pass, the atlas SRV the light passes bind, the CB flag
     // that makes csm_sample take the Chebyshev arm -- asks THIS ONE, so they cannot disagree

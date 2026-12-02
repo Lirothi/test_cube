@@ -129,6 +129,9 @@ public:
     bool gbufferIndirectFrame_ = false;           // Scene's decision for this frame
     std::uint32_t camListCount_ = 0;              // this frame's camera candidates (sum of vgCamCount_)
 
+    // Once per frame from SceneRenderer::DecideFrame, before the graph is built: the matrices,
+    // the validity of the previous pyramid and the two pyramids' resources (prev = the previous
+    // frame slot's, current = this frame's, rebuilt after pass A by Main_HzbA).
     void SetCameraHzb(const CameraHzbParams& params, ID3D12Resource* prevHzb, D3D12_CPU_DESCRIPTOR_HANDLE prevHzbSrv,
                       ID3D12Resource* curHzb, D3D12_CPU_DESCRIPTOR_HANDLE curHzbSrv);
     // Tessy N5: each merged run's mesh shader twin; this frame's VgRun and the groups' SurfaceParams.
@@ -143,12 +146,48 @@ public:
     void RecordCommandExpand(Renderer* renderer, ID3D12GraphicsCommandList* cl, bool passB, const D3D12_CPU_DESCRIPTOR_HANDLE* cullUav);
     void RecordStats(bool passB, std::uint32_t mergedCalls, std::uint32_t mergedCmds, std::uint32_t perGroupDraws) const;
     // R19.7: the binders, moved from GpuScene (they read the scene through `scene`).
-    CamCullPostDecisions PrepareCamCullPostPass(RenderGraphPassContext& ctx, GpuScene& scene);
-    void RecordCamCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl, const CamCullPostDecisions& dec, GpuScene& scene);
+    CamCullPostDecisions PrepareCamCullPostPass(GpuScene& scene, RenderGraphPassContext& ctx);
+    void RecordCamCullPost(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                           const CamCullPostDecisions& dec);
+    // The registry has eligible objects and the camera rings: what Scene asks before switching on.
     bool GBufferIndirectReady(const GpuScene& scene) const;
-    bool RecordIndirectGBufferDraws(Renderer* renderer, ID3D12GraphicsCommandList* cl,
-                                               D3D12_GPU_VIRTUAL_ADDRESS viewCB, bool wireframe,
-                                               std::uint32_t vgBegin, std::uint32_t vgEnd, bool passB, GpuScene& scene);
-    void RecordTessyGBufferDraws_(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB,
-                                             bool wireframe, std::uint32_t rowFirst, std::uint32_t slices, GpuScene& scene);
+    // The Main_GBuffer indirect pass body: the render targets are bound by the caller; one
+    // ExecuteIndirect per virtual group in [vgBegin, vgEnd) with camera candidates, the group's
+    // PSO/textures/surface params bound here. The pass fans the range out over worker lists.
+    // Returns false when nothing could be recorded.
+    // S5: `passB` draws the post cull's pair (the bad guesses of the main cull) instead of pass A's.
+    bool RecordIndirectGBufferDraws(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                    D3D12_GPU_VIRTUAL_ADDRESS viewCB, bool wireframe, std::uint32_t vgBegin,
+                                    std::uint32_t vgEnd, bool passB = false);
+    void RecordTessyGBufferDraws_(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                  D3D12_GPU_VIRTUAL_ADDRESS viewCB, bool wireframe, std::uint32_t rowFirst,
+                                  std::uint32_t slices);
+    // R19.7: what GpuScene forwarded here (its readouts and the frame's switches), moved verbatim.
+    // ---- Occlusion plan S4: the camera's indirect G-buffer -------------------------------------
+    // The registry already holds every shadow caster's record (world, material params per submesh
+    // slot since S4, wind) and bounds; the same cull tests them against the CAMERA frustum (slot
+    // kMaxShadowViews of the frustum ring) into the camera's own args + visible list, and
+    // Main_GBuffer's indirect pass draws one ExecuteIndirect per (group, camera LOD) with the
+    // group's material bound by the CPU. An object is ELIGIBLE when every one of its submesh
+    // slots has the indirect PSO and the same MaterialData as its group's first object (decided
+    // at Rebuild, stamped on the object); the camera prepare drops eligible objects from the CPU
+    // buckets on the frames this runs, so nothing draws twice. Per frame the cull also honours
+    // the camera occlusion verdict (S3a) and the chunk mask (S1) through per-caster flags, and
+    // draws a crossfading caster in BOTH LOD buckets (the CPU path's two draws).
+    // Once per frame from Scene, BEFORE PrepareViews: run the indirect G-buffer this frame?
+    void SetGBufferIndirect(bool on) { gbufferIndirectFrame_ = on; }
+    bool GBufferIndirectThisFrame() const { return gbufferIndirectFrame_; }
+    // Decided by PrepareCullPass: the main cull deferred against the previous pyramid this frame,
+    // so Main_HzbA / Main_CamCullPost / Main_GBufferB run.
+    bool CamHzbThisFrame() const { return camHzbThisFrame_; }
+    // Tessy N5: the camera's G-buffer by clusters this frame, its verdict, and of the merged runs how many have a mesh
+    // shader twin (the rest stay classic).
+    bool TessyGBufferThisFrame() const { return tessyGbufFrame_; }
+    const char* TessyGBufferVerdict() const { return tessyGbufVerdict_; }
+    bool TessyCameraDagThisFrame() const { return tessyCamDagFrame_; } // N7d: the camera's runs took the DAG's cut
+    // The camera's eye (xyz) and DAG threshold (w: pixels per unit at distance 1 over tessy.lodPixelError), every frame --
+    // the cut the VSM clipmap pages take under tessy.vsmCameraCut (the SDSM partitions' under tessy.sunCut).
+    const float* TessyDagCamThisFrame() const { return tessyDagCamFrame_; }
+    std::uint32_t TessyGBufferRuns() const { return tessyGbufTwins_; }
+    std::uint32_t TessyGBufferRunsTotal() const { return static_cast<std::uint32_t>(cmdRuns_.size()); }
 };

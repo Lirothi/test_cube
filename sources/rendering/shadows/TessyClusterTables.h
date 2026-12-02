@@ -64,6 +64,7 @@ public:
     std::uint32_t DagGroups() const { return tessyDagGroups_; }
     std::uint32_t DagClusters() const { return tessyDagClusters_; }
     std::uint32_t ClusterCount() const { return static_cast<std::uint32_t>(tessyClusterCpu_.size()); }
+    // Static caster groups drawn through clusters / all static caster groups (the "who is on which path" counter).
     std::uint32_t GroupsWith() const { return tessyGroupsWith_; }
     std::uint32_t GroupsTotal() const { return tessyGroupsTotal_; }
     std::uint64_t Bytes() const { return tessyBytes_; }

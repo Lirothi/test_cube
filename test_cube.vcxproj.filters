@@ -1215,15 +1215,6 @@
     <ClCompile Include="sources/rendering/shadows/GpuScene.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
-    <ClCompile Include="sources/rendering/shadows/GpuScene_Cull.cpp">
-      <Filter>sources\rendering\shadows</Filter>
-    </ClCompile>
-    <ClCompile Include="sources/rendering/shadows/GpuScene_Camera.cpp">
-      <Filter>sources\rendering\shadows</Filter>
-    </ClCompile>
-    <ClCompile Include="sources/rendering/shadows/GpuScene_Draw.cpp">
-      <Filter>sources\rendering\shadows</Filter>
-    </ClCompile>
     <ClCompile Include="sources/rendering/shadows/ShadowCull.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
@@ -1240,9 +1231,6 @@
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
     <ClCompile Include="sources/rendering/shadows/TessyClusterTables.cpp">
-      <Filter>sources\rendering\shadows</Filter>
-    </ClCompile>
-    <ClCompile Include="sources/rendering/shadows/GpuScene_Tessy.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
     <ClCompile Include="sources/rendering/shadows/ShadowCullValidator.cpp">

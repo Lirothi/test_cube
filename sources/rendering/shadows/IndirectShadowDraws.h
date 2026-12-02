@@ -27,12 +27,33 @@ public:
     using Ring = render::FrameRing;
 
     // C2: the masked variant serves the whole caster set whenever any group is alpha-masked; the plain PSO otherwise.
+    // The depth-only indirect shadow PSO (Step 5); the ExecuteIndirect draws bind it in Step 6.
+    // Null until the shader resources are created (first RecordCull). C2: when the caster set
+    // contains masked (alphaMode=MASK) groups, this returns the SHADOW_MASKED variant instead —
+    // one PSO for the whole set (opaque groups early-out in the PS), so the single-ExecuteIndirect
+    // structure of both consumers (per-view CSM + VSM per-page) is preserved.
     Material* IndirectShadowMaterial() const;
+    // Same shader as IndirectShadowMaterial but with the VSM POOL's DSV format (D32_FLOAT — the
+    // pool is 32-bit so the receiver-plane bias can run with a ~zero constant; the Legacy atlases
+    // stay D16). Used ONLY by the VSM per-page LOOP fallback, which draws into the pool with the
+    // non-VSM_PAGE shader — one PSO cannot serve two depth formats.
     Material* IndirectShadowPoolMaterial() const;      // the pool-format (D32) twins, the VSM per-page loop
+    // Tessy N3: the VSM_TESSY twin of the page PSO above (the same masked/opaque choice) -- the surviving clusters of
+    // tessy_vsm_cull_cs, DrawInstanced(128 * 3, N) with no input assembler. Built at Init with the others whatever
+    // tessy.vsm says, so switching it on never waits for a compile (plan 4.7). Null when it failed: the page render
+    // then stays classic.
     Material* IndirectShadowTessyMaterial() const;     // Tessy N3: VSM_TESSY
+    // Tessy N6: its MESH SHADER twin (MSMain of the same permutation: each cluster's vertices once, DispatchMesh).
+    // Null without a mesh shader tier or when it failed: `tessy.raster` 1 then draws through the VS path above.
     Material* IndirectShadowTessyMeshMaterial() const; // Tessy N6: VSM_TESSY_MS
+    // Same selection rule, but the VSM_PAGE permutations: ONE ExecuteIndirect over every pool page
+    // instead of the per-page CPU loop. Null when those PSOs failed to build, which is the signal
+    // for VirtualShadowMap::RecordPageRender to stay on the loop. Never used by the Legacy path.
     Material* IndirectShadowPageMaterial() const;      // VSM single-draw page render
     bool MaskedShadowsActive() const;
+    // A6: the masked PSOs are GBUFFER_BINDLESS permutations: GroupMask.x is the albedo's slot in the
+    // shared heap (rewritten into region f every frame, RefreshGroupMaskForFrame), there is no
+    // albedo table and no 16-group cap. Call sites stage srvTable[3] only when this is false.
     bool MaskedShadowsBindless() const;
     void RefreshGroupMaskForFrame(Renderer* renderer, std::uint32_t numMeshGroups);
     // S6a / S7: the local views' records compacted into localArgs_/localCounts_ (or the static rows' pair); `cullUav`:
@@ -93,9 +114,34 @@ public:
     std::uint32_t maskedGroupCount_ = 0; // every masked group, cap or not
     UINT groupMaskRegion_ = 0;
     // R19.7: the binders, moved from GpuScene (they read the scene through `scene`).
+    // S15: the gate the mode's passes ask. SDSM draws with the LEGACY atlas PSOs.
     bool SdsmDrawReady(const GpuScene& scene) const;
+    // Step 6: true when the indirect shadow draw path can run (PSO + buffers + group meshes
+    // ready, casters present). The shadow passes gate the ExecuteIndirect path on this.
     bool IndirectDrawReady(const GpuScene& scene) const;
-    bool RecordIndirectShadowDraws(Renderer* renderer, ID3D12GraphicsCommandList* cl,
-                                              std::uint32_t viewSlot, D3D12_GPU_VIRTUAL_ADDRESS viewCB,
-                                              bool passB, bool staticRows, bool linearDepth, GpuScene& scene);
+    // Step 6: record the indirect depth-only shadow draws for ONE shadow view slot into the
+    // currently-bound depth target (the caller set the viewport via Bind*ShadowTarget). Binds
+    // the indirect PSO + instance SRV (t0) + visible-list per-instance vertex stream (slot 1) +
+    // b1 viewCB, then one ExecuteIndirect per mesh-group (empty groups draw 0 instances).
+    // `viewSlot` indexes the args/frustum layout (cascade i | 4+spot | 12+point-face). Returns
+    // false (drew nothing) if not ready. Thread-safe for the parallel per-view shadow CLs.
+    // S5b: `passB` draws the post cull's args/list (cascade rows only) instead of the main cull's.
+    // S15 needs no parameter here: an SDSM partition IS a view slot (its atlas tile and its args
+    // row carry the same index a cascade's do), and its projection arrives as `viewCB` like any
+    // other -- from a GPU-written block rather than a CPU upload, which this function cannot tell
+    // apart and does not need to.
+    // Local-light plan S7: `staticRows` draws a local view's STATIC casters (the cull's split rows, LocalSplitFrame());
+    // the default rows then hold only the movable ones. Off a split frame the default rows hold everything.
+    // Plan S4: `linearDepth` binds the atlas PSO's linear-depth twin (Material::LinearDepthVariant) -- a spot or point-face
+    // view whose viewCB BuildSpotShadowViewCB / BuildPointShadowViewCB built for it.
+    bool RecordIndirectShadowDraws(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                   std::uint32_t viewSlot, D3D12_GPU_VIRTUAL_ADDRESS viewCB, bool passB = false,
+                                   bool staticRows = false, bool linearDepth = false);
+    // R19.7: what GpuScene forwarded here (its readouts and the frame's switches), moved verbatim.
+    // S7: this frame the cull put the local views' static casters into their own rows (decided by PrepareCullPass on
+    // the main thread: the cache on, S6a's compaction on, not the validation-readback frame).
+    bool LocalSplitFrame() const { return localSplitFrame_; }
+    D3D12_CPU_DESCRIPTOR_HANDLE GroupMaskSrv() const { return groupMask_.Srv(groupMaskRegion_); }
+    const std::array<D3D12_CPU_DESCRIPTOR_HANDLE, kMaxMaskedGroups>& MaskedAlbedoSrvs() const { return maskedAlbedoSrvs_; }
+    std::uint32_t MaskedAlbedoCount() const { return maskedAlbedoCount_; }
 };

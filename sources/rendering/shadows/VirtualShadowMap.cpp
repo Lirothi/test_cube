@@ -638,7 +638,7 @@ void VirtualShadowMap::EnsureRenderResources(Renderer* renderer, GpuScene* gpuSc
     ID3D12Device* dev = renderer->GetDevice();
     const std::uint32_t groups = gpuScene->MeshGroupCount();
     const std::uint32_t casters = gpuScene->CasterCount();
-    ID3D12Resource* rung0Args = gpuScene->IndirectArgsBuffer();
+    ID3D12Resource* rung0Args = gpuScene->Cull().IndirectArgsBuffer();
     if (groups == 0 || !rung0Args) { return; }
 
     const std::uint32_t argUints = sizeof(D3D12_DRAW_INDEXED_ARGUMENTS) / 4; // 5

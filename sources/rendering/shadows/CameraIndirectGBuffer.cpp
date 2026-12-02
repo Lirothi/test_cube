@@ -274,7 +274,8 @@ void CameraIndirectGBuffer::RecordCommandExpand(Renderer* renderer, ID3D12Graphi
         cmds.buffer.Get());
 }
 
-CameraIndirectGBuffer::CamCullPostDecisions CameraIndirectGBuffer::PrepareCamCullPostPass(RenderGraphPassContext& ctx, GpuScene& scene)
+CameraIndirectGBuffer::CamCullPostDecisions CameraIndirectGBuffer::PrepareCamCullPostPass(GpuScene& scene,
+                                                                                          RenderGraphPassContext& ctx)
 {
     CamCullPostDecisions dec{};
     if (!camHzbThisFrame_ || !camCullPostMat_ || !camHzbCur_) { return dec; }
@@ -290,7 +291,7 @@ CameraIndirectGBuffer::CamCullPostDecisions CameraIndirectGBuffer::PrepareCamCul
     ctx.Use(camDeferred_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.Use(scene.cull_.deferredCount_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.Use(camHzbCur_, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    // A6: pass B's merged commands -- the decision RecordCamCullPost (expand, scene) and the G-buffer B
+    // A6: pass B's merged commands -- the decision RecordCamCullPost (scene, expand) and the G-buffer B
     // pass (draws) both read.
     cmdMerge_[1] = cmdFrameReady_ && camCmdsB_.Valid();
     if (cmdMerge_[1]) { ctx.Use(camCmdsB_.buffer.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
@@ -335,7 +336,8 @@ CameraIndirectGBuffer::CamCullPostDecisions CameraIndirectGBuffer::PrepareCamCul
     return dec;
 }
 
-void CameraIndirectGBuffer::RecordCamCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl, const CamCullPostDecisions& dec, GpuScene& scene)
+void CameraIndirectGBuffer::RecordCamCullPost(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                              const CamCullPostDecisions& dec)
 {
     if (!renderer || !cl || !dec.active) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
@@ -384,12 +386,12 @@ void CameraIndirectGBuffer::RecordCamCullPost(Renderer* renderer, ID3D12Graphics
         };
         CameraPostCB c{};
         c.numRuns = tessyGbufRows_;
-        c.rowFirst = GpuScene::GpuScene::kTessyCameraRowSet * render::kShadowViewCeiling + tessyGbufRows_ * tessyCamSplit_; // after pass A's slices
-        c.recordBase = GpuScene::GpuScene::kTessyCameraRowSet * GpuScene::GpuScene::kTessyAtlasRowSetCap;
-        c.recordCap = GpuScene::GpuScene::kTessyAtlasRowSetCap;
+        c.rowFirst = GpuScene::kTessyCameraRowSet * render::kShadowViewCeiling + tessyGbufRows_ * tessyCamSplit_; // after pass A's slices
+        c.recordBase = GpuScene::kTessyCameraRowSet * GpuScene::kTessyAtlasRowSetCap;
+        c.recordCap = GpuScene::kTessyAtlasRowSetCap;
         for (int i = 0; i < 4; ++i) { c.wind0[i] = dec.tessyWind0[i]; c.wind1[i] = dec.tessyWind1[i]; }
         c.windPad = std::min(tessy::g_vsmWindPad, 2u);
-        c.deferCap = GpuScene::GpuScene::kTessyCamDeferCap;
+        c.deferCap = GpuScene::kTessyCamDeferCap;
         auto cb0 = renderer->GetFrameResource()->AllocDynamic(static_cast<UINT>(sizeof(c)), render::kConstantBufferAlignment);
         auto cb1 = renderer->GetFrameResource()->AllocDynamic(static_cast<UINT>(sizeof(CameraHzbParams)), render::kConstantBufferAlignment);
         if (cb0.cpu && cb1.cpu)
@@ -401,9 +403,9 @@ void CameraIndirectGBuffer::RecordCamCullPost(Renderer* renderer, ID3D12Graphics
             rc.cbv[0] = cb0.gpu;
             rc.cbv[1] = cb1.gpu;
             rc.srvTable[0] = renderer->StageSrvUavTable({ scene.InstanceReadSrv(f), scene.TessyClusterSrv(), tessyVgRun_.Srv(f), camHzbCurSrv_,
-                                                          scene.TessyAtlasDescriptor(f, 7u) }).gpu;
-            rc.uavTable[0] = renderer->StageSrvUavTable({ scene.TessyAtlasDescriptor(f, 0u), scene.TessyAtlasDescriptor(f, 1u),
-                                                          scene.TessyAtlasDescriptor(f, 2u), scene.TessyAtlasDescriptor(f, 3u) }).gpu;
+                                                          scene.Atlas().Descriptor(f, 7u) }).gpu;
+            rc.uavTable[0] = renderer->StageSrvUavTable({ scene.Atlas().Descriptor(f, 0u), scene.Atlas().Descriptor(f, 1u),
+                                                          scene.Atlas().Descriptor(f, 2u), scene.Atlas().Descriptor(f, 3u) }).gpu;
             rc.samplerTable[0] = D3D12_GPU_DESCRIPTOR_HANDLE{};
             tessyCameraPostMat_->Bind(cl, rc);
             cl->Dispatch(tessyGbufRows_, 1, 1); // one group a run
@@ -412,8 +414,8 @@ void CameraIndirectGBuffer::RecordCamCullPost(Renderer* renderer, ID3D12Graphics
     renderer->EmitPoint(cl, dec.consume);
     if (dec.stats)
     {
-        cl->CopyBufferRegion(scene.cull_.hzbStatsReadback_.Get(), static_cast<UINT64>(f) * GpuScene::GpuScene::kHzbStatsBytes,
-                             scene.cull_.deferredCount_.buffer.Get(), static_cast<UINT64>(f) * scene.cull_.deferredCount_.regionBytes, GpuScene::GpuScene::kHzbStatsBytes);
+        cl->CopyBufferRegion(scene.cull_.hzbStatsReadback_.Get(), static_cast<UINT64>(f) * GpuScene::kHzbStatsBytes,
+                             scene.cull_.deferredCount_.buffer.Get(), static_cast<UINT64>(f) * scene.cull_.deferredCount_.regionBytes, GpuScene::kHzbStatsBytes);
     }
     renderer->EmitPoint(cl, dec.restore);
 }
@@ -421,12 +423,13 @@ void CameraIndirectGBuffer::RecordCamCullPost(Renderer* renderer, ID3D12Graphics
 bool CameraIndirectGBuffer::GBufferIndirectReady(const GpuScene& scene) const
 {
     return scene.eligibleCasterCount_ > 0 && camArgs_.Valid() && camVisibleList_.Valid() &&
-           scene.cull_.cullMat_ && scene.cull_.cullClearMat_ && scene.numVirtualGroups_ > 0 && scene.IndirectDrawReady();
+           scene.cull_.cullMat_ && scene.cull_.cullClearMat_ && scene.numVirtualGroups_ > 0 && scene.Draws().IndirectDrawReady(scene);
 }
 
-bool CameraIndirectGBuffer::RecordIndirectGBufferDraws(Renderer* renderer, ID3D12GraphicsCommandList* cl,
-                                               D3D12_GPU_VIRTUAL_ADDRESS viewCB, bool wireframe,
-                                               std::uint32_t vgBegin, std::uint32_t vgEnd, bool passB, GpuScene& scene)
+bool CameraIndirectGBuffer::RecordIndirectGBufferDraws(GpuScene& scene, Renderer* renderer,
+                                                       ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB,
+                                                       bool wireframe, std::uint32_t vgBegin, std::uint32_t vgEnd,
+                                                       bool passB)
 {
     if (!renderer || !cl || !gbufferIndirectFrame_ || !camArgs_.Valid() || !camVisibleList_.Valid()) { return false; }
     if (scene.numVirtualGroups_ == 0 || camListCount_ == 0) { return false; }
@@ -508,7 +511,7 @@ bool CameraIndirectGBuffer::RecordIndirectGBufferDraws(Renderer* renderer, ID3D1
             renderer->ExecuteIndirect(cl, runSig, run.count, cmds.buffer.Get(),
                                       cmdRegionBase + static_cast<UINT64>(run.first) * Renderer::kBindlessIndirectCommandBytes,
                                       tessyCount ? scene.tessyAtlas_.tessyAtlasArgs_.Get() : nullptr,
-                                      tessyCount ? static_cast<UINT64>(f) * GpuScene::GpuScene::kTessyAtlasArgsRegionBytes + GpuScene::GpuScene::kTessyCamClassicCountOffset + r * 4u : 0u);
+                                      tessyCount ? static_cast<UINT64>(f) * GpuScene::kTessyAtlasArgsRegionBytes + GpuScene::kTessyCamClassicCountOffset + r * 4u : 0u);
             for (std::uint32_t k = run.first; k < run.first + run.count && k < cmdOrder_.size(); ++k)
             {
                 if (cmdOrder_[k] < mergedVg.size()) { mergedVg[cmdOrder_[k]] = 1u; }
@@ -586,18 +589,18 @@ bool CameraIndirectGBuffer::RecordIndirectGBufferDraws(Renderer* renderer, ID3D1
     if (!passB && tessyGbufFrame_ && vgBegin == 0u)
     {
         GPU_SCOPE(cl, ProfilerScopes::kGBufferTessy);
-        RecordTessyGBufferDraws_(renderer, cl, viewCB, wireframe, 0u, tessyCamSplit_, scene);
+        RecordTessyGBufferDraws_(scene, renderer, cl, viewCB, wireframe, 0u, tessyCamSplit_);
         drew = true;
     }
     // ...and pass B's: the clusters the post pass found visible after all, from the runs' pass-B rows.
     if (passB && tessyCamHzbFrame_ && vgBegin == 0u)
     {
         GPU_SCOPE(cl, ProfilerScopes::kGBufferTessy);
-        RecordTessyGBufferDraws_(renderer, cl, viewCB, wireframe, tessyGbufRows_ * tessyCamSplit_, 1u, scene);
+        RecordTessyGBufferDraws_(scene, renderer, cl, viewCB, wireframe, tessyGbufRows_ * tessyCamSplit_, 1u);
         drew = true;
     }
     // A6 readout: how many ExecuteIndirect the pass cost (the plan's acceptance number).
-    scene.RecordIndirectGBufferStats_(passB, mergedCalls, mergedCmds, perGroupDraws);
+    RecordStats(passB, mergedCalls, mergedCmds, perGroupDraws);
     return drew;
 }
 
@@ -605,16 +608,17 @@ bool CameraIndirectGBuffer::RecordIndirectGBufferDraws(Renderer* renderer, ID3D1
 // kernel's groups, contiguous parts of the run's commands), IN ORDER, so the records are drawn in the classic draw's
 // order (coplanar surfaces resolve their tie as it did); pass B's one row a run. The table is the classic draws' t4..t6
 // followed by the cluster inputs, the run's row and the groups' SurfaceParams.
-void CameraIndirectGBuffer::RecordTessyGBufferDraws_(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB,
-                                             bool wireframe, std::uint32_t rowFirst, std::uint32_t slices, GpuScene& scene)
+void CameraIndirectGBuffer::RecordTessyGBufferDraws_(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                                                     D3D12_GPU_VIRTUAL_ADDRESS viewCB, bool wireframe,
+                                                     std::uint32_t rowFirst, std::uint32_t slices)
 {
     const UINT f = renderer->GetCurrentFrameIndex();
     ID3D12CommandSignature* const meshSig = renderer->RhiDevice().DispatchMeshCommandSignature();
     if (f >= render::kFrameCount || !meshSig || !tessyGroupSurface_.Valid()) { return; }
     const D3D12_GPU_DESCRIPTOR_HANDLE table = renderer->StageSrvUavTable({
         scene.InstanceReadSrv(f), scene.casterFade_.Srv(f), scene.CasterLodSrv(f),
-        scene.TessyAtlasDescriptor(f, 4u), scene.MegaVertexRawSrv(), scene.TessyMeshletSrv(), scene.TessyClusterVertsSrv(), scene.TessyClusterTrisSrv(),
-        scene.TessyAtlasDescriptor(f, 5u), tessyGroupSurface_.Srv(f) }).gpu;
+        scene.Atlas().Descriptor(f, 4u), scene.MegaVertexRawSrv(), scene.TessyMeshletSrv(), scene.TessyClusterVertsSrv(), scene.TessyClusterTrisSrv(),
+        scene.Atlas().Descriptor(f, 5u), tessyGroupSurface_.Srv(f) }).gpu;
     const float viewport[2] = { static_cast<float>(renderer->GetRenderWidth()), static_cast<float>(renderer->GetRenderHeight()) };
     std::uint32_t viewportBits[2];
     std::memcpy(viewportBits, viewport, sizeof(viewportBits));
@@ -631,11 +635,11 @@ void CameraIndirectGBuffer::RecordTessyGBufferDraws_(Renderer* renderer, ID3D12G
         ctx.srvTable[4] = table;
         for (std::uint32_t s = 0; s < std::max(slices, 1u); ++s)
         {
-            const std::uint32_t row = GpuScene::GpuScene::kTessyCameraRowSet * render::kShadowViewCeiling + rowFirst + r * std::max(slices, 1u) + s;
+            const std::uint32_t row = GpuScene::kTessyCameraRowSet * render::kShadowViewCeiling + rowFirst + r * std::max(slices, 1u) + s;
             ctx.constants[0] = { row, flags, viewportBits[0], viewportBits[1] }; // the row is the mesh shader's root constant
             if (!m->Bind(cl, ctx, wireframe)) { break; }
             renderer->ExecuteIndirect(cl, meshSig, 1, scene.tessyAtlas_.tessyAtlasArgs_.Get(),
-                static_cast<UINT64>(f) * GpuScene::GpuScene::kTessyAtlasArgsRegionBytes + static_cast<UINT64>(row) * 12u, nullptr, 0);
+                static_cast<UINT64>(f) * GpuScene::kTessyAtlasArgsRegionBytes + static_cast<UINT64>(row) * 12u, nullptr, 0);
         }
     }
 }

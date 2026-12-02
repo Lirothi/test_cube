@@ -150,6 +150,9 @@ public:
     // Occlusion plan S5b: the post culls' builders (Main_ShadowCullPost, its SDSM twin -- `hzbCB` the analyze pass's
     // CascadeHzbCB), the cascade pyramids' views for the frame (`indirectReady`: the shadow draws can run), the stats.
     CullPostDecisions PrepareCullPostPass(RenderGraphPassContext& ctx);
+    // The SDSM twin of PrepareCullPostPass: the deferred casters retested against THIS frame's
+    // pyramids. Identical machinery; the only difference is that the matrices come from the
+    // GPU-written CB rather than from CascadeHzb's CPU history.
     CullPostDecisions PrepareSdsmCullPostPass(RenderGraphPassContext& ctx, D3D12_GPU_VIRTUAL_ADDRESS hzbCB);
     void SetCascadeHzbViews(Renderer* renderer, const Math::mat4* lightViewProj, std::uint64_t frameNumber, bool wantOn,
                             UINT contentRes, bool indirectReady);
@@ -227,15 +230,58 @@ public:
     Math::float3 localCamPos_ = Math::float3(0.0f, 0.0f, 0.0f); // S9e: SetLocalRadiusThreshold
     float localRadiusThresholdSq_ = 0.0f;
     // R19.7: the binders, moved from GpuScene (they read the scene through `scene`).
-    CullDecisions PrepareCullPass(RenderGraphPassContext& ctx, GpuScene& scene);
-    void RecordCull(Renderer* renderer, ID3D12GraphicsCommandList* cl,
-                               const CullDecisions& dec, GpuScene& scene);
-    DirectionalCullDecisions PrepareDirectionalCullPass(
-    RenderGraphPassContext& ctx, D3D12_CPU_DESCRIPTOR_HANDLE planeSrv, std::uint32_t views,
-    D3D12_GPU_VIRTUAL_ADDRESS hzbCB, bool hzb, GpuScene& scene);
-    void RecordSdsmCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl,
-                                       const CullPostDecisions& dec, D3D12_GPU_VIRTUAL_ADDRESS hzbCB, GpuScene& scene);
-    void RecordDirectionalCull(Renderer* renderer, ID3D12GraphicsCommandList* cl,
-                                          const DirectionalCullDecisions& dec, GpuScene& scene);
-    void RecordCullPost(Renderer* renderer, ID3D12GraphicsCommandList* cl, const CullPostDecisions& dec, GpuScene& scene);
+    // NOT const: it commits this frame's cross-frame state — the one-shot validation snapshot and
+    // the readback buffer — the way an AddPass2 builder is supposed to, instead of leaving it to
+    // the record body where an inner allocation failure could skip a point that was declared.
+    CullDecisions PrepareCullPass(GpuScene& scene, RenderGraphPassContext& ctx);
+    void RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl, const CullDecisions& dec);
+    DirectionalCullDecisions PrepareDirectionalCullPass(GpuScene& scene, RenderGraphPassContext& ctx,
+                                                        D3D12_CPU_DESCRIPTOR_HANDLE planeSrv, std::uint32_t views,
+                                                        D3D12_GPU_VIRTUAL_ADDRESS hzbCB, bool hzb);
+    void RecordSdsmCullPost(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                            const CullPostDecisions& dec, D3D12_GPU_VIRTUAL_ADDRESS hzbCB);
+    void RecordDirectionalCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                               const DirectionalCullDecisions& dec);
+    void RecordCullPost(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                        const CullPostDecisions& dec);
+    // R19.7: what GpuScene forwarded here (its readouts and the frame's switches), moved verbatim.
+    // Plan S9e: UE r.Shadow.RadiusThreshold for the local views' MOVABLE rows -- this frame's camera position and
+    // (threshold x LODDistanceFactor)^2, 0 = off. Once per frame from Scene, before the cull records.
+    void SetLocalRadiusThreshold(const Math::float3& camPos, float thresholdSq)
+    {
+        localCamPos_ = camPos;
+        localRadiusThresholdSq_ = thresholdSq;
+    }
+    // render::g_localShadowWindRange: the local views whose light is past the range this frame -- their wind-only
+    // casters are static for them (cached, drawn rigid). Once per frame from Scene, before the cull records.
+    void SetLocalWindRigid(const ViewMask& mask) { localWindRigid_ = mask; }
+    // Local-light plan S7 x Tessy N4: the local views that DRAW their static rows this frame (a cache miss fills the
+    // pool, an uncached view draws them itself; a hit copies them in). The atlas cluster cull skips the rest's static
+    // rows -- on a still frame nearly every view hits, and those rows held three quarters of its records.
+    void SetLocalStaticDrawn(const ViewMask& mask) { localStaticDrawn_ = mask; }
+    std::uint32_t ActiveViewCount() const { return activeViews_; }
+    // Decided by PrepareCullPass; the S5b passes' builders read it (builders run serially, in
+    // schedule order, so the cull's decision is final by the time they ask).
+    bool CascadeHzbCullThisFrame() const { return hzbCullThisFrame_; }
+    // The readout: this frame's deferred (weighted) and pass-B entries of frame N - kFrameCount.
+    std::uint32_t CamHzbDeferred() const { return hzbStats_[9]; }
+    std::uint32_t CamHzbDrawnB() const { return hzbStats_[10]; }
+    render::CascadeHzb& CascadeHzbRef() { return cascadeHzb_; }
+    std::uint32_t HzbDeferred(unsigned c) const { return c < render::CascadeHzb::kCascades ? hzbStats_[c] : 0u; }
+    std::uint32_t HzbDrawnB(unsigned c) const { return c < render::CascadeHzb::kCascades ? hzbStats_[render::CascadeHzb::kCascades + c] : 0u; }
+    std::uint32_t ViewFrustumCount() const { return viewFrustumCount_; }
+    // Rung 0 (Step 3): the GPU-driven indirect-execution buffers, produced by the Step 4 cull
+    // compute (UAV) and consumed by ExecuteIndirect (Step 6) / the indirect VS (Step 5).
+    // DEFAULT-heap, kFrameCount-region rings; unused (no descriptors) until Step 4. Region f
+    // occupies [f*RegionBytes, (f+1)*RegionBytes). Getters return null / 0 until Rebuild.
+    ID3D12Resource* IndirectArgsBuffer() const { return indirectArgs_.buffer.Get(); }     // D3D12_DRAW_INDEXED_ARGUMENTS[view*group]
+    ID3D12Resource* VisibleListBuffer() const { return visibleList_.buffer.Get(); }       // uint32 caster ids
+    ID3D12Resource* IndirectCountsBuffer() const { return indirectCounts_.buffer.Get(); } // uint32 per-view draw count
+    size_t IndirectArgsRegionBytes() const { return indirectArgs_.regionBytes; }
+    size_t VisibleListRegionBytes() const { return visibleList_.regionBytes; }
+    size_t IndirectCountsRegionBytes() const { return indirectCounts_.regionBytes; }
+    // Camera position captured by RefreshCasterLods this frame — the VSM wind falloff's
+    // origin (gWindFade). Lives here because this class already receives the camera each
+    // frame and VirtualShadowMap does not.
+    const DirectX::XMFLOAT3& LastCameraPos() const { return lastCameraPos_; }
 };

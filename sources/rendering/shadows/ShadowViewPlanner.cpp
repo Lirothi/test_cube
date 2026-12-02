@@ -886,7 +886,7 @@ void ShadowViewPlanner::UpdateCascades(const ShadowPlanInputs& in, const Camera&
                          zRange, (zRange / 65535.0f) * 1000.0f,
                          cascades.scissorAreaDbg[i] * 100.0f, sr.x0, sr.y0, sr.x1, sr.y1,
                          cascades.cullPlanesDbg[i], cascades.cullCastersDbg[i], cascades.cullLeakDbg[i],
-                         in.gpuScene.HzbDeferred(static_cast<unsigned>(i)), in.gpuScene.HzbDrawnB(static_cast<unsigned>(i)));
+                         in.gpuScene.Cull().HzbDeferred(static_cast<unsigned>(i)), in.gpuScene.Cull().HzbDrawnB(static_cast<unsigned>(i)));
             }
             if (!c0Survivors.empty()) { f.Printf("cascade 0 survivors (last frame), box/acc verdicts:\n%s", c0Survivors.c_str()); }
         }
@@ -1072,7 +1072,7 @@ void ShadowViewPlanner::UpdateSdsmFrameParams(const ShadowPlanInputs& in, Render
     cb.borderRes = borderRes;
     // Clamped to what the SDSM frustum buffer holds (MaxShadowViews() + 1, the camera slot
     // included). GpuScene owns this count; a slot added there must not run off this buffer.
-    cb.viewFrustumCount = std::min<std::uint32_t>(in.gpuScene.ViewFrustumCount(), in.sdsm.FrustumViewCapacity());
+    cb.viewFrustumCount = std::min<std::uint32_t>(in.gpuScene.Cull().ViewFrustumCount(), in.sdsm.FrustumViewCapacity());
     // S15.4: the accurate cull volume, on the SAME knob Legacy uses -- it is the same construction
     // (UE's ComputeShadowCullingVolume), just evaluated in the analyze instead of on the CPU,
     // because the partition intervals it needs are a GPU result.
@@ -1225,9 +1225,9 @@ void ShadowViewPlanner::UpdateSdsmFrameParams(const ShadowPlanInputs& in, Render
             {
                 LOG_INFO(logging::LogCategory::RenderShadow,
                          "  p{} hzb deferred {} drawnB {} (cut {})", c,
-                         in.gpuScene.HzbDeferred(c), in.gpuScene.HzbDrawnB(c),
-                         in.gpuScene.HzbDeferred(c) >= in.gpuScene.HzbDrawnB(c)
-                             ? in.gpuScene.HzbDeferred(c) - in.gpuScene.HzbDrawnB(c) : 0u);
+                         in.gpuScene.Cull().HzbDeferred(c), in.gpuScene.Cull().HzbDrawnB(c),
+                         in.gpuScene.Cull().HzbDeferred(c) >= in.gpuScene.Cull().HzbDrawnB(c)
+                             ? in.gpuScene.Cull().HzbDeferred(c) - in.gpuScene.Cull().HzbDrawnB(c) : 0u);
             }
         }
         for (std::uint32_t p = 0; p < render::sdsm::kMaxPartitions; ++p)

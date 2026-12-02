@@ -93,13 +93,34 @@ public:
     std::array<std::uint32_t, kTessyAtlasCounterBytes / 4u> tessyAtlasStats_{};
     static_assert(kTessyAtlasCounterBytes % 16u == 0u, "the counter buffer's RAW views start on 16 bytes");
     // R19.7: the binders, moved from GpuScene (they read the scene through `scene`).
-    void RecordTessySunCull_(Renderer* renderer, ID3D12GraphicsCommandList* cl, const ShadowCull::DirectionalCullDecisions& dec,
-                                        bool empty, GpuScene& scene);
-    void RecordTessySunDraw(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t partition,
-                                       D3D12_GPU_VIRTUAL_ADDRESS viewCB, GpuScene& scene);
-    D3D12_GPU_DESCRIPTOR_HANDLE TessyAtlasDrawTable(Renderer* renderer, UINT f, GpuScene& scene);
-    bool RecordTessyView(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB, GpuScene& scene);
-    void RecordTessyAtlasCull(Renderer* renderer, ID3D12GraphicsCommandList* cl, const ShadowCull::CullDecisions& dec,
-                                         std::uint32_t rowSet, D3D12_CPU_DESCRIPTOR_HANDLE frustumSrv, bool empty,
-                                         D3D12_CPU_DESCRIPTOR_HANDLE partitionSrv, float sunTexels, GpuScene& scene);
+    void RecordTessySunCull_(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                             const ShadowCull::DirectionalCullDecisions& dec, bool empty);
+    // Tessy (tessy.sdsm): partition p's surviving meshlets as one DispatchMesh into the bound tile, with the partition's
+    // GPU-written view CB -- after RecordIndirectShadowDraws drew the rest of pass A. Nothing when the SDSM cull did not
+    // take its clusters this frame.
+    void RecordTessySunDraw(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t partition,
+                            D3D12_GPU_VIRTUAL_ADDRESS viewCB);
+    D3D12_GPU_DESCRIPTOR_HANDLE TessyAtlasDrawTable(GpuScene& scene, Renderer* renderer, UINT f);
+    // Draws the camera row's records in colour into the bound scene colour + depth (Main_DebugDraw). `viewCB` = the
+    // camera's G-buffer PerView (BuildGBufferViewCB). False when the view is off this frame.
+    bool RecordTessyView(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                         D3D12_GPU_VIRTUAL_ADDRESS viewCB);
+    // `frustumSrv`: the SDSM row set's planes (SdsmShadows::FrustumSrv); the others read the frustum ring. `empty`: no
+    // virtual group is read -- every view's run is written empty. `partitionSrv` / `sunTexels`: the SDSM row set's
+    // partitions (their lightViewProj) and the tiles' content rect, for tessy.clusterCull (none: no test there).
+    void RecordTessyAtlasCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsCommandList* cl,
+                              const ShadowCull::CullDecisions& dec, std::uint32_t rowSet,
+                              D3D12_CPU_DESCRIPTOR_HANDLE frustumSrv = {}, bool empty = false,
+                              D3D12_CPU_DESCRIPTOR_HANDLE partitionSrv = {}, float sunTexels = 0.0f);
+    // R19.7: what GpuScene forwarded here (its readouts and the frame's switches), moved verbatim.
+    const char* TessySunVerdict() const { return tessySunVerdict_; }
+    // Those counters as last polled: [0] main rows', [1] S7 static rows', [2] the camera's (the cluster view, N5's
+    // G-buffer pass A) meshlet records, [3] views (or camera runs) that did not fit, [4] clusters tested, [5] the camera
+    // clusters last frame's pyramid hid (N5: deferred to pass B), [6] / [7] the camera runs' triangles / DAG clusters
+    // written in pass A (N7d); [8] the SDSM partitions' meshlet records, [9] their runs that did not fit, [10] their
+    // clusters tested, [11] their triangles (tessy.sdsm); the row set's cap.
+    const std::array<std::uint32_t, 84>& TessyAtlasStats() const { return tessyAtlasStats_; }
+    // The cluster view: on this frame (PrepareCullPass decided it), and its verdict ("on (clusters)", or why not).
+    bool TessyViewThisFrame() const { return tessyViewFrame_; }
+    const char* TessyViewVerdict() const { return tessyViewVerdict_; }
 };

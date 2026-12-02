@@ -230,8 +230,8 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
     {
         const GpuScene& sg = scene.Gpu();
         ImGui::Text("hzb cull: deferred %u / %u / %u / %u, pass B drew %u / %u / %u / %u",
-                    sg.HzbDeferred(0), sg.HzbDeferred(1), sg.HzbDeferred(2), sg.HzbDeferred(3),
-                    sg.HzbDrawnB(0), sg.HzbDrawnB(1), sg.HzbDrawnB(2), sg.HzbDrawnB(3));
+                    sg.Cull().HzbDeferred(0), sg.Cull().HzbDeferred(1), sg.Cull().HzbDeferred(2), sg.Cull().HzbDeferred(3),
+                    sg.Cull().HzbDrawnB(0), sg.Cull().HzbDrawnB(1), sg.Cull().HzbDrawnB(2), sg.Cull().HzbDrawnB(3));
     }
 
     // UE's three legacy-CSM bias cvars first, then the one knob that is OURS. Split in

@@ -1,8 +1,9 @@
 // GpuScene: the engine's GPU scene -- the casters' instances, bounds and mesh groups, their LODs, the per-frame
 // rebuild and update, the views' frustums, the descriptors. Architecture plan R8.3 split the class's definition by
-// responsibility (bodies unchanged): the culls are GpuScene_Cull.cpp, the camera's indirect G-buffer
-// GpuScene_Camera.cpp, the shadow draws GpuScene_Draw.cpp, Tessy GpuScene_Tessy.cpp; the cull validator
-// is a type of its own since R19.1 (ShadowCullValidator.cpp).
+// responsibility (bodies unchanged); R19 cut the parts into types of their own -- the validator
+// (ShadowCullValidator.cpp), Tessy's tables and atlas (TessyClusterTables.cpp, TessyAtlas.cpp), the camera's
+// indirect G-buffer (CameraIndirectGBuffer.cpp), the shadow draws (IndirectShadowDraws.cpp), the culls
+// (ShadowCull.cpp) -- and R19.7 moved their binders there too, so GpuScene_Cull/_Camera/_Draw/_Tessy.cpp are gone.
 #include "rendering/shadows/GpuScene.h"
 #include "core/logging/Log.h"
 #include "core/profiling/ProfilerScopes.h"
@@ -2485,4 +2486,41 @@ void GpuScene::EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsCommandList* c
     {
         tessyAtlas_.EnsureResources(renderer->GetDevice(), renderer->Declarations()); // N4: once, fixed sizes
     }
+}
+
+// R19.7: what GpuScene_Cull.cpp and GpuScene_Tessy.cpp still defined.
+std::uint32_t GpuScene::CountCpuTailCasters(
+    const std::vector<std::unique_ptr<RenderableObjectBase>>& objects) const
+{
+    std::uint32_t n = 0;
+    for (const auto& objPtr : objects)
+    {
+        const RenderableObjectBase* obj = objPtr.get();
+        if (!obj || !obj->IsGpuInstancedCaster()) { continue; }
+        if (IsGiFoldedActive(obj)) { continue; }
+        if (!obj->IsVisible() || !obj->CastsShadow()) { continue; }
+        n += std::max<std::uint32_t>(1u, obj->GetInstanceCasterCount());
+    }
+    return n;
+}
+
+// R19.5: the stats readback is ShadowCull's; these two keep the old names for the passes that still call them.
+void GpuScene::EnsureHzbStatsReadback(Renderer* renderer)
+{
+    cull_.EnsureHzbStatsReadback(renderer ? renderer->GetDevice() : nullptr);
+}
+
+void GpuScene::PollHzbStats(Renderer* renderer)
+{
+    if (renderer) { cull_.PollHzbStats(renderer->GetTotalFrameNumber()); }
+}
+
+void GpuScene::PollTessyAtlasStats(Renderer* renderer)
+{
+    if (renderer) { tessyAtlas_.PollStats(renderer->GetTotalFrameNumber()); }
+}
+
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::TessySrv(UINT slot) const
+{
+    return megaReady_ ? tessyTables_.Srv(slot) : D3D12_CPU_DESCRIPTOR_HANDLE{};
 }

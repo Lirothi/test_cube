@@ -59,7 +59,7 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::ComputePageRenderDecisio
                 gpuScene->MegaVertexBuffer() && gpuScene->MegaIndexBuffer();
 
     const std::uint32_t activeCasters = gpuScene->ActiveCasterCount();
-    Material* pageMat = gpuScene->IndirectShadowPageMaterial();
+    Material* pageMat = gpuScene->Draws().IndirectShadowPageMaterial();
     d.singleDraw = vsm::g_pageDrawSingle && d.useMega &&
                    activeCasters < (1u << vsm::kPageIdShift) && pageProjSrv_.ptr != 0 &&
                    pageMat && pageMat->GetPipelineState();
@@ -97,7 +97,7 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::ComputePageRenderDecisio
     // (runs are made from its buckets), the single draw (the packed page id the VS reads), the tables and the mega
     // buffers they index (a 52-byte vertex: the VS fetches it by hand), the cull and both draw PSOs, the buffers.
     d.tessyStats = tessyStats_ && tessyStatsUav_.ptr != 0;
-    Material* tessyMat = gpuScene->IndirectShadowTessyMaterial();
+    Material* tessyMat = gpuScene->Draws().IndirectShadowTessyMaterial();
     d.tessyOffReason = !(tessy::g_enabled && tessy::g_vsm) ? ""
         : !d.scatterActive ? "the page scatter is off"
         : !d.singleDraw ? "the single-draw page render is off"
@@ -109,7 +109,7 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::ComputePageRenderDecisio
         : "";
     d.tessy = tessy::g_enabled && tessy::g_vsm && d.tessyOffReason[0] == '\0';
     // N6: the mesh shader rasterizer, when asked for and everything it needs exists (the signature is PrepareRenderPass's).
-    Material* tessyMeshMat = gpuScene->IndirectShadowTessyMeshMaterial();
+    Material* tessyMeshMat = gpuScene->Draws().IndirectShadowTessyMeshMaterial();
     d.tessyMsOffReason = (!d.tessy || !tessy::g_vsmMeshShader) ? ""
         : !tessyMeshMat ? "no mesh shader PSO (no mesh shader tier, or it failed)"
         : !tessyMeshMat->GetPipelineState() ? "the mesh shader PSO failed"
@@ -117,17 +117,17 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::ComputePageRenderDecisio
         : "";
     d.tessyMs = d.tessy && tessy::g_vsmMeshShader && d.tessyMsOffReason[0] == '\0';
     d.tessyMsCull = d.tessyMs ? (tessy::g_vsmMsCull & 1u) : 0u;
-    d.tessyLod = d.tessy && tessy::g_lod && gpuScene->TessyDagGroups() > 0u; // N7c
+    d.tessyLod = d.tessy && tessy::g_lod && gpuScene->Tables().DagGroups() > 0u; // N7c
     // The clipmap pages cut the DAG with the CAMERA's eye and threshold while the camera draws that cut (the SDSM
     // partitions' tessy.sunCut rule). Cut by its own texels, a coarser level drew a coarser surface than the receiver's
     // -- up to tessy.lodShadowTexels of ITS texels above it -- and SMRT's rays, which walk out of the receiver's level into
     // the coarser ones, met that surface: the sand at 17:00 dark and hatched, edged where the level changes (owner,
     // 2026-10-31, cam 45.20 4.51 42.03). Both off -- tessy.lod 0 or vsm.smrtRayCount 0 -- it was clean.
     // Decided by the settings alone, not by whether the camera's runs drew the cut this frame: a switch flushes the cache.
-    d.tessyLodCamCut = d.tessyLod && tessy::g_vsmCameraCut && gpuScene->TessyDagCamThisFrame()[3] > 0.0f;
+    d.tessyLodCamCut = d.tessyLod && tessy::g_vsmCameraCut && gpuScene->Camera().TessyDagCamThisFrame()[3] > 0.0f;
     if (d.tessyLodCamCut)
     {
-        for (int i = 0; i < 4; ++i) { d.tessyDagCam[i] = gpuScene->TessyDagCamThisFrame()[i]; }
+        for (int i = 0; i < 4; ++i) { d.tessyDagCam[i] = gpuScene->Camera().TessyDagCamThisFrame()[i]; }
     }
     return d;
 }
@@ -177,7 +177,7 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
         if (switched)
         {
             LOG_INFO(logging::LogCategory::RenderShadow, "tessy.lod: VSM pages (clipmap and local) draw {} ({} groups with a DAG); "
-                     "page cache flushed", d.tessyLod ? "the cluster DAG's cut" : "the discrete LODs' clusters", gpuScene->TessyDagGroups());
+                     "page cache flushed", d.tessyLod ? "the cluster DAG's cut" : "the discrete LODs' clusters", gpuScene->Tables().DagGroups());
         }
     }
     d.distantMask = distantMask_;     // plan S10d (PlanDistantLights, this frame)
@@ -198,7 +198,7 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
     // swaying caster wholly past it this frame AND last draws one rigid pose in both: its pages keep. While nothing in the
     // sway moves (the wind's clock, direction, amplitude, frequency and gust, and the camera) no page needs the wind at all.
     {
-        const DirectX::XMFLOAT3& cam = gpuScene->LastCameraPos();
+        const DirectX::XMFLOAT3& cam = gpuScene->Cull().LastCameraPos();
         const bool fades = d.windDirtyMaxLevel > 0u && d.windDirtyMaxLevel < vsm::kNumClipmapLevels;
         const float reach = d.windDirtyMaxLevel == 0u ? 0.0f : (fades ? vsm::g_windRange : 1.0e30f);
         float state[6] = {};
@@ -369,7 +369,7 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
         ctx.Use(hzbCounters_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         ctx.Use(pageGroupCountB_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     }
-    ctx.Use(gpuScene->IndirectArgsBuffer(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+    ctx.Use(gpuScene->Cull().IndirectArgsBuffer(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     ctx.Use(physOwner_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
     ctx.Use(physOwnerPrev_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     ctx.Use(levelBounds_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
@@ -429,7 +429,7 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
     // frame in whichever state the last-scheduled toucher happened to leave, which differed by
     // level and by whether this pass was built at all. It is also the state the spot/point shadow
     // passes -- scheduled AFTER this one -- ExecuteIndirect from.
-    ctx.Use(gpuScene->IndirectArgsBuffer(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
+    ctx.Use(gpuScene->Cull().IndirectArgsBuffer(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     ctx.Use(pageDrawArgs_.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT);
     if (d.compactArgs) { ctx.Use(pageArgCount_.Get(), D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT); }
     // pageProj goes to an SRV on the single-draw path and to a per-page root CBV on the loop.
@@ -540,12 +540,12 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
     if (!renderer || !cl || !IsAllocated() || !gpuScene || !views) { return; }
     // Creation happens in EnsureFrameResources, before the graph runs (barrier plan step 4).
     if (!pageSetupMat_) { return; }
-    if (!gpuScene->IndirectDrawReady()) { return; } // needs this frame's Rung 0 cull output
+    if (!gpuScene->Draws().IndirectDrawReady(*gpuScene)) { return; } // needs this frame's Rung 0 cull output
     if (!pageDrawArgs_ || !pageProj_ || !renderHeap_ || !pageVisibleList_) { return; }
 
     // The LOOP fallback draws into the pool, whose DSV is D32 — it needs the pool-format twin of
     // the Legacy PSO (one PSO cannot serve two depth formats).
-    Material* indirectMat = gpuScene->IndirectShadowPoolMaterial();
+    Material* indirectMat = gpuScene->Draws().IndirectShadowPoolMaterial();
     ID3D12CommandSignature* sig = renderer->RhiDevice().DrawIndexedCommandSignature();
     if (!indirectMat || !indirectMat->GetPipelineState() || !sig) { return; }
 
@@ -674,7 +674,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
     //     it cannot collapse to one draw at all.
     //   - activeCasters bound: the caster slot id has to survive in the low kPageIdShift bits.
     //   - pageProjSrv_/pageMat: the VS reads the projection from the SRV and needs its own PSO.
-    Material* pageMat = gpuScene->IndirectShadowPageMaterial();
+    Material* pageMat = gpuScene->Draws().IndirectShadowPageMaterial();
     const bool singleDraw = dec.singleDraw;
     if (vsm::g_pageDrawSingle && !singleDraw)
     {
@@ -862,7 +862,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
     // counts made frame regions 1..kFrameCount-1 read misaligned args (VSM shadow flicker on every
     // level switch that shrank the mesh-group count).
     const std::uint32_t argBaseElems = f * static_cast<std::uint32_t>(
-        gpuScene->IndirectArgsRegionBytes() / sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
+        gpuScene->Cull().IndirectArgsRegionBytes() / sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
     // Sub-scope: this dispatch is the per-page instance cull (O(pages x casters)), which scales with the
     // CASTER COUNT, while the draws below scale with triangles/fill. Split so a regression is attributable.
     // S5b.2: the same constants serve the pass-B invocation of the setup (only `passB` differs),
@@ -1055,7 +1055,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
 
     auto ctxHandle = renderer->GetRenderContextPool()->Acquire();
     RenderContext& ctx = ctxHandle.ref();
-    const bool maskedActive = gpuScene->MaskedShadowsActive();
+    const bool maskedActive = gpuScene->Draws().MaskedShadowsActive();
     if (singleDraw)
     {
         // ONE table based at t0. The VSM_PAGE root signature folds what the loop path splits across
@@ -1073,12 +1073,12 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
         if (maskedActive)
         {
             tbl[n++] = gpuScene->CasterGroupSrv(); // t1
-            tbl[n++] = gpuScene->GroupMaskSrv();   // t2
+            tbl[n++] = gpuScene->Draws().GroupMaskSrv();   // t2
             tbl[n++] = pageProjSrv_;                // t3
-            if (!gpuScene->MaskedShadowsBindless()) // A6: the bindless PSO reads albedos by heap index
+            if (!gpuScene->Draws().MaskedShadowsBindless()) // A6: the bindless PSO reads albedos by heap index
             {
-                const std::uint32_t albedos = gpuScene->MaskedAlbedoCount();
-                const auto& src = gpuScene->MaskedAlbedoSrvs();
+                const std::uint32_t albedos = gpuScene->Draws().MaskedAlbedoCount();
+                const auto& src = gpuScene->Draws().MaskedAlbedoSrvs();
                 for (std::uint32_t a = 0; a < albedos && n < tbl.size(); ++a) { tbl[n++] = src[a]; } // t4..
             }
         }
@@ -1094,11 +1094,11 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
         // C2: masked PSO — t0..t2 = instances + casterGroup + groupMask, t3.. = masked albedos.
         ctx.srvTable[0] = renderer->StageSrvUavTable({ gpuScene->InstanceReadSrv(f),
                                                        gpuScene->CasterGroupSrv(),
-                                                       gpuScene->GroupMaskSrv() }).gpu;
-        if (!gpuScene->MaskedShadowsBindless()) // A6: no albedo table on the bindless PSO
+                                                       gpuScene->Draws().GroupMaskSrv() }).gpu;
+        if (!gpuScene->Draws().MaskedShadowsBindless()) // A6: no albedo table on the bindless PSO
         {
-            ctx.srvTable[3] = renderer->StageSrvUavTable(gpuScene->MaskedAlbedoSrvs(),
-                                                         gpuScene->MaskedAlbedoCount()).gpu;
+            ctx.srvTable[3] = renderer->StageSrvUavTable(gpuScene->Draws().MaskedAlbedoSrvs(),
+                                                         gpuScene->Draws().MaskedAlbedoCount()).gpu;
         }
     }
     else
@@ -1175,8 +1175,8 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
         {
             GPU_SCOPE(cl, ProfilerScopes::kVsmTessyDraw);
             // N6: the mesh shader twin takes the same table; its args are TessyStats bytes 80..91 (tessy_ms_args_cs).
-            Material* tessyMat = dec.tessyMs ? gpuScene->IndirectShadowTessyMeshMaterial()
-                                             : gpuScene->IndirectShadowTessyMaterial();
+            Material* tessyMat = dec.tessyMs ? gpuScene->Draws().IndirectShadowTessyMeshMaterial()
+                                             : gpuScene->Draws().IndirectShadowTessyMaterial();
             auto tessyHandle = renderer->GetRenderContextPool()->Acquire();
             RenderContext& tctx = tessyHandle.ref();
             std::array<D3D12_CPU_DESCRIPTOR_HANDLE, 27> tbl{};
@@ -1185,7 +1185,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
             if (maskedActive)
             {
                 tbl[n++] = gpuScene->CasterGroupSrv(); // t1
-                tbl[n++] = gpuScene->GroupMaskSrv();   // t2
+                tbl[n++] = gpuScene->Draws().GroupMaskSrv();   // t2
             }
             tbl[n++] = pageProjSrv_;                    // t3 masked / t1
             tbl[n++] = tessyVisibleSrv_;
@@ -1195,10 +1195,10 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
             tbl[n++] = gpuScene->TessyMeshletSrv();
             tbl[n++] = gpuScene->TessyClusterVertsSrv();
             tbl[n++] = gpuScene->TessyClusterTrisSrv();
-            if (maskedActive && !gpuScene->MaskedShadowsBindless())
+            if (maskedActive && !gpuScene->Draws().MaskedShadowsBindless())
             {
-                const std::uint32_t albedos = gpuScene->MaskedAlbedoCount();
-                const auto& src = gpuScene->MaskedAlbedoSrvs();
+                const std::uint32_t albedos = gpuScene->Draws().MaskedAlbedoCount();
+                const auto& src = gpuScene->Draws().MaskedAlbedoSrvs();
                 for (std::uint32_t a = 0; a < albedos && n < tbl.size(); ++a) { tbl[n++] = src[a]; } // t11..
             }
             tctx.srvTable[0] = renderer->StageSrvUavTable(tbl, n).gpu;
