@@ -663,7 +663,8 @@ namespace editormcp
                   "what is under the mouse -- else it refuses, names what is there and presses nothing (a docked window never "
                   "comes in front of a floating one) -- and clicks `button` (`double` for a "
                   "double-click); the answer names what is open after it and the labels of the open popups. `hover` holds "
-                  "the mouse on an item `frames` frames; `scroll` turns the wheel `wheel` notches (> 0 up, default -5) "
+                  "the mouse on an item `seconds` (default 0.5: ImGui opens a submenu on hover after 0.30 s of stillness, "
+                  "a delayed tooltip after 0.40 s) and at least `frames` frames; `scroll` turns the wheel `wheel` notches (> 0 up, default -5) "
                   "over one, and names what its window shows then -- the way to an item scrolled out of view. `key` presses a chord as the keyboard does (\"ctrl+z\", "
                   "\"escape\", \"f2\", \"delete\"); `type` types text into the active input. The mouse leaves the window "
                   "after each call unless `park` is false. A docked window behind another tab draws nothing: click its tab "
@@ -677,7 +678,8 @@ namespace editormcp
                     { "index", { { "type", "integer" }, { "description", "which of several items with that label (from 0)" } } },
                     { "button", { { "type", "string" }, { "enum", { "left", "right", "middle" } } } },
                     { "double", { { "type", "boolean" } } },
-                    { "frames", { { "type", "integer" }, { "description", "hover: frames to hold the mouse there (default 40)" } } },
+                    { "seconds", { { "type", "number" }, { "description", "hover: how long to hold the mouse there (default 0.5)" } } },
+                    { "frames", { { "type", "integer" }, { "description", "hover: and at least this many frames (default 40)" } } },
                     { "wheel", { { "type", "number" }, { "description", "scroll: wheel notches, > 0 up (default -5)" } } },
                     { "keys", { { "type", "string" }, { "description", "key: a chord, e.g. ctrl+z, ctrl+shift+s, escape, f2" } } },
                     { "text", { { "type", "string" }, { "description", "type: the characters" } } },

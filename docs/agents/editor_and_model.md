@@ -128,14 +128,17 @@ names the popups open after it and their items. It presses where a person does: 
 (a tree node) on its label, past the arrow -- a row spans its window, and in the narrow Sources tree the middle of a
 nested folder's row is its arrow (the click toggled /Game/Materials instead of opening it, 12-03). `scroll` turns the
 wheel over an item in view and names what its window shows then: an item scrolled out of view is no item at all (ImGui
-registers only what it draws). `key` = a chord
+registers only what it draws). `hover` rests `seconds` (default 0.5) and at least `frames`: ImGui opens a submenu on
+hover after 0.30 s of stillness and a delayed tooltip after 0.40 s, and 40 frames alone were shorter in the editor
+(Create > Zone never opened while Camera's was open, 12-03). `key` = a chord
 (`ctrl+z`, `escape`, `f2`), `type` = text into the active input. `window` = a title as shown ("Level Editor", its unsaved " *" aside), a `###` id or the full name.
 Proven live 12-02: File > Open Level... > the Level File modal > Cancel; an asset tile's right-click menu (Spawn ...,
 Delete File) > Escape; a sources folder and back; Ctrl+Z after an action undoes it, a bare z does not; 12-03: the
 Sources tree scrolled up to Favorites and down to /Game/Materials, a material's menu > Create New Material... > the
 Material File Operation modal > Cancel. Gate: `inspector_regression` `TestMcpUiDrivesImGui` (its controls: with the
 hovered check off the covered click lands on the window over it; without the wheel no row scrolls into view; aimed at
-the middle, the nested tree node is toggled, not selected). It is the owner's editor: Save, Ctrl+S, Create, Delete -- the same rules as every other road.
+the middle, the nested tree node is toggled, not selected; with `seconds` 0 at 250 fps the delayed tooltip never
+shows). It is the owner's editor: Save, Ctrl+S, Create, Delete -- the same rules as every other road.
 
 **The Mesh Editor's preview keeps one picture per frame slot, and they must agree** (2026-11-11, owner: "the real sky
 flickers in the Mesh Editor", after ~10 s with the window open). Under the level's sky three pictures took turns frame by

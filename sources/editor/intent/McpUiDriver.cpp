@@ -66,6 +66,8 @@ namespace
         int clicksLeft = 1;
         int moveTries = 0;
         int holdFrames = 0;
+        float holdSeconds = 0.5f; // hover: a time as well as a count of frames (Hold)
+        float heldSeconds = 0.0f;
         float wheel = -5.0f;     // scroll: the mouse wheel's notches, ImGui's sign (> 0 = up)
         bool park = true;
         bool focus = true;
@@ -404,6 +406,7 @@ namespace
             a.button = button == "right" ? ImGuiMouseButton_Right : button == "middle" ? ImGuiMouseButton_Middle : ImGuiMouseButton_Left;
             a.clicksLeft = jsonfield::Get(arguments, "double", false) ? 2 : 1;
             a.holdFrames = std::clamp(jsonfield::Get(arguments, "frames", 40), 1, kMaxFrames - 60);
+            a.holdSeconds = std::clamp(static_cast<float>(jsonfield::Get(arguments, "seconds", 0.5)), 0.0f, 10.0f);
             a.wheel = std::clamp(static_cast<float>(jsonfield::Get(arguments, "wheel", -5.0)), -200.0f, 200.0f);
             a.phase = Phase::Find;
         }
@@ -670,13 +673,29 @@ void BeforeRender()
         a.phase = Phase::Report;
         return;
     case Phase::Hold:
-        if (--a.holdFrames > 0)
+    {
+        // A person rests the mouse for a time, not for a count of frames: ImGui opens a sibling's submenu on hover after
+        // 0.30 s of stillness and shows a delayed tooltip after 0.40 s -- 40 frames are less above 133 fps (in the editor
+        // Create > Zone never opened while Camera's was open, 12-03). Both bounds hold; a call near kMaxFrames ends with
+        // what it held.
+        a.heldSeconds += GImGui->IO.DeltaTime;
+        const bool cut = a.frames >= kMaxFrames - 30;
+        if ((--a.holdFrames > 0 || a.heldSeconds < a.holdSeconds) && !cut)
         {
             return;
         }
-        Finish({ { "hovered", a.target.label }, { "window", a.target.window },
-                 { "at", { std::lround(a.at.x), std::lround(a.at.y) } }, { "state", FrameState(g_frameItems) } }, false);
+        json answer = { { "hovered", a.target.label }, { "window", a.target.window },
+                        { "at", { std::lround(a.at.x), std::lround(a.at.y) } }, { "state", FrameState(g_frameItems) } };
+        if (a.heldSeconds < a.holdSeconds)
+        {
+            char held[160];
+            std::snprintf(held, sizeof(held), "held %.2f s of the %.2f s asked: a call ends within %d frames",
+                a.heldSeconds, a.holdSeconds, kMaxFrames);
+            answer["heldShort"] = held;
+        }
+        Finish(std::move(answer), false);
         return;
+    }
     case Phase::Wheel:
         a.phase = Phase::Settle;
         return;

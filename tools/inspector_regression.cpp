@@ -497,7 +497,8 @@ void TestCollisionTab()
 // brought forward presses it); a right-click opens a context menu whose items the answer names, and a click there picks
 // one; ctrl+z reaches ImGui with its modifier and a bare z without; typed text reaches the input the click activated;
 // a row scrolled out of its child is refused until the wheel brings it in; a nested tree node in a window as narrow as
-// the Content Browser's Sources is clicked on its label (selected), not on the arrow its row's middle falls on.
+// the Content Browser's Sources is clicked on its label (selected), not on the arrow its row's middle falls on; a hover
+// rests half a second whatever the frame rate, long enough for a delayed tooltip (and a submenu's 0.30 s).
 // A window is named by its title (an unsaved edit's " *" aside) or its ### id, as the editor's "Level Editor *###LevelEditor".
 void TestMcpUiDrivesImGui()
 {
@@ -506,7 +507,7 @@ void TestMcpUiDrivesImGui()
     int pressedA = 0, pressedCovered = 0, coverPressed = 0, menuPicked = 0, ctrlZ = 0, bareZ = 0;
     char name[64] = {};
     int rowPressed[40] = {};
-    int innerSelected = 0, innerToggled = 0;
+    int innerSelected = 0, innerToggled = 0, delayedTooltip = 0;
     ImVec2 coveredMin(0, 0), coveredMax(0, 0);
     const auto frame = [&]
     {
@@ -525,6 +526,8 @@ void TestMcpUiDrivesImGui()
         coveredMin = ImGui::GetItemRectMin();
         coveredMax = ImGui::GetItemRectMax();
         ImGui::InputText("Name", name, sizeof(name));
+        ImGui::Button("Wait For Me");
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) { ++delayedTooltip; ImGui::SetTooltip("Waited"); }
         ImGui::BeginChild("##rows", ImVec2(220.0f, 100.0f), true); // forty rows, four in view
         for (int row = 0; row < 40; ++row)
         {
@@ -620,8 +623,21 @@ void TestMcpUiDrivesImGui()
     Check(!inner.isError && innerSelected == 1 && innerToggled == 0,
         "a nested tree node in a narrow window is clicked on its label, not its arrow (selected " + std::to_string(innerSelected) +
         ", toggled " + std::to_string(innerToggled) + "): " + inner.text.substr(0, 160));
+
+    // A hover rests for a time, as a person's does: at 250 fps 40 frames are 0.16 s, short of a delayed tooltip's 0.40 s
+    // (the control: `seconds` 0 holds only the frames, and the tooltip never shows); the default half second shows it.
+    const float frameTime = ImGui::GetIO().DeltaTime;
+    ImGui::GetIO().DeltaTime = 1.0f / 250.0f;
+    const editormcp::ToolResult brief = drive({ { "action", "hover" }, { "label", "Wait For Me" }, { "seconds", 0.0 } });
+    const int briefTooltip = delayedTooltip;
+    const editormcp::ToolResult rested = drive({ { "action", "hover" }, { "label", "Wait For Me" } });
+    ImGui::GetIO().DeltaTime = frameTime;
+    Check(!brief.isError && briefTooltip == 0, "a hover of 40 frames at 250 fps shows no delayed tooltip (" +
+        std::to_string(briefTooltip) + " frames): " + brief.text.substr(0, 160));
+    Check(!rested.isError && delayedTooltip > 0, "a hover holds the mouse half a second: the delayed tooltip shows (" +
+        std::to_string(delayedTooltip) + " frames): " + rested.text.substr(0, 160));
     std::puts("PASS: R21.3 MCP ui drives ImGui: click by label, a covered button refused and not pressed, context menu, chord, "
-              "typing, a row scrolled into view, a nested tree node on its label");
+              "typing, a row scrolled into view, a nested tree node on its label, a hover held half a second");
 }
 
 void TestOutlinerGroupToggle(EditorContext& ctx)
