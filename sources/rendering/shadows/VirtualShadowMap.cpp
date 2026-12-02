@@ -112,25 +112,10 @@ void VirtualShadowMap::EnsureResources(Renderer* renderer)
     }
 
     // --- Step 19 page-request bitfield: DEFAULT-heap UAV, 1 bit per virtual page. ---
+    if (!requests_.CreateBuffer(dev, renderer->Declarations(), heap, RequestBufferWords())) // R20.1: in VsmPageRequests
     {
-        D3D12_RESOURCE_DESC bd{};
-        bd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        bd.Width = static_cast<UINT64>(RequestBufferWords()) * sizeof(std::uint32_t);
-        bd.Height = 1;
-        bd.DepthOrArraySize = 1;
-        bd.MipLevels = 1;
-        bd.Format = DXGI_FORMAT_UNKNOWN;
-        bd.SampleDesc.Count = 1;
-        bd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
-        bd.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
-
-        if (FAILED(gpu::CreateCommittedResource(dev, &heap, D3D12_HEAP_FLAG_NONE, &bd,
-                D3D12_RESOURCE_STATE_COMMON, nullptr, MemTag::ShadowVsm, L"VSM.PageRequest", IID_PPV_ARGS(requests_.requestBuffer_.GetAddressOfForCreate()))) || !requests_.requestBuffer_)
-        {
-            requests_.requestBuffer_.Reset(); pageTable_.Reset(); pagePool_.Reset();
-            return;
-        }
-        requests_.requestBuffer_.DeclareCreated(renderer->Declarations(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, L"VSM.PageRequest");
+        pageTable_.Reset(); pagePool_.Reset();
+        return;
     }
 
     // --- DSV for the pool (render pages into it, Step 22). ---
@@ -160,7 +145,7 @@ void VirtualShadowMap::EnsureResources(Renderer* renderer)
         hd.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_NONE;
         if (FAILED(gpu::CreateDescriptorHeap(dev, &hd, MemTag::ShadowVsm, L"VSM.SrvUavHeap", IID_PPV_ARGS(srvUavHeap_.GetAddressOf()))) || !srvUavHeap_)
         {
-            pagePool_.Reset(); pageTable_.Reset(); requests_.requestBuffer_.Reset(); dsvHeap_.Reset(); srvUavHeap_.Reset();
+            pagePool_.Reset(); pageTable_.Reset(); requests_.ReleaseBuffer(); dsvHeap_.Reset(); srvUavHeap_.Reset();
             return;
         }
         const UINT incr = dev->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
@@ -168,7 +153,6 @@ void VirtualShadowMap::EnsureResources(Renderer* renderer)
         poolSrv_ = base;
         pageTableSrv_ = { base.ptr + static_cast<SIZE_T>(1) * incr };
         pageTableUav_ = { base.ptr + static_cast<SIZE_T>(2) * incr };
-        requests_.requestUav_ = { base.ptr + static_cast<SIZE_T>(3) * incr };
 
         D3D12_SHADER_RESOURCE_VIEW_DESC poolSd{};
         poolSd.Format = DXGI_FORMAT_R32_FLOAT;
@@ -194,13 +178,7 @@ void VirtualShadowMap::EnsureResources(Renderer* renderer)
         ptUd.Buffer.StructureByteStride = sizeof(std::uint32_t);
         dev->CreateUnorderedAccessView(pageTable_.Get(), nullptr, &ptUd, pageTableUav_);
 
-        D3D12_UNORDERED_ACCESS_VIEW_DESC rqUd{};
-        rqUd.Format = DXGI_FORMAT_UNKNOWN;
-        rqUd.ViewDimension = D3D12_UAV_DIMENSION_BUFFER;
-        rqUd.Buffer.FirstElement = 0;
-        rqUd.Buffer.NumElements = RequestBufferWords();
-        rqUd.Buffer.StructureByteStride = sizeof(std::uint32_t);
-        dev->CreateUnorderedAccessView(requests_.requestBuffer_.Get(), nullptr, &rqUd, requests_.requestUav_);
+        requests_.CreateUav(dev, { base.ptr + static_cast<SIZE_T>(3) * incr }, RequestBufferWords()); // R20.1
     }
 
     // Step 20: the persistent page-allocation state (owner/last-frame/free-list/counters).
@@ -325,7 +303,7 @@ void VirtualShadowMap::ReleaseResources()
     pageTable_.Reset();
     dsvHeap_.Reset();
     srvUavHeap_.Reset();
-    requests_.requestBuffer_.Reset();
+    requests_.Release(); // R20.1: the bitfield, its first clear, the readback and the stats it published
 
     physOwner_.Reset();
     physLastFrame_.Reset();
@@ -336,7 +314,6 @@ void VirtualShadowMap::ReleaseResources()
     pageDetail_.Reset();
     allocUavHeap_.Reset();
     allocInitialized_ = false; // fresh alloc buffers need the one-shot page-table/owner init again
-    requests_.requestCleared_ = false;   // and a fresh request buffer its first clear
 
     pageProj_.Reset();
     pageDrawArgs_.Reset();
@@ -395,17 +372,8 @@ void VirtualShadowMap::ReleaseResources()
     poolOverflowLogged_ = false;
     dynamicRes_ = {};
 
-    requests_.debugReadback_.Reset();
-    requests_.debugReadbackState_ = 0;
-    requests_.debugReadbackFrame_ = 0;
-    requests_.debugReadbackDoneFrame_ = 0;
-    requests_.debugLoggedFrame_ = 0;
-    requests_.stats_ = DebugStats{};             // dev-window readout invalid until VSM is active again
-    requests_.physOwnerSnapshot_.clear();
-
     // Zero the cached CPU descriptor handles (their heaps are gone) so nothing stale is bound.
     poolDsv_ = poolSrv_ = pageTableSrv_ = pageTableUav_ = {};
-    requests_.requestUav_ = {};
     physOwnerUav_ = physLastFrameUav_ = freeListUav_ = needsRenderUav_ = allocCountersUav_ = levelBoundsUav_ = levelBoundsSrv_ = pageDetailUav_ = {};
     physOwnerSrv_ = rung0ArgsSrv_ = pageDrawArgsUav_ = pageProjUav_ = {};
     physOwnerPrevUav_ = {}; // S10c
@@ -527,24 +495,7 @@ void VirtualShadowMap::EnsureShaderResources(Renderer* renderer)
     if (!renderer || !renderer->GetMaterialManager()) { return; }
 
     auto* mm = renderer->GetMaterialManager();
-    {
-        Material::ComputeDesc cd{};
-        cd.shaderFile = L"shaders/vsm_page_request_clear_cs.hlsl";
-        cd.csEntry = "CSMain";
-        requests_.pageRequestClearMat_ = mm->GetOrCreateCompute(renderer, cd);
-    }
-    {
-        Material::ComputeDesc cd{};
-        cd.shaderFile = L"shaders/vsm_page_request_cs.hlsl";
-        cd.csEntry = "CSMain";
-        requests_.pageRequestMat_ = mm->GetOrCreateCompute(renderer, cd);
-    }
-    {
-        Material::ComputeDesc cd{};
-        cd.shaderFile = L"shaders/vsm_water_mask_cs.hlsl";
-        cd.csEntry = "CSMain";
-        requests_.waterMaskMat_ = mm->GetOrCreateCompute(renderer, cd); // optional: without it every water pixel marks
-    }
+    requests_.CreateShaders(renderer); // R20.1: the request kernels (clear, marks, water mask)
     // Step 20: page-allocation compute PSOs.
     auto makeCompute = [&](const wchar_t* file)
     {
@@ -594,11 +545,10 @@ void VirtualShadowMap::EnsureShaderResources(Renderer* renderer)
     }
 
     auto ok = [](const std::shared_ptr<Material>& m) { return m && m->GetPipelineState(); };
-    if (!ok(requests_.pageRequestClearMat_) || !ok(requests_.pageRequestMat_))
+    if (!requests_.KernelsReady())
     {
         LOG_ERROR(logging::LogCategory::RenderShadow, "VSM page-request PSO creation FAILED (shader compile?)");
-        requests_.pageRequestClearMat_.reset();
-        requests_.pageRequestMat_.reset();
+        requests_.DropKernels();
     }
     else if (!ok(allocInitMat_) || !ok(allocTouchMat_) || !ok(allocFreeMat_) || !ok(allocMapMat_) || !ok(pageSetupMat_))
     {

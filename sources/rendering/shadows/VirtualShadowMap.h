@@ -328,12 +328,12 @@ public:
     // last ACTIVE frame — values freeze while VSM is off or the camera is still (request/alloc/render
     // are skipped then), which is expected. ---
     using DebugStats = VsmPageRequests::DebugStats; // R20.1: the record is the requests'
-    const DebugStats& Stats() const { return requests_.stats_; }
+    const DebugStats& Stats() const { return requests_.Stats(); }
 
     // Physical-page ownership snapshot for the dev-window pool grid: kPoolPageCount entries, each
     // 0xFFFFFFFF (free) or the owning virtual-page id (view = vsm::ViewOfPage(id)). Same
     // kFrameCount-old snapshot as Stats(); empty until the first sample.
-    const std::vector<std::uint32_t>& PhysOwnerSnapshot() const { return requests_.physOwnerSnapshot_; }
+    const std::vector<std::uint32_t>& PhysOwnerSnapshot() const { return requests_.PhysOwnerSnapshot(); }
 
 private:
     GpuResource pagePool_;   // R32_TYPELESS depth atlas (kPoolTexelsX x kPoolTexelsY) — D32, see EnsureResources
@@ -347,6 +347,10 @@ private:
     std::uint32_t SummaryRequestBase() const { return CoarseRequestBase() + RequestWords(); }
     std::uint32_t SummaryWords() const { return vsm::RequestSummaryWords(views_); }
     std::uint32_t RequestBufferWords() const { return SummaryRequestBase() + SummaryWords(); }
+    VsmPageRequests::Layout RequestLayout() const // R20.1: the sizes above, for the requests
+    {
+        return { RequestWords(), CoarseRequestBase(), SummaryRequestBase(), SummaryWords(), RequestBufferWords() };
+    }
     // Plan S9e: the per-view records (vsm::ViewGpuData), an UPLOAD ring of kFrameCount x 2 slots of views_ records -- slot
     // f * 2 the request pass's, f * 2 + 1 the render pass's -- persistently mapped, one SRV per slot. The CPU writes a slot
     // only in the frame that owns it (BeginFrame waited on its fence); viewDataHigh_ = how many records a slot's last write
@@ -607,14 +611,7 @@ private:
 
     // R20.1: the page requests -- the bitfield, its kernels, the debug readback and its stats (VsmPageRequests.h).
     VsmPageRequests requests_;
-    static constexpr std::uint64_t kRequestReadbackPeriod = VsmPageRequests::kRequestReadbackPeriod;
-    static constexpr std::uint64_t kDbwinLogPeriod = VsmPageRequests::kDbwinLogPeriod;
 
-    void RecordDebugReadback(Renderer* renderer, ID3D12GraphicsCommandList* cl,
-                             const PageRequestPoints& pts); // Step 20: copy request+counters
-    // Step 7: the gate RecordDebugReadback uses, shared with PrepareRequestPass so the two cannot
-    // drift — a Prepare that registers what its Record skips is fatal once barriers are compiled.
-    bool WillRecordDebugReadback(Renderer* renderer) const;
     // D1.1 → pass-flow S3: pure — returns the frame's decisions, stores nothing.
     PageRenderDecisions ComputePageRenderDecisions(GpuScene* gpuScene,
                                                    const vfx::WindState* wind) const;
