@@ -21,6 +21,7 @@
 #include "rendering/shadows/VsmLayout.h"   // R20.1a: the page layout, the GPU records
 #include "rendering/shadows/VsmSettings.h" // R20.1a: the knobs
 #include "rendering/shadows/VsmPageRequests.h" // R20.1: the page requests
+#include "rendering/shadows/VsmLightCache.h" // R20.2a: the per-light page cache
 #include "core/threading/Knob.h" // game thread plan G5: knobs with a game twin
 class Renderer;
 class Material;
@@ -280,9 +281,8 @@ public:
     // takes it, else moved to a free one; back in time, they move to its new view. Nothing renders a parked view (its
     // light has no cull view to draw from), so a frame that could change its pages unseen -- one that dirties pages
     // wholesale (forceAll, wind on the locals) or moves a caster -- frees them instead (parkedStale_).
-    static constexpr std::uint32_t kNoViewOwner = 0xFFFFFFFFu;
-    // Plan S9e: one per view (ViewCount; SetViewOwners takes any length and keeps the first ViewCount, the rest none).
-    using ViewOwners = std::vector<std::uint32_t>;
+    static constexpr std::uint32_t kNoViewOwner = VsmLightCache::kNoViewOwner; // R20.2a: the cache's
+    using ViewOwners = VsmLightCache::ViewOwners;
     static constexpr std::uint32_t SpotViewOwner(std::uint32_t lightIndex) { return lightIndex & 0x7FFFFFFFu; }
     static constexpr std::uint32_t PointFaceViewOwner(std::uint32_t lightIndex, std::uint32_t face)
     {
@@ -291,26 +291,20 @@ public:
     static ViewOwners NoViewOwners(std::uint32_t views) { return ViewOwners(views, kNoViewOwner); }
     void SetViewOwners(const ViewOwners& owners)
     {
-        nextViewOwners_.assign(views_, kNoViewOwner);
-        std::copy_n(owners.begin(), std::min<size_t>(owners.size(), views_), nextViewOwners_.begin());
+        lightCache_.nextViewOwners_.assign(views_, kNoViewOwner);
+        std::copy_n(owners.begin(), std::min<size_t>(owners.size(), views_), lightCache_.nextViewOwners_.begin());
     }
-    bool ViewOwnersPending() const { return nextViewOwners_ != appliedViewOwners_; }
+    bool ViewOwnersPending() const { return lightCache_.nextViewOwners_ != lightCache_.appliedViewOwners_; }
     // Builder (main thread), before PrepareRequestPass, only on a frame the pool updates. `frame` = the renderer's.
     void PlanViewRemap(std::uint64_t frame);
     // Which clipmap levels' centres snapped since the pool's pages were made: UE's pan, their pages move with them
     // (VSM_NEXT_FLAG_KEEP_PAGE; vsm_page_alloc_remap_cs.hlsl), and the level's matrix change dirties nothing.
     void PlanClipmapPan(const vsm::ClipmapSquares* squares);
-    // moved = views moved (to a light's new view, a return or a parking spot); dropped = views freed for an arrival or
-    // because their parked light did not come back in time (expired) or could not vouch for them (stale).
-    struct RemapStats
-    {
-        std::uint32_t moved = 0, dropped = 0, parked = 0, returned = 0, expired = 0, stale = 0;
-        std::uint64_t frames = 0;
-    };
-    const RemapStats& Remaps() const { return remapStats_; }
+    using RemapStats = VsmLightCache::RemapStats; // R20.2a: the record is the cache's
+    const RemapStats& Remaps() const { return lightCache_.remapStats_; }
     bool IsViewParked(std::uint32_t view) const
     {
-        return view < parkedOwners_.size() && parkedOwners_[view] != kNoViewOwner;
+        return view < lightCache_.parkedOwners_.size() && lightCache_.parkedOwners_[view] != kNoViewOwner;
     }
 
     // Plan S10d (vsm::g_distantLightMode): which views belong to distant lights this frame and which of those lights the
@@ -319,9 +313,8 @@ public:
     // the light's sphere), the camera = the main view, `pixelRadiusPerDepth` = vsm::PixelRadiusPerDepth at render res.
     void PlanDistantLights(const vsm::ViewProjEntry* views, std::uint32_t viewCount, const DirectX::XMFLOAT3& camPos,
                            const DirectX::XMFLOAT3& camForward, float pixelRadiusPerDepth, std::uint64_t frame);
-    // lights = distant this frame; updates = redraws the round robin scheduled; turned = lights that turned distant.
-    struct DistantStats { std::uint32_t lights = 0; std::uint64_t updates = 0, turned = 0; };
-    const DistantStats& Distant() const { return distantStats_; }
+    using DistantStats = VsmLightCache::DistantStats;
+    const DistantStats& Distant() const { return lightCache_.distantStats_; }
 
     // --- Live debug stats for the dev-window "VSM" tab. Filled by PollPageRequestDebug from the
     // deferred readback (a kFrameCount-old snapshot, refreshed a few times/sec). They reflect the
@@ -577,36 +570,10 @@ private:
     std::uint64_t lastFrameOverBudget_ = 0;
     bool poolOverflowLogged_ = false;
     DynamicResStats dynamicRes_{};
-    // Plan S10c: the lights the pages are for (applied) and this frame's (next); per OLD view the remap the GPU pass
-    // applies (keep / drop / new view); whether the alloc pass runs it this frame, and whether the dirty test's
-    // prevViewVp_ still has to follow it (the render pass's builder applies that).
-    // Plan S9e: every per-view vector here is views_ long (EnsureResources sizes them, ReleaseResources empties them).
-    ViewOwners appliedViewOwners_;
-    ViewOwners nextViewOwners_;
-    std::vector<std::uint32_t> viewRemap_;
-    bool remapPending_ = false;
-    bool prevVpRemapPending_ = false;
-    // PlanClipmapPan: this frame's moves, and each level's centre the pool's pages were made for.
-    bool panPending_ = false;
-    std::array<std::uint32_t, vsm::kNumClipmapLevels> clipmapPan_{};
-    std::array<std::int32_t, vsm::kNumClipmapLevels> panSnapX_{};
-    std::array<std::int32_t, vsm::kNumClipmapLevels> panSnapY_{};
-    bool panSnapValid_ = false;
-    // Per view: the light whose pages it parks (kNoViewOwner = none) and since which frame; parkedStale_ = a render since
-    // could have changed them unseen (PrepareRenderPass), so the next plan frees every parked view.
-    ViewOwners parkedOwners_;
-    std::vector<std::uint64_t> parkedSince_;
-    std::uint32_t parkedCount_ = 0;
-    bool parkedStale_ = false;
-    RemapStats remapStats_{};
-    // Plan S10d: this frame's distant views / scheduled views (PlanDistantLights -> PrepareRenderPass), and per distant
-    // light (spot owner, or a point's owner without its face bits) the frame it last redrew.
-    std::vector<std::uint32_t> distantMask_;   // bit per view, (views_ + 31) / 32 words; empty = none this frame
-    std::vector<std::uint32_t> distantUpdate_;
-    struct DistantLight { std::uint32_t key = 0; std::uint64_t lastUpdate = 0; bool scheduled = false; };
-    std::vector<DistantLight> distantLights_;
-    std::vector<DistantLight> distantScratch_;
-    DistantStats distantStats_{};
+    // R20.2a: the per-light page cache -- the views' lights, the remap, the parked views, the pan, the distant lights
+    // (VsmLightCache.h).
+    VsmLightCache lightCache_;
+    using DistantLight = VsmLightCache::DistantLight;
     std::shared_ptr<Material> allocRemapMat_;        // vsm_page_alloc_remap_cs.hlsl (S10c)
 
     // R20.1: the page requests -- the bitfield, its kernels, the debug readback and its stats (VsmPageRequests.h).

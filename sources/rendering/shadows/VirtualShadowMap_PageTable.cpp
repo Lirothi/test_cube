@@ -217,27 +217,27 @@ void VirtualShadowMap::RecordPageAllocate(Renderer* renderer, ID3D12GraphicsComm
 
 void VirtualShadowMap::PlanClipmapPan(const vsm::ClipmapSquares* squares)
 {
-    panPending_ = false;
-    clipmapPan_.fill(0u);
-    if (!squares || squares->count != vsm::kNumClipmapLevels) { panSnapValid_ = false; return; }
+    lightCache_.panPending_ = false;
+    lightCache_.clipmapPan_.fill(0u);
+    if (!squares || squares->count != vsm::kNumClipmapLevels) { lightCache_.panSnapValid_ = false; return; }
     const bool canPan = vsm::g_clipmapPan && IsAllocated() && allocRemapMat_ && allocRemapMat_->GetPipelineState() &&
                         physOwnerPrev_ && physOwnerPrevUav_.ptr != 0;
     for (std::uint32_t l = 0; l < vsm::kNumClipmapLevels; ++l)
     {
-        const int s = squares->snapX[l] - panSnapX_[l];
-        const int t = squares->snapY[l] - panSnapY_[l];
-        if (panSnapValid_ && canPan && (s != 0 || t != 0))
+        const int s = squares->snapX[l] - lightCache_.panSnapX_[l];
+        const int t = squares->snapY[l] - lightCache_.panSnapY_[l];
+        if (lightCache_.panSnapValid_ && canPan && (s != 0 || t != 0))
         {
             // A radius is a quarter of the side: 32 pages. The light frame's y runs against the page rows.
             const int dx = std::clamp(-s * static_cast<int>(vsm::kClipmapPagesAxis / 4u), -16383, 16383);
             const int dy = std::clamp(t * static_cast<int>(vsm::kClipmapPagesAxis / 4u), -16383, 16383);
-            clipmapPan_[l] = (1u << 31u) | static_cast<std::uint32_t>(dx + 16384) | (static_cast<std::uint32_t>(dy + 16384) << 15u);
-            panPending_ = true;
+            lightCache_.clipmapPan_[l] = (1u << 31u) | static_cast<std::uint32_t>(dx + 16384) | (static_cast<std::uint32_t>(dy + 16384) << 15u);
+            lightCache_.panPending_ = true;
         }
-        panSnapX_[l] = squares->snapX[l];
-        panSnapY_[l] = squares->snapY[l];
+        lightCache_.panSnapX_[l] = squares->snapX[l];
+        lightCache_.panSnapY_[l] = squares->snapY[l];
     }
-    panSnapValid_ = true;
+    lightCache_.panSnapValid_ = true;
 }
 
 void VirtualShadowMap::PlanViewRemap(std::uint64_t frame)
@@ -245,42 +245,42 @@ void VirtualShadowMap::PlanViewRemap(std::uint64_t frame)
     constexpr std::uint32_t kKeep = vsm::kRemapKeep;
     constexpr std::uint32_t kDrop = vsm::kRemapDrop;
     const std::uint32_t kViews = views_; // plan S9e: every per-view vector is this long
-    remapPending_ = false;
-    prevVpRemapPending_ = false;
+    lightCache_.remapPending_ = false;
+    lightCache_.prevVpRemapPending_ = false;
     // A parked view is due when a render could have changed its pages unseen, or its light stayed away longer than UE's
     // MaxLightAgeSinceLastRequest (kept while frame - lastReferenced <= age: parked on frame F = last referenced F - 1).
     const auto parkedDue = [&](std::uint32_t v)
     {
-        return parkedStale_ || frame - parkedSince_[v] >= vsm::g_maxLightAgeFrames;
+        return lightCache_.parkedStale_ || frame - lightCache_.parkedSince_[v] >= vsm::g_maxLightAgeFrames;
     };
     bool anyDue = false;
-    for (std::uint32_t v = 0; v < kViews && parkedCount_ > 0u && !anyDue; ++v)
+    for (std::uint32_t v = 0; v < kViews && lightCache_.parkedCount_ > 0u && !anyDue; ++v)
     {
-        anyDue = parkedOwners_[v] != kNoViewOwner && parkedDue(v);
+        anyDue = lightCache_.parkedOwners_[v] != kNoViewOwner && parkedDue(v);
     }
-    if (nextViewOwners_ == appliedViewOwners_ && !anyDue) { return; }
+    if (lightCache_.nextViewOwners_ == lightCache_.appliedViewOwners_ && !anyDue) { return; }
     // Without the pass (or its last-owner view) the pages stay put and the lights that moved re-render, as before S10c;
     // parked pages are left to the LRU.
     const bool canRemap = vsm::g_lightPageRemap && IsAllocated() && allocRemapMat_ && allocRemapMat_->GetPipelineState() &&
                           physOwnerPrev_ && physOwnerPrevUav_.ptr != 0;
     if (!canRemap)
     {
-        std::fill(parkedOwners_.begin(), parkedOwners_.end(), kNoViewOwner);
-        parkedCount_ = 0;
-        parkedStale_ = false;
-        appliedViewOwners_ = nextViewOwners_;
+        std::fill(lightCache_.parkedOwners_.begin(), lightCache_.parkedOwners_.end(), kNoViewOwner);
+        lightCache_.parkedCount_ = 0;
+        lightCache_.parkedStale_ = false;
+        lightCache_.appliedViewOwners_ = lightCache_.nextViewOwners_;
         return;
     }
 
-    std::fill(viewRemap_.begin(), viewRemap_.end(), kKeep);
+    std::fill(lightCache_.viewRemap_.begin(), lightCache_.viewRemap_.end(), kKeep);
     std::vector<std::uint8_t> arrival(kViews, 0u);
     std::uint32_t moved = 0, parked = 0, returned = 0, expired = 0, stale = 0;
-    const auto unpark = [&](std::uint32_t v) { parkedOwners_[v] = kNoViewOwner; --parkedCount_; };
+    const auto unpark = [&](std::uint32_t v) { lightCache_.parkedOwners_[v] = kNoViewOwner; --lightCache_.parkedCount_; };
     const auto park = [&](std::uint32_t v, std::uint32_t owner, std::uint64_t since)
     {
-        parkedOwners_[v] = owner;
-        parkedSince_[v] = since;
-        ++parkedCount_;
+        lightCache_.parkedOwners_[v] = owner;
+        lightCache_.parkedSince_[v] = since;
+        ++lightCache_.parkedCount_;
     };
     // A view to park on: no light this frame, nothing arriving, nothing parked -- from the top, past the lights in use
     // and out of every pass's range when there is room. Its own leftovers (an older light's) go (the arrival rule).
@@ -288,42 +288,42 @@ void VirtualShadowMap::PlanViewRemap(std::uint64_t frame)
     {
         for (std::uint32_t s = kViews; s-- > 0u;)
         {
-            if (!vsm::IsClipmapView(s) && nextViewOwners_[s] == kNoViewOwner && !arrival[s] &&
-                parkedOwners_[s] == kNoViewOwner) { return s; }
+            if (!vsm::IsClipmapView(s) && lightCache_.nextViewOwners_[s] == kNoViewOwner && !arrival[s] &&
+                lightCache_.parkedOwners_[s] == kNoViewOwner) { return s; }
         }
         return kViews;
     };
     const auto inNext = [&](std::uint32_t owner)
     {
-        return std::find(nextViewOwners_.begin(), nextViewOwners_.end(), owner) != nextViewOwners_.end();
+        return std::find(lightCache_.nextViewOwners_.begin(), lightCache_.nextViewOwners_.end(), owner) != lightCache_.nextViewOwners_.end();
     };
 
     // 1. Parked pages nothing vouches for any more go (UE drops the cache entry, and its pages with it).
     for (std::uint32_t v = 0; v < kViews; ++v)
     {
-        if (parkedOwners_[v] == kNoViewOwner || !parkedDue(v)) { continue; }
-        viewRemap_[v] = kDrop;
-        ++(parkedStale_ ? stale : expired);
+        if (lightCache_.parkedOwners_[v] == kNoViewOwner || !parkedDue(v)) { continue; }
+        lightCache_.viewRemap_[v] = kDrop;
+        ++(lightCache_.parkedStale_ ? stale : expired);
         unpark(v);
     }
-    parkedStale_ = false;
+    lightCache_.parkedStale_ = false;
 
     // 2. A light at a new view takes its pages along: from its old view (its slot changed), or from where they are
     //    parked (it is back in time). Back on the very view they are parked on, nothing moves.
     for (std::uint32_t w = 0; w < kViews; ++w)
     {
-        const std::uint32_t owner = nextViewOwners_[w];
-        if (owner == kNoViewOwner || appliedViewOwners_[w] == owner) { continue; }
+        const std::uint32_t owner = lightCache_.nextViewOwners_[w];
+        if (owner == kNoViewOwner || lightCache_.appliedViewOwners_[w] == owner) { continue; }
         std::uint32_t from = kViews;
         for (std::uint32_t u = 0; u < kViews; ++u) // a frame the shadowed set changed: views^2 at most
         {
-            if (u != w && appliedViewOwners_[u] == owner) { from = u; break; }
+            if (u != w && lightCache_.appliedViewOwners_[u] == owner) { from = u; break; }
         }
         if (from == kViews)
         {
-            for (std::uint32_t p = 0; p < kViews && parkedCount_ > 0u; ++p)
+            for (std::uint32_t p = 0; p < kViews && lightCache_.parkedCount_ > 0u; ++p)
             {
-                if (parkedOwners_[p] != owner) { continue; }
+                if (lightCache_.parkedOwners_[p] != owner) { continue; }
                 unpark(p);
                 ++returned;
                 if (p != w) { from = p; }
@@ -332,7 +332,7 @@ void VirtualShadowMap::PlanViewRemap(std::uint64_t frame)
         }
         if (from < kViews)
         {
-            viewRemap_[from] = w;
+            lightCache_.viewRemap_[from] = w;
             arrival[w] = 1u;
             ++moved;
         }
@@ -343,10 +343,10 @@ void VirtualShadowMap::PlanViewRemap(std::uint64_t frame)
     std::vector<std::uint8_t> departed(kViews, 0u);
     for (std::uint32_t u = 0; u < kViews; ++u)
     {
-        const std::uint32_t owner = appliedViewOwners_[u];
-        if (owner == kNoViewOwner || nextViewOwners_[u] == owner || inNext(owner)) { continue; }
+        const std::uint32_t owner = lightCache_.appliedViewOwners_[u];
+        if (owner == kNoViewOwner || lightCache_.nextViewOwners_[u] == owner || inNext(owner)) { continue; }
         departed[u] = 1u;
-        if (parking && nextViewOwners_[u] == kNoViewOwner && !arrival[u])
+        if (parking && lightCache_.nextViewOwners_[u] == kNoViewOwner && !arrival[u])
         {
             park(u, owner, frame);
             ++parked;
@@ -354,15 +354,15 @@ void VirtualShadowMap::PlanViewRemap(std::uint64_t frame)
         }
     }
     // 4. ...parked pages a light now lands on move to a free view (or go: they would share its virtual pages)...
-    for (std::uint32_t p = 0; p < kViews && parkedCount_ > 0u; ++p)
+    for (std::uint32_t p = 0; p < kViews && lightCache_.parkedCount_ > 0u; ++p)
     {
-        if (parkedOwners_[p] == kNoViewOwner || nextViewOwners_[p] == kNoViewOwner) { continue; }
-        const std::uint32_t owner = parkedOwners_[p];
-        const std::uint64_t since = parkedSince_[p];
+        if (lightCache_.parkedOwners_[p] == kNoViewOwner || lightCache_.nextViewOwners_[p] == kNoViewOwner) { continue; }
+        const std::uint32_t owner = lightCache_.parkedOwners_[p];
+        const std::uint64_t since = lightCache_.parkedSince_[p];
         unpark(p);
         const std::uint32_t s = freeView();
         if (s == kViews) { continue; }
-        viewRemap_[p] = s;
+        lightCache_.viewRemap_[p] = s;
         arrival[s] = 1u;
         park(s, owner, since);
         ++moved;
@@ -373,9 +373,9 @@ void VirtualShadowMap::PlanViewRemap(std::uint64_t frame)
         if (!departed[u]) { continue; }
         const std::uint32_t s = freeView();
         if (s == kViews) { break; } // every view is in use: they go, as before S10c
-        viewRemap_[u] = s;
+        lightCache_.viewRemap_[u] = s;
         arrival[s] = 1u;
-        park(s, appliedViewOwners_[u], frame);
+        park(s, lightCache_.appliedViewOwners_[u], frame);
         ++parked;
         ++moved;
     }
@@ -385,36 +385,36 @@ void VirtualShadowMap::PlanViewRemap(std::uint64_t frame)
     std::uint32_t dropped = 0;
     for (std::uint32_t u = 0; u < kViews; ++u)
     {
-        if (arrival[u] && viewRemap_[u] == kKeep) { viewRemap_[u] = kDrop; }
-        if (viewRemap_[u] == kDrop) { ++dropped; }
+        if (arrival[u] && lightCache_.viewRemap_[u] == kKeep) { lightCache_.viewRemap_[u] = kDrop; }
+        if (lightCache_.viewRemap_[u] == kDrop) { ++dropped; }
     }
     if (moved > 0u || dropped > 0u)
     {
-        remapPending_ = true;
-        prevVpRemapPending_ = moved > 0u;
-        remapStats_.moved += moved;
-        remapStats_.dropped += dropped;
-        ++remapStats_.frames;
+        lightCache_.remapPending_ = true;
+        lightCache_.prevVpRemapPending_ = moved > 0u;
+        lightCache_.remapStats_.moved += moved;
+        lightCache_.remapStats_.dropped += dropped;
+        ++lightCache_.remapStats_.frames;
     }
-    remapStats_.parked += parked;
-    remapStats_.returned += returned;
-    remapStats_.expired += expired;
-    remapStats_.stale += stale;
+    lightCache_.remapStats_.parked += parked;
+    lightCache_.remapStats_.returned += returned;
+    lightCache_.remapStats_.expired += expired;
+    lightCache_.remapStats_.stale += stale;
     if (moved > 0u || dropped > 0u || parked > 0u || returned > 0u)
     {
         LOG_DEBUG(logging::LogCategory::RenderShadow,
                   "VSM: {} view(s) moved, {} freed; {} parked, {} back, {} expired, {} stale ({} parked now)",
-                  moved, dropped, parked, returned, expired, stale, parkedCount_);
+                  moved, dropped, parked, returned, expired, stale, lightCache_.parkedCount_);
     }
-    appliedViewOwners_ = nextViewOwners_;
+    lightCache_.appliedViewOwners_ = lightCache_.nextViewOwners_;
 }
 
 void VirtualShadowMap::PlanDistantLights(const vsm::ViewProjEntry* views, std::uint32_t viewCount,
     const DirectX::XMFLOAT3& camPos, const DirectX::XMFLOAT3& camForward, float pixelRadiusPerDepth, std::uint64_t frame)
 {
-    distantMask_.clear();
-    distantUpdate_.clear();
-    distantScratch_.clear();
+    lightCache_.distantMask_.clear();
+    lightCache_.distantUpdate_.clear();
+    lightCache_.distantScratch_.clear();
     // Plan S9e: a word per 32 views, allocated only on a frame some light is distant (the setup reads none otherwise).
     const auto bit = [this](std::vector<std::uint32_t>& m, std::uint32_t v)
     {
@@ -423,7 +423,7 @@ void VirtualShadowMap::PlanDistantLights(const vsm::ViewProjEntry* views, std::u
     };
     const auto lightKey = [](std::uint32_t owner) { return (owner & 0x80000000u) != 0u ? (owner & ~7u) : owner; };
     const std::uint32_t n = (views && vsm::g_distantLightMode != 0)
-        ? std::min({ viewCount, views_, static_cast<std::uint32_t>(appliedViewOwners_.size()) }) : 0u;
+        ? std::min({ viewCount, views_, static_cast<std::uint32_t>(lightCache_.appliedViewOwners_.size()) }) : 0u;
     const float bias = vsm::LocalMipBias();
 
     // GetConservativeMipLevelLocal: the camera pixel at the sphere's near side (view depth - radius, not below 0) over
@@ -432,7 +432,7 @@ void VirtualShadowMap::PlanDistantLights(const vsm::ViewProjEntry* views, std::u
     for (std::uint32_t v = 0; v < n; ++v)
     {
         if (vsm::IsClipmapView(v) || views[v].params.x < 0.5f) { continue; }
-        const std::uint32_t owner = appliedViewOwners_[v];
+        const std::uint32_t owner = lightCache_.appliedViewOwners_[v];
         const DirectX::XMFLOAT4& s = views[v].cull;
         if (owner == kNoViewOwner || s.w <= 0.0f) { continue; }
         const float dx = s.x - camPos.x, dy = s.y - camPos.y, dz = s.z - camPos.z;
@@ -449,21 +449,21 @@ void VirtualShadowMap::PlanDistantLights(const vsm::ViewProjEntry* views, std::u
             mip = static_cast<std::uint32_t>(std::clamp(level, 0.0f, static_cast<float>(vsm::kMaxMipLevel)));
         }
         if (mip < vsm::kMaxMipLevel) { continue; }
-        bit(distantMask_, v);
+        bit(lightCache_.distantMask_, v);
         const std::uint32_t key = lightKey(owner);
-        if (std::none_of(distantScratch_.begin(), distantScratch_.end(), [&](const DistantLight& d) { return d.key == key; }))
+        if (std::none_of(lightCache_.distantScratch_.begin(), lightCache_.distantScratch_.end(), [&](const DistantLight& d) { return d.key == key; }))
         {
-            distantScratch_.push_back(DistantLight{ key, 0u, false });
+            lightCache_.distantScratch_.push_back(DistantLight{ key, 0u, false });
         }
     }
 
     // Who redraws: a light that just turned distant (UE: its cache key changed -- not counted in the budget), then the
     // longest-waiting of the rest, up to the budget (UE's priority queue by frames since last scheduled).
     std::uint32_t turned = 0;
-    for (DistantLight& d : distantScratch_)
+    for (DistantLight& d : lightCache_.distantScratch_)
     {
-        const auto was = std::find_if(distantLights_.begin(), distantLights_.end(), [&](const DistantLight& o) { return o.key == d.key; });
-        if (was == distantLights_.end()) { d.lastUpdate = frame; d.scheduled = true; ++turned; }
+        const auto was = std::find_if(lightCache_.distantLights_.begin(), lightCache_.distantLights_.end(), [&](const DistantLight& o) { return o.key == d.key; });
+        if (was == lightCache_.distantLights_.end()) { d.lastUpdate = frame; d.scheduled = true; ++turned; }
         else { d.lastUpdate = was->lastUpdate; }
     }
     std::uint32_t budget = vsm::g_maxDistantUpdatesPerFrame < 0 ? 0xFFFFFFFFu
@@ -471,7 +471,7 @@ void VirtualShadowMap::PlanDistantLights(const vsm::ViewProjEntry* views, std::u
     while (budget > 0u)
     {
         DistantLight* oldest = nullptr;
-        for (DistantLight& d : distantScratch_)
+        for (DistantLight& d : lightCache_.distantScratch_)
         {
             if (!d.scheduled && (!oldest || d.lastUpdate < oldest->lastUpdate)) { oldest = &d; }
         }
@@ -481,22 +481,22 @@ void VirtualShadowMap::PlanDistantLights(const vsm::ViewProjEntry* views, std::u
         --budget;
     }
     std::uint32_t scheduled = 0;
-    for (std::uint32_t v = 0; v < n && !distantMask_.empty(); ++v)
+    for (std::uint32_t v = 0; v < n && !lightCache_.distantMask_.empty(); ++v)
     {
-        if ((distantMask_[v >> 5u] & (1u << (v & 31u))) == 0u) { continue; }
-        const std::uint32_t key = lightKey(appliedViewOwners_[v]);
-        const auto d = std::find_if(distantScratch_.begin(), distantScratch_.end(), [&](const DistantLight& o) { return o.key == key; });
-        if (d != distantScratch_.end() && d->scheduled) { bit(distantUpdate_, v); }
+        if ((lightCache_.distantMask_[v >> 5u] & (1u << (v & 31u))) == 0u) { continue; }
+        const std::uint32_t key = lightKey(lightCache_.appliedViewOwners_[v]);
+        const auto d = std::find_if(lightCache_.distantScratch_.begin(), lightCache_.distantScratch_.end(), [&](const DistantLight& o) { return o.key == key; });
+        if (d != lightCache_.distantScratch_.end() && d->scheduled) { bit(lightCache_.distantUpdate_, v); }
     }
-    for (DistantLight& d : distantScratch_)
+    for (DistantLight& d : lightCache_.distantScratch_)
     {
         if (d.scheduled) { ++scheduled; }
         d.scheduled = false;
     }
-    distantLights_.swap(distantScratch_);
-    distantStats_.lights = static_cast<std::uint32_t>(distantLights_.size());
-    distantStats_.updates += scheduled;
-    distantStats_.turned += turned;
+    lightCache_.distantLights_.swap(lightCache_.distantScratch_);
+    lightCache_.distantStats_.lights = static_cast<std::uint32_t>(lightCache_.distantLights_.size());
+    lightCache_.distantStats_.updates += scheduled;
+    lightCache_.distantStats_.turned += turned;
 }
 
 void VirtualShadowMap::UpdateDynamicResolution(Renderer* renderer)

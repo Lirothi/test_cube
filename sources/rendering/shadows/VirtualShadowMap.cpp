@@ -40,16 +40,16 @@ void VirtualShadowMap::EnsureResources(Renderer* renderer)
 
     // Plan S9e: every view-sized thing below takes the capacity's view count NOW, and keeps it until the next re-create.
     views_ = vsm::MaxVirtualViews();
-    appliedViewOwners_ = NoViewOwners(views_);
-    nextViewOwners_ = NoViewOwners(views_);
-    parkedOwners_ = NoViewOwners(views_);
-    parkedSince_.assign(views_, 0u);
-    viewRemap_.assign(views_, vsm::kRemapKeep);
+    lightCache_.appliedViewOwners_ = NoViewOwners(views_);
+    lightCache_.nextViewOwners_ = NoViewOwners(views_);
+    lightCache_.parkedOwners_ = NoViewOwners(views_);
+    lightCache_.parkedSince_.assign(views_, 0u);
+    lightCache_.viewRemap_.assign(views_, vsm::kRemapKeep);
     prevViewVp_.assign(views_, DirectX::XMFLOAT4X4{});
     prevViewVpValid_ = false;
     prevWindRigid_.assign(views_, 0u);
-    distantMask_.clear();
-    distantUpdate_.clear();
+    lightCache_.distantMask_.clear();
+    lightCache_.distantUpdate_.clear();
 
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
@@ -379,23 +379,23 @@ void VirtualShadowMap::ReleaseResources()
     physOwnerPrevUav_ = {}; // S10c
     // S10c: the pool is gone, so is every view's light (a fresh pool starts with nothing to remap). Plan S9e: and the
     // view count with it -- the next EnsureResources sizes everything by the capacity of that moment.
-    appliedViewOwners_.clear();
-    nextViewOwners_.clear();
-    parkedOwners_.clear();
-    parkedSince_.clear();
-    viewRemap_.clear();
+    lightCache_.appliedViewOwners_.clear();
+    lightCache_.nextViewOwners_.clear();
+    lightCache_.parkedOwners_.clear();
+    lightCache_.parkedSince_.clear();
+    lightCache_.viewRemap_.clear();
     prevViewVp_.clear();
     prevViewVpValid_ = false;
     prevWindRigid_.clear();
-    parkedCount_ = 0;
-    parkedStale_ = false;
-    remapPending_ = false;
-    prevVpRemapPending_ = false;
-    panPending_ = false;
-    panSnapValid_ = false;
-    distantMask_.clear(); // S10d
-    distantUpdate_.clear();
-    distantLights_.clear();
+    lightCache_.parkedCount_ = 0;
+    lightCache_.parkedStale_ = false;
+    lightCache_.remapPending_ = false;
+    lightCache_.prevVpRemapPending_ = false;
+    lightCache_.panPending_ = false;
+    lightCache_.panSnapValid_ = false;
+    lightCache_.distantMask_.clear(); // S10d
+    lightCache_.distantUpdate_.clear();
+    lightCache_.distantLights_.clear();
     viewData_.Reset(); // S9e (releasing unmaps)
     viewDataPtr_ = nullptr;
     viewDataHeap_.Reset();

@@ -1041,6 +1041,7 @@
     <ClInclude Include="sources/rendering/shadows/VsmLayout.h" />
     <ClInclude Include="sources/rendering/shadows/VsmSettings.h" />
     <ClInclude Include="sources/rendering/shadows/VsmPageRequests.h" />
+    <ClInclude Include="sources/rendering/shadows/VsmLightCache.h" />
     <ClInclude Include="sources/rendering/shadows/SdsmShadows.h" />
     <ClInclude Include="sources/rendering/shadows/ShadowAtlasPacker.h" />
     <ClInclude Include="sources/rendering/shadows/LocalShadowCache.h" />

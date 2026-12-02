@@ -31,10 +31,10 @@ VirtualShadowMap::PageRequestPoints VirtualShadowMap::PrepareRequestPass(
     // The free list reads the last render's per-page verdict (a page redrawn for nobody goes).
     if (perPageDirty_) { ctx.Use(perPageDirty_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
     // Plan S10c: the page remap moves last frame's owners too (the render pass declares it back to a read).
-    pts.remap = remapPending_;
-    pts.pan = panPending_;
-    pts.clipmapPan = clipmapPan_;
-    if (pts.remap) { pts.viewRemap = viewRemap_; }
+    pts.remap = lightCache_.remapPending_;
+    pts.pan = lightCache_.panPending_;
+    pts.clipmapPan = lightCache_.clipmapPan_;
+    if (pts.remap) { pts.viewRemap = lightCache_.viewRemap_; }
     if (pts.remap || pts.pan) { ctx.Use(physOwnerPrev_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); }
     // Plan S10e: the counters into this frame's readback slot after the allocation, every frame, and back.
     pts.counters = ctx.renderer && ctx.renderer->GetCurrentFrameIndex() < render::kFrameCount &&
