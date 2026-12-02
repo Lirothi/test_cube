@@ -373,7 +373,7 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
     ctx.Use(physOwner_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
     ctx.Use(physOwnerPrev_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     ctx.Use(levelBounds_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-    ctx.Use(requestBuffer_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); // the scatter and the setup ask which pages a pixel marked
+    ctx.Use(requests_.requestBuffer_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS); // the scatter and the setup ask which pages a pixel marked
     ctx.Use(pageDetail_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.Use(pageDrawArgs_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.Use(pageProj_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -814,7 +814,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
               gpuScene->CasterLodSrv(f),
               dec.hzb ? physOwnerPrevSrv_ : pageTableSrv_, dec.hzb ? hzbSrv_ : poolSrv_, viewsSrv, levelBoundsSrv_ },
             { pageGroupCountUav_, pageVisibleListUav_, pageScatterDynUav_,
-              dec.hzb ? deferredPairsUav_ : pageScatterDynUav_, dec.hzb ? hzbCountersUav_ : pageScatterDynUav_, requestUav_ },
+              dec.hzb ? deferredPairsUav_ : pageScatterDynUav_, dec.hzb ? hzbCountersUav_ : pageScatterDynUav_, requests_.requestUav_ },
             D3D12_GPU_DESCRIPTOR_HANDLE{},
             // y now spans clipmap levels AND local views: RecordComputeDispatch rounds up to its
             // 8-thread groups, so 10 + 32 = 42 becomes 6 groups. Plan S10b: only the local views up to the last
@@ -929,7 +929,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
         // under the same rule (gTessy's bits say which the shader touches).
         { pageDrawArgsUav_, pageProjUav_, pageVisibleListUav_, perPageDirtyUav_,
           pageArgCountUav_.ptr != 0 ? pageArgCountUav_ : perPageDirtyUav_,
-          dec.tessy ? tessyRunsUav_ : perPageDirtyUav_, dec.tessyStats ? tessyStatsUav_ : perPageDirtyUav_, requestUav_, pageDetailUav_ },
+          dec.tessy ? tessyRunsUav_ : perPageDirtyUav_, dec.tessyStats ? tessyStatsUav_ : perPageDirtyUav_, requests_.requestUav_, pageDetailUav_ },
         D3D12_GPU_DESCRIPTOR_HANDLE{},
         vsm::kPoolPageCount, 1,
         pageDrawArgs_.Get());
@@ -1373,7 +1373,7 @@ void VirtualShadowMap::RecordHzbPassB(Renderer* renderer, ID3D12GraphicsCommandL
               pageGroupCountSrv_, gpuScene->PerGroupSrv(), pageScatterDynSrv_,
               gpuScene->GroupLodMegaSrv(), gpuScene->GroupLodOverrideSrv(f), pageGroupCountBSrv_, viewsSrv, physOwnerSrv_ },
             { pageDrawArgsBUav_, perPageDirtyUav_, perPageDirtyUav_, perPageDirtyUav_,
-              dec.compactArgs ? pageArgCountBUav_ : perPageDirtyUav_, perPageDirtyUav_, perPageDirtyUav_, requestUav_, pageDetailUav_ },
+              dec.compactArgs ? pageArgCountBUav_ : perPageDirtyUav_, perPageDirtyUav_, perPageDirtyUav_, requests_.requestUav_, pageDetailUav_ },
             noSampler,
             vsm::kPoolPageCount, 1,
             pageDrawArgsB_.Get());

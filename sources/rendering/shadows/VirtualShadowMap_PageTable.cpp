@@ -107,7 +107,7 @@ void VirtualShadowMap::RecordPageAllocate(Renderer* renderer, ID3D12GraphicsComm
     // Pass 1 (touch): keep resident+requested pages alive (LRU) + reset this frame's counters.
     RecordComputeDispatch(renderer, cl, allocTouchMat_.get(), cbSize, writeCB,
         {},
-        { requestUav_, pageTableUav_, physLastFrameUav_, allocCountersUav_ },
+        { requests_.requestUav_, pageTableUav_, physLastFrameUav_, allocCountersUav_ },
         noSampler,
         wordThreads, 1,
         physLastFrame_.Get());
@@ -132,7 +132,7 @@ void VirtualShadowMap::RecordPageAllocate(Renderer* renderer, ID3D12GraphicsComm
     // it to the needs-render list.
     RecordComputeDispatch(renderer, cl, allocMapMat_.get(), cbSize, writeCB,
         {},
-        { requestUav_, pageTableUav_, physOwnerUav_, physLastFrameUav_, freeListUav_, needsRenderUav_, allocCountersUav_ },
+        { requests_.requestUav_, pageTableUav_, physOwnerUav_, physLastFrameUav_, freeListUav_, needsRenderUav_, allocCountersUav_ },
         noSampler,
         wordThreads, 1,
         needsRender_.Get());
@@ -143,7 +143,7 @@ void VirtualShadowMap::RecordPageAllocate(Renderer* renderer, ID3D12GraphicsComm
     {
         RecordComputeDispatch(renderer, cl, allocBoundsMat_.get(), cbSize, writeCB,
             {},
-            { physOwnerUav_, levelBoundsUav_, requestUav_, pageDetailUav_ },
+            { physOwnerUav_, levelBoundsUav_, requests_.requestUav_, pageDetailUav_ },
             noSampler,
             1, 1,
             levelBounds_.Get());

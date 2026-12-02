@@ -20,6 +20,7 @@
 #include "rendering/shadows/ShadowSettings.h"
 #include "rendering/shadows/VsmLayout.h"   // R20.1a: the page layout, the GPU records
 #include "rendering/shadows/VsmSettings.h" // R20.1a: the knobs
+#include "rendering/shadows/VsmPageRequests.h" // R20.1: the page requests
 #include "core/threading/Knob.h" // game thread plan G5: knobs with a game twin
 class Renderer;
 class Material;
@@ -326,22 +327,13 @@ public:
     // deferred readback (a kFrameCount-old snapshot, refreshed a few times/sec). They reflect the
     // last ACTIVE frame — values freeze while VSM is off or the camera is still (request/alloc/render
     // are skipped then), which is expected. ---
-    struct DebugStats
-    {
-        bool          valid = false;                     // a sample has landed at least once
-        std::uint64_t sampleFrame = 0;                   // total-frame the sampled data was produced
-        std::uint32_t requested = 0;                     // total requested virtual pages (this sample)
-        std::uint32_t resident = 0;                      // physical pages currently mapped (of kPoolPageCount)
-        std::uint32_t newAlloc = 0;                      // pages newly allocated on the sampled frame
-        std::uint32_t fail = 0;                          // requests that couldn't allocate (pool full)
-        std::uint32_t perLevel[vsm::kNumMipLevels] = {}; // requested pages per mip level (LOD histogram)
-    };
-    const DebugStats& Stats() const { return stats_; }
+    using DebugStats = VsmPageRequests::DebugStats; // R20.1: the record is the requests'
+    const DebugStats& Stats() const { return requests_.stats_; }
 
     // Physical-page ownership snapshot for the dev-window pool grid: kPoolPageCount entries, each
     // 0xFFFFFFFF (free) or the owning virtual-page id (view = vsm::ViewOfPage(id)). Same
     // kFrameCount-old snapshot as Stats(); empty until the first sample.
-    const std::vector<std::uint32_t>& PhysOwnerSnapshot() const { return physOwnerSnapshot_; }
+    const std::vector<std::uint32_t>& PhysOwnerSnapshot() const { return requests_.physOwnerSnapshot_; }
 
 private:
     GpuResource pagePool_;   // R32_TYPELESS depth atlas (kPoolTexelsX x kPoolTexelsY) — D32, see EnsureResources
@@ -378,11 +370,6 @@ private:
     D3D12_CPU_DESCRIPTOR_HANDLE pageTableSrv_{};
     D3D12_CPU_DESCRIPTOR_HANDLE pageTableUav_{};
 
-    // Step 19: page-request bitfield (1 bit / virtual page) + its UAV. DEFAULT-heap; written +
-    // consumed in-frame (single buffer, cleared each frame).
-    GpuResource requestBuffer_;
-    D3D12_CPU_DESCRIPTOR_HANDLE           requestUav_{};
-
     // Step 20: persistent (cross-frame — this IS the cache) page-allocation state. All DEFAULT-heap
     // RWStructuredBuffer<uint>, kept in UNORDERED_ACCESS. physOwner/physLastFrame/free-list/LRU
     // survive level switches with the pool + page table.
@@ -403,12 +390,8 @@ private:
     D3D12_CPU_DESCRIPTOR_HANDLE levelBoundsSrv_{};
     D3D12_CPU_DESCRIPTOR_HANDLE pageDetailUav_{};
     bool allocInitialized_ = false; // one-shot page-table/owner init done
-    bool requestCleared_ = false;   // the request buffer's first clear, whole: the frames after it go by the summary
 
     void EnsureShaderResources(Renderer* renderer); // lazily create all VSM compute PSOs
-    std::shared_ptr<Material> pageRequestClearMat_;  // vsm_page_request_clear_cs.hlsl
-    std::shared_ptr<Material> pageRequestMat_;       // vsm_page_request_cs.hlsl
-    std::shared_ptr<Material> waterMaskMat_;         // vsm_water_mask_cs.hlsl
     std::shared_ptr<Material> allocInitMat_;         // vsm_page_alloc_init_cs.hlsl
     std::shared_ptr<Material> allocTouchMat_;        // vsm_page_alloc_touch_cs.hlsl
     std::shared_ptr<Material> allocFreeMat_;         // vsm_page_alloc_freelist_cs.hlsl
@@ -622,20 +605,10 @@ private:
     DistantStats distantStats_{};
     std::shared_ptr<Material> allocRemapMat_;        // vsm_page_alloc_remap_cs.hlsl (S10c)
 
-    // Step 19/20 validation: deferred readback of the request bitfield + alloc counters, re-armed
-    // periodically so a live/stress run samples several times. The single readback buffer holds
-    // [request words | alloc counters].
-    static constexpr std::uint64_t kRequestReadbackPeriod = 30; // frames between samples (dev-window live-ish)
-    static constexpr std::uint64_t kDbwinLogPeriod = 180;       // throttle the session-log mirror (vsm::g_logPageStats) separately
-    Microsoft::WRL::ComPtr<ID3D12Resource> debugReadback_;
-    std::uint64_t debugReadbackFrame_ = 0;     // frame the copy was scheduled
-    std::uint64_t debugReadbackDoneFrame_ = 0; // frame the last sample logged
-    std::uint64_t debugLoggedFrame_ = 0;       // frame the last DBWIN line was emitted (log throttle)
-    int           debugReadbackState_ = 0;     // 0 = not started, 1 = pending, 2 = done
-
-    // Dev-window readout: filled from the readback each sample (see PollPageRequestDebug).
-    DebugStats                 stats_;
-    std::vector<std::uint32_t> physOwnerSnapshot_; // kPoolPageCount, physical -> owning virtual page / INVALID
+    // R20.1: the page requests -- the bitfield, its kernels, the debug readback and its stats (VsmPageRequests.h).
+    VsmPageRequests requests_;
+    static constexpr std::uint64_t kRequestReadbackPeriod = VsmPageRequests::kRequestReadbackPeriod;
+    static constexpr std::uint64_t kDbwinLogPeriod = VsmPageRequests::kDbwinLogPeriod;
 
     void RecordDebugReadback(Renderer* renderer, ID3D12GraphicsCommandList* cl,
                              const PageRequestPoints& pts); // Step 20: copy request+counters

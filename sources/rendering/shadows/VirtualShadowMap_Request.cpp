@@ -39,7 +39,7 @@ VirtualShadowMap::PageRequestPoints VirtualShadowMap::PrepareRequestPass(
     // is why `base` is captured before the first Use here.
     PageRequestPoints pts;
     pts.base = ctx.usePoint ? *ctx.usePoint : 0u;
-    ctx.Use(requestBuffer_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ctx.Use(requests_.requestBuffer_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.NextPoint();
     pts.alloc = ctx.usePoint ? *ctx.usePoint : 0u;
     ctx.Use(pageTable_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
@@ -76,13 +76,13 @@ VirtualShadowMap::PageRequestPoints VirtualShadowMap::PrepareRequestPass(
     if (!pts.readback) { return pts; }
     ctx.NextPoint();
     pts.readbackCopy = ctx.usePoint ? *ctx.usePoint : 0u;
-    ctx.Use(requestBuffer_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+    ctx.Use(requests_.requestBuffer_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
     ctx.Use(allocCounters_.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE);
     ctx.Use(physOwner_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
     // ...and back to canonical — RecordDebugReadback no longer parks them in COPY_SOURCE.
     ctx.NextPoint();
     pts.readbackRestore = ctx.usePoint ? *ctx.usePoint : 0u;
-    ctx.Use(requestBuffer_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    ctx.Use(requests_.requestBuffer_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.Use(allocCounters_.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     ctx.Use(physOwner_.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_COPY_SOURCE);
     return pts;
@@ -92,7 +92,7 @@ VirtualShadowMap::PageRequestPoints VirtualShadowMap::PrepareRequestPass(
 // duplicating the condition is what makes over-registration creep back in.
 bool VirtualShadowMap::WillRecordDebugReadback(Renderer* renderer) const
 {
-    return renderer != nullptr && debugReadbackState_ == 0 &&
+    return renderer != nullptr && requests_.debugReadbackState_ == 0 &&
            renderer->GetTotalFrameNumber() > render::kFrameCount;
 }
 
@@ -125,7 +125,7 @@ void VirtualShadowMap::RecordPageRequest(Renderer* renderer, ID3D12GraphicsComma
         });
     if (viewsSrv.ptr == 0 || depthSrv.ptr == 0 || screenW == 0 || screenH == 0) { return; }
     // Creation happens in EnsureFrameResources, before the graph runs (barrier plan step 4).
-    if (!pageRequestClearMat_ || !pageRequestMat_) { return; }
+    if (!requests_.pageRequestClearMat_ || !requests_.pageRequestMat_) { return; }
     vsm::PageRequestConstants cb = constants;
     cb.numViews = viewCount;
 
@@ -138,19 +138,19 @@ void VirtualShadowMap::RecordPageRequest(Renderer* renderer, ID3D12GraphicsComma
     {
         struct ClearCB { std::uint32_t fullWords, summaryBase, summaryWords, coarseBase, waterBase, waterWords, pad0, pad1; };
         const std::uint32_t bufferWords = RequestBufferWords();
-        const ClearCB clear{ requestCleared_ ? 0u : bufferWords, SummaryRequestBase(), SummaryWords(), CoarseRequestBase(), RequestWords(), vsm::kWaterMaskWords, 0u, 0u };
+        const ClearCB clear{ requests_.requestCleared_ ? 0u : bufferWords, SummaryRequestBase(), SummaryWords(), CoarseRequestBase(), RequestWords(), vsm::kWaterMaskWords, 0u, 0u };
         const std::uint32_t rowThreads = vsm::kClearRowGroups * 64u;
-        const UINT clearWidth = requestCleared_ ? (std::max(SummaryWords(), vsm::kWaterMaskWords) + 63u) / 64u * kComputeDispatchGroupSize // the helper divides by 8
+        const UINT clearWidth = requests_.requestCleared_ ? (std::max(SummaryWords(), vsm::kWaterMaskWords) + 63u) / 64u * kComputeDispatchGroupSize // the helper divides by 8
                                                 : vsm::kClearRowGroups * kComputeDispatchGroupSize;
-        const UINT clearHeight = requestCleared_ ? 1u : (bufferWords + rowThreads - 1u) / rowThreads * kComputeDispatchGroupSize;
-        RecordComputeDispatch(renderer, cl, pageRequestClearMat_.get(), static_cast<UINT>(sizeof(ClearCB)),
+        const UINT clearHeight = requests_.requestCleared_ ? 1u : (bufferWords + rowThreads - 1u) / rowThreads * kComputeDispatchGroupSize;
+        RecordComputeDispatch(renderer, cl, requests_.pageRequestClearMat_.get(), static_cast<UINT>(sizeof(ClearCB)),
             [&clear](std::uint8_t* dst) { std::memcpy(dst, &clear, sizeof(clear)); },
             {},
-            { requestUav_ },
+            { requests_.requestUav_ },
             noSampler,
             clearWidth, clearHeight,
-            requestBuffer_.Get());
-        requestCleared_ = true;
+            requests_.requestBuffer_.Get());
+        requests_.requestCleared_ = true;
     }
 
     // The water's marks go only where a caster can shadow them: the mask behind the bitfield, this frame's boxes against
@@ -162,7 +162,7 @@ void VirtualShadowMap::RecordPageRequest(Renderer* renderer, ID3D12GraphicsComma
         const D3D12_CPU_DESCRIPTOR_HANDLE boundsSrv = gpuScene ? gpuScene->UnifiedBoundsSrv(f) : D3D12_CPU_DESCRIPTOR_HANDLE{};
         const D3D12_CPU_DESCRIPTOR_HANDLE metaSrv = gpuScene ? gpuScene->CasterMetaSrv(f) : D3D12_CPU_DESCRIPTOR_HANDLE{};
         const std::uint32_t casters = gpuScene ? gpuScene->ActiveCasterCount() : 0u;
-        if (waterMaskMat_ && waterMaskMat_->GetPipelineState() && boundsSrv.ptr != 0 && metaSrv.ptr != 0)
+        if (requests_.waterMaskMat_ && requests_.waterMaskMat_->GetPipelineState() && boundsSrv.ptr != 0 && metaSrv.ptr != 0)
         {
             struct WaterMaskCB {
                 // shaders/shared/vsm_water_mask.h (architecture plan R5.3): the fields, once for HLSL and C++.
@@ -173,13 +173,13 @@ void VirtualShadowMap::RecordPageRequest(Renderer* renderer, ID3D12GraphicsComma
             if (casters > 0u)
             {
                 GPU_SCOPE(cl, ProfilerScopes::kVsmWaterMask);
-                RecordComputeDispatch(renderer, cl, waterMaskMat_.get(), static_cast<UINT>(sizeof(WaterMaskCB)),
+                RecordComputeDispatch(renderer, cl, requests_.waterMaskMat_.get(), static_cast<UINT>(sizeof(WaterMaskCB)),
                     [&maskCb](std::uint8_t* dst) { std::memcpy(dst, &maskCb, sizeof(maskCb)); },
                     { boundsSrv, metaSrv, viewsSrv },
-                    { requestUav_ },
+                    { requests_.requestUav_ },
                     noSampler,
                     ((casters + 63u) / 64u) * kComputeDispatchGroupSize, 1, // the helper divides by 8; the shader's group is 64 x 1
-                    requestBuffer_.Get());
+                    requests_.requestBuffer_.Get());
             }
         }
         else
@@ -197,13 +197,13 @@ void VirtualShadowMap::RecordPageRequest(Renderer* renderer, ID3D12GraphicsComma
     if (ds < 1u) { ds = 1u; }
     const UINT reqW = (screenW + ds - 1u) / ds;
     const UINT reqH = (screenH + ds - 1u) / ds;
-    RecordComputeDispatch(renderer, cl, pageRequestMat_.get(), static_cast<UINT>(sizeof(vsm::PageRequestConstants)),
+    RecordComputeDispatch(renderer, cl, requests_.pageRequestMat_.get(), static_cast<UINT>(sizeof(vsm::PageRequestConstants)),
         [&cb](std::uint8_t* dst) { std::memcpy(dst, &cb, sizeof(cb)); },
         { depthSrv, viewsSrv, gb1Srv, gbAuxSrv },
-        { requestUav_ },
+        { requests_.requestUav_ },
         noSampler,
         reqW, reqH,
-        requestBuffer_.Get());
+        requests_.requestBuffer_.Get());
     // Leaves requestBuffer_ in UNORDERED_ACCESS (the mark dispatch's UAV barrier) so
     // RecordPageAllocate, called right after this on the same command list, can read it.
 }
@@ -219,7 +219,7 @@ void VirtualShadowMap::RecordDebugReadback(Renderer* renderer, ID3D12GraphicsCom
     const UINT64 cntBytes   = 4ull * sizeof(std::uint32_t);
     const UINT64 ownerBytes = static_cast<UINT64>(vsm::kPoolPageCount) * sizeof(std::uint32_t); // physOwner snapshot (dev grid)
     const UINT64 summaryBytes = static_cast<UINT64>(SummaryWords()) * sizeof(std::uint32_t);
-    if (!debugReadback_)
+    if (!requests_.debugReadback_)
     {
         D3D12_HEAP_PROPERTIES rb{};
         rb.Type = D3D12_HEAP_TYPE_READBACK;
@@ -230,20 +230,20 @@ void VirtualShadowMap::RecordDebugReadback(Renderer* renderer, ID3D12GraphicsCom
         rd.Format = DXGI_FORMAT_UNKNOWN; rd.SampleDesc.Count = 1;
         rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; rd.Flags = D3D12_RESOURCE_FLAG_NONE;
         gpu::CreateCommittedResource(renderer->GetDevice(), &rb, D3D12_HEAP_FLAG_NONE, &rd,
-            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, MemTag::ShadowVsm, L"VSM.DebugReadback", IID_PPV_ARGS(debugReadback_.GetAddressOf()));
+            D3D12_RESOURCE_STATE_COPY_DEST, nullptr, MemTag::ShadowVsm, L"VSM.DebugReadback", IID_PPV_ARGS(requests_.debugReadback_.GetAddressOf()));
     }
-    if (!debugReadback_) { return; }
+    if (!requests_.debugReadback_) { return; }
 
     // pass-flow S3c: one marker moves all three sources to COPY_SOURCE before the first copy
     // (the first named Transition used to emit the whole point anyway — this makes it explicit).
     renderer->EmitPoint(cl, pts.readbackCopy);
-    cl->CopyBufferRegion(debugReadback_.Get(), 0, requestBuffer_.Get(), 0, reqBytes);
-    cl->CopyBufferRegion(debugReadback_.Get(), reqBytes, allocCounters_.Get(), 0, cntBytes);
+    cl->CopyBufferRegion(requests_.debugReadback_.Get(), 0, requests_.requestBuffer_.Get(), 0, reqBytes);
+    cl->CopyBufferRegion(requests_.debugReadback_.Get(), reqBytes, allocCounters_.Get(), 0, cntBytes);
     if (physOwner_)
     {
-        cl->CopyBufferRegion(debugReadback_.Get(), reqBytes + cntBytes, physOwner_.Get(), 0, ownerBytes);
+        cl->CopyBufferRegion(requests_.debugReadback_.Get(), reqBytes + cntBytes, physOwner_.Get(), 0, ownerBytes);
     }
-    cl->CopyBufferRegion(debugReadback_.Get(), reqBytes + cntBytes + ownerBytes, requestBuffer_.Get(),
+    cl->CopyBufferRegion(requests_.debugReadback_.Get(), reqBytes + cntBytes + ownerBytes, requests_.requestBuffer_.Get(),
                          static_cast<UINT64>(SummaryRequestBase()) * sizeof(std::uint32_t), summaryBytes);
 
     // Step 7 prerequisite (D2's frame epilogue): return these to their CANONICAL states instead
@@ -251,22 +251,22 @@ void VirtualShadowMap::RecordDebugReadback(Renderer* renderer, ID3D12GraphicsCom
     // canonical table cannot express. One marker restores all of them after the copies.
     renderer->EmitPoint(cl, pts.readbackRestore);
 
-    debugReadbackFrame_ = renderer->GetTotalFrameNumber();
-    debugReadbackState_ = 1;
+    requests_.debugReadbackFrame_ = renderer->GetTotalFrameNumber();
+    requests_.debugReadbackState_ = 1;
 }
 
 void VirtualShadowMap::PollPageRequestDebug(Renderer* renderer)
 {
     if (!renderer) { return; }
     // Re-arm a new sample once the cooldown elapses (see RecordDebugReadback).
-    if (debugReadbackState_ == 2 &&
-        renderer->GetTotalFrameNumber() >= debugReadbackDoneFrame_ + kRequestReadbackPeriod)
+    if (requests_.debugReadbackState_ == 2 &&
+        renderer->GetTotalFrameNumber() >= requests_.debugReadbackDoneFrame_ + kRequestReadbackPeriod)
     {
-        debugReadbackState_ = 0;
+        requests_.debugReadbackState_ = 0;
         return;
     }
-    if (debugReadbackState_ != 1 || !debugReadback_) { return; }
-    if (renderer->GetTotalFrameNumber() < debugReadbackFrame_ + render::kFrameCount) { return; }
+    if (requests_.debugReadbackState_ != 1 || !requests_.debugReadback_) { return; }
+    if (renderer->GetTotalFrameNumber() < requests_.debugReadbackFrame_ + render::kFrameCount) { return; }
 
     const size_t reqBytes   = static_cast<size_t>(RequestWords()) * sizeof(std::uint32_t);
     const size_t cntBytes   = 4 * sizeof(std::uint32_t);
@@ -274,9 +274,9 @@ void VirtualShadowMap::PollPageRequestDebug(Renderer* renderer)
     const size_t summaryBytes = static_cast<size_t>(SummaryWords()) * sizeof(std::uint32_t);
     D3D12_RANGE readRange{ 0, reqBytes + cntBytes + ownerBytes + summaryBytes };
     void* mapped = nullptr;
-    if (FAILED(debugReadback_->Map(0, &readRange, &mapped)) || !mapped)
+    if (FAILED(requests_.debugReadback_->Map(0, &readRange, &mapped)) || !mapped)
     {
-        debugReadbackState_ = 2;
+        requests_.debugReadbackState_ = 2;
         return;
     }
     const auto* words = reinterpret_cast<const std::uint32_t*>(mapped);
@@ -324,19 +324,19 @@ void VirtualShadowMap::PollPageRequestDebug(Renderer* renderer)
     // Physical-page ownership snapshot for the dev-window grid (physical -> owning virtual page).
     const auto* owners = reinterpret_cast<const std::uint32_t*>(
         static_cast<const std::uint8_t*>(mapped) + reqBytes + cntBytes);
-    physOwnerSnapshot_.assign(owners, owners + vsm::kPoolPageCount);
+    requests_.physOwnerSnapshot_.assign(owners, owners + vsm::kPoolPageCount);
 
     const D3D12_RANGE noWrite{ 0, 0 };
-    debugReadback_->Unmap(0, &noWrite);
+    requests_.debugReadback_->Unmap(0, &noWrite);
 
     // Publish the live stats the dev-window "VSM" tab reads.
-    stats_.valid = true;
-    stats_.sampleFrame = debugReadbackFrame_;
-    stats_.requested = total;
-    stats_.resident = resident;
-    stats_.newAlloc = newAlloc;
-    stats_.fail = failCount;
-    for (std::uint32_t l = 0; l < vsm::kNumMipLevels; ++l) { stats_.perLevel[l] = perLevel[l]; }
+    requests_.stats_.valid = true;
+    requests_.stats_.sampleFrame = requests_.debugReadbackFrame_;
+    requests_.stats_.requested = total;
+    requests_.stats_.resident = resident;
+    requests_.stats_.newAlloc = newAlloc;
+    requests_.stats_.fail = failCount;
+    for (std::uint32_t l = 0; l < vsm::kNumMipLevels; ++l) { requests_.stats_.perLevel[l] = perLevel[l]; }
 
     // File log — every sample (no DBWIN throttle), logs/vsm_pages.log. The per-view residency
     // breakdown comes from the physOwner snapshot (ViewOfPage(owner id) = view), which is what
@@ -348,7 +348,7 @@ void VirtualShadowMap::PollPageRequestDebug(Renderer* renderer)
         std::uint32_t ownersClip[vsm::kNumClipmapLevels] = {};
         for (std::uint32_t p = 0; p < vsm::kPoolPageCount; ++p)
         {
-            const std::uint32_t o = physOwnerSnapshot_[p];
+            const std::uint32_t o = requests_.physOwnerSnapshot_[p];
             if (o == 0xFFFFFFFFu) { continue; } // VSM_INVALID = free
             ++ownersTotal;
             const std::uint32_t v = vsm::ViewOfPage(o);
@@ -358,7 +358,7 @@ void VirtualShadowMap::PollPageRequestDebug(Renderer* renderer)
         diag::WriteArtifactf("vsm_pages.log", diag::ArtifactMode::PerRunTruncate,
             "frame=%llu bias=%d req=%u (L0=%u L1=%u L2=%u L3=%u L4=%u L5=%u L6=%u L7=%u) resident=%u new=%u fail=%u"
             " | owners: total=%u local=%u clip=[%u %u %u %u %u %u %u %u]\n",
-            static_cast<unsigned long long>(debugReadbackFrame_), render::g_shadowLodBias,
+            static_cast<unsigned long long>(requests_.debugReadbackFrame_), render::g_shadowLodBias,
             total, perLevel[0], perLevel[1], perLevel[2], perLevel[3], perLevel[4], perLevel[5], perLevel[6], perLevel[7],
             resident, newAlloc, failCount,
             ownersTotal, ownersLocal,
@@ -369,7 +369,7 @@ void VirtualShadowMap::PollPageRequestDebug(Renderer* renderer)
     // Session-log mirror — OFF by default (vsm::g_logPageStats), throttled independently of the
     // (faster) stats sampling so a captured stress/dev run is not flooded. The on-screen readout
     // updates every sample regardless; this only mirrors it into the log when explicitly enabled.
-    if (vsm::g_logPageStats && renderer->GetTotalFrameNumber() >= debugLoggedFrame_ + kDbwinLogPeriod)
+    if (vsm::g_logPageStats && renderer->GetTotalFrameNumber() >= requests_.debugLoggedFrame_ + kDbwinLogPeriod)
     {
         char buf[384];
         std::snprintf(buf, sizeof(buf),
@@ -389,8 +389,8 @@ void VirtualShadowMap::PollPageRequestDebug(Renderer* renderer)
                 t.clustersTested, t.clusterTris, t.clustersLost, t.runsLost);
             logging::WriteRaw(logging::LogLevel::Debug, logging::LogCategory::RenderShadow, buf);
         }
-        debugLoggedFrame_ = renderer->GetTotalFrameNumber();
+        requests_.debugLoggedFrame_ = renderer->GetTotalFrameNumber();
     }
-    debugReadbackState_ = 2;
-    debugReadbackDoneFrame_ = renderer->GetTotalFrameNumber();
+    requests_.debugReadbackState_ = 2;
+    requests_.debugReadbackDoneFrame_ = renderer->GetTotalFrameNumber();
 }
