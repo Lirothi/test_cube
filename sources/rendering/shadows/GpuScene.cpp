@@ -206,7 +206,7 @@ D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::BoundsSrv(UINT frameIndex) const { return 
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::CasterGroupSrv() const { return casterGroup_.Srv(0); }
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::CasterMetaSrv(UINT frameIndex) const { return casterMeta_.Srv(frameIndex); }
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::PerGroupSrv() const { return perGroup_.Srv(0); }
-D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::GroupLodOverrideSrv(UINT f) const { return groupLodOverrideBuf_.Srv(f); }
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::GroupLodOverrideSrv(UINT f) const { return lods_.groupLodOverrideBuf_.Srv(f); }
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::PerGroupVgSrv(UINT f) const { return perGroupVg_.Srv(f); }
 
 D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::UnifiedInstanceSrv(UINT f) const
@@ -244,17 +244,17 @@ void GpuScene::RefreshCasterLods(Renderer* renderer,
     const Math::float3& cameraPos, bool cameraOcclusionValid, std::uint64_t frameNumber)
 {
     cull_.SetLastCameraPos(DirectX::XMFLOAT3(cameraPos.x, cameraPos.y, cameraPos.z));
-    groupLodOverride_.assign(std::max<size_t>(numMeshGroups_, 1), -1);
+    lods_.groupLodOverride_.assign(std::max<size_t>(numMeshGroups_, 1), -1);
     // count_ includes the GI tail. The default is EXACT LOD0, not plain 0: a GI group only has
     // LOD0 geometry registered (its GroupLodMega rows past lod 0 are empty), so letting the
     // scatter's max(lod, viewLod) push a GI instance into a lod>0 bucket would drop it from
     // every far clipmap. The static walk below overwrites its own slots.
-    casterLod_.assign(std::max<std::uint32_t>(count_, 1u), render::kCasterLodExactBit);
+    lods_.casterLod_.assign(std::max<std::uint32_t>(count_, 1u), render::kCasterLodExactBit);
 
     // S4: this frame's camera flags + crossfade per caster -- zero on a frame the indirect G-buffer does not run, so the
     // cull emits nothing for the camera.
-    casterCamCpu_.assign(casterLod_.size(), 0u);
-    casterFadeCpu_.assign(casterLod_.size(), 0.0f);
+    casterCamCpu_.assign(lods_.casterLod_.size(), 0u);
+    casterFadeCpu_.assign(lods_.casterLod_.size(), 0.0f);
 
     // Walk objects EXACTLY like Rebuild does — the caster slot cursor is the mapping. UpdateForFrame
     // rebuilds on any caster-count change before this runs, so the orders agree; the bounds guard
@@ -269,7 +269,7 @@ void GpuScene::RefreshCasterLods(Renderer* renderer,
         const RenderableObjectBase* obj = objPtr.get();
         if (!IsCaster(obj)) { continue; }
         const std::uint32_t slots = static_cast<std::uint32_t>(CasterSlots(obj));
-        if (idx + slots > casterLod_.size()) { break; }
+        if (idx + slots > lods_.casterLod_.size()) { break; }
         const RenderableObject* ro = obj->As<RenderableObject>();
         const Mesh* mesh = ro ? ro->GetMesh() : nullptr;
         if (!mesh) { idx += slots; continue; }
@@ -278,15 +278,15 @@ void GpuScene::RefreshCasterLods(Renderer* renderer,
         if (chunked)
         {
             const std::vector<std::uint8_t>& lods = ro->ChunkCameraLods();
-            const auto it = meshFirstGroup_.find(mesh);
+            const auto it = lods_.meshFirstGroup_.find(mesh);
             for (std::uint32_t s = 0; s < slots; ++s)
             {
                 const unsigned int lod =
                     mesh->ClampExplicitLod(s < lods.size() ? lods[s] : 0u);
-                casterLod_[idx + s] = lod | render::kCasterLodExactBit;
-                if (it != meshFirstGroup_.end() && it->second + s < groupLodOverride_.size())
+                lods_.casterLod_[idx + s] = lod | render::kCasterLodExactBit;
+                if (it != lods_.meshFirstGroup_.end() && it->second + s < lods_.groupLodOverride_.size())
                 {
-                    groupLodOverride_[it->second + s] = static_cast<std::int32_t>(lod);
+                    lods_.groupLodOverride_[it->second + s] = static_cast<std::int32_t>(lod);
                 }
             }
         }
@@ -294,7 +294,7 @@ void GpuScene::RefreshCasterLods(Renderer* renderer,
         {
             const unsigned int lod = mesh->ClampExplicitLod(
                 render::EffectiveDrawLod(ro->ComputeReceiverLodTier(cameraPos)));
-            for (std::uint32_t s = 0; s < slots; ++s) { casterLod_[idx + s] = lod; }
+            for (std::uint32_t s = 0; s < slots; ++s) { lods_.casterLod_[idx + s] = lod; }
         }
 
         // Candidates: eligible AND kept by the camera's CPU frustum cull this frame. The
@@ -306,7 +306,7 @@ void GpuScene::RefreshCasterLods(Renderer* renderer,
             const std::vector<std::uint8_t>& mask = ro->ChunkCameraVisible();
             // The CPU path's crossfade rule (RenderableObject::Render): never for a chunked
             // mesh, only when a next tier exists. Buckets stop at kMaxShadowLods.
-            const unsigned int lod = casterLod_[idx] & render::kCasterLodMask;
+            const unsigned int lod = lods_.casterLod_[idx] & render::kCasterLodMask;
             const float fadeWeight = ro->GetCameraLodFade();
             const bool fading = !chunked && fadeWeight > 0.0f && (lod + 1u) < mesh->GetLodCount() &&
                                 (lod + 1u) < render::kMaxShadowLods;
@@ -326,10 +326,10 @@ void GpuScene::RefreshCasterLods(Renderer* renderer,
     // the old geometry). Rebuild resizes the table, which reads as a change — correct, a new
     // caster set must flush too.
     std::optional<Profiler::ScopedCpu> uploadScope(std::in_place, ProfilerScopes::kRefreshCasterLodsUpload);
-    if (casterLodPrev_ != casterLod_)
+    if (lods_.casterLodPrev_ != lods_.casterLod_)
     {
-        casterLodsChanged_ = true;
-        casterLodPrev_ = casterLod_;
+        lods_.casterLodsChanged_ = true;
+        lods_.casterLodPrev_ = lods_.casterLod_;
     }
     UploadCasterLods(renderer);
     uploadScope.reset();
@@ -348,7 +348,7 @@ void GpuScene::RefreshVirtualGroups(Renderer* renderer)
     const UINT f = renderer->GetCurrentFrameIndex();
     if (f >= render::kFrameCount) { return; }
 
-    draws_.CountVgCasters(casterGroupCpu_, casterLod_, count_, numMeshGroups_, numVirtualGroups_); // R19.7
+    draws_.CountVgCasters(casterGroupCpu_, lods_.casterLod_, count_, numMeshGroups_, numVirtualGroups_); // R19.7
 
     if (!render::EnsureFrameRing(renderer, perGroupVg_, numVirtualGroups_, 4 * sizeof(std::uint32_t),
                     L"ShadowGpuData.PerGroupVg"))
@@ -373,7 +373,7 @@ void GpuScene::RefreshVirtualGroups(Renderer* renderer)
     }
 
     // S4: the camera's buckets (CameraIndirectGBuffer::RefreshCamGroups, R19.7) -- the scene's caster tables handed in.
-    camGbuf_.RefreshCamGroups(renderer, f, { casterGroupCpu_, casterLod_, casterCamCpu_, casterFadeCpu_, mega_.GroupLodRanges(),
+    camGbuf_.RefreshCamGroups(renderer, f, { casterGroupCpu_, lods_.casterLod_, casterCamCpu_, casterFadeCpu_, mega_.GroupLodRanges(),
                                              count_, numMeshGroups_, numVirtualGroups_ });
 }
 
@@ -411,26 +411,26 @@ bool GpuScene::LocalMovableTouches(const Math::float3& centre, float radius) con
 
 void GpuScene::UploadCasterLods(Renderer* renderer)
 {
-    if (!renderer || groupLodOverride_.empty()) { return; }
-    if (!render::EnsureFrameRing(renderer, groupLodOverrideBuf_, groupLodOverride_.size(),
+    if (!renderer || lods_.groupLodOverride_.empty()) { return; }
+    if (!render::EnsureFrameRing(renderer, lods_.groupLodOverrideBuf_, lods_.groupLodOverride_.size(),
                     sizeof(std::int32_t), L"ShadowGpuData.GroupLodOverride"))
     {
         return;
     }
     const UINT f = renderer->GetCurrentFrameIndex();
     if (f >= render::kFrameCount) { return; }
-    if (std::uint8_t* dst = groupLodOverrideBuf_.Region(f))
+    if (std::uint8_t* dst = lods_.groupLodOverrideBuf_.Region(f))
     {
-        std::memcpy(dst, groupLodOverride_.data(), groupLodOverride_.size() * sizeof(std::int32_t));
+        std::memcpy(dst, lods_.groupLodOverride_.data(), lods_.groupLodOverride_.size() * sizeof(std::int32_t));
     }
     // The per-instance table rides its own ring with the same WAR discipline.
-    if (casterLod_.empty() ||
-        !render::EnsureFrameRing(renderer, casterLodBuf_, casterLod_.size(),
+    if (lods_.casterLod_.empty() ||
+        !render::EnsureFrameRing(renderer, lods_.casterLodBuf_, lods_.casterLod_.size(),
                     sizeof(std::uint32_t), L"ShadowGpuData.CasterLod"))
     {
         return;
     }
-    if (std::uint8_t* dst = casterLodBuf_.Region(f))
+    if (std::uint8_t* dst = lods_.casterLodBuf_.Region(f))
     {
         // Local-light plan S7: bit kCasterLocalDynamicBit of the UPLOADED copy (never casterLod_: its compare against
         // last frame is the LOD-change signal that re-renders VSM) = movable for the local shadow cache -- GI, an
@@ -442,9 +442,9 @@ void GpuScene::UploadCasterLods(Renderer* renderer)
         // Built in CPU memory and copied ONCE: the ring region is write-combined upload memory, and setting the bit
         // there (`|=` reads it back, uncached) cost 0.33 ms a frame on wind_test -- the main thread's unscoped hole
         // between Scene::PrepareViews and the graph (owner's trace, 2026-10-21).
-        casterLodUpload_.assign(casterLod_.begin(), casterLod_.end());
+        casterLodUpload_.assign(lods_.casterLod_.begin(), lods_.casterLod_.end());
         std::uint32_t* lods = casterLodUpload_.data();
-        const std::uint32_t n = static_cast<std::uint32_t>(casterLod_.size());
+        const std::uint32_t n = static_cast<std::uint32_t>(lods_.casterLod_.size());
         if (localDynamicPrev_.size() != n) { localDynamicPrev_.assign(n, 0u); ++localStaticVersion_; }
         bool changed = false;
         std::uint32_t movable = 0, gi = 0, flagged = 0, moved = 0, windy = 0;
@@ -505,7 +505,7 @@ void GpuScene::UploadCasterLods(Renderer* renderer)
     }
 }
 
-D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::CasterLodSrv(UINT f) const { return casterLodBuf_.Srv(f); }
+D3D12_CPU_DESCRIPTOR_HANDLE GpuScene::CasterLodSrv(UINT f) const { return lods_.casterLodBuf_.Srv(f); }
 
 // ---- S5: the camera's two-pass HZB occlusion ---------------------------------------------------
 
@@ -553,10 +553,10 @@ void GpuScene::Rebuild(Renderer* renderer,
     // Snapshot the shadow LOD curve this build baked into the per-view LOD tables
     // (viewLod_/perViewGroup_/groupLodMega_). Scene compares both knobs to the live globals and
     // re-Rebuilds on a change.
-    builtShadowLod_ = render::g_shadowLodBias;
-    builtShadowLodBiasNearTier_ = render::g_shadowLodBiasNearTier;
-    builtShadowLodTierStride_ = render::ShadowLodTierStride();
-    builtClipmapTierShift_ = ClipmapTierShift();
+    lods_.builtShadowLod_ = render::g_shadowLodBias;
+    lods_.builtShadowLodBiasNearTier_ = render::g_shadowLodBiasNearTier;
+    lods_.builtShadowLodTierStride_ = render::ShadowLodTierStride();
+    lods_.builtClipmapTierShift_ = ClipmapTierShift();
 
     size_t casterCount = 0;
     for (const auto& obj : objects)
@@ -596,8 +596,8 @@ void GpuScene::Rebuild(Renderer* renderer,
     // The LOD tables are per-frame, but they must be VALID before the first RefreshCasterLods of
     // the new caster set — a rebuild can land between two frames' refreshes. Neutral defaults:
     // no chunk override, every caster at LOD0 (never coarser than any receiver for one frame).
-    groupLodOverride_.assign(std::max<size_t>(numMeshGroups_, 1), -1);
-    casterLod_.assign(std::max<std::uint32_t>(count_, 1u), render::kCasterLodExactBit); // EXACT LOD0 (see RefreshCasterLods)
+    lods_.groupLodOverride_.assign(std::max<size_t>(numMeshGroups_, 1), -1);
+    lods_.casterLod_.assign(std::max<std::uint32_t>(count_, 1u), render::kCasterLodExactBit); // EXACT LOD0 (see RefreshCasterLods)
     UploadCasterLods(renderer);
 
     // Prime ALL ring regions — after this a static scene re-uploads nothing.
@@ -618,7 +618,7 @@ void GpuScene::Rebuild(Renderer* renderer,
     // ...and every cached VSM page (ComputePageRenderDecisions: forceAll once). It used to follow from the caster-LOD
     // table changing size, but a Cast Shadow switch keeps the mesh in the table (IsCaster) and only flips its bounds'
     // verdict: the pages it should now darken -- or stop darkening -- would stay as cached.
-    casterLodsChanged_ = true;
+    lods_.casterLodsChanged_ = true;
 
     constexpr std::uint32_t kMaxGroups = vsm::kMaxMeshGroups; // the log line's "cast from local lights"
     char buf[352];
@@ -779,7 +779,7 @@ void GpuScene::CollectStaticCasters_(const std::vector<std::unique_ptr<Renderabl
     cs.staticGroups = nextGroup;
     // Chunked-terrain LOD: keep the mesh -> first-group mapping so the per-frame override refresh
     // (RefreshChunkGroupLods) can address a chunk's group without re-deriving the layout.
-    meshFirstGroup_ = cs.meshToGroup;
+    lods_.meshFirstGroup_ = cs.meshToGroup;
 }
 
 // R19.6b: Rebuild's stage (2) -- the GI casters folded in after the static set (one group per object, the group cap).
@@ -945,12 +945,12 @@ void GpuScene::BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterS
     // is clamped per mesh by the tables below (a mesh may have fewer LODs than the view asks for).
     const int lodCap = static_cast<int>(render::kMaxShadowLods) - 1;
     const std::uint32_t maxViews = render::MaxShadowViews(); // S9e: the view capacity this rebuild is sized for
-    viewLod_.assign(maxViews, 0u);
+    lods_.viewLod_.assign(maxViews, 0u);
     {
         constexpr std::uint32_t kCasc = vsm::kNumCascades;                       // [0, 4)
         constexpr std::uint32_t kClipmapBegin = render::ShadowViewClipmapSlot(0u);
         // The tier curve means metres: tier 0 holds receivers within 4 m. Levels finer than that share it.
-        const int tierShift = builtClipmapTierShift_;
+        const int tierShift = lods_.builtClipmapTierShift_;
         for (std::uint32_t v = 0; v < maxViews; ++v)
         {
             std::uint32_t tier;
@@ -981,7 +981,7 @@ void GpuScene::BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterS
             // could only push the caster COARSER than its receiver, which is the tent-smudge family.
             // viewLod_ still serves VSM, which reads only the local (+4) and clipmap entries.
             if (v < kCasc) { lod = 0; }
-            viewLod_[v] = static_cast<std::uint32_t>(lod);
+            lods_.viewLod_[v] = static_cast<std::uint32_t>(lod);
         }
     }
 
@@ -993,7 +993,7 @@ void GpuScene::BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterS
     // loop can be per-chunk).
     const auto biasedLod = [&](std::uint32_t v, std::uint32_t) -> std::uint32_t
     {
-        return v < viewLod_.size() ? viewLod_[v] : 0u;
+        return v < lods_.viewLod_.size() ? lods_.viewLod_[v] : 0u;
     };
 
     // --- Per (view, group) draw ranges at that view's LOD (seeds the cull-clear args -> Legacy + Rung0).

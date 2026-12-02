@@ -1032,6 +1032,7 @@
     <ClInclude Include="sources/rendering/renderables/RenderableObjectBase.h" />
     <ClInclude Include="sources/rendering/shadows/ShadowCullValidator.h" />
     <ClInclude Include="sources/rendering/shadows/GpuScene.h" />
+    <ClInclude Include="sources/rendering/shadows/CasterLodTables.h" />
     <ClInclude Include="sources/rendering/shadows/CasterMegaBuffer.h" />
     <ClInclude Include="sources/rendering/shadows/ShadowCull.h" />
     <ClInclude Include="sources/rendering/shadows/IndirectShadowDraws.h" />

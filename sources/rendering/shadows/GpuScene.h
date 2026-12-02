@@ -18,6 +18,7 @@
 #include "rendering/shadows/FrameRings.h"          // R19.3.0: Ring, UavRing
 #include "rendering/shadows/ShadowCullValidator.h" // R19.1: the cull validator's state
 #include "rendering/shadows/CasterMegaBuffer.h"    // R19.8a: the casters' merged geometry and Tessy's tables over it
+#include "rendering/shadows/CasterLodTables.h"     // R19.8b: the casters' shadow LOD tables
 #include "rendering/shadows/TessyAtlas.h"          // R19.2b: the Tessy atlas
 #include "rendering/shadows/CameraIndirectGBuffer.h" // R19.3: the camera's indirect G-buffer
 #include "rendering/shadows/IndirectShadowDraws.h"   // R19.4: the shadow draws
@@ -257,13 +258,13 @@ public:
 
     // The shadow LOD curve the current caster tables were built with. Scene compares both values to
     // the live globals each frame and triggers a GPU-idle rebuild on a change.
-    int BuiltShadowLod() const { return builtShadowLod_; }
-    int BuiltShadowLodTierStride() const { return builtShadowLodTierStride_; }
+    int BuiltShadowLod() const { return lods_.builtShadowLod_; }
+    int BuiltShadowLodTierStride() const { return lods_.builtShadowLodTierStride_; }
     // Part of the same snapshot: it changes the per-view LOD table, so a change needs the same
     // GPU-idle rebuild. Without this the toggle is inert at runtime and reads as a no-op knob.
-    bool BuiltShadowLodBiasNearTier() const { return builtShadowLodBiasNearTier_; }
+    bool BuiltShadowLodBiasNearTier() const { return lods_.builtShadowLodBiasNearTier_; }
     // So is this: the clipmap's tier curve means metres (tier 0 holds receivers within 4 m), and what a level holds is its number less the resolution's bias.
-    int BuiltClipmapTierShift() const { return builtClipmapTierShift_; }
+    int BuiltClipmapTierShift() const { return lods_.builtClipmapTierShift_; }
     static int ClipmapTierShift();
     // Chunked-terrain LOD: per-group ABSOLUTE LOD override (-1 = none), refreshed EVERY FRAME in
     // UpdateForFrame from each chunked object's ChunkCameraLods() — the camera tier per chunk. No
@@ -339,7 +340,7 @@ public:
     // Shadow LOD to bind a mesh's own index buffer at, for the per-page/per-view geometry FALLBACK
     // (mega off) and the Legacy per-view path. `cullView` indexes the cull-view layout; clamp per mesh
     // at the call site via Mesh::ClampExplicitLod. Returns 0 if out of range.
-    std::uint32_t ViewLodAt(std::uint32_t cullView) const { return cullView < viewLod_.size() ? viewLod_[cullView] : 0u; }
+    std::uint32_t ViewLodAt(std::uint32_t cullView) const { return cullView < lods_.viewLod_.size() ? lods_.viewLod_[cullView] : 0u; }
     // S3.6: per VIRTUAL group (group * kMaxShadowLods + receiverLod). Per-frame: the .x base moves
     // as instances migrate between LODs. {base, indexCount, lodRelStartIndex, casterCount}.
     D3D12_CPU_DESCRIPTOR_HANDLE PerGroupVgSrv(UINT frameIndex) const;
@@ -374,8 +375,8 @@ public:
     // the cached content and the new args disagree. Consumed by ComputePageRenderDecisions.
     bool ConsumeCasterLodsChanged()
     {
-        const bool c = casterLodsChanged_;
-        casterLodsChanged_ = false;
+        const bool c = lods_.casterLodsChanged_;
+        lods_.casterLodsChanged_ = false;
         return c;
     }
     // Per-frame SRV of the per-caster LOD table (vsm_page_scatter_cs t5).
@@ -494,31 +495,9 @@ private:
     // R19.8a: the casters' merged geometry -- the mega VB/IB, its layout and copy list, the per-(group, LOD) ranges into
     // it and their ring, Tessy's cluster tables over it (CasterMegaBuffer.h).
     CasterMegaBuffer mega_;
-    // Per-view shadow LOD (cull-view layout: [cascades | spots | point-faces | clipmap]); = the view's
-    // tier base LOD (tier / g_shadowLodTierStride) + g_shadowLodBias, UNclamped per mesh (the mega
-    // table clamps per mesh). Consumed by the VSM setup CB + the Legacy per-view index-buffer bind.
-    std::vector<std::uint32_t> viewLod_;
-    // Chunked-terrain LOD: per-group ABSOLUTE LOD override (-1 = none), refreshed every frame from
-    // the chunked objects' camera tiers (see RefreshCasterLods). Consumed ONLY by the setup
-    // shader's brute-force fallback since the per-instance table below took over the scatter path.
-    std::vector<std::int32_t> groupLodOverride_;
-    // Per caster SLOT: the receiver's LOD this frame (bit 7 = chunk EXACT; see LodSelect.h's
-    // encoding contract). vsm_page_scatter_cs buckets every instance into a virtual draw group by
-    // it — the per-instance caster==receiver contract.
-    std::vector<std::uint32_t> casterLod_;
-    std::vector<std::uint32_t> casterLodPrev_; // last frame's table (change detection)
-    bool casterLodsChanged_ = false;           // see ConsumeCasterLodsChanged
-    // GPU homes for the tables above. Mega is static (region 0, written at Rebuild); the override
-    // and per-caster tables are per-frame (region f, rewritten by RefreshCasterLods).
-    Ring groupLodOverrideBuf_;
-    Ring casterLodBuf_;
-    // mesh -> its FIRST caster group (snapshot of Rebuild's meshToGroup), so the per-frame override
-    // refresh can map a chunked mesh's slot ordinal to its group id without re-deriving the layout.
-    std::unordered_map<const Mesh*, std::uint32_t> meshFirstGroup_;
-    int builtShadowLod_ = 0; // render::g_shadowLodBias snapshot the caster geometry was built with
-    bool builtShadowLodBiasNearTier_ = false; // render::g_shadowLodBiasNearTier snapshot
-    int builtShadowLodTierStride_ = 1; // normalized render::g_shadowLodTierStride snapshot
-    int builtClipmapTierShift_ = 0; // ClipmapTierShift() snapshot
+    // R19.8b: the casters' shadow LOD tables -- per view, the chunks' per-group override, per caster slot, their rings,
+    // the mesh -> first group map and the LOD curve they were built with (CasterLodTables.h).
+    CasterLodTables lods_;
     std::uint32_t numStaticGroups_ = 0; // count of static submesh groups (the rest are GI, always LOD0)
 
     using TessyViewRectGpu = ShadowCull::TessyViewRectGpu; // R19.5

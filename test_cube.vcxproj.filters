@@ -2366,6 +2366,9 @@
     <ClInclude Include="sources/rendering/shadows/GpuScene.h">
       <Filter>sources\rendering\shadows</Filter>
     </ClInclude>
+    <ClInclude Include="sources/rendering/shadows/CasterLodTables.h">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClInclude>
     <ClInclude Include="sources/rendering/shadows/CasterMegaBuffer.h">
       <Filter>sources\rendering\shadows</Filter>
     </ClInclude>
