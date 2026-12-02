@@ -4,23 +4,20 @@
 #include "rendering/shadows/VsmPageRequests.h"
 
 #include <algorithm>
-#include "core/logging/Log.h"
 #include "rhi/GpuAlloc.h"
-#include <bit>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include "core/profiling/Profiler.h"
-#include "core/profiling/ProfilerScopes.h" // GPU_SCOPE(kVsmPageSetup): per-page cull sub-scope
+#include "core/profiling/ProfilerScopes.h" // GPU_SCOPE(kVsmWaterMask)
 #include "rendering/core/Renderer.h"
 #include "rendering/core/ComputeDispatch.h"
-#include "rendering/shadows/GpuScene.h"
-#include "rendering/meshes/LodSelect.h" // render::kMaxShadowLods (per-view shadow LOD table)
+#include "rendering/shadows/GpuScene.h" // the water mask's caster bounds
+#include "rendering/meshes/LodSelect.h" // render::g_shadowLodBias (vsm_pages.log)
 #include "core/diagnostics/ArtifactWriter.h" // logs/vsm_pages.log (g_logPageStats file mirror)
-#include "shaders/shared/shader_types.h"
 #include "shaders/shared/vsm_water_mask.h" // WaterMaskCB's fields, once (R5.3)
 #include "rendering/shadows/VsmSettings.h" // vsm::g_waterCasterMask, vsm::g_logPageStats
-#include "materials/Material.h"
+#include "materials/Material.h" // the request kernels
 
 // R20.1: the request kernels (were VirtualShadowMap::EnsureShaderResources' blocks); VirtualShadowMap checks them.
 void VsmPageRequests::CreateShaders(Renderer* renderer)
