@@ -1,20 +1,13 @@
-// VirtualShadowMap: the page table -- the allocation pass, the dynamic resolution; and the forwards that hand the
-// per-light cache (VsmLightCache.cpp: the clipmap's pan, the views' remap, the distant lights) the view count and
-// whether the remap pass can run.
+// VirtualShadowMap: the page table's two clients -- the page allocation (VsmPageAllocator.cpp), handed what it binds of
+// ours: the page table, the request UAV, this frame's view-data slot, the render's last owners and dirty bits; and the
+// per-light cache (VsmLightCache.cpp: the clipmap's pan, the views' remap, the distant lights), handed the view count
+// and whether the remap pass can run.
 // (Architecture plan R8.4: the class's definition split by responsibility, bodies unchanged; the pool and its resources
-// are VirtualShadowMap.cpp. R20.2a: the cache's plans moved out.)
+// are VirtualShadowMap.cpp. R20.2a: the cache's plans moved out; R20.2b: the allocation pass and the dynamic resolution.)
 #include "rendering/shadows/VirtualShadowMap.h"
 
-#include <algorithm>
-#include <cmath>
 #include <cstdint>
-#include <cstring>
-#include "core/logging/Log.h" // the pool overflow's warning
-#include "rendering/core/Renderer.h"
-#include "rendering/core/ComputeDispatch.h" // the allocation kernels' dispatches
-#include "materials/Material.h" // the kernels' PSOs (RemapReady)
-#include "shaders/shared/shader_types.h" // HLSL's type names, for the shared CB below
-#include "shaders/shared/vsm_propagate.h" // PropagateCB's fields, once (R5.3)
+#include "rendering/core/Renderer.h" // GetCurrentFrameIndex (the view-data slot)
 
 void VirtualShadowMap::RecordPageAllocate(Renderer* renderer, ID3D12GraphicsCommandList* cl,
                                           const PageRequestPoints& pts,
