@@ -1251,6 +1251,9 @@
     <ClCompile Include="sources/rendering/shadows/VsmPageRequests.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
+    <ClCompile Include="sources/rendering/shadows/VsmLightCache.cpp">
+      <Filter>sources\rendering\shadows</Filter>
+    </ClCompile>
     <ClCompile Include="sources/rendering/shadows/VirtualShadowMap_PageTable.cpp">
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>

@@ -281,31 +281,24 @@ public:
     // takes it, else moved to a free one; back in time, they move to its new view. Nothing renders a parked view (its
     // light has no cull view to draw from), so a frame that could change its pages unseen -- one that dirties pages
     // wholesale (forceAll, wind on the locals) or moves a caster -- frees them instead (parkedStale_).
-    static constexpr std::uint32_t kNoViewOwner = VsmLightCache::kNoViewOwner; // R20.2a: the cache's
+    // R20.2a: the owners, their encoding and the plans are the cache's (VsmLightCache.h); these hand it the view count.
     using ViewOwners = VsmLightCache::ViewOwners;
-    static constexpr std::uint32_t SpotViewOwner(std::uint32_t lightIndex) { return lightIndex & 0x7FFFFFFFu; }
+    static constexpr std::uint32_t SpotViewOwner(std::uint32_t lightIndex) { return VsmLightCache::SpotViewOwner(lightIndex); }
     static constexpr std::uint32_t PointFaceViewOwner(std::uint32_t lightIndex, std::uint32_t face)
     {
-        return 0x80000000u | ((lightIndex & 0x0FFFFFFFu) << 3u) | (face & 7u);
+        return VsmLightCache::PointFaceViewOwner(lightIndex, face);
     }
-    static ViewOwners NoViewOwners(std::uint32_t views) { return ViewOwners(views, kNoViewOwner); }
-    void SetViewOwners(const ViewOwners& owners)
-    {
-        lightCache_.nextViewOwners_.assign(views_, kNoViewOwner);
-        std::copy_n(owners.begin(), std::min<size_t>(owners.size(), views_), lightCache_.nextViewOwners_.begin());
-    }
-    bool ViewOwnersPending() const { return lightCache_.nextViewOwners_ != lightCache_.appliedViewOwners_; }
+    static ViewOwners NoViewOwners(std::uint32_t views) { return VsmLightCache::NoViewOwners(views); }
+    void SetViewOwners(const ViewOwners& owners) { lightCache_.SetViewOwners(owners, views_); }
+    bool ViewOwnersPending() const { return lightCache_.ViewOwnersPending(); }
     // Builder (main thread), before PrepareRequestPass, only on a frame the pool updates. `frame` = the renderer's.
     void PlanViewRemap(std::uint64_t frame);
     // Which clipmap levels' centres snapped since the pool's pages were made: UE's pan, their pages move with them
     // (VSM_NEXT_FLAG_KEEP_PAGE; vsm_page_alloc_remap_cs.hlsl), and the level's matrix change dirties nothing.
     void PlanClipmapPan(const vsm::ClipmapSquares* squares);
     using RemapStats = VsmLightCache::RemapStats; // R20.2a: the record is the cache's
-    const RemapStats& Remaps() const { return lightCache_.remapStats_; }
-    bool IsViewParked(std::uint32_t view) const
-    {
-        return view < lightCache_.parkedOwners_.size() && lightCache_.parkedOwners_[view] != kNoViewOwner;
-    }
+    const RemapStats& Remaps() const { return lightCache_.Remaps(); }
+    bool IsViewParked(std::uint32_t view) const { return lightCache_.IsViewParked(view); }
 
     // Plan S10d (vsm::g_distantLightMode): which views belong to distant lights this frame and which of those lights the
     // round robin redraws. Builder of the page-render pass, once a frame, after PlanViewRemap (the view owners name the
@@ -314,7 +307,7 @@ public:
     void PlanDistantLights(const vsm::ViewProjEntry* views, std::uint32_t viewCount, const DirectX::XMFLOAT3& camPos,
                            const DirectX::XMFLOAT3& camForward, float pixelRadiusPerDepth, std::uint64_t frame);
     using DistantStats = VsmLightCache::DistantStats;
-    const DistantStats& Distant() const { return lightCache_.distantStats_; }
+    const DistantStats& Distant() const { return lightCache_.Distant(); }
 
     // --- Live debug stats for the dev-window "VSM" tab. Filled by PollPageRequestDebug from the
     // deferred readback (a kFrameCount-old snapshot, refreshed a few times/sec). They reflect the
@@ -573,7 +566,7 @@ private:
     // R20.2a: the per-light page cache -- the views' lights, the remap, the parked views, the pan, the distant lights
     // (VsmLightCache.h).
     VsmLightCache lightCache_;
-    using DistantLight = VsmLightCache::DistantLight;
+    bool RemapReady() const; // the remap pass can run: the plans' `remapReady` (VirtualShadowMap_PageTable.cpp)
     std::shared_ptr<Material> allocRemapMat_;        // vsm_page_alloc_remap_cs.hlsl (S10c)
 
     // R20.1: the page requests -- the bitfield, its kernels, the debug readback and its stats (VsmPageRequests.h).

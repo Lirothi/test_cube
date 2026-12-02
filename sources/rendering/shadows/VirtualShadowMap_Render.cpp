@@ -180,8 +180,8 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
                      "page cache flushed", d.tessyLod ? "the cluster DAG's cut" : "the discrete LODs' clusters", gpuScene->Tables().DagGroups());
         }
     }
-    d.distantMask = lightCache_.distantMask_;     // plan S10d (PlanDistantLights, this frame)
-    d.distantUpdate = lightCache_.distantUpdate_;
+    d.distantMask = lightCache_.DistantMask();     // plan S10d (PlanDistantLights, this frame)
+    d.distantUpdate = lightCache_.DistantUpdate();
     // S5b.2 cross-frame state, committed in the (serial) builder: this frame renders; if it also
     // builds the pyramid, next frame may test against it.
     hzbThisFrame_ = d.hzb;
@@ -314,9 +314,9 @@ VirtualShadowMap::PageRenderDecisions VirtualShadowMap::PrepareRenderPass(
     // Plan S10c: nothing re-renders a parked view (its light has no cull view to draw from), so this render clears
     // whatever of it it calls dirty -- every page on forceAll, every local one under wind -- and a caster that moves
     // can leave its pages stale with no test noticing. Such a frame frees them all at the next plan.
-    if (lightCache_.parkedCount_ > 0u && (d.forceAll != 0u || d.windDirtyMaxLevel != 0u || gpuScene->MoverCount() > 0u))
+    if (lightCache_.ParkedCount() > 0u && (d.forceAll != 0u || d.windDirtyMaxLevel != 0u || gpuScene->MoverCount() > 0u))
     {
-        lightCache_.parkedStale_ = true;
+        lightCache_.MarkParkedStale();
     }
     // Logged on change only: a headless run reads from the session log whether the stage ran,
     // and if not, which gate said no.
@@ -576,19 +576,19 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
     // S5b.2: last frame's matrices, kept for the scatter's prev-pyramid test before the compare
     // below replaces them with this frame's.
     // Plan S10c: views whose light moved this frame carry that light's last matrix (its pages came along).
-    if (lightCache_.prevVpRemapPending_)
+    if (lightCache_.PrevVpRemapPending())
     {
         const std::vector<DirectX::XMFLOAT4X4> before = prevViewVp_;
         const std::vector<std::uint8_t> rigidBefore = prevWindRigid_;
-        for (std::uint32_t u = 0; u < views_ && u < lightCache_.viewRemap_.size(); ++u)
+        for (std::uint32_t u = 0; u < views_ && u < lightCache_.ViewRemap().size(); ++u)
         {
-            if (lightCache_.viewRemap_[u] < views_) { prevViewVp_[lightCache_.viewRemap_[u]] = before[u]; }
-            if (lightCache_.viewRemap_[u] < views_ && u < rigidBefore.size() && lightCache_.viewRemap_[u] < prevWindRigid_.size())
+            if (lightCache_.ViewRemap()[u] < views_) { prevViewVp_[lightCache_.ViewRemap()[u]] = before[u]; }
+            if (lightCache_.ViewRemap()[u] < views_ && u < rigidBefore.size() && lightCache_.ViewRemap()[u] < prevWindRigid_.size())
             {
-                prevWindRigid_[lightCache_.viewRemap_[u]] = rigidBefore[u];
+                prevWindRigid_[lightCache_.ViewRemap()[u]] = rigidBefore[u];
             }
         }
-        lightCache_.prevVpRemapPending_ = false;
+        lightCache_.PrevVpRemapApplied();
     }
     std::vector<DirectX::XMFLOAT4X4> prevVp = prevViewVp_;
     {
@@ -599,7 +599,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
             if (IsViewParked(v)) { continue; }
             bool changed = !prevViewVpValid_ ||
                 std::memcmp(&prevViewVp_[v], &views[v].viewProj, sizeof(DirectX::XMFLOAT4X4)) != 0;
-            if (changed && prevViewVpValid_ && vsm::IsClipmapView(v) && lightCache_.clipmapPan_[v - vsm::kClipmapFirstView] != 0u)
+            if (changed && prevViewVpValid_ && vsm::IsClipmapView(v) && lightCache_.ClipmapPan()[v - vsm::kClipmapFirstView] != 0u)
             {
                 DirectX::XMFLOAT4X4 before = prevViewVp_[v];
                 before._41 = views[v].viewProj._41;
