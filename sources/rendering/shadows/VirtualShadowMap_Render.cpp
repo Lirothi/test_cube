@@ -25,6 +25,39 @@
 #include "shaders/shared/shader_types.h" // HLSL's type names (shader_shared::float4), for the shared CBs
 #include "shaders/shared/vsm_scatter.h" // ScatterCB's fields, once (R5.3)
 
+namespace
+{
+// RecordPageRender's setup CB (R20.3d: at the file's scope, since the setup and pass B both size by it).
+constexpr std::uint32_t kLods = render::kMaxShadowLods;                    // KMAX_SHADOW_LODS
+struct SetupCB
+{
+    std::uint32_t numGroups, argBaseElems, numPages, numCasters;
+    std::uint32_t forceAll, megaActive, flatLod, numLods; // per-view LOD: mega on/off + fallback LOD
+    std::uint32_t scatterActive, pageIdShift, compactArgs; // 1 = the scatter pass produced clipmap lists
+    std::uint32_t scatterLocals; // S5: 1 = LOCAL views were scattered too (was _pad5)
+    std::uint32_t windDirtyMaxLevel = 0; // mirrors gWindDirtyMaxLevel (wind page-cache range)
+    std::uint32_t passB{};               // S5b.2: mirrors gPassB
+    std::uint32_t tessy{};               // Tessy N3: mirrors gTessy (bit 0 divert, bit 1 count); was padding
+    std::uint32_t tessyRunCap{};         // mirrors gTessyRunCap
+    // W5: the wind tail of the shadow PerView CB, verbatim. The setup shader stores these two
+    // float4s at byte 192 of each page's 256-byte PageProj slot, which the page draw binds as
+    // b1 — so the per-page shadow VS reads the same wind the gbuffer does. Field order matches
+    // `cbuffer PerView` in gbuffer_common.hlsli / shadow_indirect_csm.hlsl.
+    DirectX::XMFLOAT4 wind0{ 0.0f, 0.0f, 1.0f, 0.0f }; // time, prevTime, dirX, dirZ
+    DirectX::XMFLOAT4 wind1{ 0.0f, 0.0f, 1.0f, 1.0f }; // swayAmp, swayFreq, gustMul, prevGustMul
+    DirectX::XMFLOAT4 windFade{ 0.0f, 0.0f, 0.0f, 0.0f }; // camPos.xyz + fade end (0 = off); mirrors gWindFade
+    std::uint32_t coarseBase = 0; // mirrors gCoarseBase
+    std::uint32_t windPageMarks = 0; // mirrors gWindPageMarks
+    std::uint32_t windTickMask = ~0u; // mirrors gWindTickMask
+    std::uint32_t padCoarse = 0;
+    DirectX::XMFLOAT4 windLevelPose[vsm::kNumClipmapLevels * 3]{}; // mirrors gWindLevelPose
+    // The per-(group,lod) mega ranges and the per-group LOD override used to sit here as arrays
+    // sized kMaxMegaGroups -- the thing that capped the shadow path at 64 groups. They are SRVs
+    // now (t9/t10), sized by the real group count; plan S9e moved the per-view matrices, LODs and bits
+    // the same way (t12, the render slot).
+};
+} // namespace
+
 VirtualShadowMap::PageRenderDecisions VirtualShadowMap::ComputePageRenderDecisions(
     GpuScene* gpuScene, const vfx::WindState* wind) const
 {
@@ -240,33 +273,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
     // a static camera rebuilds bit-identical matrices, so a parked frame caches fully.
     // Plan S9e: the per-view flags land in the render slot's bits.x (VSM_VIEW_*), one record per view.
     viewCount = std::min(viewCount, views_);
-    std::vector<std::uint8_t> viewDirty(viewCount, 0u);
-    // S5b.2, plan S10c, the page cache: last frame's matrices (remapped with their lights), each view's change against
-    // this frame's, and the matrices the scatter's prev-pyramid test takes (R20.3c: the history's).
-    std::vector<DirectX::XMFLOAT4X4> prevVp = history_.CompareViews(views, viewCount, views_, lightCache_, viewDirty);
-    historyStats_.viewsDirty = static_cast<std::uint32_t>(std::count(viewDirty.begin(), viewDirty.end(), std::uint8_t{ 1u }));
-    // The render slot: this frame's matrix, last frame's (prevVp: the scatter's prev-pyramid test), the flags and the
-    // view's shadow LOD -- its cull view's (view + the cascades), which the scatter takes as a target's lower bound, the
-    // setup as its brute-force LOD and the HZB post as the scatter's. Records past viewCount stay zero, as the CB arrays
-    // had them: an inactive view's matrix, which the scatter's perspective path rejects and a stale page of it draws
-    // nothing with (distant lights are planned within viewCount, the prev matrix is read for clipmap views only).
-    const D3D12_CPU_DESCRIPTOR_HANDLE viewsSrv = WriteViewData(f * 2u + 1u, viewCount,
-        [&](std::uint32_t v, vsm::ViewGpuData& r)
-        {
-            const auto maskBit = [v](const std::vector<std::uint32_t>& m)
-            {
-                return (v >> 5u) < m.size() && ((m[v >> 5u] >> (v & 31u)) & 1u) != 0u;
-            };
-            r.viewProj = views[v].viewProj;
-            r.prevViewProj = prevVp[v];
-            r.params = views[v].params; // the scatter sizes a caster in the view's texels by the projection's scale
-            r.cull = views[v].cull;
-            r.bits.x =(viewDirty[v] ? vsm::kViewDirty : 0u) |
-                       (maskBit(dec.distantMask) ? vsm::kViewDistant : 0u) |
-                       (maskBit(dec.distantUpdate) ? vsm::kViewDistantUpdate : 0u) |
-                       (views[v].mip.y != 0.0f ? vsm::kViewWindRigid : 0u);
-            r.bits.y = gpuScene->ViewLodAt(v + vsm::kNumCascades);
-        });
+    const D3D12_CPU_DESCRIPTOR_HANDLE viewsSrv = WriteRenderSlots(gpuScene, views, viewCount, dec, f); // R20.3d
     if (viewsSrv.ptr == 0) { return; }
 
     // Page cache: active only when the clear PSO + dirty SRV are ready (the inputs above are already
@@ -299,6 +306,87 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
     //   - pageProjSrv_/pageMat: the VS reads the projection from the SRV and needs its own PSO.
     Material* pageMat = gpuScene->Draws().IndirectShadowPageMaterial();
     const bool singleDraw = dec.singleDraw;
+    LogSingleDrawFallback(useMega, activeCasters, singleDraw); // R20.3d
+
+    // Compacted draw args: only meaningful on the single-draw path — the loop derives each page's
+    // argOffset from (page, group), so a compacted buffer would feed it other pages' records.
+    const bool compactArgs = dec.compactArgs;
+
+    // The spatial scatter cull's inputs (the setup reads them too).
+    const D3D12_CPU_DESCRIPTOR_HANDLE perGroupSrv = gpuScene->PerGroupSrv();
+    const bool scatterActive = dec.scatterActive;
+    const bool scatterLocals = dec.scatterLocals;
+
+    // Region base in 5-uint arg units. MUST come from the ring's PHYSICAL region stride: the args
+    // ring is grow-only (EnsureUavRing reuses a larger prior-level allocation), so after a level
+    // switch regionBytes can exceed kMaxShadowViews*groups*20 — recomputing the base from the live
+    // counts made frame regions 1..kFrameCount-1 read misaligned args (VSM shadow flicker on every
+    // level switch that shrank the mesh-group count).
+    const std::uint32_t argBaseElems = f * static_cast<std::uint32_t>(
+        gpuScene->Cull().IndirectArgsRegionBytes() / sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
+
+    // R20.3d: the stages read the frame's arguments and what the lines above decided from one record.
+    const PageRenderFrame fr{ renderer, cl, gpuScene, wind, dec, indirectMat, sig, f, groups, boundsSrv, casterGroupSrv,
+                             casterMetaSrv, activeCasters, viewCount, viewsSrv, caching, forceAll, useMega, pageMat,
+                             singleDraw, compactArgs, perGroupSrv, scatterActive, scatterLocals, argBaseElems };
+    RecordPageBase(fr);          // the base point, the compacted-args counter's and Tessy's clears
+    RecordPageScatter(fr);       // the spatial scatter cull (the directional clipmap, the local views)
+    RecordPageSetup(fr);         // per page: its projection, its casters, its draw args; Tessy's cull
+    RecordPageCacheSnapshot(fr); // the page cache: this frame's owners for next frame's new-page test
+    const std::uint32_t* residentSet = CopyResidentSet(fr); // the draw loop's resident set (vsm.residentOnly)
+    RecordPagePoolClear(fr);     // the consume point, Tessy's readback, the pool's clear
+
+    auto ctxHandle = renderer->GetRenderContextPool()->Acquire();
+    RenderContext& ctx = ctxHandle.ref();
+    const bool maskedActive = gpuScene->Draws().MaskedShadowsActive();
+    BindPageDraw(fr, ctx, maskedActive); // the tables, the PSO, the instance stream, the mega buffers
+    if (singleDraw)
+    {
+        RecordPageSingleDraw(fr, ctx, maskedActive); // one ExecuteIndirect, Tessy's draw, pass B
+        return;
+    }
+    RecordPageLoop(fr, residentSet); // the per-page loop
+}
+
+// RecordPageRender, R20.3d: the views' change against last frame's (the history's) and this frame's render slot --
+// each view's matrix, last frame's, its flags and its shadow LOD. Returns the slot's SRV ({0} when the ring is missing).
+D3D12_CPU_DESCRIPTOR_HANDLE VirtualShadowMap::WriteRenderSlots(GpuScene* gpuScene, const vsm::ViewProjEntry* views,
+                                                               std::uint32_t viewCount, const PageRenderDecisions& dec,
+                                                               UINT f)
+{
+    std::vector<std::uint8_t> viewDirty(viewCount, 0u);
+    // S5b.2, plan S10c, the page cache: last frame's matrices (remapped with their lights), each view's change against
+    // this frame's, and the matrices the scatter's prev-pyramid test takes (R20.3c: the history's).
+    std::vector<DirectX::XMFLOAT4X4> prevVp = history_.CompareViews(views, viewCount, views_, lightCache_, viewDirty);
+    historyStats_.viewsDirty = static_cast<std::uint32_t>(std::count(viewDirty.begin(), viewDirty.end(), std::uint8_t{ 1u }));
+    // The render slot: this frame's matrix, last frame's (prevVp: the scatter's prev-pyramid test), the flags and the
+    // view's shadow LOD -- its cull view's (view + the cascades), which the scatter takes as a target's lower bound, the
+    // setup as its brute-force LOD and the HZB post as the scatter's. Records past viewCount stay zero, as the CB arrays
+    // had them: an inactive view's matrix, which the scatter's perspective path rejects and a stale page of it draws
+    // nothing with (distant lights are planned within viewCount, the prev matrix is read for clipmap views only).
+    const D3D12_CPU_DESCRIPTOR_HANDLE viewsSrv = WriteViewData(f * 2u + 1u, viewCount,
+        [&](std::uint32_t v, vsm::ViewGpuData& r)
+        {
+            const auto maskBit = [v](const std::vector<std::uint32_t>& m)
+            {
+                return (v >> 5u) < m.size() && ((m[v >> 5u] >> (v & 31u)) & 1u) != 0u;
+            };
+            r.viewProj = views[v].viewProj;
+            r.prevViewProj = prevVp[v];
+            r.params = views[v].params; // the scatter sizes a caster in the view's texels by the projection's scale
+            r.cull = views[v].cull;
+            r.bits.x =(viewDirty[v] ? vsm::kViewDirty : 0u) |
+                       (maskBit(dec.distantMask) ? vsm::kViewDistant : 0u) |
+                       (maskBit(dec.distantUpdate) ? vsm::kViewDistantUpdate : 0u) |
+                       (views[v].mip.y != 0.0f ? vsm::kViewWindRigid : 0u);
+            r.bits.y = gpuScene->ViewLodAt(v + vsm::kNumCascades);
+        });
+    return viewsSrv;
+}
+
+// RecordPageRender, R20.3d: vsm.singleDraw asked for but off this frame -- an event per distinct cause.
+void VirtualShadowMap::LogSingleDrawFallback(bool useMega, std::uint32_t activeCasters, bool singleDraw)
+{
     if (vsm::g_pageDrawSingle && !singleDraw)
     {
         // Log the reason ONCE per distinct cause — silently falling back to the loop is exactly the
@@ -326,14 +414,13 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
         }
     }
     else if (singleDraw) { singleDrawFallbackLogged_ = 0; }
+}
 
-    // Compacted draw args: only meaningful on the single-draw path — the loop derives each page's
-    // argOffset from (page, group), so a compacted buffer would feed it other pages' records.
-    const bool compactArgs = dec.compactArgs;
-
-    // --- Setup compute: per physical page, build the off-center projection AND cull the caster set
-    // to the page's frustum, writing a per-page compacted visible list + per-page draw args. Reads
-    // Rung0 args (per-group index count) + physOwner + the unified world AABBs + per-caster group. ---
+// RecordPageRender, R20.3d: the base point, the compacted-args counter's clear and Tessy's.
+void VirtualShadowMap::RecordPageBase(const PageRenderFrame& fr)
+{
+    const auto& renderer = fr.renderer; const auto& cl = fr.cl; const auto& dec = fr.dec;
+    const auto& compactArgs = fr.compactArgs;
     // pass-flow S3b: EmitPoint markers — the compiled point carries whatever barriers this frame
     // needs for the entry uses (args, physOwner ping-pong, the page UAV set).
     renderer->EmitPoint(cl, dec.pointBase);
@@ -348,13 +435,21 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
         renderer->UAVBarrier(cl, pageArgCount_.Get());
     }
     tessy_.RecordClear(renderer, cl, dec); // Tessy N3: the counters start every frame at zero, the same way
+}
 
-    // --- Spatial scatter cull (directional clipmap): clear the per (page, group) counters, then let
-    // every caster append itself into the few pages its AABB covers. This replaces the O(pages x
-    // casters) brute force for clipmap pages; local (perspective) views still cull in the setup. ---
-    const D3D12_CPU_DESCRIPTOR_HANDLE perGroupSrv = gpuScene->PerGroupSrv();
-    const bool scatterActive = dec.scatterActive;
-    const bool scatterLocals = dec.scatterLocals;
+// RecordPageRender, R20.3d: the spatial scatter cull.
+// --- Spatial scatter cull (directional clipmap): clear the per (page, group) counters, then let
+// every caster append itself into the few pages its AABB covers. This replaces the O(pages x
+// casters) brute force for clipmap pages; local (perspective) views still cull in the setup. ---
+void VirtualShadowMap::RecordPageScatter(const PageRenderFrame& fr)
+{
+    const auto& renderer = fr.renderer; const auto& cl = fr.cl; const auto& gpuScene = fr.gpuScene;
+    const auto& dec = fr.dec; const auto& f = fr.f; const auto& groups = fr.groups;
+    const auto& boundsSrv = fr.boundsSrv; const auto& casterGroupSrv = fr.casterGroupSrv;
+    const auto& casterMetaSrv = fr.casterMetaSrv; const auto& activeCasters = fr.activeCasters;
+    const auto& viewCount = fr.viewCount; const auto& viewsSrv = fr.viewsSrv; const auto& singleDraw = fr.singleDraw;
+    const auto& perGroupSrv = fr.perGroupSrv; const auto& scatterActive = fr.scatterActive;
+    const auto& scatterLocals = fr.scatterLocals;
     // Plan S10b: the local views this frame's view list reaches -- the prefix before the clipmap and, past it, up to the
     // last active one (the scatter's local targets are LocalView(0..this)).
     const std::uint32_t clipEndView = vsm::kClipmapFirstView + vsm::kNumClipmapLevels;
@@ -443,90 +538,75 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
         // The setup pass reads the counts + dyn flags as SRVs.
         renderer->EmitPoint(cl, dec.pointScatterRead);
     }
+}
 
-    constexpr std::uint32_t kLods = render::kMaxShadowLods;                    // KMAX_SHADOW_LODS
-    struct SetupCB
+// RecordPageRender, R20.3d: the setup CB (was the lambda writeSetupCB) -- pass A fills it with passB 0, pass B (RecordHzbPassB)
+// with 1; the rest is the frame's.
+void VirtualShadowMap::WriteSetupCB(std::uint8_t* dst, std::uint32_t passB, const PageRenderFrame& fr) const
+{
+    const auto& gpuScene = fr.gpuScene; const auto& wind = fr.wind; const auto& dec = fr.dec;
+    const auto& groups = fr.groups; const auto& activeCasters = fr.activeCasters; const auto& forceAll = fr.forceAll;
+    const auto& useMega = fr.useMega; const auto& singleDraw = fr.singleDraw; const auto& compactArgs = fr.compactArgs;
+    const auto& scatterActive = fr.scatterActive; const auto& scatterLocals = fr.scatterLocals;
+    const auto& argBaseElems = fr.argBaseElems;
+    SetupCB cb{};
+    cb.passB = passB;
+    cb.numGroups = groups; cb.argBaseElems = argBaseElems; cb.numPages = vsm::kPoolPageCount;
+    cb.numCasters = activeCasters; // static + GI when GI folding is active, else static only
+    cb.forceAll = forceAll;        // page cache: 1 = mark every resident page dirty this frame
+    cb.windDirtyMaxLevel = dec.windDirtyMaxLevel;
+    cb.windPageMarks = dec.windPageMarks;
+    cb.windTickMask = dec.windTickMask;
+    std::memcpy(cb.windLevelPose, dec.windLevelPose, sizeof(cb.windLevelPose));
+    cb.coarseBase = vsm::g_coarseCacheDynamic ? CoarseRequestBase() : 0u;
+    // World-distance sway falloff (see gWindFade in the setup shader): reaches zero at
+    // the wind's range, so the rigid levels beyond pick up exactly where the falloff ends.
+    // Off (w=0) when calm, when everything is rigid, or when everything sways (old mode).
+    if (dec.windDirtyMaxLevel > 0 && dec.windDirtyMaxLevel < vsm::kNumClipmapLevels)
     {
-        std::uint32_t numGroups, argBaseElems, numPages, numCasters;
-        std::uint32_t forceAll, megaActive, flatLod, numLods; // per-view LOD: mega on/off + fallback LOD
-        std::uint32_t scatterActive, pageIdShift, compactArgs; // 1 = the scatter pass produced clipmap lists
-        std::uint32_t scatterLocals; // S5: 1 = LOCAL views were scattered too (was _pad5)
-        std::uint32_t windDirtyMaxLevel = 0; // mirrors gWindDirtyMaxLevel (wind page-cache range)
-        std::uint32_t passB{};               // S5b.2: mirrors gPassB
-        std::uint32_t tessy{};               // Tessy N3: mirrors gTessy (bit 0 divert, bit 1 count); was padding
-        std::uint32_t tessyRunCap{};         // mirrors gTessyRunCap
-        // W5: the wind tail of the shadow PerView CB, verbatim. The setup shader stores these two
-        // float4s at byte 192 of each page's 256-byte PageProj slot, which the page draw binds as
-        // b1 — so the per-page shadow VS reads the same wind the gbuffer does. Field order matches
-        // `cbuffer PerView` in gbuffer_common.hlsli / shadow_indirect_csm.hlsl.
-        DirectX::XMFLOAT4 wind0{ 0.0f, 0.0f, 1.0f, 0.0f }; // time, prevTime, dirX, dirZ
-        DirectX::XMFLOAT4 wind1{ 0.0f, 0.0f, 1.0f, 1.0f }; // swayAmp, swayFreq, gustMul, prevGustMul
-        DirectX::XMFLOAT4 windFade{ 0.0f, 0.0f, 0.0f, 0.0f }; // camPos.xyz + fade end (0 = off); mirrors gWindFade
-        std::uint32_t coarseBase = 0; // mirrors gCoarseBase
-        std::uint32_t windPageMarks = 0; // mirrors gWindPageMarks
-        std::uint32_t windTickMask = ~0u; // mirrors gWindTickMask
-        std::uint32_t padCoarse = 0;
-        DirectX::XMFLOAT4 windLevelPose[vsm::kNumClipmapLevels * 3]{}; // mirrors gWindLevelPose
-        // The per-(group,lod) mega ranges and the per-group LOD override used to sit here as arrays
-        // sized kMaxMegaGroups -- the thing that capped the shadow path at 64 groups. They are SRVs
-        // now (t9/t10), sized by the real group count; plan S9e moved the per-view matrices, LODs and bits
-        // the same way (t12, the render slot).
-    };
-    // Region base in 5-uint arg units. MUST come from the ring's PHYSICAL region stride: the args
-    // ring is grow-only (EnsureUavRing reuses a larger prior-level allocation), so after a level
-    // switch regionBytes can exceed kMaxShadowViews*groups*20 — recomputing the base from the live
-    // counts made frame regions 1..kFrameCount-1 read misaligned args (VSM shadow flicker on every
-    // level switch that shrank the mesh-group count).
-    const std::uint32_t argBaseElems = f * static_cast<std::uint32_t>(
-        gpuScene->Cull().IndirectArgsRegionBytes() / sizeof(D3D12_DRAW_INDEXED_ARGUMENTS));
-    // Sub-scope: this dispatch is the per-page instance cull (O(pages x casters)), which scales with the
-    // CASTER COUNT, while the draws below scale with triangles/fill. Split so a regression is attributable.
-    // S5b.2: the same constants serve the pass-B invocation of the setup (only `passB` differs),
-    // so the filler is a lambda both dispatches share.
-    const auto writeSetupCB = [&](std::uint8_t* dst, std::uint32_t passB)
-        {
-            SetupCB cb{};
-            cb.passB = passB;
-            cb.numGroups = groups; cb.argBaseElems = argBaseElems; cb.numPages = vsm::kPoolPageCount;
-            cb.numCasters = activeCasters; // static + GI when GI folding is active, else static only
-            cb.forceAll = forceAll;        // page cache: 1 = mark every resident page dirty this frame
-            cb.windDirtyMaxLevel = dec.windDirtyMaxLevel;
-            cb.windPageMarks = dec.windPageMarks;
-            cb.windTickMask = dec.windTickMask;
-            std::memcpy(cb.windLevelPose, dec.windLevelPose, sizeof(cb.windLevelPose));
-            cb.coarseBase = vsm::g_coarseCacheDynamic ? CoarseRequestBase() : 0u;
-            // World-distance sway falloff (see gWindFade in the setup shader): reaches zero at
-            // the wind's range, so the rigid levels beyond pick up exactly where the falloff ends.
-            // Off (w=0) when calm, when everything is rigid, or when everything sways (old mode).
-            if (dec.windDirtyMaxLevel > 0 && dec.windDirtyMaxLevel < vsm::kNumClipmapLevels)
-            {
-                // The camera the scatter's wind marks were made for (PrepareRenderPass), so the two cannot disagree.
-                cb.windFade = DirectX::XMFLOAT4(dec.windFadeCam[0], dec.windFadeCam[1], dec.windFadeCam[2], vsm::g_windRange);
-            }
-            cb.megaActive = useMega ? 1u : 0u; // per-view LOD: mega on = absolute mega start, off = lod-relative
-            cb.numLods = kLods;
-            cb.scatterActive = scatterActive ? 1u : 0u;
-            cb.scatterLocals = scatterLocals ? 1u : 0u;
-            cb.pageIdShift = singleDraw ? vsm::kPageIdShift : 0u; // must match the scatter CB's value
-            cb.compactArgs = compactArgs ? 1u : 0u;
-            // Tessy N3, pass A only: divert the buckets of groups with clusters (bit 0), count (bit 1).
-            if (passB == 0u)
-            {
-                cb.tessy = (dec.tessy ? 1u : 0u) | (dec.tessyStats ? 2u : 0u);
-                cb.tessyRunCap = VsmPageTessy::kTessyRunCap;
-            }
-            // Fallback flat LOD (mega off): the per-page bind can't know each page's view, so all pages
-            // use one LOD = the near directional (clipmap level 0) view's LOD.
-            cb.flatLod = gpuScene->ViewLodAt(render::ShadowViewClipmapSlot(0u));
-            if (wind) // W5: null / swayAmp 0 leaves WindOffset returning exactly 0 (rigid casters)
-            {
-                cb.wind0 = DirectX::XMFLOAT4(wind->time, wind->prevTime,
-                                             wind->windDirXZ.x, wind->windDirXZ.y);
-                cb.wind1 = DirectX::XMFLOAT4(wind->swayAmplitude, wind->swayFrequency,
-                                             wind->gustMul, wind->prevGustMul);
-            }
-            std::memcpy(dst, &cb, sizeof(cb));
-        };
+        // The camera the scatter's wind marks were made for (PrepareRenderPass), so the two cannot disagree.
+        cb.windFade = DirectX::XMFLOAT4(dec.windFadeCam[0], dec.windFadeCam[1], dec.windFadeCam[2], vsm::g_windRange);
+    }
+    cb.megaActive = useMega ? 1u : 0u; // per-view LOD: mega on = absolute mega start, off = lod-relative
+    cb.numLods = kLods;
+    cb.scatterActive = scatterActive ? 1u : 0u;
+    cb.scatterLocals = scatterLocals ? 1u : 0u;
+    cb.pageIdShift = singleDraw ? vsm::kPageIdShift : 0u; // must match the scatter CB's value
+    cb.compactArgs = compactArgs ? 1u : 0u;
+    // Tessy N3, pass A only: divert the buckets of groups with clusters (bit 0), count (bit 1).
+    if (passB == 0u)
+    {
+        cb.tessy = (dec.tessy ? 1u : 0u) | (dec.tessyStats ? 2u : 0u);
+        cb.tessyRunCap = VsmPageTessy::kTessyRunCap;
+    }
+    // Fallback flat LOD (mega off): the per-page bind can't know each page's view, so all pages
+    // use one LOD = the near directional (clipmap level 0) view's LOD.
+    cb.flatLod = gpuScene->ViewLodAt(render::ShadowViewClipmapSlot(0u));
+    if (wind) // W5: null / swayAmp 0 leaves WindOffset returning exactly 0 (rigid casters)
+    {
+        cb.wind0 = DirectX::XMFLOAT4(wind->time, wind->prevTime,
+                                     wind->windDirXZ.x, wind->windDirXZ.y);
+        cb.wind1 = DirectX::XMFLOAT4(wind->swayAmplitude, wind->swayFrequency,
+                                     wind->gustMul, wind->prevGustMul);
+    }
+    std::memcpy(dst, &cb, sizeof(cb));
+}
+
+// RecordPageRender, R20.3d: the setup compute and Tessy's cull.
+// --- Setup compute: per physical page, build the off-center projection AND cull the caster set
+// to the page's frustum, writing a per-page compacted visible list + per-page draw args. Reads
+// Rung0 args (per-group index count) + physOwner + the unified world AABBs + per-caster group. ---
+// Sub-scope: this dispatch is the per-page instance cull (O(pages x casters)), which scales with the
+// CASTER COUNT, while the draws below scale with triangles/fill. Split so a regression is attributable.
+// S5b.2: the same constants serve the pass-B invocation of the setup (only `passB` differs),
+// so the filler is a lambda both dispatches share.
+void VirtualShadowMap::RecordPageSetup(const PageRenderFrame& fr)
+{
+    const auto& renderer = fr.renderer; const auto& cl = fr.cl; const auto& gpuScene = fr.gpuScene;
+    const auto& dec = fr.dec; const auto& f = fr.f; const auto& boundsSrv = fr.boundsSrv;
+    const auto& casterGroupSrv = fr.casterGroupSrv; const auto& casterMetaSrv = fr.casterMetaSrv;
+    const auto& viewsSrv = fr.viewsSrv; const auto& perGroupSrv = fr.perGroupSrv;
+    const auto writeSetupCB = [&](std::uint8_t* dst, std::uint32_t passB) { WriteSetupCB(dst, passB, fr); };
     { GPU_SCOPE(cl, ProfilerScopes::kVsmPageSetup);
     RecordComputeDispatch(renderer, cl, pageSetupMat_.get(), static_cast<UINT>(sizeof(SetupCB)),
         [&](std::uint8_t* dst) { writeSetupCB(dst, 0u); },
@@ -554,7 +634,13 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
     } // end VsmPageRender.Setup scope
 
     tessy_.RecordCull(renderer, cl, gpuScene, dec, f, { pageVisibleListUav_, pageProjUav_ }); // Tessy N3 (R20.3a)
+}
 
+// RecordPageRender, R20.3d: the page cache's snapshot.
+void VirtualShadowMap::RecordPageCacheSnapshot(const PageRenderFrame& fr)
+{
+    const auto& renderer = fr.renderer; const auto& cl = fr.cl; const auto& dec = fr.dec;
+    const auto& caching = fr.caching;
     // Page cache: after the setup has READ physOwnerPrev, snapshot this frame's physOwner into it for
     // next frame's new-page detection, and make the dirty bits readable by the gated clear (VS SRV).
     if (caching)
@@ -568,7 +654,12 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
         renderer->EmitPoint(cl, dec.pointCacheRead);
         cacheWarmup_ = false; // physOwnerPrev_ now holds this frame's owners -> new-page detect valid next frame
     }
+}
 
+// RecordPageRender, R20.3d: the draw loop's resident set (null = the whole pool).
+const std::uint32_t* VirtualShadowMap::CopyResidentSet(const PageRenderFrame& fr)
+{
+    const auto& cl = fr.cl; const auto& f = fr.f; const auto& singleDraw = fr.singleDraw;
     // Resident-set for the draw LOOP (opt-in, g_residentIterOnly): read this ring slot's
     // kFrameCount-old physOwner snapshot (owner != INVALID was resident; skip the rest — the ~free
     // pages are what make the full-pool loop expensive). Then snapshot THIS frame's physOwner for
@@ -586,7 +677,14 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
                              static_cast<UINT64>(vsm::kPoolPageCount) * sizeof(std::uint32_t));
         residentReadbackValid_[f] = true;
     }
+    return residentSet;
+}
 
+// RecordPageRender, R20.3d: the consume point, Tessy's readback, the pool's clear.
+void VirtualShadowMap::RecordPagePoolClear(const PageRenderFrame& fr)
+{
+    const auto& renderer = fr.renderer; const auto& cl = fr.cl; const auto& dec = fr.dec; const auto& f = fr.f;
+    const auto& caching = fr.caching;
     // Consume: args -> INDIRECT_ARGUMENT, per-page list -> per-instance stream, and the projection
     // -> a VS SRV on the single-draw path (the VSM_PAGE shader reads it as StructuredBuffer<float4>)
     // or a per-page root CBV on the loop path.
@@ -618,10 +716,14 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
     {
         cl->ClearDepthStencilView(poolDsv_, D3D12_CLEAR_FLAG_DEPTH, 1.0f, 0, 0, nullptr);
     }
+}
 
-    auto ctxHandle = renderer->GetRenderContextPool()->Acquire();
-    RenderContext& ctx = ctxHandle.ref();
-    const bool maskedActive = gpuScene->Draws().MaskedShadowsActive();
+// RecordPageRender, R20.3d: the draw's tables, PSO, instance stream and mega buffers.
+void VirtualShadowMap::BindPageDraw(const PageRenderFrame& fr, RenderContext& ctx, bool maskedActive)
+{
+    const auto& renderer = fr.renderer; const auto& cl = fr.cl; const auto& gpuScene = fr.gpuScene;
+    const auto& indirectMat = fr.indirectMat; const auto& f = fr.f; const auto& useMega = fr.useMega;
+    const auto& pageMat = fr.pageMat; const auto& singleDraw = fr.singleDraw;
     if (singleDraw)
     {
         // ONE table based at t0. The VSM_PAGE root signature folds what the loop path splits across
@@ -712,37 +814,47 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
         ibv.Format = gpuScene->MegaIndexFormat();
         cl->IASetIndexBuffer(&ibv);
     }
+}
 
-    if (singleDraw)
+// RecordPageRender, R20.3d: the single-draw path -- one ExecuteIndirect, Tessy's draw, pass B.
+void VirtualShadowMap::RecordPageSingleDraw(const PageRenderFrame& fr, RenderContext& ctx, bool maskedActive)
+{
+    const auto& renderer = fr.renderer; const auto& cl = fr.cl; const auto& gpuScene = fr.gpuScene;
+    const auto& dec = fr.dec; const auto& sig = fr.sig; const auto& f = fr.f; const auto& groups = fr.groups;
+    const auto& viewsSrv = fr.viewsSrv; const auto& pageMat = fr.pageMat; const auto& compactArgs = fr.compactArgs;
+    const auto writeSetupCB = [&](std::uint8_t* dst, std::uint32_t passB) { WriteSetupCB(dst, passB, fr); };
+    // ONE ExecuteIndirect over every (page, group) record — the args are already laid out
+    // contiguously as [page][group], so this reads them unchanged with argOffset 0. The per-page
+    // viewport became a clip-space scale/bias in the VS and the per-page scissor became the four
+    // SV_ClipDistance page borders, so a single full-pool viewport serves all 1024 cells.
+    //
+    // Free and clean pages carry InstanceCount = 0, written by the setup CS THIS frame, so they
+    // cost nothing AND cannot be stale — which is exactly what removes the g_residentIterOnly
+    // blink: there is no longer any CPU-side skip for a kFrameCount-old snapshot to get wrong.
+    D3D12_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(vsm::kPoolTexelsX), static_cast<float>(vsm::kPoolTexelsY), 0.0f, 1.0f };
+    D3D12_RECT     sc{ 0, 0, static_cast<LONG>(vsm::kPoolTexelsX), static_cast<LONG>(vsm::kPoolTexelsY) };
+    cl->RSSetViewports(1, &vp);
+    cl->RSSetScissorRects(1, &sc);
+    // With compaction the counter caps the walk at the records actually appended (a few hundred
+    // instead of pages x groups); maxCount stays the buffer capacity, which is what D3D12 clamps
+    // the counter against. Without it, every fixed-layout record is walked and the empty ones are
+    // zero-instance no-ops.
+    renderer->ExecuteIndirect(cl, sig, vsm::kPoolPageCount * groups * render::kMaxShadowLods,
+                              pageDrawArgs_.Get(), 0,
+                              compactArgs ? pageArgCount_.Get() : nullptr, 0);
+    tessy_.RecordDraw(renderer, cl, gpuScene, dec, f, maskedActive, pageProjSrv_); // Tessy N3 (R20.3a)
+    if (dec.hzb)
     {
-        // ONE ExecuteIndirect over every (page, group) record — the args are already laid out
-        // contiguously as [page][group], so this reads them unchanged with argOffset 0. The per-page
-        // viewport became a clip-space scale/bias in the VS and the per-page scissor became the four
-        // SV_ClipDistance page borders, so a single full-pool viewport serves all 1024 cells.
-        //
-        // Free and clean pages carry InstanceCount = 0, written by the setup CS THIS frame, so they
-        // cost nothing AND cannot be stale — which is exactly what removes the g_residentIterOnly
-        // blink: there is no longer any CPU-side skip for a kFrameCount-old snapshot to get wrong.
-        D3D12_VIEWPORT vp{ 0.0f, 0.0f, static_cast<float>(vsm::kPoolTexelsX), static_cast<float>(vsm::kPoolTexelsY), 0.0f, 1.0f };
-        D3D12_RECT     sc{ 0, 0, static_cast<LONG>(vsm::kPoolTexelsX), static_cast<LONG>(vsm::kPoolTexelsY) };
-        cl->RSSetViewports(1, &vp);
-        cl->RSSetScissorRects(1, &sc);
-        // With compaction the counter caps the walk at the records actually appended (a few hundred
-        // instead of pages x groups); maxCount stays the buffer capacity, which is what D3D12 clamps
-        // the counter against. Without it, every fixed-layout record is walked and the empty ones are
-        // zero-instance no-ops.
-        renderer->ExecuteIndirect(cl, sig, vsm::kPoolPageCount * groups * render::kMaxShadowLods,
-                                  pageDrawArgs_.Get(), 0,
-                                  compactArgs ? pageArgCount_.Get() : nullptr, 0);
-        tessy_.RecordDraw(renderer, cl, gpuScene, dec, f, maskedActive, pageProjSrv_); // Tessy N3 (R20.3a)
-        if (dec.hzb)
-        {
-            RecordHzbPassB(renderer, cl, gpuScene, viewsSrv, dec, sig, pageMat, ctx,
-                           static_cast<UINT>(sizeof(SetupCB)), writeSetupCB);
-        }
-        return;
+        RecordHzbPassB(renderer, cl, gpuScene, viewsSrv, dec, sig, pageMat, ctx,
+                       static_cast<UINT>(sizeof(SetupCB)), writeSetupCB);
     }
+}
 
+// RecordPageRender, R20.3d: the per-page loop (vsm.singleDraw off).
+void VirtualShadowMap::RecordPageLoop(const PageRenderFrame& fr, const std::uint32_t* residentSet)
+{
+    const auto& renderer = fr.renderer; const auto& cl = fr.cl; const auto& gpuScene = fr.gpuScene;
+    const auto& sig = fr.sig; const auto& groups = fr.groups; const auto& useMega = fr.useMega;
     const auto& groupMeshes = gpuScene->GroupMeshes();
     const D3D12_GPU_VIRTUAL_ADDRESS projVA = pageProj_->GetGPUVirtualAddress();
     const UINT64 argStride = sizeof(D3D12_DRAW_INDEXED_ARGUMENTS);

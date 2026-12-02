@@ -351,6 +351,49 @@ private:
                         D3D12_CPU_DESCRIPTOR_HANDLE viewsSrv, const PageRenderDecisions& dec,
                         ID3D12CommandSignature* sig, Material* pageMat, RenderContext& ctx, UINT setupCbSize,
                         const std::function<void(std::uint8_t*, std::uint32_t)>& writeSetupCB);
+    // R20.3d: RecordPageRender by stages, one call a stage, bodies verbatim (VirtualShadowMap_Render.cpp). Its arguments
+    // and what its head decided -- the inputs the stages read -- travel in one record; a stage names those it reads.
+    struct PageRenderFrame
+    {
+        Renderer* renderer;
+        ID3D12GraphicsCommandList* cl;
+        GpuScene* gpuScene;
+        const vfx::WindState* wind;
+        const PageRenderDecisions& dec;
+        Material* indirectMat;
+        ID3D12CommandSignature* sig;
+        UINT f;
+        std::uint32_t groups;
+        D3D12_CPU_DESCRIPTOR_HANDLE boundsSrv;
+        D3D12_CPU_DESCRIPTOR_HANDLE casterGroupSrv;
+        D3D12_CPU_DESCRIPTOR_HANDLE casterMetaSrv;
+        std::uint32_t activeCasters;
+        std::uint32_t viewCount;
+        D3D12_CPU_DESCRIPTOR_HANDLE viewsSrv;
+        bool caching;
+        std::uint32_t forceAll;
+        bool useMega;
+        Material* pageMat;
+        bool singleDraw;
+        bool compactArgs;
+        D3D12_CPU_DESCRIPTOR_HANDLE perGroupSrv;
+        bool scatterActive;
+        bool scatterLocals;
+        std::uint32_t argBaseElems;
+    };
+    D3D12_CPU_DESCRIPTOR_HANDLE WriteRenderSlots(GpuScene* gpuScene, const vsm::ViewProjEntry* views,
+                                                 std::uint32_t viewCount, const PageRenderDecisions& dec, UINT f);
+    void LogSingleDrawFallback(bool useMega, std::uint32_t activeCasters, bool singleDraw);
+    void RecordPageBase(const PageRenderFrame& fr);
+    void RecordPageScatter(const PageRenderFrame& fr);
+    void WriteSetupCB(std::uint8_t* dst, std::uint32_t passB, const PageRenderFrame& fr) const;
+    void RecordPageSetup(const PageRenderFrame& fr);
+    void RecordPageCacheSnapshot(const PageRenderFrame& fr);
+    const std::uint32_t* CopyResidentSet(const PageRenderFrame& fr);
+    void RecordPagePoolClear(const PageRenderFrame& fr);
+    void BindPageDraw(const PageRenderFrame& fr, RenderContext& ctx, bool maskedActive);
+    void RecordPageSingleDraw(const PageRenderFrame& fr, RenderContext& ctx, bool maskedActive);
+    void RecordPageLoop(const PageRenderFrame& fr, const std::uint32_t* residentSet);
     std::uint32_t   renderGroups_ = 0;           // mesh-group count pageDrawArgs_ is sized for
     std::uint32_t   scatterGroups_ = 0;          // mesh-group count pageGroupCount_ is sized for
     std::uint32_t   renderCasters_ = 0;          // caster count pageVisibleList_ is sized for
