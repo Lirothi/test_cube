@@ -43,6 +43,7 @@ namespace
         bool openable = false;   // a tree node or a header: its arrow toggles it
         bool vertical = true;    // laid out in a column (not a menu bar)
         float labelX = 0.0f;     // past the arrow an openable row starts with at its indent: where its label is
+        ImGuiID seed = 0;        // the ID stack's top when it was added: what its label was hashed under (FindTargets)
     };
 
     struct Job
@@ -112,6 +113,7 @@ namespace
             item.clipped.ClipWith(window->ClipRect);
             item.popup = (root->Flags & (ImGuiWindowFlags_Popup | ImGuiWindowFlags_Tooltip | ImGuiWindowFlags_ChildMenu)) != 0;
             item.vertical = window->DC.LayoutType == ImGuiLayoutType_Vertical;
+            item.seed = window->IDStack.empty() ? window->ID : window->IDStack.back();
             // ItemAdd follows ItemSize: the cursor is back at the line's indent, where a tree node's arrow starts.
             const ImGuiStyle& style = GImGui->Style;
             item.labelX = window->DC.CursorPos.x + GImGui->FontSize + style.FramePadding.x * 3.0f + style.TouchExtraPadding.x + 2.0f;
@@ -295,7 +297,15 @@ namespace
         std::vector<const Item*> found;
         for (const Item& item : items)
         {
-            if (!item.label.empty() && (item.label == label || VisiblePart(item.label) == label) && WindowMatches(item, window))
+            if (!WindowMatches(item, window))
+            {
+                continue;
+            }
+            const bool named = !item.label.empty() && (item.label == label || VisiblePart(item.label) == label);
+            // ImGui's BeginCombo reports no label (it calls no IMGUI_TEST_ENGINE_ITEM_INFO): an unlabelled item is found
+            // by the id its label makes where it was drawn -- GetID(label) under the ID stack's top then.
+            const bool hashed = item.label.empty() && item.seed != 0 && ImHashStr(label.c_str(), 0, item.seed) == item.id;
+            if (named || hashed)
             {
                 found.push_back(&item);
             }
@@ -615,6 +625,10 @@ void BeforeRender()
             return;
         }
         a.target = *found[found.size() > 1 ? static_cast<size_t>(index) : 0];
+        if (a.target.label.empty())
+        {
+            a.target.label = jsonfield::Get(arguments, "label", ""); // found by its label's id: the answer names it so
+        }
         if (!a.target.visible)
         {
             Finish({ { "error", "the item is outside its window's visible area (scrolled away or clipped)" },

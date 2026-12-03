@@ -126,7 +126,10 @@ and presses ONLY if that item is what is hovered -- else it refuses naming what 
 comes in front of a floating one: the owner's Command Bar floats over the Content Browser's View Options); the answer
 names the popups open after it and their items. It presses where a person does: an item's middle, but an openable row
 (a tree node) on its label, past the arrow -- a row spans its window, and in the narrow Sources tree the middle of a
-nested folder's row is its arrow (the click toggled /Game/Materials instead of opening it, 12-03). `scroll` turns the
+nested folder's row is its arrow (the click toggled /Game/Materials instead of opening it, 12-03). A combo reaches
+the hooks without its label (ImGui's `BeginCombo` calls no `IMGUI_TEST_ENGINE_ITEM_INFO`): `click` finds an unlabelled
+item by the id its label makes where it was drawn (`ImHashStr(label)` under the ID stack's top then), so the Mesh
+Editor's Sky is clicked as "Sky"; `items` lists such an item only with `all`, unlabelled. `scroll` turns the
 wheel over an item in view and names what its window shows then: an item scrolled out of view is no item at all (ImGui
 registers only what it draws). `hover` rests `seconds` (default 0.5) and at least `frames`: ImGui opens a submenu on
 hover after 0.30 s of stillness and a delayed tooltip after 0.40 s, and 40 frames alone were shorter in the editor
@@ -138,7 +141,7 @@ Sources tree scrolled up to Favorites and down to /Game/Materials, a material's 
 Material File Operation modal > Cancel. Gate: `inspector_regression` `TestMcpUiDrivesImGui` (its controls: with the
 hovered check off the covered click lands on the window over it; without the wheel no row scrolls into view; aimed at
 the middle, the nested tree node is toggled, not selected; with `seconds` 0 at 250 fps the delayed tooltip never
-shows). It is the owner's editor: Save, Ctrl+S, Create, Delete -- the same rules as every other road.
+shows; without the label's id a combo is "no item labelled"). It is the owner's editor: Save, Ctrl+S, Create, Delete -- the same rules as every other road.
 
 **The Mesh Editor's preview keeps one picture per frame slot, and they must agree** (2026-11-11, owner: "the real sky
 flickers in the Mesh Editor", after ~10 s with the window open). Under the level's sky three pictures took turns frame by

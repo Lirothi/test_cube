@@ -498,7 +498,8 @@ void TestCollisionTab()
 // one; ctrl+z reaches ImGui with its modifier and a bare z without; typed text reaches the input the click activated;
 // a row scrolled out of its child is refused until the wheel brings it in; a nested tree node in a window as narrow as
 // the Content Browser's Sources is clicked on its label (selected), not on the arrow its row's middle falls on; a hover
-// rests half a second whatever the frame rate, long enough for a delayed tooltip (and a submenu's 0.30 s).
+// rests half a second whatever the frame rate, long enough for a delayed tooltip (and a submenu's 0.30 s); a combo,
+// which ImGui reports without a label, is clicked by its label and its list picked from.
 // A window is named by its title (an unsaved edit's " *" aside) or its ### id, as the editor's "Level Editor *###LevelEditor".
 void TestMcpUiDrivesImGui()
 {
@@ -507,7 +508,8 @@ void TestMcpUiDrivesImGui()
     int pressedA = 0, pressedCovered = 0, coverPressed = 0, menuPicked = 0, ctrlZ = 0, bareZ = 0;
     char name[64] = {};
     int rowPressed[40] = {};
-    int innerSelected = 0, innerToggled = 0, delayedTooltip = 0;
+    int innerSelected = 0, innerToggled = 0, delayedTooltip = 0, flavour = 0;
+    static const char* const kFlavours[] = { "Vanilla", "Chocolate", "Mint" };
     ImVec2 coveredMin(0, 0), coveredMax(0, 0);
     const auto frame = [&]
     {
@@ -528,6 +530,14 @@ void TestMcpUiDrivesImGui()
         ImGui::InputText("Name", name, sizeof(name));
         ImGui::Button("Wait For Me");
         if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) { ++delayedTooltip; ImGui::SetTooltip("Waited"); }
+        if (ImGui::BeginCombo("Flavour", kFlavours[flavour])) // ImGui reports a combo to the hooks without its label
+        {
+            for (int i = 0; i < 3; ++i)
+            {
+                if (ImGui::Selectable(kFlavours[i], i == flavour)) { flavour = i; }
+            }
+            ImGui::EndCombo();
+        }
         ImGui::BeginChild("##rows", ImVec2(220.0f, 100.0f), true); // forty rows, four in view
         for (int row = 0; row < 40; ++row)
         {
@@ -636,8 +646,18 @@ void TestMcpUiDrivesImGui()
         std::to_string(briefTooltip) + " frames): " + brief.text.substr(0, 160));
     Check(!rested.isError && delayedTooltip > 0, "a hover holds the mouse half a second: the delayed tooltip shows (" +
         std::to_string(delayedTooltip) + " frames): " + rested.text.substr(0, 160));
+
+    // A combo reaches the hooks without its label: a click by the label finds it by the id the label makes there, opens
+    // its list, and a click in the list picks.
+    const editormcp::ToolResult combo = drive({ { "action", "click" }, { "label", "Flavour" } });
+    Check(!combo.isError && json::parse(combo.text).value("clicked", std::string()) == "Flavour" &&
+        json::parse(combo.text)["popupItems"].dump().find("Mint") != std::string::npos,
+        "a combo is clicked by its label and its list opens: " + combo.text.substr(0, 300));
+    const editormcp::ToolResult flavourPicked = drive({ { "action", "click" }, { "label", "Mint" }, { "window", "popup" } });
+    Check(!flavourPicked.isError && flavour == 2, "a click in the combo's list picks it: " + flavourPicked.text.substr(0, 160));
     std::puts("PASS: R21.3 MCP ui drives ImGui: click by label, a covered button refused and not pressed, context menu, chord, "
-              "typing, a row scrolled into view, a nested tree node on its label, a hover held half a second");
+              "typing, a row scrolled into view, a nested tree node on its label, a hover held half a second, a combo by "
+              "its label");
 }
 
 void TestOutlinerGroupToggle(EditorContext& ctx)
