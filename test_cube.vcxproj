@@ -929,6 +929,7 @@
     <ClInclude Include="sources/input/InputActions.h" />
     <ClInclude Include="sources/materials/Material.h" />
     <ClInclude Include="sources/materials/MaterialData.h" />
+    <ClInclude Include="sources/materials/MaterialSurfaceParamsGpu.h" />
     <ClInclude Include="sources/materials/MaterialDataManager.h" />
     <ClInclude Include="sources/materials/TextureDecodeCache.h" />
     <ClInclude Include="sources/materials/Texture2D.h" />

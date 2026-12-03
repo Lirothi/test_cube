@@ -2081,6 +2081,9 @@
     <ClInclude Include="sources/materials/MaterialData.h">
       <Filter>sources\materials</Filter>
     </ClInclude>
+    <ClInclude Include="sources/materials/MaterialSurfaceParamsGpu.h">
+      <Filter>sources\materials</Filter>
+    </ClInclude>
     <ClInclude Include="sources/materials/MaterialDataManager.h">
       <Filter>sources\materials</Filter>
     </ClInclude>

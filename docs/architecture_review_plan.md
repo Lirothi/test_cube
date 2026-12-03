@@ -207,7 +207,7 @@ removed в `AGENTS.md` (кольца `ShadowGpuData`, пул кэша теней
 6  app           окно, цикл, командная строка, харнессы, dev-UI, меню игрока, дистрибуция
 5  game          игрок, штурвал, гонка, боты, сессия Play
 4  world         объекты и их компоненты, уровень (схема, загрузка), время суток, ветер, реестры;
-                 physics, ocean-sim (сбоку, зовут только вниз)
+                 physics < ocean-sim < vfx (сбоку, зовут только вниз и в этом порядке, R24)
 3  render-feat   тени, свет, небо, облака, GI, отражения, пост, видимость, вода, частицы, Tessy;
                  RenderScene (виды, очереди, FrameData) и сборка графа
 2  render-core   RenderGraph, таргеты, материалы и шейдеры, меши, текстуры и стриминг, текст, debug draw
@@ -8291,6 +8291,60 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
     (`VesselSpray.cpp`, `ParticleEmitterObject.cpp`): общий тип — в слой, который видят оба.
   - Готово: допуск пуст, либо каждая оставшаяся строка записана в 12.3 как решение с причиной; крупнейшая компонента
     папок меньше 18.
+  **Сделано (2026-12-03), четыре диффа.** Допуск `tools/arch_layers_allow.txt` 27 → 0 строк; крупнейшая сильно связная
+  компонента папок (`arch_metrics.py`, раздел 2) 18 → 9, остальные 8, 6, 5, 3, 3 (до R24 — 18, 14, 3, 3; дерево
+  `51d3405e`). Девятка — ядро рендера с соседями (`materials`, `rendering/core|debug|descriptors|meshes|streaming|view`,
+  `text`, `ui`): строка таблицы с соседством, include между ними разрешён. Каждый дифф: `check_*.py` — 0,
+  `--check-reach` — 0, обе регрессии PASS; R24.a–c — шесть конфигураций без предупреждений (R24.b — и `model_reaper`),
+  R24.d — Debug, Release_Editor, Release. Для сравнений — exe до R24 (worktree на `51d3405e`, Release и Release_Editor).
+  - R24.a (`c98c9d19`; 14 строк `rendering-core → rendering`, 27 → 13). Кнобы, по которым ядро задаёт размеры целей, —
+    дословно в `rendering/core/RenderTargetKnobs.h` (атлас CSM и зазор S5, разрешение теней ламп, режим трассировки
+    облаков; из `ShadowSettings.h` и `VolumetricCloudSettings.h`), кнобы сборки DAG — в `rendering/meshes/TessyBuildKnobs.h`
+    (из `TessySettings.h`). Заголовки настроек их НЕ включают: читатель включает сам (иначе хабы тащили бы на заголовок
+    больше — `--check-reach` поймал +1 у пяти хабов). `DebugGrid`, `LodDebugView`, `GpuInstancedModels`, `StaticMesh` —
+    физически в `rendering/renderables/`. Стриминг текстур: построитель боксов читает объекты кадра через
+    `streaming::BoundsObjectSource` (`StreamingBounds.h`), реализация — `rendering/renderables/FrameBoundsSource`, её отдаёт
+    `SceneRenderer` вместе с камерой. MCP `get_readouts` получил блок `streaming`. Проверка: wind_test, exe до R24 и
+    новый — потекстурная таблица стриминга (`streaming.dumpRows`: мипы, нужные, желаемые, texel-фактор) — 0 из 199 текстур
+    различаются (старый против старого 0; контроль — другая камера — 64); кадр 3,84/3,18 % при поле 4,03 %; в своём
+    редакторе 1736 боксов, у 193 из 202 текстур есть бокс, одинаково за один шаг и по срезам.
+  - R24.b (`1e6246c4`; 5 строк `app → editor`, 13 → 8). Редактор уровней — за `app/EditorPort.h` (вызовы `AppController`,
+    загрузки `App` и Developer Controls; их комментарии дословно из `EditorController.h`, `PlayRequest` с ними);
+    `EditorController` (`final`) его реализует, `MakeEditor()` (`EditorController.cpp`) делает его там, где `AppController`
+    держал его по значению; загрузка спрашивает `Editor().LastOpenedLevelPath()` — так же, как R3.3f `EditorScriptHost`.
+    Сторона MCP-сервера, которую видит приложение (`RuntimeHost`, `SetRuntimeHost`, `ServiceScreenshot`,
+    `ScreenshotCapturesThisFrame`, `ServiceHandOver`), — дословно в `app/EditorMcpHost.h`, его включает
+    `EditorMcpServer.h`; цикл `--seam-ratio` — дословно в `RunSeamRatioTool` (`editor/assets/MaterialFileGen.cpp`),
+    `BootTools` читает переключатель. `App.h` тянет 128 проектных заголовков (было 174; потолок опущен). Проверка: свой
+    редактор без `--level` — уровень загрузки от порта = `recentLevels[0]` из `editor_state.json` (wind_test; без него
+    был бы demo), `set/get/reset_settings`, Developer Controls на Debug, снимок, Window > Session Log открывается и
+    закрывается, Ocean > Open Preset Editor... открывает Ocean Controls, Play и Stop, `open_level` demo и обратно, 0
+    ошибок; `--seam-ratio` на трёх glTF и одном несуществующем, exe до R24 и новый: те же 10 строк и код выхода 1
+    (старый против старого — 0; контроль — другой список — 10).
+  - R24.c (`5e6e5d19`; 3 строки на `app/Systems.h`, 8 → 5). Симуляция океана — у `Scene` (`GetOceanSimulation` /
+    `CreateOceanSimulation` / `DestroyOceanSimulation`: тела трёх функций `Systems` дословно, их замок — статик
+    `Scene.cpp`, как был у `Systems.cpp`; была `AppSystems::oceanSimulation`): объект уровня «ocean» делает её через сцену
+    своего `CreationContext`, загрузка и выгрузка `JsonLevel` сносят через свою, `Sync` отдаёт рендеру из сцены; три
+    функции `Systems` отвечают из сцены приложения (приложение и редактор). `Systems.h` достаёт 19 `.cpp` (было 22).
+    Проверка: Debug wind_test — чистый выход, кадр с океаном и берегом; Debug `--gbv` (Skybox) на wind_test — ни одного
+    сообщения, `live objects at exit: none`; Release `--rt-audit=60` на wind_test — PASS; свой редактор, exe до R24 и
+    новый одним MCP-скриптом (wind_test, `open_level` demo, обратно): рендер читает поверхность и берег
+    (`oceanReadback`), Ocean Controls рисует её ручки, у demo — своя симуляция (другой центр берега); кадры старый
+    против нового 0,40 % при первой загрузке и 0,59 % после перезагрузки.
+  - R24.d (5 строк вбок, 5 → 0). `render::MaterialSurfaceParamsGpu` (зеркало cbuffer `SurfaceParams`) — дословно в
+    `materials/MaterialSurfaceParamsGpu.h`: `materials/` больше не лезет вбок в `renderables/` (`InstanceTypes.h` его
+    включает: `InstanceSlotParams` держит один). `RenderScene.h` и `SceneRenderer.h` от этого тянут на заголовок больше
+    (111 и 100) — потолки подняты руками на 1: тот же тип, в своём файле. `physics`, `ocean`, `vfx` — не общий тип, а
+    порядок: R0 положил их на один этаж без соседства, а их include уже шли в одну сторону — океан читает корпуса физики
+    (`WaterMask.cpp`: твёрдые треугольники, осадка судна), эффекты — оба (брызги `VesselSpray.cpp` — на корпусе и воде,
+    частица `ParticleEmitterObject.cpp` гаснет в маске воды корпусов), физика не включает ни того, ни другого. Таблица
+    `check_layers.py`: physics 3.5 < ocean 3.55 < vfx 3.6 (раздел 4 — так же); самотест: physics → ocean — вверх,
+    ocean → physics — вниз, соседи платформы (input → assets) — по-прежнему вбок.
+  Готово R24: допуск пуст (12.3 не понадобился); крупнейшая компонента — 9 (< 18).
+  Не покрыто: ничего из пункта R24. Замечено по дороге, не R24: в редакторе с замороженным ветром (`--wind-freeze=12
+  --time-freeze`) после `open_level` того же уровня кромка воды на пляже wind_test стоит иначе, чем при первой загрузке
+  (12,8 % кадра), — одинаково у exe до R24 и нового; держит ли заморозка накат у берега после перезагрузки — проверить
+  отдельно (`OceanRenderable` берёт время заморозки, накат — из волн у берега).
 - **R25. Длинные функции и монолиты** (каждый S-M; последним; список — `arch_metrics.py`, раздел 4). Кандидаты:
   `MeshManager.cpp` (3998 строк: парсеры glTF и OBJ, запекание, цепочка LOD, веса ветра, загрузка, кэш — 10.5.6);
   `Material.cpp` (2973: компиляция DXC, дисковые кэши, отражение, сборка PSO — 10.5.6); `tools/intent_regression.cpp`

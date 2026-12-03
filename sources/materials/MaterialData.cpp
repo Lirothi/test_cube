@@ -5,7 +5,7 @@
 #include "rendering/streaming/StreamingSettings.h" // A3: material textures load streamable
 #include "rendering/descriptors/SamplerManager.h"
 #include "rhi/BindlessHeap.h" // A6: texture indices for the bindless permutations
-#include "rendering/renderables/InstanceTypes.h"
+#include "materials/MaterialSurfaceParamsGpu.h" // R24: was InstanceTypes.h
 #include <algorithm>
 #include <array>
 #include <string>

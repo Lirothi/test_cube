@@ -8,7 +8,7 @@ on a LAYER. An include from a file of row A into a file of row B is
   * fine when both rows share a layer that says peers=True (render-core: materials, text, ImGui and the renderer's
     core are one knot today, R4 cuts it);
   * a violation otherwise: B's layer is higher ("up"), or B is another row of a layer without peers ("sideways":
-    physics, ocean and vfx sit beside the world and call only down).
+    input and assets, the platform's two rows; R24 gave physics, ocean and vfx an order of their own).
 Today's violations are the allowance, tools/arch_layers_allow.txt (one `source -> target` per line, paths relative to
 sources/). A violation that is not in it is a finding; an allowance line whose include is gone is a finding too (the
 ratchet only tightens: --update removes it). Exit code = findings.
@@ -65,9 +65,17 @@ LAYERS = [
                       "rendering/visibility/", "rendering/renderables/", "rendering/diagnostics/",
                       "rendering/scene/"],
     }),
-    (3.5, "world-side", False, {
+    # Architecture plan R24: the world-side systems in the order they call each other -- the physics world below, the ocean
+    # on it (the water mask keeps the water out of the hulls physics knows: their solid triangles, a vessel's draft), the
+    # effects on both (the spray rides on a boat's hull and the water, a particle dies in the hulls' water mask). R0 put
+    # the three on one floor without peers; their includes already went only this way (physics includes neither).
+    (3.5, "world-physics", False, {
         "physics": ["physics/"],
+    }),
+    (3.55, "world-ocean", False, {
         "ocean": ["ocean/"],
+    }),
+    (3.6, "world-vfx", False, {
         "vfx": ["vfx/"],
     }),
     # Architecture plan R6.3: the scene renderer builds the frame out of every feature, the world-side ones too (the
@@ -288,6 +296,10 @@ def selftest():
         "rendering/lighting/L.h": ['#include "../core/Renderer.h"'],
         "physics/P.cpp": ['#include "ocean/O.h"'],
         "ocean/O.h": [],
+        "ocean/W.cpp": ['#include "physics/P.h"'],
+        "physics/P.h": [],
+        "input/I.cpp": ['#include "assets/A.h"'],
+        "assets/A.h": [],
         "pch.h": [],
     }
     cases = [
@@ -299,7 +311,9 @@ def selftest():
         ("render-core peers both ways", "materials/M.h -> rendering/core/Renderer.h", None),
         ("render-core -> render-feat is up", "rendering/core/Renderer.h -> rendering/lighting/L.h", "up"),
         ("a relative include resolves", "rendering/lighting/L.h -> rendering/core/Renderer.h", None),
-        ("world-side siblings are sideways", "physics/P.cpp -> ocean/O.h", "sideways"),
+        ("physics -> ocean is up (R24)", "physics/P.cpp -> ocean/O.h", "up"),
+        ("ocean -> physics is down (R24)", "ocean/W.cpp -> physics/P.h", None),
+        ("platform rows are sideways", "input/I.cpp -> assets/A.h", "sideways"),
         ("inside a row", "core/A.h -> core/B.h", None),
     ]
     found = violations(files)
@@ -315,7 +329,7 @@ def selftest():
     allowed = ["core/C.cpp -> rendering/core/Renderer.h", "app/App.h -> editor/E.h", "core/A.h -> app/Gone.h"]
     new, stale = check(files, allowed, out=lambda line: None)
     for name, ok in (("a violation outside the allowance is new",
-                      new == ["core/C.cpp -> app/App.h", "physics/P.cpp -> ocean/O.h",
+                      new == ["core/C.cpp -> app/App.h", "input/I.cpp -> assets/A.h", "physics/P.cpp -> ocean/O.h",
                               "rendering/core/Renderer.h -> rendering/lighting/L.h"]),
                      ("an allowance line whose include is gone is stale", stale == ["core/A.h -> app/Gone.h"])):
         print(f"  {'ok' if ok else 'FAIL':4s} {name}")

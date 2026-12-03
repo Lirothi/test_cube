@@ -2,8 +2,3 @@
 # One `source -> target` per line (paths relative to sources/). The list only shrinks:
 # `python tools/check_layers.py --update` removes lines whose include is gone and never adds one.
 # A step that removes an edge says so in its "Сделано" (docs/architecture_review_plan.md section 11).
-materials/MaterialData.cpp -> rendering/renderables/InstanceTypes.h
-ocean/WaterMask.cpp -> physics/PhysicsWorld.h
-vfx/ParticleEmitterObject.cpp -> ocean/WaterMask.h
-vfx/VesselSpray.cpp -> ocean/BuoyancyLayout.h
-vfx/VesselSpray.cpp -> physics/PhysicsWorld.h

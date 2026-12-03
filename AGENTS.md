@@ -29,8 +29,8 @@ $b=[IO.File]::ReadAllBytes((Resolve-Path $f).Path);$lf=0;$cr=0;for($i=0;$i -lt $
   `check_queue.py` (`ExecuteCommandLists` only in `sources/rhi/`; else `// rhi-ok: <why>`),
   `check_threads.py` (a `.detach()` says where its exceptions are caught: `// detached-ok: <where>`; a
   `CreateThread`/`_beginthreadex` start: `// thread-ok: <where>`), `check_layers.py` (an include goes only down the
-  layers of `docs/architecture_review_plan.md` section 4; today's exceptions are `tools/arch_layers_allow.txt`, which
-  only shrinks: `--update` drops an include that is gone), `check_switches.py` (every switch the code reads is a row of
+  layers of `docs/architecture_review_plan.md` section 4; the exceptions list `tools/arch_layers_allow.txt` is empty
+  since R24 and only shrinks: an include up or sideways is a finding), `check_switches.py` (every switch the code reads is a row of
   `sources/app/BootSwitches.cpp` -- name, value, help, kept by Shipping -- and every row is read; `test_cube.exe
   --help` prints the table; a row's parse function in `app/BootParse.cpp` / `BootParseDev.cpp` reads its own switch;
   a change of a parse is proven by `--boot-dump=<file>` -- every `BootOptions` field and the debug switches' globals,

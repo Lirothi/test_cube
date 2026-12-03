@@ -10,8 +10,8 @@ rendering/core/Renderer.h 116 18
 rendering/core/RenderGraph.h 19 35
 rendering/core/RenderTargetManager.h 4 9
 rendering/core/DlssHandler.h 4 1
-rendering/scene/RenderScene.h 3 110
-rendering/scene/SceneRenderer.h 15 99
+rendering/scene/RenderScene.h 3 111
+rendering/scene/SceneRenderer.h 15 100
 app/scene/Scene.h 107 77
 app/Systems.h 19 90
 app/App.h 9 128
