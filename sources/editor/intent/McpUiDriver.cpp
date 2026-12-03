@@ -7,6 +7,7 @@
 #include <cfloat>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <deque>
 #include <memory>
@@ -53,16 +54,22 @@ namespace
         std::atomic<bool> abandoned{ false };
     };
 
-    enum class Phase { Find, Move, Press, Release, Settle, Hold, Wheel, KeyDown, KeyUp, Type, Report };
+    enum class Phase { Find, Move, Press, Drag, Release, Settle, Hold, Wheel, KeyDown, KeyUp, Type, Report };
 
     struct Active
     {
         std::shared_ptr<Job> job;
-        std::string action;      // items | click | hover | scroll | key | type
+        std::string action;      // items | click | hover | scroll | key | type | drag | drawlists | viewport
         Phase phase = Phase::Find;
         int frames = 0;
         Item target;
         ImVec2 at{};
+        // R25.g: the viewport's click (`click` at a point) and `drag`: a point where no window is, not an item.
+        bool viewport = false;
+        ImVec2 from{};
+        ImVec2 to{};
+        int steps = 10;          // drag: frames the mouse takes from `from` to `to`, the button held
+        int step = 0;
         ImGuiMouseButton button = ImGuiMouseButton_Left;
         int clicksLeft = 1;
         int moveTries = 0;
@@ -290,6 +297,147 @@ namespace
         return { { "count", count }, { "items", list }, { "windows", windows }, { "state", FrameState(items) } };
     }
 
+    // R25.g: `at`, `from`, `to` -- [x, y] in display pixels (ImGui's, the renderer's: get_camera's `display`).
+    bool ReadPoint(const json& arguments, const char* key, ImVec2& out)
+    {
+        if (!arguments.is_object())
+        {
+            return false;
+        }
+        const auto it = arguments.find(key);
+        if (it == arguments.end() || !it->is_array() || it->size() != 2 || !(*it)[0].is_number() || !(*it)[1].is_number())
+        {
+            return false;
+        }
+        out = ImVec2((*it)[0].get<float>(), (*it)[1].get<float>());
+        return std::isfinite(out.x) && std::isfinite(out.y);
+    }
+
+    // R25.g: `drawlists` -- what the frame drew outside every window: the main viewport's background list (the
+    // viewport's icons, gizmo, race labels) and foreground list (a drop target's frame). Counts and a checksum of the
+    // vertices (position to 1/8 px, uv to 1/4096, colour), the indices and each command's count and clip rect: two
+    // frames that drew the same shapes in the same places match. A texture's id (a descriptor this run) is left out.
+    json DrawListJson(const ImDrawList* list)
+    {
+        std::uint64_t hash = 1469598103934665603ull; // FNV-1a
+        const auto mix = [&hash](std::int64_t value)
+        {
+            for (int b = 0; b < 8; ++b)
+            {
+                hash ^= static_cast<std::uint8_t>(static_cast<std::uint64_t>(value) >> (b * 8));
+                hash *= 1099511628211ull;
+            }
+        };
+        for (const ImDrawVert& v : list->VtxBuffer)
+        {
+            mix(std::llround(v.pos.x * 8.0f));
+            mix(std::llround(v.pos.y * 8.0f));
+            mix(std::llround(v.uv.x * 4096.0f));
+            mix(std::llround(v.uv.y * 4096.0f));
+            mix(static_cast<std::int64_t>(v.col));
+        }
+        for (const ImDrawIdx index : list->IdxBuffer)
+        {
+            mix(static_cast<std::int64_t>(index));
+        }
+        for (const ImDrawCmd& command : list->CmdBuffer)
+        {
+            mix(static_cast<std::int64_t>(command.ElemCount));
+            mix(std::llround(command.ClipRect.x));
+            mix(std::llround(command.ClipRect.y));
+            mix(std::llround(command.ClipRect.z));
+            mix(std::llround(command.ClipRect.w));
+        }
+        char checksum[24];
+        std::snprintf(checksum, sizeof(checksum), "%016llx", static_cast<unsigned long long>(hash));
+        return { { "commands", list->CmdBuffer.Size }, { "vertices", list->VtxBuffer.Size },
+                 { "indices", list->IdxBuffer.Size }, { "checksum", checksum } };
+    }
+
+    json DrawListsAnswer(const std::vector<Item>& items)
+    {
+        return { { "background", DrawListJson(ImGui::GetBackgroundDrawList()) },
+                 { "foreground", DrawListJson(ImGui::GetForegroundDrawList()) }, { "state", FrameState(items) } };
+    }
+
+    // R25.g: the window ImGui's own hit test finds at a point (a panel, a docked window, the dockspace's frame -- its
+    // hole over the central node lets the view through); "" = the 3D view, where a press is the viewport's.
+    std::string WindowAt(const ImVec2& point)
+    {
+        ImGuiWindow* window = nullptr;
+        ImGui::FindHoveredWindowEx(point, true, &window, nullptr);
+        return window != nullptr ? window->Name : "";
+    }
+
+    // R25.g: `viewport` -- where the 3D view takes a click. The display probed at the middle of each cell of a `step`-px
+    // grid (8..64, 16), `free` = the largest rectangle of cells no window covers (each row a histogram of how many free
+    // cells stand above it, its largest rectangle by a stack), `freeShare` its part of the display, `covers` the
+    // windows met; for each of `points`, the window under it. A camera that puts its targets inside `free` can click them.
+    json ViewportAnswer(const json& arguments, const std::vector<Item>& items)
+    {
+        const ImVec2 display = ImGui::GetIO().DisplaySize;
+        const int step = std::clamp(jsonfield::Get(arguments, "step", 16), 8, 64);
+        const int columns = std::max(1, static_cast<int>(display.x) / step);
+        const int rows = std::max(1, static_cast<int>(display.y) / step);
+        std::vector<int> above(static_cast<std::size_t>(columns), 0);
+        std::vector<int> stack;
+        int bestArea = 0;
+        int best[4] = { 0, 0, 0, 0 }; // cells: x0, y0, x1, y1 (the last two past the end)
+        json covers = json::array();
+        for (int row = 0; row < rows; ++row)
+        {
+            for (int column = 0; column < columns; ++column)
+            {
+                const std::string window = WindowAt(ImVec2((column + 0.5f) * step, (row + 0.5f) * step));
+                above[static_cast<std::size_t>(column)] = window.empty() ? above[static_cast<std::size_t>(column)] + 1 : 0;
+                if (!window.empty() && std::find(covers.begin(), covers.end(), window) == covers.end())
+                {
+                    covers.push_back(window);
+                }
+            }
+            stack.clear();
+            for (int column = 0; column <= columns; ++column)
+            {
+                const int height = column < columns ? above[static_cast<std::size_t>(column)] : 0;
+                while (!stack.empty() && above[static_cast<std::size_t>(stack.back())] >= height)
+                {
+                    const int top = above[static_cast<std::size_t>(stack.back())];
+                    stack.pop_back();
+                    const int left = stack.empty() ? 0 : stack.back() + 1;
+                    if (top * (column - left) > bestArea)
+                    {
+                        bestArea = top * (column - left);
+                        best[0] = left;
+                        best[1] = row - top + 1;
+                        best[2] = column;
+                        best[3] = row + 1;
+                    }
+                }
+                stack.push_back(column);
+            }
+        }
+        json answer = { { "display", { std::lround(display.x), std::lround(display.y) } }, { "step", step },
+                        { "free", bestArea > 0 ? json { best[0] * step, best[1] * step, best[2] * step, best[3] * step }
+                                               : json(nullptr) },
+                        { "freeShare", static_cast<double>(bestArea) / (static_cast<double>(columns) * rows) },
+                        { "covers", covers } };
+        if (arguments.is_object() && arguments.contains("points") && arguments["points"].is_array())
+        {
+            json under = json::array();
+            for (const json& point : arguments["points"])
+            {
+                ImVec2 at;
+                if (ReadPoint({ { "at", point } }, "at", at))
+                {
+                    under.push_back({ { "at", point }, { "window", WindowAt(at) } });
+                }
+            }
+            answer["points"] = under;
+        }
+        answer["state"] = FrameState(items);
+        return answer;
+    }
+
     std::vector<const Item*> FindTargets(const std::vector<Item>& items, const json& arguments)
     {
         const std::string label = jsonfield::Get(arguments, "label", "");
@@ -424,6 +572,46 @@ namespace
         a.action = jsonfield::Get(arguments, "action", "");
         a.park = jsonfield::Get(arguments, "park", true);
         a.focus = jsonfield::Get(arguments, "focus", true);
+        if (a.action == "drawlists" || a.action == "viewport")
+        {
+            a.phase = Phase::Find;
+            return;
+        }
+        // R25.g: the viewport's click -- `click` at a point, not an item -- and `drag`: the 3D view is no ImGui item, and
+        // what a person does there (a pick, an icon, a gizmo's handle) had no road but a person's mouse.
+        if ((a.action == "click" && arguments.is_object() && arguments.contains("at")) || a.action == "drag")
+        {
+            const bool drag = a.action == "drag";
+            if (!jsonfield::Get(arguments, "label", "").empty())
+            {
+                Finish({ { "error", drag ? "drag takes `from` and `to`, points of the viewport, not a `label`"
+                                         : "click takes `label` (an item) or `at` (a point of the viewport), not both" } },
+                    true);
+                return;
+            }
+            if (drag ? !ReadPoint(arguments, "from", a.from) || !ReadPoint(arguments, "to", a.to)
+                     : !ReadPoint(arguments, "at", a.from))
+            {
+                Finish({ { "error", drag ? "drag needs `from` and `to`, each [x, y] in display pixels"
+                                         : "`at` is [x, y] in display pixels" } }, true);
+                return;
+            }
+            a.viewport = true;
+            a.at = a.from;
+            const std::string button = jsonfield::Get(arguments, "button", "left");
+            a.button = button == "right" ? ImGuiMouseButton_Right : button == "middle" ? ImGuiMouseButton_Middle : ImGuiMouseButton_Left;
+            a.clicksLeft = !drag && jsonfield::Get(arguments, "double", false) ? 2 : 1;
+            a.steps = std::clamp(jsonfield::Get(arguments, "steps", 10), 1, 300);
+            a.chord = jsonfield::Get(arguments, "mods", "");
+            if (!ParseMods(a.chord, a.mods))
+            {
+                Finish({ { "error", "`mods` is not a set of modifiers this knows: \"" + a.chord +
+                                    "\" (ctrl, shift, alt, super, joined by +)" } }, true);
+                return;
+            }
+            a.phase = Phase::Move;
+            return;
+        }
         if (a.action == "items" || a.action == "click" || a.action == "hover" || a.action == "scroll")
         {
             if (a.action != "items" && jsonfield::Get(arguments, "label", "").empty())
@@ -475,7 +663,8 @@ namespace
         }
         else
         {
-            Finish({ { "error", "unknown action \"" + a.action + "\": items, click, hover, scroll, key or type" } }, true);
+            Finish({ { "error", "unknown action \"" + a.action + "\": items, click, hover, scroll, key, type, drag, "
+                                "drawlists or viewport" } }, true);
         }
     }
 } // namespace
@@ -585,6 +774,12 @@ void BeforeNewFrame()
             AddMods(io, a.mods, true);
             io.AddMouseButtonEvent(a.button, true);
             break;
+        case Phase::Drag: // R25.g: a straight line from `from` to `to`, a step a frame, the button held
+        {
+            const float t = static_cast<float>(a.step + 1) / static_cast<float>(a.steps);
+            io.AddMousePosEvent(a.from.x + (a.to.x - a.from.x) * t, a.from.y + (a.to.y - a.from.y) * t);
+            break;
+        }
         case Phase::Release:
             io.AddMousePosEvent(a.at.x, a.at.y);
             io.AddMouseButtonEvent(a.button, false);
@@ -641,6 +836,16 @@ void BeforeRender()
             Finish(ItemsAnswer(arguments, g_frameItems), false);
             return;
         }
+        if (a.action == "drawlists")
+        {
+            Finish(DrawListsAnswer(g_frameItems), false);
+            return;
+        }
+        if (a.action == "viewport")
+        {
+            Finish(ViewportAnswer(arguments, g_frameItems), false);
+            return;
+        }
         const std::vector<const Item*> found = FindTargets(g_frameItems, arguments);
         const int index = jsonfield::Get(arguments, "index", -1);
         if (found.empty())
@@ -687,6 +892,21 @@ void BeforeRender()
     }
     case Phase::Move:
     {
+        if (a.viewport)
+        {
+            // R25.g: a point of the viewport is one no window covers -- a window there would take the press.
+            if (GImGui->HoveredWindow != nullptr)
+            {
+                Finish({ { "error", std::string("an ImGui window is under that point, not the viewport -- it would take the "
+                                                "press; nothing was pressed (`viewport` answers where the view is free): ") +
+                                    GImGui->HoveredWindow->Name },
+                         { "at", { std::lround(a.at.x), std::lround(a.at.y) } }, { "underMouse", FrameState(g_frameItems) } },
+                    true);
+                return;
+            }
+            a.phase = Phase::Press;
+            return;
+        }
         // The item where it is now: a focused window can come to the front, a layout can move by a frame.
         for (const Item& item : g_frameItems)
         {
@@ -717,7 +937,14 @@ void BeforeRender()
         return;
     }
     case Phase::Press:
-        a.phase = Phase::Release;
+        a.phase = a.action == "drag" ? Phase::Drag : Phase::Release;
+        return;
+    case Phase::Drag:
+        if (++a.step >= a.steps)
+        {
+            a.at = a.to; // the release is where the line ends
+            a.phase = Phase::Release;
+        }
         return;
     case Phase::Release:
         a.phase = --a.clicksLeft > 0 ? Phase::Press : Phase::Settle;
@@ -762,7 +989,24 @@ void BeforeRender()
     case Phase::Report:
     {
         json answer = { { "state", FrameState(g_frameItems) } };
-        if (a.action == "click")
+        if (a.viewport)
+        {
+            // R25.g: what the press reached is the viewport's to tell -- a pick lands a frame or two later (query).
+            if (a.action == "drag")
+            {
+                answer["dragged"] = { { "from", { std::lround(a.from.x), std::lround(a.from.y) } },
+                                      { "to", { std::lround(a.to.x), std::lround(a.to.y) } }, { "steps", a.steps } };
+            }
+            else
+            {
+                answer["clickedAt"] = { std::lround(a.from.x), std::lround(a.from.y) };
+            }
+            if (!a.chord.empty())
+            {
+                answer["mods"] = a.chord;
+            }
+        }
+        else if (a.action == "click")
         {
             answer["clicked"] = a.target.label;
             if (!a.chord.empty())

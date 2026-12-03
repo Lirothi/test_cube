@@ -65,6 +65,18 @@ public:
 
     bool HasCommands() const;
 
+    // R25.g: what the last BeginFrame handed to the render -- the game half's shapes and lines of a frame: counts and a
+    // checksum of the shapes' transforms, the lines' ends and the colours to 1/1000 (MCP get_readouts `debugDraw`; two
+    // runs that drew the same things in the same places match).
+    struct FrameStats
+    {
+        std::uint32_t solid = 0;
+        std::uint32_t wireframe = 0;
+        std::uint32_t lines = 0;
+        std::uint64_t checksum = 0;
+    };
+    FrameStats LastFrameStats() const;
+
     void Render(Renderer* renderer, ID3D12GraphicsCommandList* cl,
         const Math::mat4& view, const Math::mat4& proj);
 
@@ -119,6 +131,7 @@ private:
     };
     std::vector<LineVertex> lineVertexScratch_;
     mutable std::mutex commandMutex_;
+    FrameStats lastFrameStats_; // under commandMutex_
 
     static constexpr size_t kShapeCount = static_cast<size_t>(ShapeType::Cone) + 1;
     // Indexed by FRAME SLOT first, not one global pair. These are UPLOAD buffers the CPU writes and

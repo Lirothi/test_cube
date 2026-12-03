@@ -17,6 +17,8 @@
 // after the platform's own and before ImGui::NewFrame, so for that frame they win over the real mouse. Before it presses
 // a button it checks that the item it found is the one under the mouse -- a window over it is a refusal, never a click
 // on whatever covers it. Afterwards the mouse leaves the window (unless asked to stay), so nothing stays hovered.
+// R25.g: the 3D view, which is no item -- a click at a point and a drag from one point to another where no window is
+// (a pick, an icon, a gizmo's handle) -- and `drawlists`, what the frame drew outside every window.
 namespace mcpui
 {
     // The editor, every frame it serves MCP (cheap after the first): ImGuiLayer's frame hooks and ImGui's item hooks.

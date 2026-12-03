@@ -412,6 +412,50 @@ void DebugDrawSystem::BeginFrame()
     wireframeCommandScratch_.swap(wireframeCommands_);
     lineCommandScratch_.clear();
     lineCommandScratch_.swap(lineCommands_);
+
+    // R25.g: what was just handed over, counted for MCP get_readouts `debugDraw` (FNV-1a over the values to 1/1000).
+    std::uint64_t hash = 1469598103934665603ull;
+    const auto mix = [&hash](float value)
+    {
+        const std::uint64_t q = static_cast<std::uint64_t>(std::llround(static_cast<double>(value) * 1000.0));
+        for (int b = 0; b < 8; ++b)
+        {
+            hash ^= static_cast<std::uint8_t>(q >> (b * 8));
+            hash *= 1099511628211ull;
+        }
+    };
+    for (const std::vector<Command>* list : { &solidCommandScratch_, &wireframeCommandScratch_ })
+    {
+        for (const Command& command : *list)
+        {
+            mix(static_cast<float>(command.shape));
+            for (int row = 0; row < 4; ++row)
+            {
+                for (int column = 0; column < 4; ++column)
+                {
+                    mix(command.transform.m.m[row][column]);
+                }
+            }
+            mix(command.color.x); mix(command.color.y); mix(command.color.z); mix(command.color.w);
+        }
+        mix(-1.0f); // the solid list's end: a shape moved from one list to the other changes the sum
+    }
+    for (const LineCommand& line : lineCommandScratch_)
+    {
+        mix(line.a.x); mix(line.a.y); mix(line.a.z);
+        mix(line.b.x); mix(line.b.y); mix(line.b.z);
+        mix(line.color.x); mix(line.color.y); mix(line.color.z); mix(line.color.w);
+    }
+    lastFrameStats_.solid = static_cast<std::uint32_t>(solidCommandScratch_.size());
+    lastFrameStats_.wireframe = static_cast<std::uint32_t>(wireframeCommandScratch_.size());
+    lastFrameStats_.lines = static_cast<std::uint32_t>(lineCommandScratch_.size());
+    lastFrameStats_.checksum = hash;
+}
+
+DebugDrawSystem::FrameStats DebugDrawSystem::LastFrameStats() const
+{
+    std::lock_guard<std::mutex> lock(commandMutex_);
+    return lastFrameStats_;
 }
 
 void DebugDrawSystem::AddSphere(const Math::float3& center, float radius, const Math::float4& color, bool wireframe)

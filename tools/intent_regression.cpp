@@ -1643,6 +1643,27 @@ void TestMcpDrivesTheSameRoad(const EditorActionContext& actionCtx)
               std::fabs(camera.GetPosition().x - 1.3f) < 1e-4f,
             "...and with cut:false moves it without restarting the history: " + text(dash));
     }
+    // R25.g: get_camera answers what the viewport projects with -- the camera's view-projection without the jitter, row
+    // by row as the camera holds it, and the display it fills (the renderer's size). That a world point lands where the
+    // answer puts it is the live editor's to show (this gate draws no frame: a ui click there picks the object).
+    {
+        const std::optional<json> got = call(32, "tools/call", { { "name", "get_camera" }, { "arguments", json::object() } });
+        const json answer = json::parse(text(got));
+        const DirectX::XMFLOAT4X4& expected = ctx.scene.CameraRef().GetViewProjMatrixNoJitter().m;
+        bool rows = answer.contains("viewProj") && answer["viewProj"].is_array() && answer["viewProj"].size() == 4;
+        for (int row = 0; rows && row < 4; ++row)
+        {
+            const json& r = answer["viewProj"][row];
+            rows = r.is_array() && r.size() == 4;
+            for (int column = 0; rows && column < 4; ++column)
+            {
+                rows = r[column].is_number() && r[column].get<float>() == expected.m[row][column];
+            }
+        }
+        Check(!(*got)["result"]["isError"].get<bool>() && rows && answer.contains("position") &&
+              answer.value("display", json()) == json::array({ ctx.renderer.GetWidth(), ctx.renderer.GetHeight() }),
+            "get_camera answers the camera's no-jitter view-projection and the display: " + text(got));
+    }
     // screenshot {burst}: consecutive frames next to `path`, so a burst without one is a tool error (checked before
     // the call waits for any frame -- this gate draws none).
     {

@@ -916,8 +916,21 @@ namespace editormcp
 
         if (name == "get_camera")
         {
+            // R25.g: + what the viewport projects with -- the view-projection without the jitter (ViewportGizmo's: a row
+            // vector [x y z 1] times it is the clip position, the screen ((x/w + 1)/2 * width, (1 - y/w)/2 * height)) and
+            // the display it fills -- so a world point's place on the screen is known: `ui` click `at` / drag there.
+            const Camera& camera = ctx.scene.CameraRef();
+            json answer = json::parse(CameraText(camera));
+            const DirectX::XMFLOAT4X4& viewProj = camera.GetViewProjMatrixNoJitter().m;
+            json rows = json::array();
+            for (int row = 0; row < 4; ++row)
+            {
+                rows.push_back({ viewProj.m[row][0], viewProj.m[row][1], viewProj.m[row][2], viewProj.m[row][3] });
+            }
+            answer["viewProj"] = rows;
+            answer["display"] = { ctx.renderer.GetWidth(), ctx.renderer.GetHeight() };
             ToolResult result;
-            result.text = CameraText(ctx.scene.CameraRef());
+            result.text = answer.dump();
             return result;
         }
 

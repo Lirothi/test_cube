@@ -43,6 +43,7 @@
 #include "core/JsonField.h" // R9.6: jsonfield::Value -- value()'s conversions, no throw outside the loader
 #include "rhi/RhiQueue.h" // R23.3: no longer through Renderer.h
 #include "rendering/core/Renderer.h" // R23.3: Systems.h no longer brings it
+#include "rendering/debug/DebugDraw.h" // R25.g: get_readouts `debugDraw`
 #include "rendering/streaming/TextureStreaming.h" // get_readouts' streaming block
 
 std::atomic<bool> g_modelBusy{ false };
@@ -1150,6 +1151,17 @@ namespace
                               static_cast<double>(st.budgetedBytes) / (1024.0 * 1024.0),
                               static_cast<double>(st.usedBytes) / (1024.0 * 1024.0));
                 out += streamingItem;
+            }
+            // R25.g: what the last frame's game half drew through the debug draw (the editor's light shapes, zones, race
+            // course, pontoons): counts and a checksum -- two runs' frames compared, the viewport's check.
+            if (const DebugDrawSystem* debugDraw = renderer_.GetDebugDrawSystem())
+            {
+                const DebugDrawSystem::FrameStats ds = debugDraw->LastFrameStats();
+                char debugDrawItem[160];
+                std::snprintf(debugDrawItem, sizeof(debugDrawItem),
+                              ",\"debugDraw\":{\"solid\":%u,\"wireframe\":%u,\"lines\":%u,\"checksum\":\"%016llx\"}",
+                              ds.solid, ds.wireframe, ds.lines, static_cast<unsigned long long>(ds.checksum));
+                out += debugDrawItem;
             }
             // The physics world (docs/physics_plan.md).
             {

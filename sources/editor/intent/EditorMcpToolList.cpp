@@ -141,7 +141,9 @@ namespace
         return json::array({
             {
                 { "name", "get_camera" },
-                { "description", "Where the editor's camera is and which way it faces." },
+                { "description", "Where the editor's camera is and which way it faces; `viewProj` (rows, no jitter: "
+                                 "[x y z 1] times it = clip, screen = ((x/w + 1)/2 * width, (1 - y/w)/2 * height)) and "
+                                 "`display` [width, height] put a world point on the screen, for `ui` click `at` / drag." },
                 { "inputSchema", ObjectSchema() },
             },
             {
@@ -222,10 +224,24 @@ namespace
                   "over one, and names what its window shows then -- the way to an item scrolled out of view. `key` presses a chord as the keyboard does (\"ctrl+z\", "
                   "\"escape\", \"f2\", \"delete\"); `type` types text into the active input. The mouse leaves the window "
                   "after each call unless `park` is false. A docked window behind another tab draws nothing: click its tab "
-                  "first. It is the person's editor: a click does what theirs does -- never Save, never a file write the "
-                  "owner did not ask for." },
+                  "first. The 3D view is no item: `click` with `at` [x, y] (display pixels; get_camera's viewProj puts a "
+                  "world point there) presses where no window is -- the viewport's own click: a pick, an icon, Ctrl / Alt "
+                  "in `mods` -- and is refused over a window; `drag` presses at `from`, moves to `to` in `steps` frames "
+                  "with the button held and lets go there (a gizmo's handle); `drawlists` counts and checksums what the frame "
+                  "drew outside every window (the viewport's icons, gizmo, labels: the background list; the foreground); "
+                  "`viewport` answers where the view takes a click: `free`, the largest rectangle no window covers (aim "
+                  "there), and for each of `points` the window under it (\"\" = the view). It "
+                  "is the person's editor: a click does what theirs does -- never Save, never a file write the owner did "
+                  "not ask for." },
                 { "inputSchema", ObjectSchema({
-                    { "action", { { "type", "string" }, { "enum", { "items", "click", "hover", "scroll", "key", "type" } } } },
+                    { "action", { { "type", "string" }, { "enum", { "items", "click", "hover", "scroll", "key", "type",
+                                                                    "drag", "drawlists", "viewport" } } } },
+                    { "points", { { "type", "array" }, { "description", "viewport: [[x, y], ...] to name the window under" } } },
+                    { "step", { { "type", "integer" }, { "description", "viewport: the probe grid in pixels (8..64, default 16)" } } },
+                    { "at", { { "type", "array" }, { "description", "click: [x, y] of the viewport, display pixels, instead of a label" } } },
+                    { "from", { { "type", "array" }, { "description", "drag: [x, y] where the button goes down" } } },
+                    { "to", { { "type", "array" }, { "description", "drag: [x, y] where it comes up" } } },
+                    { "steps", { { "type", "integer" }, { "description", "drag: frames from `from` to `to` (default 10)" } } },
                     { "window", { { "type", "string" },
                         { "description", "ImGui window name (\"Content Browser\", \"Level Editor\"), \"popup\", or empty" } } },
                     { "label", { { "type", "string" }, { "description", "click / hover: the item's label" } } },

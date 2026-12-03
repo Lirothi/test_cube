@@ -512,12 +512,42 @@ void TestMcpUiDrivesImGui()
     float amount = 0.0f;
     static const char* const kFlavours[] = { "Vanilla", "Chocolate", "Mint" };
     ImVec2 coveredMin(0, 0), coveredMax(0, 0);
+    // R25.g: the viewport -- what no window covers: a press there, the mouse's road while it is held, where it is let go,
+    // and a shape in the background list.
+    int viewportPresses = 0;
+    bool viewportDown = false, viewportCtrl = false;
+    ImVec2 pressAt(0, 0), releaseAt(0, 0);
+    std::vector<ImVec2> heldPath;
+    ImVec2 backgroundShape(1000.0f, 2000.0f);
+    ImVec2 regressionWindowSize(600.0f, 400.0f);
     const auto frame = [&]
     {
         mcpui::BeforeNewFrame();
         ImGui::NewFrame();
+        {
+            const ImGuiIO& frameIo = ImGui::GetIO();
+            if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && !frameIo.WantCaptureMouse)
+            {
+                ++viewportPresses;
+                viewportDown = true;
+                viewportCtrl = frameIo.KeyCtrl;
+                pressAt = frameIo.MousePos;
+                heldPath.clear();
+            }
+            if (viewportDown && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+            {
+                heldPath.push_back(frameIo.MousePos);
+            }
+            if (viewportDown && ImGui::IsMouseReleased(ImGuiMouseButton_Left))
+            {
+                viewportDown = false;
+                releaseAt = frameIo.MousePos;
+            }
+            ImGui::GetBackgroundDrawList()->AddRectFilled(backgroundShape,
+                ImVec2(backgroundShape.x + 20.0f, backgroundShape.y + 20.0f), IM_COL32(255, 0, 0, 255));
+        }
         ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
-        ImGui::SetNextWindowSize(ImVec2(600, 400), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(regressionWindowSize, ImGuiCond_Always);
         ImGui::Begin("UI Driver Regression *###UiDriverRegression"); // a title with an unsaved edit's mark, as the editor's
         if (ImGui::Button("Press Me##a")) { ++pressedA; }
         if (ImGui::BeginPopupContextItem("##pressMeMenu"))
@@ -678,9 +708,80 @@ void TestMcpUiDrivesImGui()
     const editormcp::ToolResult hoverMods = drive({ { "action", "hover" }, { "label", "Amount" }, { "mods", "ctrl" } });
     Check(badMods.isError && hoverMods.isError && amount == 7.0f,
         "an unknown modifier, or one on a hover, is refused and nothing pressed: " + badMods.text + " / " + hoverMods.text);
+
+    // R25.g: the viewport, a point no window covers. A click `at` it presses there, with Ctrl when `mods` asks; the same
+    // click over the regression's window is refused and presses nothing (the control). A drag presses at `from`, holds the
+    // button while the mouse goes to `to` in `steps` frames, a step a frame, and lets go there; from over a window it is
+    // refused. `drawlists` counts the background list's shape, and its checksum follows the shape: drawn again the same,
+    // the same sum; moved one pixel, another (the control).
+    const auto same = [](ImVec2 a, ImVec2 b) { return std::fabs(a.x - b.x) < 0.01f && std::fabs(a.y - b.y) < 0.01f; };
+    const int labelPresses = pressedA + pressedCovered + coverPressed;
+    const editormcp::ToolResult atViewport = drive({ { "action", "click" }, { "at", { 1200, 3000 } }, { "mods", "ctrl" } });
+    Check(!atViewport.isError && viewportPresses == 1 && same(pressAt, ImVec2(1200, 3000)) && viewportCtrl &&
+        same(releaseAt, ImVec2(1200, 3000)) && pressedA + pressedCovered + coverPressed == labelPresses,
+        "a click at a point of the viewport presses there, Ctrl held, no button: " + atViewport.text.substr(0, 200));
+    const editormcp::ToolResult atWindow = drive({ { "action", "click" }, { "at", { 300, 15 } } });
+    Check(atWindow.isError && viewportPresses == 1 && atWindow.text.find("UiDriverRegression") != std::string::npos,
+        "a click at a point a window covers is refused, nothing pressed: " + atWindow.text.substr(0, 200));
+    const editormcp::ToolResult dragged = drive({ { "action", "drag" }, { "from", { 1000, 3000 } }, { "to", { 1300, 3150 } },
+        { "steps", 6 } });
+    bool road = heldPath.size() >= 7;
+    for (std::size_t i = 1; road && i < heldPath.size(); ++i)
+    {
+        road = heldPath[i].x >= heldPath[i - 1].x && heldPath[i].y >= heldPath[i - 1].y;
+    }
+    Check(!dragged.isError && viewportPresses == 2 && same(pressAt, ImVec2(1000, 3000)) && road &&
+        same(heldPath.back(), ImVec2(1300, 3150)) && same(releaseAt, ImVec2(1300, 3150)),
+        "a drag presses at `from`, the button held " + std::to_string(heldPath.size()) +
+        " frames along the line, let go at `to`: " + dragged.text.substr(0, 200));
+    const editormcp::ToolResult dragFromWindow = drive({ { "action", "drag" }, { "from", { 300, 15 } }, { "to", { 1300, 3150 } } });
+    Check(dragFromWindow.isError && viewportPresses == 2, "a drag from a point a window covers is refused: " +
+        dragFromWindow.text.substr(0, 200));
+    const json listsA = json::parse(drive({ { "action", "drawlists" } }).text);
+    const json listsB = json::parse(drive({ { "action", "drawlists" } }).text);
+    backgroundShape.x += 1.0f;
+    const json listsMoved = json::parse(drive({ { "action", "drawlists" } }).text);
+    Check(listsA["background"].value("vertices", 0) >= 4 &&
+        listsA["background"].value("checksum", std::string()) == listsB["background"].value("checksum", std::string("-")) &&
+        listsA["background"].value("checksum", std::string()) != listsMoved["background"].value("checksum", std::string()),
+        "drawlists: the background list's shape counted, the same drawing the same sum, a pixel's move another: " +
+        listsA.dump() + " / " + listsMoved.dump());
+    // `viewport`: the largest rectangle no window covers stays out of the regression's window and holds the point the
+    // click above pressed; a point names the window under it ("" = the view). The control: the window grown down the
+    // display, `free` moves beside it.
+    const auto viewportOf = [&]
+    {
+        return json::parse(drive({ { "action", "viewport" },
+            { "points", json::array({ json::array({ 300, 15 }), json::array({ 1200, 3000 }) }) } }).text);
+    };
+    const auto freeClear = [](const json& answer, ImVec2 windowMax, ImVec2 inside)
+    {
+        const json& r = answer["free"];
+        if (!r.is_array() || r.size() != 4)
+        {
+            return false;
+        }
+        const float x0 = r[0].get<float>(), y0 = r[1].get<float>(), x1 = r[2].get<float>(), y1 = r[3].get<float>();
+        return (x0 >= windowMax.x || y0 >= windowMax.y) && inside.x >= x0 && inside.x < x1 && inside.y >= y0 && inside.y < y1;
+    };
+    const json viewA = viewportOf();
+    const bool pointsNamed = viewA.contains("points") && viewA["points"].size() == 2 &&
+        viewA["points"][0].value("window", std::string()).find("UiDriverRegression") != std::string::npos &&
+        viewA["points"][1].value("window", std::string("-")).empty();
+    regressionWindowSize = ImVec2(600.0f, 4000.0f);
+    frame();
+    const json viewTall = viewportOf();
+    regressionWindowSize = ImVec2(600.0f, 400.0f);
+    frame();
+    Check(pointsNamed && freeClear(viewA, ImVec2(600, 400), ImVec2(1200, 3000)) &&
+        freeClear(viewTall, ImVec2(600, 4000), ImVec2(1200, 3000)) && viewA["free"] != viewTall["free"],
+        "viewport: the free rectangle keeps out of the window and follows it, a point names its window: " + viewA.dump() +
+        " / " + viewTall["free"].dump());
     std::puts("PASS: R21.3 MCP ui drives ImGui: click by label, a covered button refused and not pressed, context menu, chord, "
               "typing, a row scrolled into view, a nested tree node on its label, a hover held half a second, a combo by "
-              "its label, a Ctrl+click into a slider's text input");
+              "its label, a Ctrl+click into a slider's text input; R25.g: a click at a point of the viewport (with Ctrl), "
+              "refused over a window, a drag along a line, drawlists' checksum follows the shape, viewport's free "
+              "rectangle follows the windows");
 }
 
 void TestOutlinerGroupToggle(EditorContext& ctx)
