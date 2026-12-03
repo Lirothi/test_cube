@@ -111,115 +111,7 @@ void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
         ImGui::SetTooltip("UE's r.Shadow.Virtual.ResolutionLodBiasDirectional: 0 at High, -1.5 at Epic. On top of the bias\n"
                           "the render resolution asks for: -1 doubles the shadow's resolution and costs up to 4x the pages.\n"
                           "Now %.2f in all.", vsm::g_clipmapFrameBias);
-    // ---- SMRT (docs/vsm_smrt_plan.md) --------------------------------------------
-    // Marches a ray from the receiver toward the light through the clipmap instead of
-    // taking one biased comparison. Directional clipmap only, so it sits with the
-    // clipmap knobs and inside the same VsmActive() gate.
-    ImGui::Separator();
-    bool smrtOn = vsm::g_smrtRayCount_game > 0u;
-    // Remembers the ray count across an off/on cycle, so unticking is not destructive.
-    // 7 = UE's RayCountDirectional default, and the right thing to hand someone who
-    // just ticked the box. ONE ray is the noisiest configuration this feature has: the
-    // per-pixel direction jitter is not averaged and the march point-samples one texel
-    // per step with no filter, so a single ray measures twice the reference's
-    // salt-and-pepper (10.09 vs 5.37; 7 rays 6.06, 16 rays 5.29).
-    static int smrtLastRays = 7;
-    if (smrtOn)
-    {
-        smrtLastRays = static_cast<int>(vsm::g_smrtRayCount_game);
-    }
-    if (GRAPHICS_CONTROL(VsmSmrtEnabled, "vsmSmrtEnabled",
-        ImGui::Checkbox("SMRT ray-marched clipmap", &smrtOn)))
-    {
-        vsm::g_smrtRayCount_game = smrtOn
-            ? static_cast<std::uint32_t>(smrtLastRays)
-            : 0u;
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("OFF = one SampleCmp per level with a constant depth bias (today's path).\n"
-                          "ON  = UE's SMRT: a ray from the receiver toward the light, whose own\n"
-                          "depth step per sample IS the tolerance -- so the constant bias below is\n"
-                          "not applied at all and its sliders grey out.\n\n"
-                          "1 ray is HARD-EDGED by design (no dither, no filter). Softness needs\n"
-                          "more rays; measured on wind_test it moves shadow coverage by 0.56pp,\n"
-                          "i.e. the shadow stays where it was.");
-
-    // The lamps' own (vsm_smrt_local.hlsli): they do not hang on the sun's switch above.
-    GRAPHICS_CONTROL(VsmLocalSmrtRays, "vsmLocalSmrtRays", DrawSettingInt("vsm.localSmrtRayCount", "Lamps' SMRT rays"));
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Rays per pixel and lamp, UE's r.Shadow.Virtual.SMRT.RayCountLocal (4 on High).\n"
-                          "0 = a 3 x 3 PCF of one mip instead. Cost lands in Pass_PointLights / Pass_SpotLights.");
-    GRAPHICS_CONTROL(VsmLocalSmrtSamples, "vsmLocalSmrtSamples",
-        DrawSettingInt("vsm.localSmrtSamplesPerRay", "Lamps' SMRT samples/ray"));
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Steps along each ray, UE's SamplesPerRayLocal (4 on High). Only a light with a Source Radius\n"
-                          "takes them: without one a ray is one sample at the receiver, moved by the dither.");
-
-    ImGui::BeginDisabled(!smrtOn);
-    // The row's 0 is the checkbox's off (PCF): the count the checkbox brings back stays the last one above it.
-    if (GRAPHICS_CONTROL(VsmSmrtRays, "vsmSmrtRays", DrawSettingInt("vsm.smrtRayCount", "SMRT rays")) &&
-        vsm::g_smrtRayCount_game > 0u)
-    {
-        smrtLastRays = static_cast<int>(vsm::g_smrtRayCount_game);
-    }
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Rays per pixel; UE's r.Shadow.Virtual.SMRT.RayCountDirectional default is 7.\n"
-                          "Cost lands in Pass_Lighting, not in the shadow passes.\n"
-                          "Until Step 3 adds the per-ray dither every ray is identical, so counts\n"
-                          "above 1 buy nothing yet and only cost.");
-
-    GRAPHICS_CONTROL(VsmSmrtSamples, "vsmSmrtSamples", DrawSettingInt("vsm.smrtSamplesPerRay", "SMRT samples/ray"));
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Steps along each ray (UE default 8). Too few and a thin occluder is\n"
-                          "stepped over, so its shadow disappears rather than softening.");
-
-    GRAPHICS_CONTROL(VsmSmrtTemporal, "vsmSmrtTemporal",
-        ImGui::Checkbox("SMRT temporal dither", &vsm::g_smrtTemporalDither_game));
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Rotates the sample set once per frame, so the temporal pass sees a\n"
-                          "different set each frame and averages them (UE feed StateFrameIndex\n"
-                          "into their blue noise the same way).\n\n"
-                          "It makes a SINGLE frame noisier and only pays off through DLSS, so\n"
-                          "turn it off when judging a still. Measured with DLSS on: -13.7%% noise\n"
-                          "at 1 ray, -2.6%% at 7 -- it matters most where quality is worst.");
-
-    GRAPHICS_CONTROL(VsmSmrtAdaptive, "vsmSmrtAdaptive",
-        DrawSettingInt("vsm.smrtAdaptiveRayCount", "SMRT adaptive after N rays"));
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("After N rays, a wave whose lanes ALL agree stops early (UE default 1).\n"
-                          "Fully lit and fully umbral pixels are most of the screen and need one\n"
-                          "or two rays; only penumbrae need the full count. 0 disables it.\n\n"
-                          "Measured at 7 rays: Pass_Lighting 0.861 -> 0.425 ms, a 2.0x saving for\n"
-                          "0.23%% of pixels changed. Compute only -- glass always shoots them all.");
-
-    GRAPHICS_CONTROL(VsmSmrtSunAngle, "vsmSmrtSunAngle",
-        DrawSetting("vsm.smrtSourceAngleDeg", "SMRT sun angle (deg)", "%.3f"));
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("The light angular SIZE -- what a penumbra is actually made of.\n"
-                          "UE default is 0.5357 deg, the real sun disc. At 0 every ray collapses\n"
-                          "onto the light axis and the ray count buys nothing at all.\n\n"
-                          "Raise it for visibly soft shadows: the penumbra then WIDENS with\n"
-                          "distance from the contact point, which no single-tap filter can do.");
-
-    GRAPHICS_CONTROL(VsmSmrtTexelDither, "vsmSmrtTexelDither",
-        DrawSetting("vsm.smrtTexelDitherScale", "SMRT texel dither", "%.2f"));
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Jitters each ray start by up to this many shadow texels (UE default 2.0),\n"
-                          "trading the resolution staircase for noise the temporal pass absorbs.\n"
-                          "0 is a clean off switch. Each offset carries its own receiver-plane\n"
-                          "bias; without that the jitter is simply acne.");
-// range-ok: vsm.smrtRayLengthScale is clamped below only (>= 0)
-
-    GRAPHICS_CONTROL(VsmSmrtRayLength, "vsmSmrtRayLength",
-        DrawSettingSpan("vsm.smrtRayLengthScale", "SMRT ray length scale",
-            0.0f, 4.0f, "%.2f"));
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Ray length as a multiple of distance-to-camera (UE default 1.5). This is\n"
-                          "the knob that REPLACES the depth bias as the thing to tune, and UE's own\n"
-                          "warning applies: too high detaches shadows from their contact points\n"
-                          "unless samples/ray goes up; too low caps how large a penumbra can get.");
-    ImGui::EndDisabled();
-    ImGui::Separator();
+    const bool smrtOn = DrawVsmTabSmrt(); // as its checkbox left it
 
     // The constant depth bias is DEAD on the SMRT path -- VsmClipmapShadow returns from
     // the march before levelDepthBias is even computed. Greyed rather than left live,
@@ -371,6 +263,127 @@ void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
         vsm::kPoolPageCount, vsm::kPoolTexelsX, vsm::kPoolTexelsY,
         vsm::g_refDist_game, vsm::g_requestDownscale_game, vsm::g_lruThreshold_game);
 
+    DrawVsmTabPages(scene);
+}
+
+// R25: DrawVsmTab's SMRT rows, as they were there. It returns `smrtOn`, which the tab reads below.
+bool DeveloperWindow::DrawVsmTabSmrt()
+{
+    // ---- SMRT (docs/vsm_smrt_plan.md) --------------------------------------------
+    // Marches a ray from the receiver toward the light through the clipmap instead of
+    // taking one biased comparison. Directional clipmap only, so it sits with the
+    // clipmap knobs and inside the same VsmActive() gate.
+    ImGui::Separator();
+    bool smrtOn = vsm::g_smrtRayCount_game > 0u;
+    // Remembers the ray count across an off/on cycle, so unticking is not destructive.
+    // 7 = UE's RayCountDirectional default, and the right thing to hand someone who
+    // just ticked the box. ONE ray is the noisiest configuration this feature has: the
+    // per-pixel direction jitter is not averaged and the march point-samples one texel
+    // per step with no filter, so a single ray measures twice the reference's
+    // salt-and-pepper (10.09 vs 5.37; 7 rays 6.06, 16 rays 5.29).
+    static int smrtLastRays = 7;
+    if (smrtOn)
+    {
+        smrtLastRays = static_cast<int>(vsm::g_smrtRayCount_game);
+    }
+    if (GRAPHICS_CONTROL(VsmSmrtEnabled, "vsmSmrtEnabled",
+        ImGui::Checkbox("SMRT ray-marched clipmap", &smrtOn)))
+    {
+        vsm::g_smrtRayCount_game = smrtOn
+            ? static_cast<std::uint32_t>(smrtLastRays)
+            : 0u;
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("OFF = one SampleCmp per level with a constant depth bias (today's path).\n"
+                          "ON  = UE's SMRT: a ray from the receiver toward the light, whose own\n"
+                          "depth step per sample IS the tolerance -- so the constant bias below is\n"
+                          "not applied at all and its sliders grey out.\n\n"
+                          "1 ray is HARD-EDGED by design (no dither, no filter). Softness needs\n"
+                          "more rays; measured on wind_test it moves shadow coverage by 0.56pp,\n"
+                          "i.e. the shadow stays where it was.");
+
+    // The lamps' own (vsm_smrt_local.hlsli): they do not hang on the sun's switch above.
+    GRAPHICS_CONTROL(VsmLocalSmrtRays, "vsmLocalSmrtRays", DrawSettingInt("vsm.localSmrtRayCount", "Lamps' SMRT rays"));
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Rays per pixel and lamp, UE's r.Shadow.Virtual.SMRT.RayCountLocal (4 on High).\n"
+                          "0 = a 3 x 3 PCF of one mip instead. Cost lands in Pass_PointLights / Pass_SpotLights.");
+    GRAPHICS_CONTROL(VsmLocalSmrtSamples, "vsmLocalSmrtSamples",
+        DrawSettingInt("vsm.localSmrtSamplesPerRay", "Lamps' SMRT samples/ray"));
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Steps along each ray, UE's SamplesPerRayLocal (4 on High). Only a light with a Source Radius\n"
+                          "takes them: without one a ray is one sample at the receiver, moved by the dither.");
+
+    ImGui::BeginDisabled(!smrtOn);
+    // The row's 0 is the checkbox's off (PCF): the count the checkbox brings back stays the last one above it.
+    if (GRAPHICS_CONTROL(VsmSmrtRays, "vsmSmrtRays", DrawSettingInt("vsm.smrtRayCount", "SMRT rays")) &&
+        vsm::g_smrtRayCount_game > 0u)
+    {
+        smrtLastRays = static_cast<int>(vsm::g_smrtRayCount_game);
+    }
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Rays per pixel; UE's r.Shadow.Virtual.SMRT.RayCountDirectional default is 7.\n"
+                          "Cost lands in Pass_Lighting, not in the shadow passes.\n"
+                          "Until Step 3 adds the per-ray dither every ray is identical, so counts\n"
+                          "above 1 buy nothing yet and only cost.");
+
+    GRAPHICS_CONTROL(VsmSmrtSamples, "vsmSmrtSamples", DrawSettingInt("vsm.smrtSamplesPerRay", "SMRT samples/ray"));
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Steps along each ray (UE default 8). Too few and a thin occluder is\n"
+                          "stepped over, so its shadow disappears rather than softening.");
+
+    GRAPHICS_CONTROL(VsmSmrtTemporal, "vsmSmrtTemporal",
+        ImGui::Checkbox("SMRT temporal dither", &vsm::g_smrtTemporalDither_game));
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Rotates the sample set once per frame, so the temporal pass sees a\n"
+                          "different set each frame and averages them (UE feed StateFrameIndex\n"
+                          "into their blue noise the same way).\n\n"
+                          "It makes a SINGLE frame noisier and only pays off through DLSS, so\n"
+                          "turn it off when judging a still. Measured with DLSS on: -13.7%% noise\n"
+                          "at 1 ray, -2.6%% at 7 -- it matters most where quality is worst.");
+
+    GRAPHICS_CONTROL(VsmSmrtAdaptive, "vsmSmrtAdaptive",
+        DrawSettingInt("vsm.smrtAdaptiveRayCount", "SMRT adaptive after N rays"));
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("After N rays, a wave whose lanes ALL agree stops early (UE default 1).\n"
+                          "Fully lit and fully umbral pixels are most of the screen and need one\n"
+                          "or two rays; only penumbrae need the full count. 0 disables it.\n\n"
+                          "Measured at 7 rays: Pass_Lighting 0.861 -> 0.425 ms, a 2.0x saving for\n"
+                          "0.23%% of pixels changed. Compute only -- glass always shoots them all.");
+
+    GRAPHICS_CONTROL(VsmSmrtSunAngle, "vsmSmrtSunAngle",
+        DrawSetting("vsm.smrtSourceAngleDeg", "SMRT sun angle (deg)", "%.3f"));
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("The light angular SIZE -- what a penumbra is actually made of.\n"
+                          "UE default is 0.5357 deg, the real sun disc. At 0 every ray collapses\n"
+                          "onto the light axis and the ray count buys nothing at all.\n\n"
+                          "Raise it for visibly soft shadows: the penumbra then WIDENS with\n"
+                          "distance from the contact point, which no single-tap filter can do.");
+
+    GRAPHICS_CONTROL(VsmSmrtTexelDither, "vsmSmrtTexelDither",
+        DrawSetting("vsm.smrtTexelDitherScale", "SMRT texel dither", "%.2f"));
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Jitters each ray start by up to this many shadow texels (UE default 2.0),\n"
+                          "trading the resolution staircase for noise the temporal pass absorbs.\n"
+                          "0 is a clean off switch. Each offset carries its own receiver-plane\n"
+                          "bias; without that the jitter is simply acne.");
+// range-ok: vsm.smrtRayLengthScale is clamped below only (>= 0)
+
+    GRAPHICS_CONTROL(VsmSmrtRayLength, "vsmSmrtRayLength",
+        DrawSettingSpan("vsm.smrtRayLengthScale", "SMRT ray length scale",
+            0.0f, 4.0f, "%.2f"));
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Ray length as a multiple of distance-to-camera (UE default 1.5). This is\n"
+                          "the knob that REPLACES the depth bias as the thing to tune, and UE's own\n"
+                          "warning applies: too high detaches shadows from their contact points\n"
+                          "unless samples/ray goes up; too low caps how large a penumbra can get.");
+    ImGui::EndDisabled();
+    ImGui::Separator();
+    return smrtOn;
+}
+
+// R25: DrawVsmTab's live page stats and the physical pool's residency grid, as they were there.
+void DeveloperWindow::DrawVsmTabPages(Scene& scene)
+{
     // --- Live page stats + physical-pool residency grid (kFrameCount-old snapshot). ---
     ImGui::Separator();
     ImGui::TextUnformatted("Pages");

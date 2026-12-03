@@ -8386,6 +8386,21 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
     свой редактор, exe до R25 и новый: Inspector Time of Day, Ocean (шесть закрытых секций открыты по одной), Post
     Process (пять секций) — 13 списков `ui items`, 1499 элементов, ни одного отличия в подписи, окне и прямоугольнике
     (контроль — один выброшенный элемент — найден). Счёт: длиннее 750 — 5, длиннее 300 — 45.
+  - R25.c: три вкладки Developer Controls и окно океана, тела дословно (`r25_multiset`: у вкладок не пропало ни
+    строки, у окна — только обвязка трёх лямбд). `DrawCsmTab` 658 → 287: строки смещений (три UE, наша, переход
+    каскадов, сброс) — `DrawCsmTabBias`, таблица — `DrawCsmTabReadout` (заголовок «Readout» и локальные `csm`,
+    `csmTableFlags` остались во вкладке: таблица SDSM берёт те же флаги), SDSM — `DrawCsmTabSdsm`. `DrawVsmTab` 440 →
+    243: SMRT — `DrawVsmTabSmrt` (возвращает `smrtOn`, каким его оставил флажок: по нему вкладка ниже гасит смещение
+    глубины), живые страницы и сетка пула — `DrawVsmTabPages`. `DrawReflectionsTab` 319 → 245: ветка UE SSR —
+    `DrawReflectionsTabUeSsr`. `DrawOceanRenderControls` (окно Ocean Controls) 702 → 30, как R25.b `DrawOcean`:
+    локальные `render`, `changed` и три лямбды над ними — у `OceanRenderControls` (ссылки под теми же именами, лямбды —
+    методы), каждая секция `SeparatorText` — метод, «Shore and surf» — ещё на три. Первая сборка не прошла (C2065
+    `smrtOn`, `csmTableFlags`: часть читала локальную, которая осталась по другую сторону разреза) — отсюда возврат и
+    параметр. Проверка: Debug, Release_Editor, Release без предупреждений, `check_*.py` 0, `--check-reach` 0, обе
+    регрессии PASS; свой редактор, exe до R25 и новый: вкладки CSM и VSM при `shadow.mode` 0, 1, 2, Reflections при
+    `ssr.technique` 0 и 1, Ocean Controls (Ocean > Open Preset Editor...) — 9 списков `ui items`, 1183 элемента, ни
+    одного отличия в подписи, окне и прямоугольнике (контроль — выброшенный элемент — найден). Счёт: длиннее 750 — 5,
+    длиннее 300 — 41.
 
 ### 12.3 Вопросы владельцу
 

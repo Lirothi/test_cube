@@ -206,81 +206,7 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
 
     if (settings.ssrTechnique == SsrTechnique::UeHzb)
     {
-        UeSsrSettings& ue = settings.ssrUe;
-        int preset = static_cast<int>(ue.preset);
-        if (preset < 0 || preset >= static_cast<int>(UeSsrQualityPreset::Count))
-        {
-            preset = 0;
-        }
-        if (GRAPHICS_CONTROL(UeSsrQuality, "ueSsrQuality",
-            ImGui::Combo("UE SSR quality", &preset, kUeSsrQualityLabels,
-                         static_cast<int>(UeSsrQualityPreset::Count))))
-        {
-            ApplyUeSsrQualityPreset(ue, static_cast<UeSsrQualityPreset>(preset));
-        }
-        DevHelp("The actual SSRTReflections.usf presets. High/Epic use 4/12 GGX rays "
-                "only at roughness >= 0.1; smoother surfaces collapse the whole budget "
-                "to one 24-step mirror ray, exactly as UE do.");
-
-        if (ImGui::TreeNode("UE SSR advanced"))
-        {
-            int steps = static_cast<int>(ue.numSteps);
-            // range-ok: ssr.ueSteps is clamped below only (>= 4); the slider keeps UE's Batch4 steps up to 64
-            if (GRAPHICS_CONTROL(UeSsrSteps, "ueSsrSteps",
-                                 ImGui::SliderInt("UE steps / ray", &steps, 4, 64)))
-            {
-                ue.numSteps = static_cast<uint32_t>(std::min(64, (steps + 3) & ~3));
-                ue.preset = UeSsrQualityPreset::Custom;
-            }
-            DevHelp("Rounded up to a multiple of four because UE issue depth requests "
-                    "in Batch4. More steps fill thin/far silhouettes and narrow the "
-                    "per-step depth interval; cost is linear per ray.");
-
-            int rays = static_cast<int>(ue.numRays);
-            // range-ok: ssr.ueRays is clamped below only (>= 1); 12 is UE Epic's
-            if (GRAPHICS_CONTROL(UeSsrRays, "ueSsrRays",
-                                 ImGui::SliderInt("UE rays / pixel", &rays, 1, 12)))
-            {
-                ue.numRays = static_cast<uint32_t>(rays);
-                ue.preset = UeSsrQualityPreset::Custom;
-            }
-            DevHelp("Used only with glossy rays. Cost is rays x steps; 12x12 is UE Epic "
-                    "and is intentionally expensive on rough reflectors.");
-
-            if (GRAPHICS_CONTROL(UeSsrGlossyRays, "ueSsrGlossyRays",
-                ImGui::Checkbox("UE roughness GGX rays", &ue.glossyRays)))
-            {
-                ue.preset = UeSsrQualityPreset::Custom;
-            }
-            DevHelp("OFF traces one geometric mirror ray. ON importance-samples the "
-                    "reflector roughness when Rays > 1; roughness < 0.1 still collapses "
-                    "to UE's one 24-step mirror ray.");
-
-            GRAPHICS_CONTROL(UeSsrUseSurfaceRoughness, "ueSsrUseSurfaceRoughness",
-                ImGui::Checkbox("UE use surface roughness", &ue.useSurfaceRoughness));
-            DevHelp("Normally reads packed roughness from GB0, matching UE. Disable to "
-                    "force one value below -- useful for proving which quality branch "
-                    "is active without editing a material.");
-            ImGui::BeginDisabled(ue.useSurfaceRoughness);
-            // range-ok: ssr.ueRoughnessOverride takes any value (no clamp in the row); 0..1 is a roughness
-            GRAPHICS_CONTROL(UeSsrRoughnessOverride, "ueSsrRoughnessOverride",
-                DrawSettingSpan("ssr.ueRoughnessOverride", "UE roughness override", 0.0f, 1.0f, "%.2f"));
-            ImGui::EndDisabled();
-
-            // range-ok: ssr.ueIntensity takes any value (no clamp in the row); UE's stock is 1
-            GRAPHICS_CONTROL(UeSsrIntensity, "ueSsrIntensity",
-                DrawSettingSpan("ssr.ueIntensity", "UE intensity", 0.0f, 1.0f, "%.2f"));
-            DevHelp("SSRParams.r: ScreenSpaceReflectionIntensity / 100. UE stock 1.0. "
-                    "Multiplies the whole SSR output after the roughness fade.");
-
-            // range-ok: ssr.ueMaxRoughness takes any value (no clamp in the row); 0.01..1 is a roughness
-            GRAPHICS_CONTROL(UeSsrMaxRoughness, "ueSsrMaxRoughness",
-                DrawSettingSpan("ssr.ueMaxRoughness", "UE max roughness", 0.01f, 1.0f, "%.2f"));
-            DevHelp("ScreenSpaceReflectionMaxRoughness, UE stock 0.6: full SSR up to "
-                    "half this roughness, faded to nothing at it. Below the High tier "
-                    "UE double the fade slope, and so does this port.");
-            ImGui::TreePop();
-        }
+        DrawReflectionsTabUeSsr(settings);
     }
 
     ImGui::SeparatorText("RT");
@@ -350,6 +276,86 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
     if (ImGui::Button("Reset reflections to defaults"))
     {
         graphicsSettings.ResetReflections(renderer, scene, settings);
+    }
+}
+
+// R25: DrawReflectionsTab's UE SSR settings (its `ssrTechnique == UeHzb` branch), as they were there.
+void DeveloperWindow::DrawReflectionsTabUeSsr(SceneRenderSettings& settings)
+{
+    UeSsrSettings& ue = settings.ssrUe;
+    int preset = static_cast<int>(ue.preset);
+    if (preset < 0 || preset >= static_cast<int>(UeSsrQualityPreset::Count))
+    {
+        preset = 0;
+    }
+    if (GRAPHICS_CONTROL(UeSsrQuality, "ueSsrQuality",
+        ImGui::Combo("UE SSR quality", &preset, kUeSsrQualityLabels,
+                     static_cast<int>(UeSsrQualityPreset::Count))))
+    {
+        ApplyUeSsrQualityPreset(ue, static_cast<UeSsrQualityPreset>(preset));
+    }
+    DevHelp("The actual SSRTReflections.usf presets. High/Epic use 4/12 GGX rays "
+            "only at roughness >= 0.1; smoother surfaces collapse the whole budget "
+            "to one 24-step mirror ray, exactly as UE do.");
+
+    if (ImGui::TreeNode("UE SSR advanced"))
+    {
+        int steps = static_cast<int>(ue.numSteps);
+        // range-ok: ssr.ueSteps is clamped below only (>= 4); the slider keeps UE's Batch4 steps up to 64
+        if (GRAPHICS_CONTROL(UeSsrSteps, "ueSsrSteps",
+                             ImGui::SliderInt("UE steps / ray", &steps, 4, 64)))
+        {
+            ue.numSteps = static_cast<uint32_t>(std::min(64, (steps + 3) & ~3));
+            ue.preset = UeSsrQualityPreset::Custom;
+        }
+        DevHelp("Rounded up to a multiple of four because UE issue depth requests "
+                "in Batch4. More steps fill thin/far silhouettes and narrow the "
+                "per-step depth interval; cost is linear per ray.");
+
+        int rays = static_cast<int>(ue.numRays);
+        // range-ok: ssr.ueRays is clamped below only (>= 1); 12 is UE Epic's
+        if (GRAPHICS_CONTROL(UeSsrRays, "ueSsrRays",
+                             ImGui::SliderInt("UE rays / pixel", &rays, 1, 12)))
+        {
+            ue.numRays = static_cast<uint32_t>(rays);
+            ue.preset = UeSsrQualityPreset::Custom;
+        }
+        DevHelp("Used only with glossy rays. Cost is rays x steps; 12x12 is UE Epic "
+                "and is intentionally expensive on rough reflectors.");
+
+        if (GRAPHICS_CONTROL(UeSsrGlossyRays, "ueSsrGlossyRays",
+            ImGui::Checkbox("UE roughness GGX rays", &ue.glossyRays)))
+        {
+            ue.preset = UeSsrQualityPreset::Custom;
+        }
+        DevHelp("OFF traces one geometric mirror ray. ON importance-samples the "
+                "reflector roughness when Rays > 1; roughness < 0.1 still collapses "
+                "to UE's one 24-step mirror ray.");
+
+        GRAPHICS_CONTROL(UeSsrUseSurfaceRoughness, "ueSsrUseSurfaceRoughness",
+            ImGui::Checkbox("UE use surface roughness", &ue.useSurfaceRoughness));
+        DevHelp("Normally reads packed roughness from GB0, matching UE. Disable to "
+                "force one value below -- useful for proving which quality branch "
+                "is active without editing a material.");
+        ImGui::BeginDisabled(ue.useSurfaceRoughness);
+        // range-ok: ssr.ueRoughnessOverride takes any value (no clamp in the row); 0..1 is a roughness
+        GRAPHICS_CONTROL(UeSsrRoughnessOverride, "ueSsrRoughnessOverride",
+            DrawSettingSpan("ssr.ueRoughnessOverride", "UE roughness override", 0.0f, 1.0f, "%.2f"));
+        ImGui::EndDisabled();
+
+        // range-ok: ssr.ueIntensity takes any value (no clamp in the row); UE's stock is 1
+        GRAPHICS_CONTROL(UeSsrIntensity, "ueSsrIntensity",
+            DrawSettingSpan("ssr.ueIntensity", "UE intensity", 0.0f, 1.0f, "%.2f"));
+        DevHelp("SSRParams.r: ScreenSpaceReflectionIntensity / 100. UE stock 1.0. "
+                "Multiplies the whole SSR output after the roughness fade.");
+
+        // range-ok: ssr.ueMaxRoughness takes any value (no clamp in the row); 0.01..1 is a roughness
+        GRAPHICS_CONTROL(UeSsrMaxRoughness, "ueSsrMaxRoughness",
+            DrawSettingSpan("ssr.ueMaxRoughness", "UE max roughness", 0.01f, 1.0f, "%.2f"));
+        DevHelp("ScreenSpaceReflectionMaxRoughness, UE stock 0.6: full SSR up to "
+                "half this roughness, faded to nothing at it. Below the High tier "
+                "UE double the fade slope, and so does this port.");
+        ImGui::TreePop();
     }
 }
 

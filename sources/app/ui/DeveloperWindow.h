@@ -115,6 +115,8 @@ private:
         GraphicsSettingsManager& graphicsSettings);
     void DrawReflectionsTab(Renderer& renderer, Scene& scene, SceneRenderSettings& settings,
         GraphicsSettingsManager& graphicsSettings);
+    // R25: its parts, each moved verbatim out of the tab.
+    void DrawReflectionsTabUeSsr(SceneRenderSettings& settings);
     void DrawFogTab(Renderer& renderer, Scene& scene, SceneRenderSettings& settings,
         GraphicsSettingsManager& graphicsSettings);
     void DrawSkyTab(Scene& scene, SceneRenderSettings& settings);
@@ -129,10 +131,18 @@ private:
         GraphicsSettingsManager& graphicsSettings);
     void DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSettings& settings,
         GraphicsSettingsManager& graphicsSettings);
+    // R25: its parts, each moved verbatim out of the tab.
+    void DrawCsmTabBias(Renderer& renderer, Scene& scene, SceneRenderSettings& settings,
+        GraphicsSettingsManager& graphicsSettings, CascadeShadowConfig& csmCfg);
+    void DrawCsmTabReadout(const SceneFrameData::CascadeData& csm, ImGuiTableFlags csmTableFlags);
+    void DrawCsmTabSdsm(Scene& scene, ImGuiTableFlags csmTableFlags);
     void DrawContactTab(Renderer& renderer, Scene& scene, SceneRenderSettings& settings,
         GraphicsSettingsManager& graphicsSettings);
     void DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSettings& settings,
         GraphicsSettingsManager& graphicsSettings);
+    // R25: its parts, each moved verbatim out of the tab.
+    bool DrawVsmTabSmrt(); // returns smrtOn, as its checkbox left it
+    void DrawVsmTabPages(Scene& scene);
     void DrawPhysicsTab(Scene& scene); // its own `settings` are physics' (they hid Draw's while it was a block)
     void DrawTessyTab(Scene& scene);
     void DrawStreamingTab(Renderer& renderer, Scene& scene, SceneRenderSettings& settings,

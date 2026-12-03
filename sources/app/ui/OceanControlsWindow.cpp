@@ -1006,53 +1006,121 @@ namespace
         return changed;
     }
 
+    // R25: DrawOceanRenderControls was one 702-line function; its sections shared the locals `render` and `changed`
+    // and the three lambdas over them. The lambdas are this class's methods and the locals its references, UNDER
+    // THEIR OLD NAMES, so each section moved verbatim into a method of its own (as R25.b cut the Inspector's ocean).
+    class OceanRenderControls
+    {
+    public:
+        OceanRenderControls(OceanRenderConfig& oceanRender, bool& anyChanged, OceanSimulation& oceanSim)
+            : render(oceanRender), changed(anyChanged), ocean(oceanSim)
+        {
+        }
+        OceanRenderControls(const OceanRenderControls&) = delete;
+        OceanRenderControls& operator=(const OceanRenderControls&) = delete;
+
+        // The SeparatorText sections, in DrawOceanRenderControls' order.
+        void SurfaceColor();
+        void SpecularAndReflection();
+        void RefractionAndVolume();
+        void SubsurfaceScattering();
+        void WindShading();
+        void BoatWake();
+        void BoatSpray();
+        void ShoreAndSurf();
+        void Foam();
+        void Caustics();
+        void AbsorptionGradient();
+
+    private:
+        void SurfSim();     // Shore and surf: the surf sim's rows, either surface
+        void ShoreLegacy(); // ... the legacy surface's
+        void ShoreModern(); // ... the modern stack's (ocean::g_shoreRunup_game)
+
+        // DrawOceanRenderControls' lambdas.
+        void drawColor(const char* label, Math::float4& color);
+        void drag(const char* label, float& value, float speed, float minimum, float maximum,
+            const char* format = "%.3f");
+        void dragVector4(const char* label, Math::float4& value, float speed, float minimum,
+            float maximum);
+
+        OceanRenderConfig& render; // DrawOceanRenderControls'
+        bool& changed;             // ... and whether a row changed it
+        OceanSimulation& ocean;
+    };
+
     bool DrawOceanRenderControls(OceanSimulation& ocean)
     {
         OceanRenderConfig render = ocean.GetRenderConfig();
         bool changed = false;
 
-        const auto drawColor = [&changed](const char* label, Math::float4& color)
-        {
-            float values[3] = { color.x, color.y, color.z };
-            if (!ImGui::ColorEdit3(label, values, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR))
-            {
-                return;
-            }
+        OceanRenderControls controls(render, changed, ocean); // R25: the lambdas over them, and the sections
 
-            color = Math::float4(values[0], values[1], values[2], color.w);
+        controls.SurfaceColor();
+        controls.SpecularAndReflection();
+        controls.RefractionAndVolume();
+        controls.SubsurfaceScattering();
+        controls.WindShading();
+        controls.BoatWake();
+        controls.BoatSpray();
+        controls.ShoreAndSurf();
+        controls.Foam();
+        controls.Caustics();
+        controls.AbsorptionGradient();
+
+        if (changed)
+        {
+            std::stable_sort(
+                render.absorptionColors.begin(),
+                render.absorptionColors.end(),
+                [](const Math::float4& lhs, const Math::float4& rhs)
+                {
+                    return lhs.w < rhs.w;
+                });
+            ocean.SetRenderConfig(render);
+        }
+        return changed;
+    }
+
+    void OceanRenderControls::drawColor(const char* label, Math::float4& color)
+    {
+        float values[3] = { color.x, color.y, color.z };
+        if (!ImGui::ColorEdit3(label, values, ImGuiColorEditFlags_Float | ImGuiColorEditFlags_HDR))
+        {
+            return;
+        }
+
+        color = Math::float4(values[0], values[1], values[2], color.w);
+        changed = true;
+    }
+
+    void OceanRenderControls::drag(const char* label, float& value, float speed, float minimum, float maximum,
+        const char* format)
+    {
+        if (ImGui::DragFloat(label, &value, speed, minimum, maximum, format))
+        {
+            value = std::clamp(value, minimum, maximum);
             changed = true;
-        };
-        const auto drag = [&changed](const char* label,
-            float& value,
-            float speed,
-            float minimum,
-            float maximum,
-            const char* format = "%.3f")
-        {
-            if (ImGui::DragFloat(label, &value, speed, minimum, maximum, format))
-            {
-                value = std::clamp(value, minimum, maximum);
-                changed = true;
-            }
-        };
-        const auto dragVector4 = [&changed](const char* label,
-            Math::float4& value,
-            float speed,
-            float minimum,
-            float maximum)
-        {
-            float values[4] = { value.x, value.y, value.z, value.w };
-            if (ImGui::DragFloat4(label, values, speed, minimum, maximum, "%.3f"))
-            {
-                value = Math::float4(
-                    std::clamp(values[0], minimum, maximum),
-                    std::clamp(values[1], minimum, maximum),
-                    std::clamp(values[2], minimum, maximum),
-                    std::clamp(values[3], minimum, maximum));
-                changed = true;
-            }
-        };
+        }
+    }
 
+    void OceanRenderControls::dragVector4(const char* label, Math::float4& value, float speed, float minimum,
+        float maximum)
+    {
+        float values[4] = { value.x, value.y, value.z, value.w };
+        if (ImGui::DragFloat4(label, values, speed, minimum, maximum, "%.3f"))
+        {
+            value = Math::float4(
+                std::clamp(values[0], minimum, maximum),
+                std::clamp(values[1], minimum, maximum),
+                std::clamp(values[2], minimum, maximum),
+                std::clamp(values[3], minimum, maximum));
+            changed = true;
+        }
+    }
+
+    void OceanRenderControls::SurfaceColor()
+    {
         ImGui::SeparatorText("Surface color");
         drawColor("Deep scatter tint", render.deepScatterColor);
         drawColor("Subsurface tint", render.sssColor);
@@ -1065,7 +1133,10 @@ namespace
                               "this is the floor of that fade. 1 = no fade (the green glow at sunset).\n"
                               "A sun at 12 degrees or higher is not affected.");
         }
+    }
 
+    void OceanRenderControls::SpecularAndReflection()
+    {
         ImGui::SeparatorText("Specular and reflection");
         drag("Specular strength", render.specularStrength, 0.01f, 0.0f, 10.0f);
         drag("Roughness scale", render.roughnessScale, 0.005f, 0.0f, 1.0f);
@@ -1085,13 +1156,19 @@ namespace
         drag("Detail normal mip bias", render.detailNormalMipBias, 0.05f, -4.0f, 4.0f);
         drag("Macro normal mip bias (DLSS)", render.macroNormalMipBiasDlss, 0.05f, -4.0f, 4.0f);
         drag("Macro normal mip bias (native)", render.macroNormalMipBiasNative, 0.05f, -4.0f, 4.0f);
+    }
 
+    void OceanRenderControls::RefractionAndVolume()
+    {
         ImGui::SeparatorText("Refraction and volume");
         drag("Surface refraction", render.surfaceRefractionStrength, 0.005f, 0.0f, 5.0f);
         drag("Underwater refraction", render.underwaterRefractionStrength, 0.005f, 0.0f, 5.0f);
         drag("Absorption depth", render.absorptionDepthScale, 0.1f, 1.0f, 1000.0f);
         drag("Fog density", render.fogDensity, 0.005f, 0.0f, 10.0f);
+    }
 
+    void OceanRenderControls::SubsurfaceScattering()
+    {
         ImGui::SeparatorText("Subsurface scattering");
         drag("Sun scatter", render.sunScatterStrength, 0.01f, 0.0f, 10.0f);
         drag("Sky scatter", render.skyScatterStrength, 0.01f, 0.0f, 10.0f);
@@ -1099,13 +1176,19 @@ namespace
         drag("View alignment", render.viewAlignmentStrength, 0.005f, 0.0f, 1.0f);
         drag("SSS height bias", render.sssHeightBias, 0.01f, -10.0f, 10.0f);
         drag("SSS distance fade", render.sssFadeDistance, 0.1f, 0.0f, 1000.0f);
+    }
 
+    void OceanRenderControls::WindShading()
+    {
         ImGui::SeparatorText("Wind shading");
         drag("Wind speed", render.windSpeed, 0.1f, 0.0f, 100.0f);
         drag("Waves scale", render.wavesScale, 0.01f, 0.0f, 10.0f);
         drag("Wind alignment", render.windAlignment, 0.005f, 0.0f, 1.0f);
         drag("UV warp strength", render.windUvWarpStrength, 0.005f, 0.0f, 5.0f);
+    }
 
+    void OceanRenderControls::BoatWake()
+    {
         ImGui::SeparatorText("Boat wake");
         // ocean/OceanWake: the field of every boat's hull pressure, deep-water dispersion, only while a boat is in the world.
         if (ImGui::Checkbox("Boat wake enabled", &render.wakeEnabled))
@@ -1174,7 +1257,10 @@ namespace
                               "its height on by the field's vertical velocity, so its waves still move every frame.\n"
                               "0 = a step every frame. --set=ocean.wakeHz");
         }
+    }
 
+    void OceanRenderControls::BoatSpray()
+    {
         ImGui::SeparatorText("Boat spray");
         // vfx/VesselSpray: lit drops off a planing hull's chines, every boat's; and the white water along its sides.
         if (ImGui::Checkbox("Boat spray enabled", &render.sprayEnabled))
@@ -1238,9 +1324,28 @@ namespace
             ImGui::SetTooltip("The sun's share in the forward lobe: spray against the sun glows, the rest of it is diffuse.\n"
                               "Higher = darker spray with the sun behind the camera, brighter against it.");
         }
+    }
 
+    void OceanRenderControls::ShoreAndSurf()
+    {
         ImGui::SeparatorText("Shore and surf");
         // surf sim injection: mode-independent (docs/ocean_surf_sim_plan.md).
+        SurfSim();
+        // The two surface variants read DIFFERENT settings, so the section only shows the live
+        // ones. The legacy (June-22) surface has its damping built in and exactly one authored
+        // shore knob; everything below the else is modern-only and would be silently inert there.
+        if (!ocean::g_shoreRunup_game)
+        {
+            ShoreLegacy();
+        }
+        else
+        {
+            ShoreModern();
+        } // modern shore stack (ocean::g_shoreRunup_game)
+    }
+
+    void OceanRenderControls::SurfSim()
+    {
         if (ImGui::Checkbox("Surf sim enabled", &render.surfSimEnabled))
         {
             changed = true;
@@ -1298,98 +1403,98 @@ namespace
                                   "the shallows; land, borders and open water absorb it.");
             }
         }
-        // The two surface variants read DIFFERENT settings, so the section only shows the live
-        // ones. The legacy (June-22) surface has its damping built in and exactly one authored
-        // shore knob; everything below the else is modern-only and would be silently inert there.
-        if (!ocean::g_shoreRunup_game)
+    }
+
+    void OceanRenderControls::ShoreLegacy()
+    {
+        ImGui::TextDisabled(
+            "Legacy ocean surface (relaunch with --ocean-runup-shore for the modern stack).");
+        drag("Vertical damp strength", render.shoreLegacyVerticalDampStrength, 0.005f, 0.0f, 1.0f);
+        drag("XZ damp strength", render.shoreLegacyXzDampStrength, 0.005f, 0.0f, 1.0f);
+        drag("Damp fade depth", render.shoreLegacyDampFadeDepth, 0.05f, 0.01f, 50.0f);
+        // Shared with the modern surface: the same fields drive its shoreline normal fade.
+        drag("Normal fade depth", render.shoreNormalFadeDepth, 0.01f, 0.01f, 10.0f);
+        dragVector4("Normal cascade minimums", render.shoreNormalMinWeights, 0.005f, 0.0f, 1.0f);
+        drag(
+            "Contact foam strength",
+            render.shoreLegacyContactFoamStrength,
+            0.002f,
+            0.0f,
+            1.0f);
+        ImGui::SeparatorText("Contact foam tail");
+        drag("Tail texture scale", render.shoreLegacyTailTextureScale, 0.005f, 0.001f, 10.0f);
+        drag("Tail depth", render.shoreLegacyTailDepth, 0.002f, 0.0f, 5.0f);
+        drag("Tail scroll speed", render.shoreLegacyTailScrollSpeed, 0.005f, 0.0f, 10.0f);
+        drag("Tail de-tile", render.shoreLegacyTailDetile, 0.005f, 0.0f, 1.0f);
+        drag("Tail contrast", render.shoreLegacyTailContrast, 0.005f, 0.0f, 4.0f);
+        drag("Tail brightness bias", render.shoreLegacyTailBias, 0.002f, -1.0f, 1.0f);
+        drag("Tail edge fade", render.shoreLegacyTailEdgeFade, 0.002f, 0.001f, 2.0f);
+        ImGui::SeparatorText("Foam dissipation");
+        drag("Dissipation scale", render.shoreLegacyDissipationScale, 0.25f, 1.0f, 200.0f);
+        drag("Dissipation speed", render.shoreLegacyDissipationSpeed, 0.005f, 0.0f, 5.0f);
+        drag("Dissipation amount", render.shoreLegacyDissipationAmount, 0.002f, 0.0f, 1.0f);
+        drag("Dissipation contrast", render.shoreLegacyDissipationContrast, 0.01f, 0.1f, 8.0f);
+        drag("Wind thinning", render.shoreLegacyWindThinning, 0.002f, 0.0f, 1.0f);
+        // Shared fields: the same soft-edge and shore-albedo knobs the modern surface uses.
+        drag("Refraction soft edge distance", render.shoreEdgeSoftDepth, 0.001f, 0.0f, 0.25f);
+        drag("Albedo scale", render.shoreContactFoamAlbedoScale, 0.01f, 0.001f, 10.0f);
+        drag("Albedo scroll speed", render.shoreContactFoamAlbedoScrollSpeed, 0.01f, 0.0f, 10.0f);
+
+        if (ImGui::TreeNodeEx(
+            "Wet sand",
+            ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth))
         {
-            ImGui::TextDisabled(
-                "Legacy ocean surface (relaunch with --ocean-runup-shore for the modern stack).");
-            drag("Vertical damp strength", render.shoreLegacyVerticalDampStrength, 0.005f, 0.0f, 1.0f);
-            drag("XZ damp strength", render.shoreLegacyXzDampStrength, 0.005f, 0.0f, 1.0f);
-            drag("Damp fade depth", render.shoreLegacyDampFadeDepth, 0.05f, 0.01f, 50.0f);
-            // Shared with the modern surface: the same fields drive its shoreline normal fade.
-            drag("Normal fade depth", render.shoreNormalFadeDepth, 0.01f, 0.01f, 10.0f);
-            dragVector4("Normal cascade minimums", render.shoreNormalMinWeights, 0.005f, 0.0f, 1.0f);
+            drag("Deposit depth", render.shoreWetnessDepositDepth, 0.005f, 0.001f, 2.0f);
+            drag("Wet time (s)", render.shoreWetnessWetTime, 0.02f, 0.05f, 30.0f);
+            drag("Dry time (s)", render.shoreWetnessDryTime, 0.1f, 0.05f, 300.0f);
+            drag("Darkening", render.shoreWetnessDarkening, 0.005f, 0.0f, 1.0f);
             drag(
-                "Contact foam strength",
-                render.shoreLegacyContactFoamStrength,
-                0.002f,
+                "Film reflection",
+                render.shoreWetnessReflectionStrength,
+                0.005f,
+                0.0f,
+                2.0f);
+            drag("Water edge offset (m)", render.shoreWetnessEdgeOffset, 0.01f, 0.0f, 20.0f);
+            drag("Max slope (deg)", render.shoreWetnessMaxSlopeDegrees, 0.25f, 0.0f, 89.0f);
+            ImGui::SeparatorText("Distant height fallback");
+            drag(
+                "Above water (m)",
+                render.shoreWetnessFallbackAboveWater,
+                0.01f,
+                0.0f,
+                20.0f);
+            drag(
+                "Below water (m)",
+                render.shoreWetnessFallbackBelowWater,
+                0.02f,
+                0.0f,
+                50.0f);
+            drag(
+                "Fade start",
+                render.shoreWetnessFallbackFadeStartPercent,
+                0.25f,
+                0.0f,
+                100.0f,
+                "%.0f %%");
+            drag(
+                "Breakup strength",
+                render.shoreWetnessFallbackBreakupStrength,
+                0.005f,
                 0.0f,
                 1.0f);
-            ImGui::SeparatorText("Contact foam tail");
-            drag("Tail texture scale", render.shoreLegacyTailTextureScale, 0.005f, 0.001f, 10.0f);
-            drag("Tail depth", render.shoreLegacyTailDepth, 0.002f, 0.0f, 5.0f);
-            drag("Tail scroll speed", render.shoreLegacyTailScrollSpeed, 0.005f, 0.0f, 10.0f);
-            drag("Tail de-tile", render.shoreLegacyTailDetile, 0.005f, 0.0f, 1.0f);
-            drag("Tail contrast", render.shoreLegacyTailContrast, 0.005f, 0.0f, 4.0f);
-            drag("Tail brightness bias", render.shoreLegacyTailBias, 0.002f, -1.0f, 1.0f);
-            drag("Tail edge fade", render.shoreLegacyTailEdgeFade, 0.002f, 0.001f, 2.0f);
-            ImGui::SeparatorText("Foam dissipation");
-            drag("Dissipation scale", render.shoreLegacyDissipationScale, 0.25f, 1.0f, 200.0f);
-            drag("Dissipation speed", render.shoreLegacyDissipationSpeed, 0.005f, 0.0f, 5.0f);
-            drag("Dissipation amount", render.shoreLegacyDissipationAmount, 0.002f, 0.0f, 1.0f);
-            drag("Dissipation contrast", render.shoreLegacyDissipationContrast, 0.01f, 0.1f, 8.0f);
-            drag("Wind thinning", render.shoreLegacyWindThinning, 0.002f, 0.0f, 1.0f);
-            // Shared fields: the same soft-edge and shore-albedo knobs the modern surface uses.
-            drag("Refraction soft edge distance", render.shoreEdgeSoftDepth, 0.001f, 0.0f, 0.25f);
-            drag("Albedo scale", render.shoreContactFoamAlbedoScale, 0.01f, 0.001f, 10.0f);
-            drag("Albedo scroll speed", render.shoreContactFoamAlbedoScrollSpeed, 0.01f, 0.0f, 10.0f);
-
-            if (ImGui::TreeNodeEx(
-                "Wet sand",
-                ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth))
-            {
-                drag("Deposit depth", render.shoreWetnessDepositDepth, 0.005f, 0.001f, 2.0f);
-                drag("Wet time (s)", render.shoreWetnessWetTime, 0.02f, 0.05f, 30.0f);
-                drag("Dry time (s)", render.shoreWetnessDryTime, 0.1f, 0.05f, 300.0f);
-                drag("Darkening", render.shoreWetnessDarkening, 0.005f, 0.0f, 1.0f);
-                drag(
-                    "Film reflection",
-                    render.shoreWetnessReflectionStrength,
-                    0.005f,
-                    0.0f,
-                    2.0f);
-                drag("Water edge offset (m)", render.shoreWetnessEdgeOffset, 0.01f, 0.0f, 20.0f);
-                drag("Max slope (deg)", render.shoreWetnessMaxSlopeDegrees, 0.25f, 0.0f, 89.0f);
-                ImGui::SeparatorText("Distant height fallback");
-                drag(
-                    "Above water (m)",
-                    render.shoreWetnessFallbackAboveWater,
-                    0.01f,
-                    0.0f,
-                    20.0f);
-                drag(
-                    "Below water (m)",
-                    render.shoreWetnessFallbackBelowWater,
-                    0.02f,
-                    0.0f,
-                    50.0f);
-                drag(
-                    "Fade start",
-                    render.shoreWetnessFallbackFadeStartPercent,
-                    0.25f,
-                    0.0f,
-                    100.0f,
-                    "%.0f %%");
-                drag(
-                    "Breakup strength",
-                    render.shoreWetnessFallbackBreakupStrength,
-                    0.005f,
-                    0.0f,
-                    1.0f);
-                drag(
-                    "Breakup scale (m)",
-                    render.shoreWetnessFallbackBreakupScale,
-                    0.1f,
-                    0.1f,
-                    500.0f,
-                    "%.1f");
-                ImGui::TreePop();
-            }
+            drag(
+                "Breakup scale (m)",
+                render.shoreWetnessFallbackBreakupScale,
+                0.1f,
+                0.1f,
+                500.0f,
+                "%.1f");
+            ImGui::TreePop();
         }
-        else
-        {
+    }
+
+    void OceanRenderControls::ShoreModern()
+    {
         drag("Vertical fade depth", render.shoreVerticalFadeDepth, 0.01f, 0.01f, 10.0f);
         drag("Shallow XZ strength", render.shoreHorizontalMin, 0.005f, 0.0f, 1.0f);
         drag("XZ restore depth", render.shoreHorizontalFadeDepth, 0.01f, 0.01f, 10.0f);
@@ -1583,13 +1688,18 @@ namespace
             }
             ImGui::TreePop();
         }
-        } // modern shore stack (ocean::g_shoreRunup_game)
+    }
 
+    void OceanRenderControls::Foam()
+    {
         ImGui::SeparatorText("Foam");
         drawColor("Foam tint", render.foamTint);
         drag("Foam normal strength", render.foamNormalStrength, 0.005f, 0.0f, 1.0f);
         drag("Underwater foam parallax", render.underwaterFoamParallax, 0.01f, 0.0f, 10.0f);
+    }
 
+    void OceanRenderControls::Caustics()
+    {
         ImGui::SeparatorText("Caustics");
         if (ImGui::Checkbox("Caustics enabled", &render.causticsEnabled))
         {
@@ -1662,7 +1772,10 @@ namespace
                               "tiling period. 0 halves the texture taps.");
         }
         drawColor("Caustics tint", render.causticsTint);
+    }
 
+    void OceanRenderControls::AbsorptionGradient()
+    {
         ImGui::SeparatorText("Absorption gradient");
         bool curvedGradient = render.absorptionGradientType >= 0.5f;
         if (ImGui::Checkbox("Curved interpolation", &curvedGradient))
@@ -1696,19 +1809,6 @@ namespace
                 changed = true;
             }
         }
-
-        if (changed)
-        {
-            std::stable_sort(
-                render.absorptionColors.begin(),
-                render.absorptionColors.end(),
-                [](const Math::float4& lhs, const Math::float4& rhs)
-                {
-                    return lhs.w < rhs.w;
-                });
-            ocean.SetRenderConfig(render);
-        }
-        return changed;
     }
 
     void SanitizeConfigSelection(OceanSimulationConfig& config)

@@ -239,6 +239,81 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                     sg.Cull().HzbDrawnB(0), sg.Cull().HzbDrawnB(1), sg.Cull().HzbDrawnB(2), sg.Cull().HzbDrawnB(3));
     }
 
+    DrawCsmTabBias(renderer, scene, settings, graphicsSettings, csmCfg);
+
+    ImGui::SeparatorText("Filtering");
+    const std::uint32_t csmFilter = csmCfg.filterMode;
+    GRAPHICS_CONTROL(CsmFilter, "csmFilter",
+        DrawSettingInt("csm.filterMode", "Filter kernel",
+            csmFilter == 0 ? "3x3 box" : (csmFilter == 1 ? "4x4 tent (UE q3)" : "6x6 tent (UE q5, default)")));
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("0 = the original 3x3 SampleCmp box with its per-cascade radius shrink (the A/B arm).\n"
+                          "1 = soft-occlusion RAMP + 4x4 tent from 4 Gather quads -- UE's Manual3x3PCF.\n"
+                          "2 = the same ramp + 6x6 tent from 9 gathers -- UE's Manual5x5PCF, and the DEFAULT,\n"
+                          "    because r.ShadowQuality defaults to 5 in Unreal and ManualPCF selects 5x5 there.\n"
+                          "The ramp's width is proportional to the cascade's world texel, so softness and\n"
+                          "resolution drop by the SAME factor at a boundary; the kernel WIDTH is what sets the\n"
+                          "absolute softness. A stock UE reads softer than a 4x4 tent for exactly that reason.\n");
+
+    GRAPHICS_CONTROL(CsmSharpen, "csmSharpen",
+        DrawSetting("csm.sharpen", "Shadow filter sharpen", "%.2f"));
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("UE's per-light Shadow Filter Sharpen, same 0..1 artist range and same\n"
+                          "default of 0 (= off). The shader receives x*7+1 and multiplies the raw\n"
+                          "PCF ratio by it before saturating, so partial occlusion is pushed toward\n"
+                          "0 or 1: the penumbra keeps its WIDTH but loses its gradient. 1.0 leaves a\n"
+                          "kernel roughly as hard as no filtering at all.\n"
+                          "Only affects the two tent kernels -- the 3x3 box arm never had it.");
+
+    GRAPHICS_CONTROL(CsmReceiverBias, "csmReceiverBias",
+        DrawSetting("csm.receiverBias", "Receiver bias", "%.2f"));
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("UE r.Shadow.CSMReceiverBias, default 0.9. Scales the soft-occlusion ramp\n"
+                          "by how edge-on the receiver is to the light: at grazing angles a texel\n"
+                          "spans much more depth, so the ramp has to widen or the surface\n"
+                          "shadows itself. 0 removes the term entirely (acne on shallow ground),\n"
+                          "1 is the widest ramp (peter-panning on those same slopes).\n"
+                          "Only affects the two tent kernels.");
+
+    GRAPHICS_CONTROL(CsmOverBlur, "csmOverBlur",
+        ImGui::Checkbox("PCF over-blur correction",
+                        &csmCfg.pcfOverBlurCorrection));
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("UE's ApplyPCFOverBlurCorrection: square the resulting visibility.\n"
+                          "A wide tent leaks light INTO the umbra, because every tap inside the\n"
+                          "kernel votes equally regardless of how far the blocker is; squaring\n"
+                          "darkens the mid-tones and pulls the shadow core back to solid while\n"
+                          "leaving 0 and 1 untouched. UE apply it unconditionally to every\n"
+                          "filtered shadow, so ON is the matching default.\n"
+                          "Applied AFTER sharpen, in UE's order. Only affects the tent kernels.");
+
+    ImGui::SeparatorText("Debug");
+    bool csmTint = render::g_csmDebugMode_game == render::CsmDebugMode::CascadeTint;
+    if (ImGui::Checkbox("Cascade tint", &csmTint))
+        render::g_csmDebugMode_game = csmTint ? render::CsmDebugMode::CascadeTint
+                                         : render::CsmDebugMode::Off;
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("Tint each pixel by the cascade its shadow sample RESOLVED to:\n"
+                          "c0 red, c1 green, c2 blue, c3 yellow, grey = past the last cascade.\n"
+                          "Resolved, not selected: where a pixel falls into the tile-border margin\n"
+                          "it silently drops to a coarser cascade, and the tint is what makes that\n"
+                          "ring visible. Ignored in VSM mode.\n"
+                          "It rides the SUN's contribution only — spot/point lights are added by\n"
+                          "later passes and stay untinted, so read the zones outside their pools.");
+
+    ImGui::SeparatorText("Readout");
+    const SceneFrameData::CascadeData& csm = scene.GetCascadeData();
+    const ImGuiTableFlags csmTableFlags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
+                                          ImGuiTableFlags_SizingFixedFit;
+    DrawCsmTabReadout(csm, csmTableFlags);
+
+    DrawCsmTabSdsm(scene, csmTableFlags);
+}
+
+// R25: DrawCsmTab's bias rows (UE's three, ours, the cascade transition) and its reset, as they were there.
+void DeveloperWindow::DrawCsmTabBias(Renderer& renderer, Scene& scene, SceneRenderSettings& settings,
+    GraphicsSettingsManager& graphicsSettings, CascadeShadowConfig& csmCfg)
+{
     // UE's three legacy-CSM bias cvars first, then the one knob that is OURS. Split in
     // two on purpose: the user could not tell which of the four numbers were a
     // transcription and which were invented here.
@@ -385,71 +460,11 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
         ImGui::SetTooltip("Back to the build's defaults (tools/dist/graphics_defaults.json) \xE2\x80\x94 the\n"
                           "baseline every plan step is measured against. The reset is saved to\n"
                           "user_settings.json and applied to subsequently loaded levels.");
+}
 
-    ImGui::SeparatorText("Filtering");
-    const std::uint32_t csmFilter = csmCfg.filterMode;
-    GRAPHICS_CONTROL(CsmFilter, "csmFilter",
-        DrawSettingInt("csm.filterMode", "Filter kernel",
-            csmFilter == 0 ? "3x3 box" : (csmFilter == 1 ? "4x4 tent (UE q3)" : "6x6 tent (UE q5, default)")));
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("0 = the original 3x3 SampleCmp box with its per-cascade radius shrink (the A/B arm).\n"
-                          "1 = soft-occlusion RAMP + 4x4 tent from 4 Gather quads -- UE's Manual3x3PCF.\n"
-                          "2 = the same ramp + 6x6 tent from 9 gathers -- UE's Manual5x5PCF, and the DEFAULT,\n"
-                          "    because r.ShadowQuality defaults to 5 in Unreal and ManualPCF selects 5x5 there.\n"
-                          "The ramp's width is proportional to the cascade's world texel, so softness and\n"
-                          "resolution drop by the SAME factor at a boundary; the kernel WIDTH is what sets the\n"
-                          "absolute softness. A stock UE reads softer than a 4x4 tent for exactly that reason.\n");
-
-    GRAPHICS_CONTROL(CsmSharpen, "csmSharpen",
-        DrawSetting("csm.sharpen", "Shadow filter sharpen", "%.2f"));
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("UE's per-light Shadow Filter Sharpen, same 0..1 artist range and same\n"
-                          "default of 0 (= off). The shader receives x*7+1 and multiplies the raw\n"
-                          "PCF ratio by it before saturating, so partial occlusion is pushed toward\n"
-                          "0 or 1: the penumbra keeps its WIDTH but loses its gradient. 1.0 leaves a\n"
-                          "kernel roughly as hard as no filtering at all.\n"
-                          "Only affects the two tent kernels -- the 3x3 box arm never had it.");
-
-    GRAPHICS_CONTROL(CsmReceiverBias, "csmReceiverBias",
-        DrawSetting("csm.receiverBias", "Receiver bias", "%.2f"));
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("UE r.Shadow.CSMReceiverBias, default 0.9. Scales the soft-occlusion ramp\n"
-                          "by how edge-on the receiver is to the light: at grazing angles a texel\n"
-                          "spans much more depth, so the ramp has to widen or the surface\n"
-                          "shadows itself. 0 removes the term entirely (acne on shallow ground),\n"
-                          "1 is the widest ramp (peter-panning on those same slopes).\n"
-                          "Only affects the two tent kernels.");
-
-    GRAPHICS_CONTROL(CsmOverBlur, "csmOverBlur",
-        ImGui::Checkbox("PCF over-blur correction",
-                        &csmCfg.pcfOverBlurCorrection));
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("UE's ApplyPCFOverBlurCorrection: square the resulting visibility.\n"
-                          "A wide tent leaks light INTO the umbra, because every tap inside the\n"
-                          "kernel votes equally regardless of how far the blocker is; squaring\n"
-                          "darkens the mid-tones and pulls the shadow core back to solid while\n"
-                          "leaving 0 and 1 untouched. UE apply it unconditionally to every\n"
-                          "filtered shadow, so ON is the matching default.\n"
-                          "Applied AFTER sharpen, in UE's order. Only affects the tent kernels.");
-
-    ImGui::SeparatorText("Debug");
-    bool csmTint = render::g_csmDebugMode_game == render::CsmDebugMode::CascadeTint;
-    if (ImGui::Checkbox("Cascade tint", &csmTint))
-        render::g_csmDebugMode_game = csmTint ? render::CsmDebugMode::CascadeTint
-                                         : render::CsmDebugMode::Off;
-    if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("Tint each pixel by the cascade its shadow sample RESOLVED to:\n"
-                          "c0 red, c1 green, c2 blue, c3 yellow, grey = past the last cascade.\n"
-                          "Resolved, not selected: where a pixel falls into the tile-border margin\n"
-                          "it silently drops to a coarser cascade, and the tint is what makes that\n"
-                          "ring visible. Ignored in VSM mode.\n"
-                          "It rides the SUN's contribution only — spot/point lights are added by\n"
-                          "later passes and stay untinted, so read the zones outside their pools.");
-
-    ImGui::SeparatorText("Readout");
-    const SceneFrameData::CascadeData& csm = scene.GetCascadeData();
-    const ImGuiTableFlags csmTableFlags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg |
-                                          ImGuiTableFlags_SizingFixedFit;
+// R25: DrawCsmTab's readout table, as it was there; its header and the two locals stay there.
+void DeveloperWindow::DrawCsmTabReadout(const SceneFrameData::CascadeData& csm, ImGuiTableFlags csmTableFlags)
+{
     if (ImGui::BeginTable("CsmReadout", 11, csmTableFlags))
     {
         ImGui::TableSetupColumn("c");
@@ -489,7 +504,11 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                         "radius before/after overlap.  D16 = quantization step of the 16-bit depth\n"
                         "atlas over zRange.  bias = depth bias in world mm (= peter-panning).\n"
                         "scissor %% = share of the tile the view-cone scissor would rasterise (S11).");
+}
 
+// R25: DrawCsmTab's SDSM part (its partitions, its filter, its readout), as it was there.
+void DeveloperWindow::DrawCsmTabSdsm(Scene& scene, ImGuiTableFlags csmTableFlags)
+{
     // ---- S15: SDSM -------------------------------------------------------------
     // Lives in the CSM tab on purpose: SDSM renders into the SAME atlas with the SAME
     // filter, and the table above is its A/B baseline. The comparison that judges the
