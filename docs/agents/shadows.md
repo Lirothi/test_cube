@@ -110,6 +110,12 @@ those on a separate `bCastContactShadow`).
   rebuilds it right after (`ShadowGpuData::TakeMegaRebuildRequest` -> `Scene::RebuildShadowMegaBuffer`). Until
   2026-10-30 nothing did, and after the "Lamps" switch-on the local views lost their compaction and the Tessy atlas
   path (VSM its single-draw page render) until some full rebuild came along -- 13 s in one Release session.
+- **VSM draws its pages from the casters' mega VB/IB only** (review of wave 4, item 4, 2026-12-04): a level whose
+  buffer cannot exist -- caster meshes of mixed vertex layouts, or its allocation failed -- runs SDSM, with an Error
+  (`RenderScene::ReconcileShadowMode`, as SDSM without its resources runs Legacy). The per-page loop's per-group
+  fallback is gone: it bound every mesh group of every pool page, 2.07 M ExecuteIndirect a frame on wind_test, and the
+  device was removed at frame 1. `--mega-selftest` refuses every mega allocation as a failed one is refused: that road
+  (SDSM, the atlas without compaction, no Tessy) runs on any level.
 
 ## SDSM Partition Cache -- a Kept Tile Is Handed Only What It Was Rendered For
 
