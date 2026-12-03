@@ -29,7 +29,7 @@
 #include "editor/intent/McpUiDriver.h"
 #include "editor/scene/EnvironmentRuntime.h"
 #include "rendering/core/Renderer.h"
-#include "rendering/meshes/StaticMesh.h"
+#include "rendering/renderables/StaticMesh.h"
 #include "vfx/ParticleEmitterObject.h"
 #include "imgui.h"
 #include "imgui_internal.h"

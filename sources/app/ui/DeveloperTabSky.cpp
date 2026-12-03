@@ -12,6 +12,7 @@
 #include "app/scene/Scene.h"
 #include "imgui.h"
 #include "rendering/shadows/ShadowSettings.h"
+#include "rendering/core/RenderTargetKnobs.h" // R24: render::g_cloudTraceMode
 
 void DeveloperWindow::DrawSkyTab(Scene& scene, SceneRenderSettings& settings)
 {

@@ -41,6 +41,7 @@
 #include "rendering/core/PhotographicSettings.h" // P16.1 pre-exposure
 #include "rendering/core/UploadBatch.h" // the ghost sprite sheet is uploaded once, lazily
 #include "rendering/shadows/ShadowSettings.h"
+#include "rendering/core/RenderTargetKnobs.h" // R24: kCascadeAtlasBorder
 #include "rendering/shadows/SdsmShadows.h" // S15: the partition buffer + the analyze record
 #include "ocean/OceanRenderable.h" // caustics: flipbook SRV + water level + shared clock
 #include "rendering/wind/WindState.h" // W3: fold WindState into the gbuffer per-view CB

@@ -19,8 +19,9 @@
 #include "rendering/core/RenderConstants.h" // g_cleanCapture
 #include "rendering/core/UploadBatch.h"
 #include "rendering/meshes/LodSelect.h" // render::g_shadowLodBias (shadow caster LOD)
-#include "rendering/debug/LodDebugView.h" // render::DrawLodDebug (LOD selection debug view)
+#include "rendering/renderables/LodDebugView.h" // render::DrawLodDebug (LOD selection debug view)
 #include "rendering/shadows/ShadowSettings.h"
+#include "rendering/core/RenderTargetKnobs.h" // R24: the shadow atlas sizes
 #include "rendering/renderables/RenderableObject.h"
 #include "rendering/renderables/InstancedDrawBatch.h" // S14 readout: count a batch's members, not the batch
 #include "rendering/renderables/GBufferRenderable.h"

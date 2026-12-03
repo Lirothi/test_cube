@@ -1221,14 +1221,14 @@
     <ClCompile Include="sources/rendering/streaming/TextureStreamingManager.cpp">
       <Filter>sources\rendering\streaming</Filter>
     </ClCompile>
-    <ClCompile Include="sources/rendering/debug/DebugGrid.cpp">
-      <Filter>sources\rendering\debug</Filter>
+    <ClCompile Include="sources/rendering/renderables/DebugGrid.cpp">
+      <Filter>sources\rendering\renderables</Filter>
     </ClCompile>
     <ClCompile Include="sources/rendering/debug/DebugDraw.cpp">
       <Filter>sources\rendering\debug</Filter>
     </ClCompile>
-    <ClCompile Include="sources/rendering/debug/LodDebugView.cpp">
-      <Filter>sources\rendering\debug</Filter>
+    <ClCompile Include="sources/rendering/renderables/LodDebugView.cpp">
+      <Filter>sources\rendering\renderables</Filter>
     </ClCompile>
     <ClCompile Include="sources/rendering/debug/TextureDebugViewer.cpp">
       <Filter>sources\rendering\debug</Filter>
@@ -1263,8 +1263,8 @@
     <ClCompile Include="sources/rendering/lighting/Skybox.cpp">
       <Filter>sources\rendering\lighting</Filter>
     </ClCompile>
-    <ClCompile Include="sources/rendering/meshes/GpuInstancedModels.cpp">
-      <Filter>sources\rendering\meshes</Filter>
+    <ClCompile Include="sources/rendering/renderables/GpuInstancedModels.cpp">
+      <Filter>sources\rendering\renderables</Filter>
     </ClCompile>
     <ClCompile Include="sources/rendering/meshes/InstanceBuffer.cpp">
       <Filter>sources\rendering\meshes</Filter>
@@ -1278,8 +1278,8 @@
     <ClCompile Include="sources/rendering/meshes/TessyDag.cpp">
       <Filter>sources\rendering\meshes</Filter>
     </ClCompile>
-    <ClCompile Include="sources/rendering/meshes/StaticMesh.cpp">
-      <Filter>sources\rendering\meshes</Filter>
+    <ClCompile Include="sources/rendering/renderables/StaticMesh.cpp">
+      <Filter>sources\rendering\renderables</Filter>
     </ClCompile>
     <ClCompile Include="sources/rendering/renderables/TransparentStaticMesh.cpp">
       <Filter>sources\rendering\renderables</Filter>
@@ -1372,6 +1372,9 @@
       <Filter>sources\rendering\shadows</Filter>
     </ClCompile>
     <ClCompile Include="sources/rendering/renderables/RenderableObject.cpp">
+      <Filter>sources\rendering\renderables</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/rendering/renderables/FrameBoundsSource.cpp">
       <Filter>sources\rendering\renderables</Filter>
     </ClCompile>
     <ClCompile Include="sources/rendering/renderables/ObjectWorldLinks.cpp">
@@ -2315,6 +2318,9 @@
     <ClInclude Include="sources/rendering/core/RendererKnobs.h">
       <Filter>sources\rendering\core</Filter>
     </ClInclude>
+    <ClInclude Include="sources/rendering/core/RenderTargetKnobs.h">
+      <Filter>sources\rendering\core</Filter>
+    </ClInclude>
     <ClInclude Include="sources/rhi/BarrierTranslation.h">
       <Filter>sources\rhi</Filter>
     </ClInclude>
@@ -2366,14 +2372,14 @@
     <ClInclude Include="sources/rhi/ThreadCL.h">
       <Filter>sources\rhi</Filter>
     </ClInclude>
-    <ClInclude Include="sources/rendering/debug/DebugGrid.h">
-      <Filter>sources\rendering\debug</Filter>
+    <ClInclude Include="sources/rendering/renderables/DebugGrid.h">
+      <Filter>sources\rendering\renderables</Filter>
     </ClInclude>
     <ClInclude Include="sources/rendering/debug/DebugDraw.h">
       <Filter>sources\rendering\debug</Filter>
     </ClInclude>
-    <ClInclude Include="sources/rendering/debug/LodDebugView.h">
-      <Filter>sources\rendering\debug</Filter>
+    <ClInclude Include="sources/rendering/renderables/LodDebugView.h">
+      <Filter>sources\rendering\renderables</Filter>
     </ClInclude>
     <ClInclude Include="sources/rendering/debug/TextureDebugViewer.h">
       <Filter>sources\rendering\debug</Filter>
@@ -2459,8 +2465,8 @@
     <ClInclude Include="sources/rendering/lighting/Skybox.h">
       <Filter>sources\rendering\lighting</Filter>
     </ClInclude>
-    <ClInclude Include="sources/rendering/meshes/GpuInstancedModels.h">
-      <Filter>sources\rendering\meshes</Filter>
+    <ClInclude Include="sources/rendering/renderables/GpuInstancedModels.h">
+      <Filter>sources\rendering\renderables</Filter>
     </ClInclude>
     <ClInclude Include="sources/rendering/meshes/InstanceBuffer.h">
       <Filter>sources\rendering\meshes</Filter>
@@ -2483,8 +2489,11 @@
     <ClInclude Include="sources/rendering/meshes/MeshManager.h">
       <Filter>sources\rendering\meshes</Filter>
     </ClInclude>
-    <ClInclude Include="sources/rendering/meshes/StaticMesh.h">
+    <ClInclude Include="sources/rendering/meshes/TessyBuildKnobs.h">
       <Filter>sources\rendering\meshes</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/rendering/renderables/StaticMesh.h">
+      <Filter>sources\rendering\renderables</Filter>
     </ClInclude>
     <ClInclude Include="sources/rendering/renderables/GBufferRenderable.h">
       <Filter>sources\rendering\renderables</Filter>
@@ -2604,6 +2613,9 @@
       <Filter>sources\rendering\renderables</Filter>
     </ClInclude>
     <ClInclude Include="sources/rendering/renderables/RenderableObject.h">
+      <Filter>sources\rendering\renderables</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/rendering/renderables/FrameBoundsSource.h">
       <Filter>sources\rendering\renderables</Filter>
     </ClInclude>
     <ClInclude Include="sources/rendering/renderables/RuntimeObjects.h">

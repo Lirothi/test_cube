@@ -39,6 +39,7 @@
 #include "rendering/wind/WindState.h" // W3: fold WindState into the gbuffer per-view CB
 #include "core/task/TaskSystem.h"
 #include "rendering/streaming/TextureStreaming.h" // A3: manager tick
+#include "rendering/renderables/FrameBoundsSource.h" // R24: the frame's objects for the streaming manager
 #include "text/TextManager.h"
 #include "core/profiling/Profiler.h"
 #include "core/profiling/ProfilerScopes.h"
@@ -336,7 +337,8 @@ void SceneRenderer::Render(Renderer* renderer, const SceneFrameData& frame, GpuI
     if (streaming::TextureStreaming* ts = renderer->GetTextureStreaming())
     {
         CPU_SCOPE(ProfilerScopes::kTextureStreamingTick);
-        ts->TickManager(renderer, frame);
+        const streaming::FrameBoundsSource objects(frame.objects); // R24: the frame's objects as the bounds builder reads them
+        ts->TickManager(renderer, frame.camera, objects);
     }
 
     // Until the graph's first AddPass: the submit timeline, the overlay task, the queue-mode sync, the graph reset.

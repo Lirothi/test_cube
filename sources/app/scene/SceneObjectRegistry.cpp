@@ -16,9 +16,9 @@
 #include "core/math/Math.h"
 #include "ocean/OceanRenderable.h"
 #include "ocean/OceanSimulation.h"
-#include "rendering/debug/DebugGrid.h"
-#include "rendering/meshes/GpuInstancedModels.h"
-#include "rendering/meshes/StaticMesh.h"
+#include "rendering/renderables/DebugGrid.h"
+#include "rendering/renderables/GpuInstancedModels.h"
+#include "rendering/renderables/StaticMesh.h"
 #include "vfx/ParticleEmitterObject.h"
 
 using namespace Math;

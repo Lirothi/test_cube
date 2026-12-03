@@ -242,19 +242,6 @@ inline std::uint32_t SanitizeCloudShadowUpdateFrames(std::uint32_t frames)
     return frames >= 16u ? 16u : (frames >= 4u ? 4u : 1u);
 }
 
-// THE VIEW TRACE'S RESOLUTIONS, UE's r.VolumetricRenderTarget.Mode by its own numbers (graphics_settings.json
-// "cloudTrace", Developer Controls > Sky, `--set=cloudTrace.mode`), project-wide like the map's slicing:
-//   1 (ours, the default): trace at HALF the render resolution, each texel one render pixel of its 2x2 a
-//     frame, reconstructed at the RENDER resolution (cloud_temporal_cs.hlsl);
-//   0 (UE's default): trace at a QUARTER, each texel one HALF-res pixel of its 2x2 a frame, reconstructed
-//     at HALF res; compose upsamples it (Catmull-Rom, as it reads any size). A quarter of the rays, a
-//     quarter of the reconstruction's pixels; the detail is half as fine in each axis.
-// A change recreates the cloud targets at the frame boundary (Renderer::BeginFrame), GPU idle.
-inline std::uint32_t g_cloudTraceMode = 1u;
-inline std::uint32_t g_cloudTraceMode_game = 1u;
-inline const bool g_cloudTraceMode_knob = ::knob::Register(g_cloudTraceMode_game, g_cloudTraceMode, "render::g_cloudTraceMode");
-inline std::uint32_t SanitizeCloudTraceMode(std::uint32_t mode) { return mode == 0u ? 0u : 1u; }
-
 // HOW OFTEN THE CLOUDS ARE RE-CAPTURED INTO THE SKY'S CUBE (VolumetricCloud::MakeEnvironmentOverlay; graphics_settings.json
 // "cloudTrace" captureTexels, Developer Controls > Sky, `--set=cloud.captureTexels`). A capture rebuilds the whole
 // environment -- the sky, the clouds marched into every mip, the lighting probes -- 0.35-0.4 ms on wind_test, and it used

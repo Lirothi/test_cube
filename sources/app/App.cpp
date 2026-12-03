@@ -43,6 +43,7 @@
 #include "core/JsonField.h" // R9.6: jsonfield::Value -- value()'s conversions, no throw outside the loader
 #include "rhi/RhiQueue.h" // R23.3: no longer through Renderer.h
 #include "rendering/core/Renderer.h" // R23.3: Systems.h no longer brings it
+#include "rendering/streaming/TextureStreaming.h" // get_readouts' streaming block
 
 std::atomic<bool> g_modelBusy{ false };
 std::atomic<bool> g_modelBusyBackground{ false };
@@ -1135,6 +1136,21 @@ namespace
                 std::snprintf(shaderItem, sizeof(shaderItem), ",\"shaders\":{\"cooked\":%u,\"notCooked\":%u}",
                               shaders.cookedHits, shaders.notCooked);
                 out += shaderItem;
+            }
+            // Texture streaming (docs/texture_streaming_vt_plan.md): the last cycle as Developer Controls > Streaming prints
+            // it -- `bounds` the boxes the bounds builder made, `withBounds` the textures one of them references.
+            if (streaming::TextureStreaming* ts = renderer_.GetTextureStreaming())
+            {
+                const streaming::TextureStreamingManager::Stats& st = ts->Manager().GetStats();
+                char streamingItem[320];
+                std::snprintf(streamingItem, sizeof(streamingItem),
+                              ",\"streaming\":{\"textures\":%u,\"withBounds\":%u,\"leftBehind\":%u,\"bounds\":%u,\"cycles\":%u,"
+                              "\"calcMs\":%.3f,\"screenSize\":%.0f,\"wantedMB\":%.1f,\"budgetedMB\":%.1f,\"usedMB\":%.1f}",
+                              st.textures, st.withBounds, st.leftBehind, st.bounds, st.cycles, st.calcMs, st.screenSize,
+                              static_cast<double>(st.wantedBytes) / (1024.0 * 1024.0),
+                              static_cast<double>(st.budgetedBytes) / (1024.0 * 1024.0),
+                              static_cast<double>(st.usedBytes) / (1024.0 * 1024.0));
+                out += streamingItem;
             }
             // The physics world (docs/physics_plan.md).
             {

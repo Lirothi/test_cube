@@ -14,7 +14,7 @@
 #include "rendering/streaming/StreamingTexture.h"
 
 class Renderer;
-struct SceneFrameData;
+class Camera;
 
 namespace streaming {
 
@@ -57,7 +57,7 @@ public:
 
     void Init();
     void Shutdown(); // joins the task if one is in flight
-    void Tick(TextureStreaming& ts, Renderer* renderer, const SceneFrameData& frame, std::uint64_t frameNo);
+    void Tick(TextureStreaming& ts, Renderer* renderer, const Camera* camera, const BoundsObjectSource& objects, std::uint64_t frameNo);
     const Stats& GetStats() const { return stats_; }
     const std::vector<Row>& Rows() const { return rows_; }
     // Plan A3.6: 2048^2 (12 mips), texel factor 10 m, 20 m away, 2560 wide, boost 1 -> 10 mips.
@@ -91,7 +91,7 @@ private:
     };
     struct Persist { std::uint32_t gen = 0; int budgetMipBias = 0; float lastBoxed = -1.0f; }; // lastBoxed: when it last had a box, < 0 = never
 
-    void Snapshot_(TextureStreaming& ts, Renderer* renderer, const SceneFrameData& frame);
+    void Snapshot_(TextureStreaming& ts, Renderer* renderer, const Camera& camera, const BoundsObjectSource& objects);
     static void DoWork_(AsyncData& d);
     void Apply_(TextureStreaming& ts);
     float Now_() const;

@@ -3,6 +3,7 @@
 #include "core/settings/SettingsRegistry.h"
 #include "rendering/lighting/VolumetricCloud.h"
 #include "rendering/lighting/VolumetricCloudSettings.h"
+#include "rendering/core/RenderTargetKnobs.h" // R24: render::g_cloudTraceMode
 
 #include <algorithm>
 #include <cmath>

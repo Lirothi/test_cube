@@ -1,4 +1,4 @@
-#include "rendering/meshes/GpuInstancedModels.h"
+#include "rendering/renderables/GpuInstancedModels.h"
 #include "rendering/core/RasterSettings.h" // render::g_textureAnisotropy
 #include "core/logging/Log.h"
 

@@ -39,7 +39,7 @@
 #include "rendering/core/VisibilityStats.h" // S0 occlusion plan: per-view visibility table
 #include "rendering/visibility/OcclusionHistory.h" // S3a: vis::g_occlusion_game
 #include "rendering/meshes/LodSelect.h"
-#include "rendering/debug/LodDebugView.h"
+#include "rendering/renderables/LodDebugView.h"
 #include "rendering/renderables/InstanceTypes.h"
 #include "rendering/shadows/VirtualShadowMap.h"
 #include "rendering/shadows/ShadowSettings.h"

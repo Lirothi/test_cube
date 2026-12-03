@@ -1,4 +1,4 @@
-#include "rendering/debug/LodDebugView.h"
+#include "rendering/renderables/LodDebugView.h"
 
 #include <algorithm>
 #include <cmath>

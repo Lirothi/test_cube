@@ -18,7 +18,7 @@
 #include "physics/PhysicsWorld.h" // R7.2b / R7.2c: the physics' table (buoyant, motion, collision, vessel)
 #include "physics/CollisionJson.h"
 #include "rendering/RenderLayers.h"
-#include "rendering/meshes/StaticMesh.h"
+#include "rendering/renderables/StaticMesh.h"
 #include "rendering/renderables/TransparentStaticMesh.h"
 #include "vfx/ParticleEmitterObject.h"
 #include "vfx/ParticlePresets.h"

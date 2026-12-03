@@ -1,4 +1,4 @@
-#include "rendering/debug/DebugGrid.h"
+#include "rendering/renderables/DebugGrid.h"
 #include "rendering/core/RenderStats.h"
 
 #include <DirectXMath.h>

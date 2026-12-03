@@ -9,6 +9,7 @@
 #include "ocean/BuoyancyJson.h"
 #include "physics/CollisionJson.h"
 #include "rendering/shadows/TessySettings.h" // the Tessy section: the process's DAG prune / fold and tessy.lod
+#include "rendering/meshes/TessyBuildKnobs.h" // R24: the DAG prune / fold
 
 #include "imgui.h"
 

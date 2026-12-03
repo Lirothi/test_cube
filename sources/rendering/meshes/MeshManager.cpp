@@ -27,7 +27,7 @@
 #include <thread>     // MeasureLodDeviation: the distance queries on the machine's cores
 #include "meshoptimizer.h"
 #include "rendering/meshes/TessyDag.h"         // Tessy N7: the cluster DAG at load
-#include "rendering/shadows/TessySettings.h"   // ...and --tessy-lod-build
+#include "rendering/meshes/TessyBuildKnobs.h" // tessy::g_lodPrune / g_lodFold / DagBuildRequested (R24)
 #include "third_party/cgltf/cgltf.h"
 #include <Windows.h> // Win32 file/time helpers (load diagnostics now go through core/logging)
 #include "core/logging/Log.h"

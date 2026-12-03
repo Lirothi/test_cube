@@ -43,10 +43,9 @@
 #include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "materials/Texture2D.h" // shared-texture cache stats reported at shutdown
 #include "rendering/core/DlssHandler.h"
-#include "rendering/shadows/ShadowSettings.h" // S5: kCascadeAtlasBorder
+#include "rendering/core/RenderTargetKnobs.h" // S5: kCascadeAtlasBorder; render::g_cloudTraceMode (R24)
 #include "rendering/core/RasterSettings.h"    // A6: raster.bindless -> material PSO rebuild
 #include "rendering/core/RenderStats.h"       // GPU pipeline statistics per direct list
-#include "rendering/lighting/VolumetricCloudSettings.h" // render::g_cloudTraceMode
 #include "streamline/include/sl.h"
 #include "streamline/include/sl_dlss.h"
 

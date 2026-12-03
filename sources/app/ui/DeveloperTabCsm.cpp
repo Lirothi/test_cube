@@ -14,6 +14,7 @@
 #include "rendering/visibility/OcclusionHistory.h" // S3a: vis::g_occlusion_game
 #include "rendering/shadows/VirtualShadowMap.h"
 #include "rendering/shadows/ShadowSettings.h"
+#include "rendering/core/RenderTargetKnobs.h" // R24: the CSM atlas and the local shadow resolution
 #include "rendering/shadows/GpuScene.h" // Tessy N3: the cluster counter
 #include "rendering/shadows/SdsmShadows.h" // R23: Scene.h no longer brings the render half
 #include "rendering/core/RasterSettings.h" // A6: the bindless checkbox

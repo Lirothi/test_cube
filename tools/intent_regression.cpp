@@ -84,7 +84,7 @@
 #include "rendering/lighting/NightLamps.h"
 #include "rendering/core/Renderer.h"
 #include "rendering/meshes/MeshManager.h"
-#include "rendering/meshes/StaticMesh.h"          // TestRenderStateHandOver (R7.1)
+#include "rendering/renderables/StaticMesh.h"          // TestRenderStateHandOver (R7.1)
 #include "ocean/OceanBuoyancy.h"                   // TestWorldTablesForgetAnObject (R7.2b)
 #include "core/threading/ThreadRole.h"            // TestRenderStateHandOver: the game's write, the hand-over
 #include "vfx/ParticlePresets.h"                   // TestParticleFieldsOfAnotherTypeAreLeftAlone

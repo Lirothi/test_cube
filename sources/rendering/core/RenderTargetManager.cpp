@@ -2,7 +2,7 @@
 #include "rhi/DeferredRelease.h" // R16.10: the bloom FFT grids a residency switch replaces
 #include "rhi/GpuAlloc.h"
 #include "rhi/TextureCreate.h"
-#include "rendering/shadows/ShadowSettings.h" // render::g_csmAtlasRes + the S5 gutter
+#include "rendering/core/RenderTargetKnobs.h" // render::g_csmAtlasRes + the S5 gutter (R24)
 
 #include <algorithm>
 #include <cstdio>
@@ -514,7 +514,7 @@ void RenderTargetManager::CreateGBufferTargets(Factory& fx, UINT f)
 
     // S3.5: ONE atlas for all frames — created after this loop. The per-frame field is kept
     // because readers (lighting CB, Renderer::BindShadowTarget) index it through Deferred(f).
-    // The knob, not a literal: render::g_csmAtlasRes (ShadowSettings.h). Clamped here so a
+    // The knob, not a literal: render::g_csmAtlasRes (RenderTargetKnobs.h). Clamped here so a
     // settings file or a --set cannot ask for a size the device will refuse.
     D.shadowRes = std::clamp(render::g_csmAtlasRes, render::kCsmAtlasResMin, render::kCsmAtlasResMax);
 

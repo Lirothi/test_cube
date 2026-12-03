@@ -52,7 +52,7 @@
 #include "ui/ImGuiLayer.h" // g_suppressImGuiDraw: the `clean` screenshot
 #include "app/scene/SceneObjectFactory.h" // R9.3: editor_guide lists the object key tables
 #include "core/schema/KeyTable.h"
-#include "rendering/meshes/StaticMesh.h"
+#include "rendering/renderables/StaticMesh.h"
 #include "rendering/core/Renderer.h" // R23: Scene.h no longer brings the render half
 #include "rendering/renderables/TransparentStaticMesh.h"
 

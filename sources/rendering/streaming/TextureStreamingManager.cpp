@@ -7,7 +7,6 @@
 #include <thread>
 
 #include "rendering/view/Camera.h"
-#include "rendering/scene/SceneFrameData.h"
 #include "core/diagnostics/ThrowSelfTest.h" // --throw-selftest=texstream
 #include "core/logging/Log.h"
 #include "core/math/Frustum.h"
@@ -65,11 +64,11 @@ float TextureStreamingManager::Now_() const
     return std::chrono::duration<float>(std::chrono::steady_clock::now() - start_).count();
 }
 
-void TextureStreamingManager::Tick(TextureStreaming& ts, Renderer* renderer, const SceneFrameData& frame, std::uint64_t /*frameNo*/)
+void TextureStreamingManager::Tick(TextureStreaming& ts, Renderer* renderer, const Camera* camera, const BoundsObjectSource& objects, std::uint64_t /*frameNo*/)
 {
     MEM_SCOPE(MemTag::TexStream); // the manager's snapshot and its async work inherit it (memory profiling M3)
     if (g_selftest && !selfTestDone_) { selfTestDone_ = true; SelfTest(); }
-    if (!renderer || !ts.Ready() || !g_enabled || g_forceMips > 0 || !frame.camera)
+    if (!renderer || !ts.Ready() || !g_enabled || g_forceMips > 0 || !camera)
     {
         stage_ = 0;
         bounds_.Reset();
@@ -83,7 +82,7 @@ void TextureStreamingManager::Tick(TextureStreaming& ts, Renderer* renderer, con
         diag::ThrowSelfTestLanded(diag::ThrowSite::TexStream); // the cycle after a thrown one starts (--throw-selftest)
         {
             CPU_SCOPE(ProfilerScopes::kTextureStreamingSnapshot);
-            Snapshot_(ts, renderer, frame);
+            Snapshot_(ts, renderer, *camera, objects);
         }
         if (async_->textures.empty()) { return; }
         taskDone_.store(false, std::memory_order_release);
@@ -112,9 +111,9 @@ void TextureStreamingManager::Tick(TextureStreaming& ts, Renderer* renderer, con
     {
         CPU_SCOPE(ProfilerScopes::kTextureStreamingBounds);
         const std::size_t stages = static_cast<std::size_t>(frames - 1);
-        const std::size_t slice = std::max<std::size_t>((BoundsBuilder::ObjectCount(frame) + stages - 1) / stages, 1u);
-        const Frustum frustum = Frustum::FromViewProj(frame.camera->GetViewMatrix(), frame.camera->GetProjMatrixNoJitter());
-        bounds_.Step(frame, frustum, Now_(), ts, slice);
+        const std::size_t slice = std::max<std::size_t>((objects.Count() + stages - 1) / stages, 1u);
+        const Frustum frustum = Frustum::FromViewProj(camera->GetViewMatrix(), camera->GetProjMatrixNoJitter());
+        bounds_.Step(objects, frustum, Now_(), ts, slice);
         ++stage_;
         return;
     }
@@ -127,7 +126,7 @@ void TextureStreamingManager::Tick(TextureStreaming& ts, Renderer* renderer, con
     stage_ = 0;
 }
 
-void TextureStreamingManager::Snapshot_(TextureStreaming& ts, Renderer* renderer, const SceneFrameData& frame)
+void TextureStreamingManager::Snapshot_(TextureStreaming& ts, Renderer* renderer, const Camera& camera, const BoundsObjectSource& objects)
 {
     if (!async_) { async_ = std::make_unique<AsyncData>(); }
     AsyncData& d = *async_;
@@ -136,7 +135,7 @@ void TextureStreamingManager::Snapshot_(TextureStreaming& ts, Renderer* renderer
     d.cancels.clear();
     d.now = Now_();
     d.screenSize = static_cast<float>(renderer->GetWidth()) * 0.5f * std::max(g_boost, 0.01f); // AsyncTextureStreaming.cpp:90
-    d.viewOrigin = frame.camera->GetPosition();
+    d.viewOrigin = camera.GetPosition();
     d.hiddenScale = std::clamp(g_hiddenScale, 0.0f, 1.0f);
     d.globalMipBias = std::max(g_mipBias, 0);
     d.minMipForSplit = g_minMipForSplit > 0 ? static_cast<unsigned>(g_minMipForSplit) : kMaxMips + 1u;
@@ -186,10 +185,10 @@ void TextureStreamingManager::Snapshot_(TextureStreaming& ts, Renderer* renderer
         d.textures.push_back(t);
     }
 
-    const Frustum frustum = Frustum::FromViewProj(frame.camera->GetViewMatrix(), frame.camera->GetProjMatrixNoJitter());
+    const Frustum frustum = Frustum::FromViewProj(camera.GetViewMatrix(), camera.GetProjMatrixNoJitter());
     {
         CPU_SCOPE(ProfilerScopes::kTextureStreamingBounds);
-        bounds_.Step(frame, frustum, d.now, ts, 0); // what the idle stages left (all of it when frames = 1)
+        bounds_.Step(objects, frustum, d.now, ts, 0); // what the idle stages left (all of it when frames = 1)
         bounds_.TakeResolved(d.bounds, textureSlot, ts);
     }
     for (const BoundsEntry& b : d.bounds.entries)

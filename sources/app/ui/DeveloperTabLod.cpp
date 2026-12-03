@@ -9,7 +9,7 @@
 #include "app/scene/Scene.h"
 #include "imgui.h"
 #include "rendering/meshes/LodSelect.h"
-#include "rendering/debug/LodDebugView.h"
+#include "rendering/renderables/LodDebugView.h"
 #include "rendering/shadows/ShadowSettings.h"
 
 void DeveloperWindow::DrawLodTab(Renderer& renderer, Scene& scene, SceneRenderSettings& settings,

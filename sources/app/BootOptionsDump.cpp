@@ -12,6 +12,7 @@
 #include "rendering/meshes/LodSelect.h"
 #include "rendering/shadows/ShadowSettings.h"
 #include "rendering/shadows/TessySettings.h"
+#include "rendering/meshes/TessyBuildKnobs.h" // R24: tessy::g_lodBuild / g_lodPrune / g_lodFold
 #include "rendering/shadows/VirtualShadowMap.h"
 #include "rendering/wind/WindState.h"
 

@@ -151,11 +151,11 @@ void TextureStreaming::DropSwap_(Swap* s)
     std::erase_if(swaps_, [s](const std::unique_ptr<Swap>& p) { return p.get() == s; });
 }
 
-void TextureStreaming::TickManager(Renderer* renderer, const SceneFrameData& frame)
+void TextureStreaming::TickManager(Renderer* renderer, const Camera* camera, const BoundsObjectSource& objects)
 {
     MEM_SCOPE(MemTag::TexStream); // memory profiling M3
     if (!device_) { return; }
-    manager_.Tick(*this, renderer, frame, frameNo_);
+    manager_.Tick(*this, renderer, camera, objects, frameNo_);
 }
 
 UINT TextureStreaming::InFlightTarget(std::uint32_t i) const

@@ -4,6 +4,7 @@
 #include "rendering/core/RenderConstants.h"
 #include "rendering/scene/SceneRenderConfig.h"
 #include "rendering/shadows/ShadowSettings.h"
+#include "rendering/core/RenderTargetKnobs.h" // R24: the CSM atlas and the local shadow resolution
 
 #include <algorithm>
 #include <cmath>

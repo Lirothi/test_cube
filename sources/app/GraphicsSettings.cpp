@@ -21,7 +21,7 @@
 #include "rendering/core/Renderer.h"
 #include "rendering/streaming/StreamingSettings.h" // A3: streaming.* globals
 #include "rendering/core/VisibilityStats.h"
-#include "rendering/debug/LodDebugView.h"
+#include "rendering/renderables/LodDebugView.h"
 #include "rendering/lighting/VolumetricCloudSettings.h" // render::g_cloudShadowUpdateFrames_game
 #include "rendering/meshes/LodSelect.h"
 #include "rendering/shadows/ShadowSettings.h"

@@ -45,6 +45,7 @@
 #include "rendering/renderables/InstanceTypes.h"  // S0: g_shadowMode / g_csmDebugMode (--shadow-mode, --csm-tint)
 #include "rendering/shadows/ShadowSettings.h"
 #include "rendering/shadows/TessySettings.h" // Tessy N7: --tessy-lod-build
+#include "rendering/meshes/TessyBuildKnobs.h" // R24: --tessy-lod-build / -prune / -fold
 #include "rendering/core/VisibilityStats.h" // occlusion plan S0: --vis-readout
 #include "rhi/CommandListBindState.h" // --no-bind-batching
 #include "rendering/wind/WindState.h"                       // W8: g_windFreeze / g_windFrozenTime (--wind-freeze)

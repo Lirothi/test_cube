@@ -1,7 +1,7 @@
 #include "app/scene/Scene.h"
 #include "app/settings/SettingContext.h"
 #include "core/settings/SettingsRegistry.h"
-#include "rendering/debug/LodDebugView.h"
+#include "rendering/renderables/LodDebugView.h"
 #include "rendering/meshes/LodSelect.h"
 
 #include <algorithm>

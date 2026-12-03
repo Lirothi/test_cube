@@ -19,7 +19,7 @@
 class Renderer;
 class Texture2D;
 struct RenderGraphPassContext;
-struct SceneFrameData;
+class Camera;
 
 namespace streaming {
 
@@ -53,8 +53,9 @@ public:
     std::size_t SwapsInFlight() const { return swaps_.size(); }
 
     // A3: the manager decides, this executes. Tick once per frame from SceneRenderer::Render
-    // (needs the camera and the object list); requests land in this frame's Main_TextureStreaming.
-    void TickManager(Renderer* renderer, const SceneFrameData& frame);
+    // (needs the camera and the object list -- rendering/renderables/FrameBoundsSource.h hands the frame's over, R24);
+    // requests land in this frame's Main_TextureStreaming.
+    void TickManager(Renderer* renderer, const Camera* camera, const BoundsObjectSource& objects);
     TextureStreamingManager& Manager() { return manager_; }
     std::size_t EntryCount() const { return entries_.size(); }
     Texture2D* EntryTexture(std::uint32_t i) const { return i < entries_.size() ? entries_[i].tex : nullptr; }

@@ -296,6 +296,9 @@ namespace editormcp
                   "`vsmHistory` is what its page render's history decided last frame: every page redrawn (forceAll), "
                   "the wind's levels, the levels that took the wind's pose (windTickMask), the wind's reach (0 = no "
                   "page needs the wind) and the views whose matrix changed (viewsDirty). "
+                  "`streaming` is texture streaming's last cycle as Developer Controls > Streaming prints it: the "
+                  "textures, those a box references (withBounds), left behind, the boxes (bounds), the cycles, the "
+                  "cycle's calc ms, the screen size, and the wanted / budgeted / used MB. "
                   "`history` adds that many of the newest frames, one row EACH (frame, adapted and "
                   "metered EV100, pre-exposure, pixel-probe mean rgb and max luminance, sun-probe "
                   "luminance) -- how a flicker is read: two calls land ~10 frames apart." },
