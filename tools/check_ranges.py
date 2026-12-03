@@ -18,8 +18,9 @@ headers *SettingsJson.h): a key the table clamps on both sides (`.Clamp(lo, hi)`
   * a Draw function names its section's table first (`const auto keys = useKeys(X::Keys());`), and the group it then
     writes (`groupKey = "moon";`) is that table's nested section of the name -- a group the table has not (the time of
     day's "sun") has no keys;
-  * dragF of a key its section clamps on both sides is dragKey (dragKeyInt for an int member), which takes that clamp;
-    dragKey / dragKeyInt name such a key (a float member / an int one);
+  * dragF of a key its section clamps on both sides is dragKey (dragKeyInt for an int member, sliderKey for a float
+    drawn as a slider), which takes that clamp; dragKey / sliderKey / dragKeyInt name such a key (a float member / an
+    int one);
   * every ImGui::Slider* / ImGui::Drag* call carries `// range-ok: <why>`, and one that writes a key so clamped (the
     first `tgt()["key"]` / `withField("key"` after it) says `own write: <why>`.
 Exit code = findings.
@@ -38,16 +39,19 @@ FILES = ("app/ui/DeveloperTab*.cpp",)
 ROWS = "app/settings/*SettingRows.cpp"
 INSPECTOR = ("editor/ui/EnvironmentInspector*.cpp",)
 TABLES = ("app/scene/*Json.h", "rendering/core/*Json.h")  # the level sections' tables of keys
-STRUCTS = ("rendering/**/*Settings.h",)                    # the structs their members live in
+# The structs their members live in: the settings, the tables' own headers (DirectionalLightJson's values), the wind's
+# state and the local lights' descs (R22.c).
+STRUCTS = ("rendering/**/*Settings.h", "rendering/wind/WindState.h", "rendering/lighting/SpotLight.h",
+           "rendering/lighting/PointLight.h") + TABLES
 
-TABLE_FN = re.compile(r"const\s+schema::Table<(\w+)>&\s+(\w+)\(\)\s*\{")
-SUBTABLE = re.compile(r"static\s+const\s+schema::Table<\w+>\s+(\w+)\s*\{")
+TABLE_FN = re.compile(r"const\s+schema::Table<([\w:]+)>&\s+(\w+)\(\)\s*\{")
+SUBTABLE = re.compile(r"static\s+const\s+schema::Table<[\w:]+>\s+(\w+)\s*\{")
 ENTRY = re.compile(r"schema::(Field|Nested|Custom)(?:<\w+>)?\(\s*\"([^\"]+)\"")
 WHOLE = ("int", "std::uint32_t", "uint32_t", "unsigned", "std::int32_t", "int32_t")
 FUNC = re.compile(r"^void EnvironmentInspector::(\w+)\(", re.M)
 USE_KEYS = re.compile(r"\buseKeys\(\s*([\w:]+)\(\)\s*\)")
 GROUP = re.compile(r"\bgroupKey\s*=(?!=)\s*([^;]+);|\bgroupKey\.clear\(\)")
-DRAG = re.compile(r"(?<![\w.:>])(dragF|dragKey|dragKeyInt)\(")
+DRAG = re.compile(r"(?<![\w.:>])(dragF|dragKey|dragKeyInt|sliderKey)\(")
 WRITES = re.compile(r"(?:tgt\(\)\s*\[|withField\()\s*\"(\w+)\"")
 
 WIDGET = re.compile(r"\bImGui::((?:Slider|Drag)\w*)\(")
@@ -274,7 +278,7 @@ def parse_tables(headers, structs):
     for stem, text in headers:
         code = strip_code(text)
         for fm in TABLE_FN.finditer(code):
-            struct, fn = fm.group(1), fm.group(2)
+            struct, fn = fm.group(1).split("::")[-1], fm.group(2)  # vfx::WindState: the struct WindState
             body = code[fm.end():block_end(code, fm.end() - 1)]
             members = structs.get(struct, {})
             sections, nested = {}, {}
@@ -395,7 +399,7 @@ def check_inspector(files, tables, out=print, listing=False):
                         out(f"{path}:{i + 1}: dragKeyInt(\"{key}\"): its member is "
                             f"{'a float' if entry['whole'] is False else 'of a type not found'} -- dragKey")
                         findings += 1
-                    elif fn == "dragKey" and entry["whole"] is not False:
+                    elif fn in ("dragKey", "sliderKey") and entry["whole"] is not False:
                         out(f"{path}:{i + 1}: dragKey(\"{key}\"): its member is "
                             f"{'an int' if entry['whole'] else 'of a type not found'} -- dragKeyInt")
                         findings += 1
@@ -484,7 +488,13 @@ def selftest():
               '        schema::Field("n", &S::n).Clamp(1.0f, 8.0f),\n'
               '        schema::Field("b", &S::b).AtLeast(0.0f),\n'
               '        schema::Nested<S>("sub", sub),\n    } };\n    return table;\n}\n} // namespace TJson\n')
-    tables = parse_tables([("TJson", header)], parse_structs([header]))
+    # R22.c: a table over a struct in a namespace (vfx::WindState), the struct in another header.
+    wind_struct = 'namespace ns\n{\nstruct W\n{\n    float  s   = 0.0f; // aligned\n    int k = 2;\n};\n}\n'
+    wind_header = ('namespace WJson\n{\ninline const schema::Table<ns::W>& Keys()\n{\n    using S = ns::W;\n'
+                   '    static const schema::Table<S> table{ {\n'
+                   '        schema::Field("s", &S::s).Clamp(0.0f, 1.0f),\n'
+                   '        schema::Field("k", &S::k).Clamp(1.0f, 4.0f),\n    } };\n    return table;\n}\n}\n')
+    tables = parse_tables([("TJson", header), ("WJson", wind_header)], parse_structs([header, wind_struct]))
 
     def insp(body, use="TJson::Keys"):
         head = f"    const auto keys = useKeys({use}());\n" if use else ""
@@ -515,6 +525,12 @@ def selftest():
         ("a slider of a key with no clamp", insp('float v = 2;\nconst bool c = ImGui::DragFloat("B", &v); '
                                                  '// range-ok: one side\nif (c) { tgt()["b"] = v; }'), 0),
         ("a slider without a reason", insp('float v = 2;\nif (ImGui::DragFloat("B", &v)) { tgt()["b"] = v; }'), 1),
+        ("sliderKey of a clamped float", insp('sliderKey("A", "a", 0.5f);'), 0),
+        ("sliderKey of a key clamped below only", insp('sliderKey("B", "b", 1.0f);'), 1),
+        ("sliderKey of an int member", insp('sliderKey("N", "n", 2.0f);'), 1),
+        ("a table over a struct in a namespace", insp('sliderKey("S", "s", 0.5f);\ndragKeyInt("K", "k", 2);',
+                                                      use="WJson::Keys"), 0),
+        ("dragF of its clamped key", insp('dragF("S", "s", 0.5f, 0.01f, 0.0f, 1.0f);', use="WJson::Keys"), 1),
     ]
     failed = 0
     for label, text, want in cases:
@@ -550,7 +566,8 @@ def main():
     print(f"check_ranges: {len(files)} files, {widgets} ImGui sliders / drags, {draws} DrawSetting calls, {spans} "
           f"DrawSettingSpan calls, {len(rows[0])} ranged rows, {sum(len(v) for v in rows[2].values())} row fields; "
           f"inspector: {len(inspector)} files, {sum(len(WIDGET.findall(t)) for t in code)} ImGui sliders / drags, "
-          f"{count('dragKey')} dragKey, {count('dragKeyInt')} dragKeyInt, {count('dragF')} dragF, {len(tables)} "
+          f"{count('dragKey')} dragKey, {count('sliderKey')} sliderKey, {count('dragKeyInt')} dragKeyInt, "
+          f"{count('dragF')} dragF, {len(tables)} "
           f"tables ({clamped} keys clamped on both sides); {findings} finding(s)")
     return findings
 

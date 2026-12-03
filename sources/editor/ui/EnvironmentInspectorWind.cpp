@@ -1,9 +1,11 @@
 #include "editor/ui/EnvironmentInspector.h"
 #if WITH_EDITOR
 
+#include <optional>
 #include <string>
 
 #include "app/scene/Scene.h"
+#include "app/scene/WindJson.h" // R22.c: the wind's keys
 #include "editor/EditorContext.h"
 #include "imgui.h"
 
@@ -11,18 +13,14 @@
 
 void EnvironmentInspector::DrawWind()
 {
+    const auto keys = useKeys(WindJson::Keys()); // R22.a: its clamps are the drags' ranges
     const vfx::WindState& wind = ctx.scene.GetWindState();
 
     ImGui::SeparatorText("Flow");
     dragF("Direction", "directionDeg", wind.directionDeg,
         0.5f, -360.0f, 360.0f, "%.1f deg");
 
-    float strength = JsonFloat(tgt(), "strength", wind.strength);
-    // range-ok: the wind's keys have no table: a strength, 0..1
-    const bool strengthChanged = ImGui::SliderFloat("Strength", &strength, 0.0f, 1.0f);
-    beginContinuousEdit(strengthChanged);
-    if (strengthChanged) { tgt()["strength"] = strength; }
-    trackContinuousEdit(strengthChanged);
+    sliderKey("Strength", "strength", wind.strength);
 
     dragF("Sway Frequency", "swayFrequency", wind.swayFrequency,
         0.01f, 0.0f, 10.0f, "%.2f");
@@ -39,11 +37,15 @@ void EnvironmentInspector::DrawWind()
         {
             value = JsonFloat(*gustIt, key, def);
         }
-        // range-ok: the wind's gust keys have no table
+        // range-ok: the gust object is made on its first write, which dragF (tgt() of the group) would lose
         const bool changed = ImGui::DragFloat(label, &value, speed, lo, hi, fmt);
         beginContinuousEdit(changed);
         if (changed)
         {
+            // R22.c: the table's floor (the nested section `gust`), where the level's read would put a typed value.
+            groupKey = "gust";
+            if (const std::optional<schema::Range> range = keyRange(key)) { value = range->Clamp(value); }
+            groupKey.clear();
             if (!tgt().contains("gust") || !tgt()["gust"].is_object())
             {
                 tgt()["gust"] = nlohmann::json::object();

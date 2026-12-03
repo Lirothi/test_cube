@@ -78,7 +78,8 @@ inline nlohmann::json Three(const float* v) { return nlohmann::json::array({ v[0
 
 // Architecture plan R9.2: the section's table of keys (core/schema/KeyTable.h) -- every number and flag read the
 // tolerant way (DirectionalLightJson's Number / Flag: a value of another type is skipped), the five nested objects as
-// tables of their own. The `sun` object is a DirectionalLight's, read by ApplySun beside the table.
+// tables of their own. The `sun` object is a DirectionalLight's, read by ApplySun beside the table (R22.c: through the
+// light's own table, DirectionalLightJson::Keys()).
 inline const schema::Table<TimeOfDaySettings>& Keys()
 {
     using S = TimeOfDaySettings;
@@ -267,28 +268,8 @@ inline nlohmann::json FromDirectionalLight(const nlohmann::json& dl)
 // the document carries all of them (T4) -- see WithAllKeys.
 inline nlohmann::json ToJson(const TimeOfDaySettings& s, const DirectionalLight& sun)
 {
-    const auto f3 = [](const Math::float3& v) { return nlohmann::json::array({ v.x, v.y, v.z }); };
     nlohmann::json j = Keys().Write(s);
-    j["sun"] = {
-        { "enabled", true },
-        { "color", f3(sun.GetColor()) },
-        { "ambient", sun.GetAmbient() },
-        { "sunIlluminanceLux", sun.GetSunIlluminanceLux() },
-        { "skyFillIntensity", sun.GetSkyFillIntensity() },
-        { "groundAlbedo", f3(sun.GetGroundAlbedo()) },
-        { "useSunTemperature", sun.GetUseSunTemperature() },
-        { "sunTemperatureK", sun.GetSunTemperatureK() },
-        { "lightShaftsEnabled", sun.GetLightShaftsEnabled() },
-        { "lightShaftBloomScale", sun.GetLightShaftBloomScale() },
-        { "lightShaftBloomThreshold", sun.GetLightShaftBloomThreshold() },
-        { "lightShaftBloomMaxBrightness", sun.GetLightShaftBloomMaxBrightness() },
-        { "lightShaftBloomTint", f3(sun.GetLightShaftBloomTint()) },
-        { "lightShaftOcclusionDepthRange", sun.GetLightShaftOcclusionDepthRange() },
-        { "lightShaftSmoothing", sun.GetLightShaftSmoothingSec() },
-        { "lightShaftLength", sun.GetLightShaftLength() },
-        { "lightSourceAngle", sun.GetLightSourceAngleDegrees() },
-        { "lightSourceSoftAngle", sun.GetLightSourceSoftAngleDegrees() },
-    };
+    j["sun"] = DirectionalLightJson::Keys().Write(DirectionalLightJson::Of(sun)); // R22.c: the sun's own table
     return j;
 }
 

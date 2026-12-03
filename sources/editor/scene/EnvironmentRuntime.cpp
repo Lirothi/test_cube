@@ -8,6 +8,7 @@
 #include "app/scene/SkyAtmosphereSettingsJson.h"
 #include "app/scene/VolumetricCloudSettingsJson.h"
 #include "app/scene/TimeOfDaySettingsJson.h"
+#include "app/scene/WindJson.h" // R22.c: the wind's keys
 #include "core/JsonField.h" // R9.6: jsonfield::Value -- value()'s conversions, no throw outside the loader
 #if WITH_EDITOR
 
@@ -109,30 +110,12 @@ namespace
     void ApplyWind(EditorContext& ctx, const nlohmann::json& p)
     {
         vfx::WindState& wind = ctx.scene.GetWindState();
-        const float directionDeg = JF(p, "directionDeg", wind.directionDeg);
-        const float strength = Math::Saturate(JF(p, "strength", wind.strength));
+        // R22.c: the level reader's table, over the wind as it stands (a key the edit leaves out keeps its value).
+        vfx::WindState read = wind;
+        WindJson::ApplyOverrides(p, read);
         const bool oceanDriveChanged =
-            directionDeg != wind.directionDeg || strength != wind.strength;
-
-        wind.active = true;
-        wind.directionDeg = directionDeg;
-        wind.strength = strength;
-        wind.swayFrequency = std::max(0.0f, JF(p, "swayFrequency", wind.swayFrequency));
-        wind.foliageSwayMeters = std::max(
-            0.0f,
-            JF(p, "foliageSwayMeters", wind.foliageSwayMeters));
-
-        const auto gustIt = p.find("gust");
-        if (gustIt != p.end() && gustIt->is_object())
-        {
-            wind.gustAmplitude = std::max(
-                0.0f,
-                JF(*gustIt, "amplitude", wind.gustAmplitude));
-            wind.gustFrequencyHz = std::max(
-                0.0f,
-                JF(*gustIt, "frequencyHz", wind.gustFrequencyHz));
-            wind.gustSeed = JF(*gustIt, "seed", wind.gustSeed);
-        }
+            read.directionDeg != wind.directionDeg || read.strength != wind.strength;
+        wind = read;
 
         // Direction/strength are also the ocean's source of truth. ResetInitialSpectrum retires the simulation's GPU
         // resources -- to render::deferred since R16.7 -- and Apply parked the render half first (the simulation is its

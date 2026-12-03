@@ -267,6 +267,25 @@ void EnvironmentInspector::dragKeyInt(const char* label, const char* key, int de
     trackContinuousEdit(changed);
 }
 
+void EnvironmentInspector::sliderKey(const char* label, const char* key, float def, const char* fmt)
+{
+    const std::optional<schema::Range> range = keyRange(key);
+    if (!range || !range->clamped || range->whole)
+    {
+        LOG_ERROR_ONCE_PER_MESSAGE(logging::LogCategory::Editor,
+            "Environment Inspector: sliderKey '{}' (group '{}') -- its section's table has no float key clamped on both "
+            "sides by that name", key, groupKey);
+        ImGui::TextDisabled("%s: no range in the level's keys", label);
+        return;
+    }
+    float v = JsonFloat(tgt(), key, def);
+    // range-ok: the helper: the key's clamp, from its section's table
+    const bool changed = ImGui::SliderFloat(label, &v, range->lo, range->hi, fmt);
+    beginContinuousEdit(changed);
+    if (changed) { tgt()[key] = range->Clamp(v); } // a typed value (Ctrl+click) passes the slider's ends
+    trackContinuousEdit(changed);
+}
+
 void EnvironmentInspector::dragF3(const char* label, const char* key, const Math::float3& def, float speed)
 {
     const Math::float3 d3 = JsonFloat3(tgt(), key, def);

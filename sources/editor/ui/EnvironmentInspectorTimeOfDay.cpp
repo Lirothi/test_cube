@@ -13,6 +13,7 @@
 #include "imgui.h"
 #include "imgui_internal.h" // ImGui::MarkItemEdited
 #include "app/scene/TimeOfDaySettingsJson.h"
+#include "app/scene/DirectionalLightJson.h" // R22.c: the sun's keys
 
 // R10.3: the Inspector's time of day -- sun, moon, stars, lamps, the night (EnvironmentInspector.h).
 
@@ -112,97 +113,7 @@ void EnvironmentInspector::DrawTimeOfDay()
     // Angle (deg)", "Temperature (K)") and ImGui otherwise treats the two as one widget.
     groupKey = "sun";
     ImGui::PushID("sun");
-    ImGui::SeparatorText("Sun");
-    scrollAnchor();
-    colorEdit();
-    checkB("Use Colour Temperature", "useSunTemperature", false);
-    if (jsonfield::Value(tgt(), "useSunTemperature", false))
-    {
-        dragF("Temperature (K)", "sunTemperatureK", 6500.0f, 25.0f, 1000.0f, 15000.0f, "%.0f");
-    }
-    InspectorHelp(
-        "Tints the sun by a black-body temperature, multiplying the colour above. OFF by "
-        "default, so the authored colour is used as-is.\n\n"
-        "1700 candle, 2700 tungsten, 4000 cool white, 5500 midday sun, 6500 D65 (neutral "
-        "here), 7500+ overcast/shade blue.\n\n"
-        "The locus is Unreal's, minus its Stefan-Boltzmann brightness term, and the result "
-        "is renormalised to unit luminance -- so this changes HUE ONLY.\n\n"
-        "Valid 1000-15000K; outside that the fit bends back on itself, so it is clamped.");
-    dragF("Sun Illuminance (lux)", "sunIlluminanceLux", 120000.0f, 1.0f, 0.0f, 200000.0f,
-          "%.0f", ImGuiSliderFlags_Logarithmic);
-    InspectorHelp(
-        "How bright the sun is OUTSIDE the atmosphere, in LUX, perpendicular to the beam: the "
-        "atmosphere and the cloud deck take their share on the way down, so the same number "
-        "gives a full midday and a red, dim sunset. ~127000 is the real solar constant; "
-        "100000-120000 is the usual range.\n\n"
-        "Physical values need the photographic camera ON (Post Process > Camera Exposure).");
-    dragF("Ambient", "ambient", 0.05f, 0.005f, 0.0f, 10.0f);
-    InspectorHelp("The flat fallback fill as a fraction of the light's colour -- only on levels whose "
-                  "sky has no irradiance derivatives. Shared by the moon.");
-    dragF("Sky Fill Intensity", "skyFillIntensity", 1.0f, 0.01f, 0.0f, 4.0f, "%.3f");
-    InspectorHelp(
-        "How much of the SKY'S OWN measured irradiance reaches diffuse surfaces. 1 = the "
-        "irradiance cube at face value, the physical answer. Shared by the moon, so the fill "
-        "does not jump when the light changes hands.");
-    {
-        const Math::float3 g = JsonFloat3(tgt(), "groundAlbedo", Math::float3(0.25f, 0.25f, 0.25f));
-        float gv[3] = { g.x, g.y, g.z };
-        const bool changed = ImGui::ColorEdit3("Ground Bounce Albedo", gv);
-        beginContinuousEdit(changed);
-        if (changed) { tgt()["groundAlbedo"] = { gv[0], gv[1], gv[2] }; }
-        trackContinuousEdit(changed);
-    }
-    InspectorHelp(
-        "The DIFFUSE REFLECTANCE OF THE GROUND -- the light that comes back up off the floor "
-        "and fills everything facing downward. A reflectance, not a light: it follows the sun "
-        "(and the moon) and cannot brighten a night. Dry sand 0.4, grass 0.2, water 0.06.");
-
-    ImGui::SeparatorText("Sun: Light Shafts");
-    checkB("Light Shafts", "lightShaftsEnabled", true);
-    InspectorHelp(
-        "Unreal's Light Shaft Bloom on the sun (plan A7): the bright sky near the sun is radially "
-        "blurred towards its screen position and added into the scene -- the god rays through the "
-        "crowns. Screen-space: runs only while the sun is in front of the camera. About 0.1 ms.");
-    dragF("Bloom Scale", "lightShaftBloomScale", 0.3f, 0.01f, 0.0f, 10.0f, "%.2f");
-    InspectorHelp("UE BloomScale: the strength of the shafts (Ultra Dynamic Sky 0.3, UE 0.2; ~1 for rays "
-                  "you cannot miss). 0 switches them off.");
-    dragF("Bloom Threshold", "lightShaftBloomThreshold", 0.75f, 0.01f, 0.0f, 50.0f, "%.2f");
-    InspectorHelp("UE BloomThreshold: only pixels brighter than this seed the shafts, on the pre-exposed "
-                  "scale (1 = display white). UDS 0.75: the disc and the bright sky round it.");
-    dragF("Bloom Max Brightness", "lightShaftBloomMaxBrightness", 0.35f, 0.01f, 0.0f, 1000.0f, "%.2f");
-    InspectorHelp("UE BloomMaxBrightness: caps one pixel's part. UDS 0.35 -- the cap makes their look: "
-                  "the sky round the sun seeds wide but flat, so the rays run long across the scene and "
-                  "the disc does not burst into a star. UE's 100 = a starburst and short rays.");
-    {
-        const Math::float3 tint = JsonFloat3(tgt(), "lightShaftBloomTint", Math::float3(1.0f, 1.0f, 1.0f));
-        float tv[3] = { tint.x, tint.y, tint.z };
-        const bool changed = ImGui::ColorEdit3("Bloom Tint", tv);
-        beginContinuousEdit(changed);
-        if (changed) { tgt()["lightShaftBloomTint"] = { tv[0], tv[1], tv[2] }; }
-        trackContinuousEdit(changed);
-    }
-    InspectorHelp("UE BloomTint: multiplies the shaft colour. White = the sky's own colour.");
-    dragF("Occlusion Depth Range (m)", "lightShaftOcclusionDepthRange", 1000.0f, 10.0f, 1.0f, 20000.0f, "%.0f");
-    InspectorHelp("UE LightShaftOcclusionDepthRange (their 1000 m): only pixels in the FAR half of this "
-                  "range seed the shafts, so nearby lit surfaces do not streak.");
-    dragF("Smoothing (s)", "lightShaftSmoothing", 0.15f, 0.005f, 0.0f, 2.0f, "%.3f");
-    InspectorHelp("The time constant of a temporal blend of the shafts' mask: 0 = every frame as it is "
-                  "(the rays tremble with every leaf); higher = more inertia.");
-    dragF("Shaft Length", "lightShaftLength", 1.0f, 0.01f, 0.05f, 2.0f, "%.2f");
-    InspectorHelp("1 = Unreal's rays. Over 1 = LONGER: Unreal's fade as 1/distance from the sun, and this "
-                  "slows the fade -- 1.5 as 1/sqrt(distance), 2 not at all (Bloom Scale may then want "
-                  "lowering). Under 1 = shorter: the blur stops short of the sun, at 0.5 a ray ends about "
-                  "3x its gap's distance from it, at 0.3 about 1.7x. The moon's shafts use it too.");
-    dragF("Light Source Angle (deg)", "lightSourceAngle", 0.5357f, 0.005f, 0.0f, 10.0f, "%.4f");
-    InspectorHelp("UE LightSourceAngle: the sun's angular DIAMETER, 0.5357 for the real sun. It draws "
-                  "the disc and floors the width of the specular lobe; the sun sets when the whole "
-                  "disc is under the horizon.");
-    dragF("Light Source Soft Angle (deg)", "lightSourceSoftAngle", 0.0f, 0.005f, 0.0f, 10.0f, "%.3f");
-    InspectorHelp("UE LightSourceSoftAngle (0 by default; Ultra Dynamic Sky's sun 0.5): softens the edge "
-                  "of the sun's glint on glossy surfaces -- the roughness is widened by it before the disc "
-                  "acts -- with the glint's energy kept. Specular only; the disc and the shadows keep "
-                  "Light Source Angle.");
-
+    DrawTimeOfDaySun();
     ImGui::PopID();
     groupKey = "moon";
     ImGui::PushID("moon");
@@ -818,6 +729,104 @@ void EnvironmentInspector::DrawTimeOfDay()
     InspectorHelp("While the clock runs, the scene light (and with it every shadow) turns only once "
                   "the body has moved this far; the sky follows exactly. 0.05 degrees is 12 s of a "
                   "real sun.");
+}
+
+// R22.c: the time of day's `sun` -- a DirectionalLight's keys (the level's old `directionalLight` has the same), so
+// its own table, DirectionalLightJson::Keys(), not the time of day's. groupKey is "sun" (the caller's), as is the
+// table's base: a key is looked up in the sun's table itself.
+void EnvironmentInspector::DrawTimeOfDaySun()
+{
+    const auto keys = useKeys(DirectionalLightJson::Keys()); // R22.a: its clamps are the drags' ranges
+    ImGui::SeparatorText("Sun");
+    scrollAnchor();
+    colorEdit();
+    checkB("Use Colour Temperature", "useSunTemperature", false);
+    if (jsonfield::Value(tgt(), "useSunTemperature", false))
+    {
+        dragF("Temperature (K)", "sunTemperatureK", 6500.0f, 25.0f, 1000.0f, 15000.0f, "%.0f");
+    }
+    InspectorHelp(
+        "Tints the sun by a black-body temperature, multiplying the colour above. OFF by "
+        "default, so the authored colour is used as-is.\n\n"
+        "1700 candle, 2700 tungsten, 4000 cool white, 5500 midday sun, 6500 D65 (neutral "
+        "here), 7500+ overcast/shade blue.\n\n"
+        "The locus is Unreal's, minus its Stefan-Boltzmann brightness term, and the result "
+        "is renormalised to unit luminance -- so this changes HUE ONLY.\n\n"
+        "Valid 1000-15000K; outside that the fit bends back on itself, so it is clamped.");
+    dragF("Sun Illuminance (lux)", "sunIlluminanceLux", 120000.0f, 1.0f, 0.0f, 200000.0f,
+          "%.0f", ImGuiSliderFlags_Logarithmic);
+    InspectorHelp(
+        "How bright the sun is OUTSIDE the atmosphere, in LUX, perpendicular to the beam: the "
+        "atmosphere and the cloud deck take their share on the way down, so the same number "
+        "gives a full midday and a red, dim sunset. ~127000 is the real solar constant; "
+        "100000-120000 is the usual range.\n\n"
+        "Physical values need the photographic camera ON (Post Process > Camera Exposure).");
+    dragF("Ambient", "ambient", 0.05f, 0.005f, 0.0f, 10.0f);
+    InspectorHelp("The flat fallback fill as a fraction of the light's colour -- only on levels whose "
+                  "sky has no irradiance derivatives. Shared by the moon.");
+    dragF("Sky Fill Intensity", "skyFillIntensity", 1.0f, 0.01f, 0.0f, 4.0f, "%.3f");
+    InspectorHelp(
+        "How much of the SKY'S OWN measured irradiance reaches diffuse surfaces. 1 = the "
+        "irradiance cube at face value, the physical answer. Shared by the moon, so the fill "
+        "does not jump when the light changes hands.");
+    {
+        const Math::float3 g = JsonFloat3(tgt(), "groundAlbedo", Math::float3(0.25f, 0.25f, 0.25f));
+        float gv[3] = { g.x, g.y, g.z };
+        const bool changed = ImGui::ColorEdit3("Ground Bounce Albedo", gv);
+        beginContinuousEdit(changed);
+        if (changed) { tgt()["groundAlbedo"] = { gv[0], gv[1], gv[2] }; }
+        trackContinuousEdit(changed);
+    }
+    InspectorHelp(
+        "The DIFFUSE REFLECTANCE OF THE GROUND -- the light that comes back up off the floor "
+        "and fills everything facing downward. A reflectance, not a light: it follows the sun "
+        "(and the moon) and cannot brighten a night. Dry sand 0.4, grass 0.2, water 0.06.");
+
+    ImGui::SeparatorText("Sun: Light Shafts");
+    checkB("Light Shafts", "lightShaftsEnabled", true);
+    InspectorHelp(
+        "Unreal's Light Shaft Bloom on the sun (plan A7): the bright sky near the sun is radially "
+        "blurred towards its screen position and added into the scene -- the god rays through the "
+        "crowns. Screen-space: runs only while the sun is in front of the camera. About 0.1 ms.");
+    dragF("Bloom Scale", "lightShaftBloomScale", 0.3f, 0.01f, 0.0f, 10.0f, "%.2f");
+    InspectorHelp("UE BloomScale: the strength of the shafts (Ultra Dynamic Sky 0.3, UE 0.2; ~1 for rays "
+                  "you cannot miss). 0 switches them off.");
+    dragF("Bloom Threshold", "lightShaftBloomThreshold", 0.75f, 0.01f, 0.0f, 50.0f, "%.2f");
+    InspectorHelp("UE BloomThreshold: only pixels brighter than this seed the shafts, on the pre-exposed "
+                  "scale (1 = display white). UDS 0.75: the disc and the bright sky round it.");
+    dragF("Bloom Max Brightness", "lightShaftBloomMaxBrightness", 0.35f, 0.01f, 0.0f, 1000.0f, "%.2f");
+    InspectorHelp("UE BloomMaxBrightness: caps one pixel's part. UDS 0.35 -- the cap makes their look: "
+                  "the sky round the sun seeds wide but flat, so the rays run long across the scene and "
+                  "the disc does not burst into a star. UE's 100 = a starburst and short rays.");
+    {
+        const Math::float3 tint = JsonFloat3(tgt(), "lightShaftBloomTint", Math::float3(1.0f, 1.0f, 1.0f));
+        float tv[3] = { tint.x, tint.y, tint.z };
+        const bool changed = ImGui::ColorEdit3("Bloom Tint", tv);
+        beginContinuousEdit(changed);
+        if (changed) { tgt()["lightShaftBloomTint"] = { tv[0], tv[1], tv[2] }; }
+        trackContinuousEdit(changed);
+    }
+    InspectorHelp("UE BloomTint: multiplies the shaft colour. White = the sky's own colour.");
+    dragF("Occlusion Depth Range (m)", "lightShaftOcclusionDepthRange", 1000.0f, 10.0f, 1.0f, 20000.0f, "%.0f");
+    InspectorHelp("UE LightShaftOcclusionDepthRange (their 1000 m): only pixels in the FAR half of this "
+                  "range seed the shafts, so nearby lit surfaces do not streak.");
+    dragF("Smoothing (s)", "lightShaftSmoothing", 0.15f, 0.005f, 0.0f, 2.0f, "%.3f");
+    InspectorHelp("The time constant of a temporal blend of the shafts' mask: 0 = every frame as it is "
+                  "(the rays tremble with every leaf); higher = more inertia.");
+    dragF("Shaft Length", "lightShaftLength", 1.0f, 0.01f, 0.05f, 2.0f, "%.2f");
+    InspectorHelp("1 = Unreal's rays. Over 1 = LONGER: Unreal's fade as 1/distance from the sun, and this "
+                  "slows the fade -- 1.5 as 1/sqrt(distance), 2 not at all (Bloom Scale may then want "
+                  "lowering). Under 1 = shorter: the blur stops short of the sun, at 0.5 a ray ends about "
+                  "3x its gap's distance from it, at 0.3 about 1.7x. The moon's shafts use it too.");
+    dragF("Light Source Angle (deg)", "lightSourceAngle", 0.5357f, 0.005f, 0.0f, 10.0f, "%.4f");
+    InspectorHelp("UE LightSourceAngle: the sun's angular DIAMETER, 0.5357 for the real sun. It draws "
+                  "the disc and floors the width of the specular lobe; the sun sets when the whole "
+                  "disc is under the horizon.");
+    dragKey("Light Source Soft Angle (deg)", "lightSourceSoftAngle", 0.0f, 0.005f, "%.3f");
+    InspectorHelp("UE LightSourceSoftAngle (0 by default; Ultra Dynamic Sky's sun 0.5): softens the edge "
+                  "of the sun's glint on glossy surfaces -- the roughness is widened by it before the disc "
+                  "acts -- with the glint's energy kept. Specular only; the disc and the shadows keep "
+                  "Light Source Angle.");
 }
 
 #endif // WITH_EDITOR

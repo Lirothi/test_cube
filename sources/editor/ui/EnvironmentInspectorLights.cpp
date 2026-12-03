@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <string>
 
+#include "app/scene/LocalLightJson.h" // R22.c: the lights' keys
 #include "core/JsonField.h" // R9.6: jsonfield::Value -- value()'s conversions, no throw outside the loader
 #include "core/math/Math.h"
 #include "rendering/shadows/ShadowSettings.h" // local-light plan S8: which bias the shadow fields drive
@@ -13,6 +14,7 @@
 
 void EnvironmentInspector::DrawPointLight()
 {
+    const auto keys = useKeys(LocalLightJson::PointKeys()); // R22.a: its clamps are the drags' ranges
     colorEdit();
     dragF("Luminous Flux (lm)", "luminousFluxLm", 1000.0f, 1.0f, 0.0f, 200000.0f,
           "%.2f", ImGuiSliderFlags_Logarithmic); // hundredths: a candle is 0.5-4 lm
@@ -86,7 +88,7 @@ void EnvironmentInspector::DrawPointLight()
             float def, float speed, float lo, float hi)
         {
             float value = JsonFloat(tgt()["flicker"], key, def);
-            // range-ok: a light's flicker: a light's keys have no table
+            // range-ok: the flicker is one Custom row of the light's table, which clamps neither number
             const bool changed = ImGui::DragFloat(label, &value, speed, lo, hi);
             beginContinuousEdit(changed);
             if (changed) { tgt()["flicker"][key] = value; }
@@ -96,7 +98,7 @@ void EnvironmentInspector::DrawPointLight()
         dragFlicker("Frequency (Hz)", "frequencyHz", 7.0f, 0.1f, 0.0f, 60.0f);
 
         int seed = jsonfield::Value(tgt()["flicker"], "seed", 3);
-        // range-ok: a light's flicker seed: a light's keys have no table
+        // range-ok: the flicker's seed: its row reads a whole number, a negative one as 0 (as this writes it)
         const bool seedChanged = ImGui::DragInt("Seed", &seed, 1.0f, 0, 1000000);
         beginContinuousEdit(seedChanged);
         if (seedChanged) { tgt()["flicker"]["seed"] = std::max(seed, 0); }
@@ -106,6 +108,7 @@ void EnvironmentInspector::DrawPointLight()
 
 void EnvironmentInspector::DrawSpotLight()
 {
+    const auto keys = useKeys(LocalLightJson::SpotKeys()); // R22.a: its clamps are the drags' ranges
     colorEdit();
     dragF("Luminous Flux (lm)", "luminousFluxLm", 1000.0f, 1.0f, 0.0f, 200000.0f,
           "%.2f", ImGuiSliderFlags_Logarithmic); // hundredths: a candle is 0.5-4 lm

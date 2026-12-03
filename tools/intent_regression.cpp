@@ -23,6 +23,7 @@
 #include <fstream>
 #include <iterator>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <thread>
 #include <string>
@@ -35,6 +36,7 @@
 #include "ocean/OceanRenderConfigJson.h" // R9.6b
 #include "rendering/lighting/PointLight.h" // R9.6b
 #include "rendering/lighting/SpotLight.h" // R9.6b
+#include "app/scene/WindJson.h" // R22.c
 #include "app/scene/Scene.h"
 #include "app/scene/SceneObjectFactory.h"
 #include "editor/scene/EditorPlayerStart.h"
@@ -3843,6 +3845,23 @@ void TestKeyTableReadsAsTheHandCodeDid()
     table.Read(written, back);
     Check(back.steps == s.steps && back.radius == s.radius && back.name == s.name && back.a == s.a && back.b == s.b,
           "what it writes reads back to the same section");
+    // R22.c: a Tolerant colour is DirectionalLightJson's Vector -- an array of three numbers or more, its first three
+    // all numbers, or nothing -- and never throws, inside the loader's scope too.
+    static const schema::Table<Section> vector{ { schema::Field("tint", &Section::tint).Tolerant() } };
+    Section longer;
+    vector.Read(Json::parse(R"({"tint": [0.5, 0.25, 0.125, 9]})"), longer);
+    Section mixed;
+    bool vectorThrew = false;
+    {
+        jsonfield::StrictScope loader;
+        try { vector.Read(Json::parse(R"({"tint": [0.5, "a", 0.125]})"), mixed); }
+        catch (const Json::exception&) { vectorThrew = true; }
+    }
+    Section shorter;
+    vector.Read(Json::parse(R"({"tint": [0.5, 0.25]})"), shorter);
+    Check(longer.tint.x == 0.5f && longer.tint.y == 0.25f && longer.tint.z == 0.125f && !vectorThrew &&
+              mixed.tint.x == 1.0f && mixed.tint.z == 1.0f && shorter.tint.x == 1.0f,
+          "a Tolerant colour reads three numbers or more; one with another type in it, or too short, is left -- no throw");
 }
 
 // Architecture plan R9.2: the seven environment sections write what their hand code wrote. The editor keeps a section's
@@ -3945,6 +3964,392 @@ void TestEnvironmentSectionsWriteAsBefore()
                                          [&](const SectionGoldenRow& r) { return std::string(r.name) == name; });
         Check(golden != std::end(kSectionGolden) && text == golden->text,
               std::string("section ") + name + " writes as its hand code did (R9.2 golden): " + text);
+    }
+}
+
+// Architecture plan R22.c: the sun's, the wind's and the local lights' keys are read through tables of keys, as R9.2's
+// sections are -- and must read as their hand code did. Every road reads a set of sections (every key moved off its
+// default, values past a clamp, the legacy intensity chains, keys of another type, arrays too short or too long) over
+// a start (defaults, or a light / wind already off them) and prints what it then holds: DirectionalLightJson's
+// ApplyOverrides (the level's old `directionalLight`) and the time of day's ApplySun; the wind's two -- the loader's over
+// a calm WindState inside its StrictScope, the editor's over the wind as it stands; levelenv's spot and point lights,
+// strict and not. The lines were taken from the hand code before R22.c (TC_KEYS_GOLDEN=print prints them).
+namespace keysgolden
+{
+std::string F(float v)
+{
+    char text[32];
+    std::snprintf(text, sizeof(text), "%.9g", v);
+    return text;
+}
+std::string F3(const Math::float3& v) { return F(v.x) + "," + F(v.y) + "," + F(v.z); }
+std::string B(bool v) { return v ? "1" : "0"; }
+
+std::string Sun(const DirectionalLight& d)
+{
+    return "color=" + F3(d.GetColor()) + " ambient=" + F(d.GetAmbient()) + " lux=" + F(d.GetSunIlluminanceLux()) +
+           " exposure=" + F(d.GetExposure()) + " skyFill=" + F(d.GetSkyFillIntensity()) + " ground=" +
+           F3(d.GetGroundAlbedo()) + " useT=" + B(d.GetUseSunTemperature()) + " T=" + F(d.GetSunTemperatureK()) +
+           " shafts=" + B(d.GetLightShaftsEnabled()) + " scale=" + F(d.GetLightShaftBloomScale()) + " threshold=" +
+           F(d.GetLightShaftBloomThreshold()) + " max=" + F(d.GetLightShaftBloomMaxBrightness()) + " tint=" +
+           F3(d.GetLightShaftBloomTint()) + " depth=" + F(d.GetLightShaftOcclusionDepthRange()) + " smoothing=" +
+           F(d.GetLightShaftSmoothingSec()) + " length=" + F(d.GetLightShaftLength()) + " angle=" +
+           F(d.GetLightSourceAngleDegrees()) + " soft=" + F(d.GetLightSourceSoftAngleDegrees());
+}
+
+std::string Wind(const vfx::WindState& w)
+{
+    return "active=" + B(w.active) + " dir=" + F(w.directionDeg) + " strength=" + F(w.strength) + " sway=" +
+           F(w.swayFrequency) + " foliage=" + F(w.foliageSwayMeters) + " gust=" + F(w.gustAmplitude) + "," +
+           F(w.gustFrequencyHz) + "," + F(w.gustSeed);
+}
+
+std::string Spot(const SpotLightDesc& d)
+{
+    return "pos=" + F3(d.position) + " range=" + F(d.range) + " dir=" + F3(d.direction) + " inner=" + F(d.innerAngle) +
+           " color=" + F3(d.color) + " outer=" + F(d.outerAngle) + " flux=" + F(d.luminousFluxLm) + " normalBias=" +
+           F(d.shadowNormalBias) + " volumetric=" + F(d.volumetricIntensity) + " depthBias=" + F(d.shadowDepthBias) +
+           " near=" + F(d.nearPlane) + " shadows=" + B(d.shadowsEnabled) + " onAt=" +
+           std::to_string(static_cast<int>(d.onAt)) + " day=" + F(d.dayBrightness) + " bias=" + F(d.shadowBias) +
+           " slope=" + F(d.shadowSlopeBias) + " sharpen=" + F(d.shadowSharpen) + " source=" + F(d.sourceRadius);
+}
+
+std::string Point(const PointLightDesc& d)
+{
+    return "pos=" + F3(d.position) + " radius=" + F(d.radius) + " color=" + F3(d.color) + " flux=" +
+           F(d.luminousFluxLm) + " volumetric=" + F(d.volumetricIntensity) + " shadows=" + B(d.shadowsEnabled) +
+           " flicker=" + F(d.flicker.amplitude) + "," + F(d.flicker.frequencyHz) + "," + std::to_string(d.flicker.seed) +
+           " onAt=" + std::to_string(static_cast<int>(d.onAt)) + " day=" + F(d.dayBrightness) + " bias=" +
+           F(d.shadowBias) + " slope=" + F(d.shadowSlopeBias) + " sharpen=" + F(d.shadowSharpen) + " source=" +
+           F(d.sourceRadius);
+}
+
+// A read, strict (the loader's StrictScope) or not; a throw of nlohmann's is what it printed.
+template <class Read>
+std::string Run(bool strict, Read read)
+{
+    try
+    {
+        std::optional<jsonfield::StrictScope> scope;
+        if (strict) { scope.emplace(); }
+        return read();
+    }
+    catch (const nlohmann::json::exception& e)
+    {
+        return "throws " + std::to_string(e.id);
+    }
+}
+
+std::vector<std::string> Lines()
+{
+    std::vector<std::string> out;
+    const char* sunCases[] = {
+        R"({})",
+        R"({"enabled":true,"color":[0.9,0.8,0.7],"ambient":0.12,"sunIlluminanceLux":98765,"skyFillIntensity":1.37,)"
+        R"("groundAlbedo":[0.3,0.2,0.1],"useSunTemperature":true,"sunTemperatureK":4321,"lightShaftsEnabled":false,)"
+        R"("lightShaftBloomScale":0.67,"lightShaftBloomThreshold":1.37,"lightShaftBloomMaxBrightness":2.37,)"
+        R"("lightShaftBloomTint":[0.5,0.6,0.7],"lightShaftOcclusionDepthRange":1234,"lightShaftSmoothing":0.37,)"
+        R"("lightShaftLength":1.37,"lightSourceAngle":0.9,"lightSourceSoftAngle":3.7})",
+        R"({"enabled":false,"color":[0.5,0.5,0.5],"ambient":0.3,"sunIlluminanceLux":50000})",
+        R"({"lightSourceSoftAngle":30})",
+        R"({"lightSourceSoftAngle":-2})",
+        R"({"sunIntensity":2.5})",
+        R"({"exposure":1.7})",
+        R"({"sunIlluminanceLux":50000,"sunIntensity":3})",
+        R"({"sunIntensity":2,"exposure":4})",
+        R"({"ambient":"x","enabled":1,"color":[1,"a",0.5],"groundAlbedo":[0.1,0.2,0.3,0.4],"lightShaftBloomTint":[0.2,)"
+        R"(0.3],"sunIlluminanceLux":"big","lightSourceSoftAngle":true,"useSunTemperature":1,"sunTemperatureK":null,)"
+        R"("lightShaftsEnabled":"yes","skyFillIntensity":[1]})",
+        R"(5)",
+    };
+    DirectionalLight shifted = TimeOfDaySettingsJson::DefaultSun();
+    shifted.SetGroundAlbedo(Math::float3(0.11f, 0.22f, 0.33f));
+    shifted.SetLightShaftsEnabled(false);
+    shifted.SetLightShaftBloomScale(0.5f);
+    shifted.SetLightShaftBloomThreshold(2.0f);
+    shifted.SetLightShaftBloomMaxBrightness(3.0f);
+    shifted.SetLightShaftBloomTint(Math::float3(0.9f, 0.8f, 0.7f));
+    shifted.SetLightShaftOcclusionDepthRange(500.0f);
+    shifted.SetLightShaftSmoothingSec(0.3f);
+    shifted.SetLightShaftLength(1.5f);
+    shifted.SetLightSourceAngleDegrees(0.77f);
+    shifted.SetLightSourceSoftAngleDegrees(25.0f);
+    const std::pair<const char*, DirectionalLight> sunStarts[] = {
+        { "blank", DirectionalLight{} }, { "default", TimeOfDaySettingsJson::DefaultSun() }, { "shifted", shifted } };
+    for (std::size_t c = 0; c < std::size(sunCases); ++c)
+    {
+        const Json j = Json::parse(sunCases[c]);
+        for (const auto& [name, start] : sunStarts)
+        {
+            out.push_back("sun " + std::string(name) + " " + std::to_string(c) + ": " + Run(false, [&] {
+                DirectionalLight d = start;
+                DirectionalLightJson::ApplyOverrides(j, d);
+                return Sun(d);
+            }));
+        }
+        out.push_back("sun strict " + std::to_string(c) + ": " + Run(true, [&] {
+            DirectionalLight d = shifted;
+            DirectionalLightJson::ApplyOverrides(j, d);
+            return Sun(d);
+        }));
+        out.push_back("todSun " + std::to_string(c) + ": " + Run(false, [&] {
+            DirectionalLight d = TimeOfDaySettingsJson::DefaultSun();
+            TimeOfDaySettingsJson::ApplySun(j, d);
+            return Sun(d);
+        }));
+    }
+
+    const char* windCases[] = {
+        R"({})",
+        R"({"directionDeg":40,"strength":0.37,"swayFrequency":1.37,"foliageSwayMeters":0.62,)"
+        R"("gust":{"amplitude":0.87,"frequencyHz":0.52,"seed":4.37}})",
+        R"({"strength":1.7,"swayFrequency":-1,"foliageSwayMeters":-0.5,"gust":{"amplitude":-2,"frequencyHz":-1,)"
+        R"("seed":-7}})",
+        R"({"strength":-0.5})",
+        R"({"gust":5,"directionDeg":-400})",
+        R"({"gust":{}})",
+        R"({"strength":"x","directionDeg":12})",
+        R"({"swayFrequency":true})",
+    };
+    vfx::WindState standing;
+    standing.active = true;
+    standing.directionDeg = 10.0f;
+    standing.strength = 0.2f;
+    standing.swayFrequency = 1.1f;
+    standing.foliageSwayMeters = 0.4f;
+    standing.gustAmplitude = 0.7f;
+    standing.gustFrequencyHz = 0.3f;
+    standing.gustSeed = 5.0f;
+    for (std::size_t c = 0; c < std::size(windCases); ++c)
+    {
+        const Json j = Json::parse(windCases[c]);
+        out.push_back("windLoader " + std::to_string(c) + ": " + Run(true, [&] {
+            vfx::WindState w{};
+            WindJson::ApplyOverrides(j, w);
+            return Wind(w);
+        }));
+        out.push_back("windEditor " + std::to_string(c) + ": " + Run(false, [&] {
+            vfx::WindState w = standing;
+            WindJson::ApplyOverrides(j, w);
+            return Wind(w);
+        }));
+    }
+
+    const char* spotCases[] = {
+        R"({})",
+        R"({"position":[1,2,3],"direction":[1,-2,0.5],"range":12,"innerAngleDeg":11,"outerAngleDeg":33,)"
+        R"("color":[0.9,0.8,0.7],"luminousFluxLm":1234,"shadowNormalBias":0.02,"volumetricIntensity":0.7,)"
+        R"("shadowDepthBias":0.003,"shadowsEnabled":true,"onAt":"night","dayBrightness":0.25,"shadowBias":0.6,)"
+        R"("shadowSlopeBias":0.4,"shadowSharpen":0.3,"sourceRadius":0.05,"shadowNear":0.2})",
+        R"({"intensity":3,"range":20})",
+        R"({"intensity":3,"range":20,"luminousFluxLm":"x"})",
+        R"({"dayBrightness":-3,"sourceRadius":-1,"onAt":"DAY"})",
+        R"({"color":[1,"a",0.5,9],"position":[1,2],"direction":"x","shadowsEnabled":1,"onAt":5,"dayBrightness":"dim"})",
+        R"({"range":"x","innerAngleDeg":"wide"})",
+    };
+    SpotLightDesc spotShifted;
+    spotShifted.range = 30.0f;
+    spotShifted.innerAngle = 0.7f;
+    spotShifted.outerAngle = 0.9f;
+    spotShifted.luminousFluxLm = 777.0f;
+    spotShifted.dayBrightness = 0.5f;
+    spotShifted.sourceRadius = 0.02f;
+    spotShifted.nearPlane = 0.1f;
+    spotShifted.onAt = LampSwitch::Night;
+    for (std::size_t c = 0; c < std::size(spotCases); ++c)
+    {
+        const Json j = Json::parse(spotCases[c]);
+        for (const bool strict : { false, true })
+        {
+            out.push_back(std::string("spot ") + (strict ? "strict " : "") + std::to_string(c) + ": " +
+                          Run(strict, [&] {
+                              SpotLightDesc d;
+                              levelenv::ReadSpotLight(j, d);
+                              return Spot(d);
+                          }));
+        }
+        out.push_back("spot shifted " + std::to_string(c) + ": " + Run(false, [&] {
+            SpotLightDesc d = spotShifted;
+            levelenv::ReadSpotLight(j, d);
+            return Spot(d);
+        }));
+    }
+
+    const char* pointCases[] = {
+        R"({})",
+        R"({"position":[1,2,3],"radius":3.7,"color":[0.9,0.8,0.7],"luminousFluxLm":1234,"shadowsEnabled":true,)"
+        R"("volumetricIntensity":0.7,"flicker":{"amplitude":0.2,"frequencyHz":5,"seed":9},"onAt":"day",)"
+        R"("dayBrightness":0.25,"shadowBias":0.6,"shadowSlopeBias":0.4,"shadowSharpen":0.3,"sourceRadius":0.05})",
+        R"({"intensity":2,"radius":4})",
+        R"({"flicker":{"seed":-5,"amplitude":0.1}})",
+        R"({"flicker":{"seed":2.5}})",
+        R"({"flicker":5,"dayBrightness":-3,"sourceRadius":-1})",
+        R"({"radius":"x","flicker":{"amplitude":"big"},"onAt":5})",
+    };
+    PointLightDesc pointShifted;
+    pointShifted.radius = 6.0f;
+    pointShifted.luminousFluxLm = 777.0f;
+    pointShifted.flicker.amplitude = 0.3f;
+    pointShifted.flicker.frequencyHz = 2.0f;
+    pointShifted.flicker.seed = 11u;
+    pointShifted.dayBrightness = 0.5f;
+    for (std::size_t c = 0; c < std::size(pointCases); ++c)
+    {
+        const Json j = Json::parse(pointCases[c]);
+        for (const bool strict : { false, true })
+        {
+            out.push_back(std::string("point ") + (strict ? "strict " : "") + std::to_string(c) + ": " +
+                          Run(strict, [&] {
+                              PointLightDesc d;
+                              levelenv::ReadPointLight(j, d);
+                              return Point(d);
+                          }));
+        }
+        out.push_back("point shifted " + std::to_string(c) + ": " + Run(false, [&] {
+            PointLightDesc d = pointShifted;
+            levelenv::ReadPointLight(j, d);
+            return Point(d);
+        }));
+    }
+    return out;
+}
+} // namespace keysgolden
+
+// From TC_KEYS_GOLDEN=print on the hand code, 2026-12-03, before R22.c (HEAD 663cdc33; the wind's two reads
+// copied into this test for the print), one line changed by hand where marked.
+const char* const kKeysGolden[] = {
+    "sun blank 0: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun default 0: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun shifted 0: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "sun strict 0: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "todSun 0: color=1,1,1 ambient=0.0500000007 lux=120000 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun blank 1: color=0.899999976,0.800000012,0.699999988 ambient=0.119999997 lux=98765 exposure=1 skyFill=1.37 ground=0.300000012,0.200000003,0.100000001 useT=1 T=4321 shafts=0 scale=0.670000017 threshold=1.37 max=2.36999989 tint=0.5,0.600000024,0.699999988 depth=1234 smoothing=0.370000005 length=1.37 angle=0.899999976 soft=3.70000005",
+    "sun default 1: color=0.899999976,0.800000012,0.699999988 ambient=0.119999997 lux=98765 exposure=1 skyFill=1.37 ground=0.300000012,0.200000003,0.100000001 useT=1 T=4321 shafts=0 scale=0.670000017 threshold=1.37 max=2.36999989 tint=0.5,0.600000024,0.699999988 depth=1234 smoothing=0.370000005 length=1.37 angle=0.899999976 soft=3.70000005",
+    "sun shifted 1: color=0.899999976,0.800000012,0.699999988 ambient=0.119999997 lux=98765 exposure=1 skyFill=1.37 ground=0.300000012,0.200000003,0.100000001 useT=1 T=4321 shafts=0 scale=0.670000017 threshold=1.37 max=2.36999989 tint=0.5,0.600000024,0.699999988 depth=1234 smoothing=0.370000005 length=1.37 angle=0.899999976 soft=3.70000005",
+    "sun strict 1: color=0.899999976,0.800000012,0.699999988 ambient=0.119999997 lux=98765 exposure=1 skyFill=1.37 ground=0.300000012,0.200000003,0.100000001 useT=1 T=4321 shafts=0 scale=0.670000017 threshold=1.37 max=2.36999989 tint=0.5,0.600000024,0.699999988 depth=1234 smoothing=0.370000005 length=1.37 angle=0.899999976 soft=3.70000005",
+    "todSun 1: color=0.899999976,0.800000012,0.699999988 ambient=0.119999997 lux=98765 exposure=1 skyFill=1.37 ground=0.300000012,0.200000003,0.100000001 useT=1 T=4321 shafts=0 scale=0.670000017 threshold=1.37 max=2.36999989 tint=0.5,0.600000024,0.699999988 depth=1234 smoothing=0.370000005 length=1.37 angle=0.899999976 soft=3.70000005",
+    "sun blank 2: color=0,0,0 ambient=0 lux=50000 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun default 2: color=0,0,0 ambient=0 lux=50000 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun shifted 2: color=0,0,0 ambient=0 lux=50000 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "sun strict 2: color=0,0,0 ambient=0 lux=50000 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "todSun 2: color=0,0,0 ambient=0 lux=50000 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun blank 3: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=20",
+    "sun default 3: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=20",
+    "sun shifted 3: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "sun strict 3: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "todSun 3: color=1,1,1 ambient=0.0500000007 lux=120000 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=20",
+    "sun blank 4: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun default 4: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun shifted 4: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=0",
+    "sun strict 4: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=0",
+    "todSun 4: color=1,1,1 ambient=0.0500000007 lux=120000 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun blank 5: color=1,1,1 ambient=0.0500000007 lux=2.5 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun default 5: color=1,1,1 ambient=0.0500000007 lux=2.5 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun shifted 5: color=1,1,1 ambient=0.0500000007 lux=2.5 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "sun strict 5: color=1,1,1 ambient=0.0500000007 lux=2.5 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "todSun 5: color=1,1,1 ambient=0.0500000007 lux=2.5 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun blank 6: color=1,1,1 ambient=0.0500000007 lux=1.70000005 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun default 6: color=1,1,1 ambient=0.0500000007 lux=1.70000005 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun shifted 6: color=1,1,1 ambient=0.0500000007 lux=1.70000005 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "sun strict 6: color=1,1,1 ambient=0.0500000007 lux=1.70000005 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "todSun 6: color=1,1,1 ambient=0.0500000007 lux=1.70000005 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun blank 7: color=1,1,1 ambient=0.0500000007 lux=50000 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun default 7: color=1,1,1 ambient=0.0500000007 lux=50000 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun shifted 7: color=1,1,1 ambient=0.0500000007 lux=50000 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "sun strict 7: color=1,1,1 ambient=0.0500000007 lux=50000 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "todSun 7: color=1,1,1 ambient=0.0500000007 lux=50000 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun blank 8: color=1,1,1 ambient=0.0500000007 lux=2 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun default 8: color=1,1,1 ambient=0.0500000007 lux=2 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun shifted 8: color=1,1,1 ambient=0.0500000007 lux=2 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "sun strict 8: color=1,1,1 ambient=0.0500000007 lux=2 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "todSun 8: color=1,1,1 ambient=0.0500000007 lux=2 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun blank 9: color=1,1,1 ambient=0.0500000007 lux=100000 exposure=1 skyFill=1 ground=0.100000001,0.200000003,0.300000012 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun default 9: color=1,1,1 ambient=0.0500000007 lux=100000 exposure=1 skyFill=1 ground=0.100000001,0.200000003,0.300000012 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun shifted 9: color=1,1,1 ambient=0.0500000007 lux=100000 exposure=1 skyFill=1 ground=0.100000001,0.200000003,0.300000012 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "sun strict 9: color=1,1,1 ambient=0.0500000007 lux=100000 exposure=1 skyFill=1 ground=0.100000001,0.200000003,0.300000012 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "todSun 9: color=1,1,1 ambient=0.0500000007 lux=100000 exposure=1 skyFill=1 ground=0.100000001,0.200000003,0.300000012 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun blank 10: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun default 10: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "sun shifted 10: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "sun strict 10: color=1,1,1 ambient=0.0500000007 lux=1 exposure=1 skyFill=1 ground=0.109999999,0.219999999,0.330000013 useT=0 T=6500 shafts=0 scale=0.5 threshold=2 max=3 tint=0.899999976,0.800000012,0.699999988 depth=500 smoothing=0.300000012 length=1.5 angle=0.769999981 soft=20",
+    "todSun 10: color=1,1,1 ambient=0.0500000007 lux=120000 exposure=1 skyFill=1 ground=0.25,0.25,0.25 useT=0 T=6500 shafts=1 scale=0.300000012 threshold=0.75 max=0.349999994 tint=1,1,1 depth=1000 smoothing=0.150000006 length=1 angle=0.535700023 soft=0",
+    "windLoader 0: active=1 dir=0 strength=0 sway=0.899999976 foliage=0.25 gust=0.5,0.150000006,3",
+    "windEditor 0: active=1 dir=10 strength=0.200000003 sway=1.10000002 foliage=0.400000006 gust=0.699999988,0.300000012,5",
+    "windLoader 1: active=1 dir=40 strength=0.370000005 sway=1.37 foliage=0.620000005 gust=0.870000005,0.519999981,4.36999989",
+    "windEditor 1: active=1 dir=40 strength=0.370000005 sway=1.37 foliage=0.620000005 gust=0.870000005,0.519999981,4.36999989",
+    "windLoader 2: active=1 dir=0 strength=1 sway=0 foliage=0 gust=0,0,-7",
+    "windEditor 2: active=1 dir=10 strength=1 sway=0 foliage=0 gust=0,0,-7",
+    "windLoader 3: active=1 dir=0 strength=0 sway=0.899999976 foliage=0.25 gust=0.5,0.150000006,3",
+    "windEditor 3: active=1 dir=10 strength=0 sway=1.10000002 foliage=0.400000006 gust=0.699999988,0.300000012,5",
+    "windLoader 4: active=1 dir=-400 strength=0 sway=0.899999976 foliage=0.25 gust=0.5,0.150000006,3",
+    "windEditor 4: active=1 dir=-400 strength=0.200000003 sway=1.10000002 foliage=0.400000006 gust=0.699999988,0.300000012,5",
+    "windLoader 5: active=1 dir=0 strength=0 sway=0.899999976 foliage=0.25 gust=0.5,0.150000006,3",
+    "windEditor 5: active=1 dir=10 strength=0.200000003 sway=1.10000002 foliage=0.400000006 gust=0.699999988,0.300000012,5",
+    "windLoader 6: throws 302",
+    "windEditor 6: active=1 dir=12 strength=0.200000003 sway=1.10000002 foliage=0.400000006 gust=0.699999988,0.300000012,5",
+    "windLoader 7: active=1 dir=0 strength=0 sway=1 foliage=0.25 gust=0.5,0.150000006,3",
+    // The one line changed by hand: the editor read the wind through its own JF, which skipped a boolean as if
+    // absent (sway 1.1 kept); the table reads it as the loader does and jsonfield::Value everywhere (true = 1).
+    "windEditor 7: active=1 dir=10 strength=0.200000003 sway=1 foliage=0.400000006 gust=0.699999988,0.300000012,5",
+    "spot 0: pos=0,0,0 range=10 dir=0,-1,0 inner=0.261799395 color=1,1,1 outer=0.436332315 flux=464.676483 normalBias=0.00999999978 volumetric=1 depthBias=0.00100000005 near=0 shadows=0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "spot strict 0: pos=0,0,0 range=10 dir=0,-1,0 inner=0.261799395 color=1,1,1 outer=0.436332315 flux=464.676483 normalBias=0.00999999978 volumetric=1 depthBias=0.00100000005 near=0 shadows=0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "spot shifted 0: pos=0,0,0 range=30 dir=0,-1,0 inner=0.261799395 color=1,1,1 outer=0.436332315 flux=4039.11084 normalBias=0.00999999978 volumetric=1 depthBias=0.00100000005 near=0.100000001 shadows=0 onAt=0 day=0.5 bias=0.5 slope=0.5 sharpen=0 source=0.0199999996",
+    "spot 1: pos=1,2,3 range=12 dir=0.436435759,-0.872871518,0.21821788 inner=0.191986218 color=0.899999976,0.800000012,0.699999988 outer=0.575958669 flux=1234 normalBias=0.0199999996 volumetric=0.699999988 depthBias=0.00300000003 near=0.200000003 shadows=1 onAt=1 day=0.25 bias=0.600000024 slope=0.400000006 sharpen=0.300000012 source=0.0500000007",
+    "spot strict 1: pos=1,2,3 range=12 dir=0.436435759,-0.872871518,0.21821788 inner=0.191986218 color=0.899999976,0.800000012,0.699999988 outer=0.575958669 flux=1234 normalBias=0.0199999996 volumetric=0.699999988 depthBias=0.00300000003 near=0.200000003 shadows=1 onAt=1 day=0.25 bias=0.600000024 slope=0.400000006 sharpen=0.300000012 source=0.0500000007",
+    "spot shifted 1: pos=1,2,3 range=12 dir=0.436435759,-0.872871518,0.21821788 inner=0.191986218 color=0.899999976,0.800000012,0.699999988 outer=0.575958669 flux=1234 normalBias=0.0199999996 volumetric=0.699999988 depthBias=0.00300000003 near=0.200000003 shadows=1 onAt=1 day=0.25 bias=0.600000024 slope=0.400000006 sharpen=0.300000012 source=0.0500000007",
+    "spot 2: pos=0,0,0 range=20 dir=0,-1,0 inner=0.261799395 color=1,1,1 outer=0.436332315 flux=1083.05359 normalBias=0.00999999978 volumetric=1 depthBias=0.00100000005 near=0 shadows=0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "spot strict 2: pos=0,0,0 range=20 dir=0,-1,0 inner=0.261799395 color=1,1,1 outer=0.436332315 flux=1083.05359 normalBias=0.00999999978 volumetric=1 depthBias=0.00100000005 near=0 shadows=0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "spot shifted 2: pos=0,0,0 range=20 dir=0,-1,0 inner=0.261799395 color=1,1,1 outer=0.436332315 flux=1083.05359 normalBias=0.00999999978 volumetric=1 depthBias=0.00100000005 near=0.100000001 shadows=0 onAt=0 day=0.5 bias=0.5 slope=0.5 sharpen=0 source=0.0199999996",
+    "spot 3: pos=0,0,0 range=20 dir=0,-1,0 inner=0.261799395 color=1,1,1 outer=0.436332315 flux=1000 normalBias=0.00999999978 volumetric=1 depthBias=0.00100000005 near=0 shadows=0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "spot strict 3: throws 302",
+    "spot shifted 3: pos=0,0,0 range=20 dir=0,-1,0 inner=0.261799395 color=1,1,1 outer=0.436332315 flux=777 normalBias=0.00999999978 volumetric=1 depthBias=0.00100000005 near=0.100000001 shadows=0 onAt=0 day=0.5 bias=0.5 slope=0.5 sharpen=0 source=0.0199999996",
+    "spot 4: pos=0,0,0 range=10 dir=0,-1,0 inner=0.261799395 color=1,1,1 outer=0.436332315 flux=464.676483 normalBias=0.00999999978 volumetric=1 depthBias=0.00100000005 near=0 shadows=0 onAt=2 day=0 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "spot strict 4: pos=0,0,0 range=10 dir=0,-1,0 inner=0.261799395 color=1,1,1 outer=0.436332315 flux=464.676483 normalBias=0.00999999978 volumetric=1 depthBias=0.00100000005 near=0 shadows=0 onAt=2 day=0 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "spot shifted 4: pos=0,0,0 range=30 dir=0,-1,0 inner=0.261799395 color=1,1,1 outer=0.436332315 flux=4039.11084 normalBias=0.00999999978 volumetric=1 depthBias=0.00100000005 near=0.100000001 shadows=0 onAt=2 day=0 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "spot 5: pos=0,0,0 range=10 dir=0,-1,0 inner=0.261799395 color=1,1,0.5 outer=0.436332315 flux=464.676483 normalBias=0.00999999978 volumetric=1 depthBias=0.00100000005 near=0 shadows=0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "spot strict 5: throws 302",
+    "spot shifted 5: pos=0,0,0 range=30 dir=0,-1,0 inner=0.261799395 color=1,1,0.5 outer=0.436332315 flux=4039.11084 normalBias=0.00999999978 volumetric=1 depthBias=0.00100000005 near=0.100000001 shadows=0 onAt=0 day=0.5 bias=0.5 slope=0.5 sharpen=0 source=0.0199999996",
+    "spot 6: pos=0,0,0 range=10 dir=0,-1,0 inner=0.261799395 color=1,1,1 outer=0.436332315 flux=464.676483 normalBias=0.00999999978 volumetric=1 depthBias=0.00100000005 near=0 shadows=0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "spot strict 6: throws 302",
+    "spot shifted 6: pos=0,0,0 range=30 dir=0,-1,0 inner=0.261799395 color=1,1,1 outer=0.436332315 flux=4039.11084 normalBias=0.00999999978 volumetric=1 depthBias=0.00100000005 near=0.100000001 shadows=0 onAt=0 day=0.5 bias=0.5 slope=0.5 sharpen=0 source=0.0199999996",
+    "point 0: pos=0,0,0 radius=1 color=1,1,1 flux=4.46804285 volumetric=1 shadows=0 flicker=0,0,0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point strict 0: pos=0,0,0 radius=1 color=1,1,1 flux=4.46804285 volumetric=1 shadows=0 flicker=0,0,0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point shifted 0: pos=0,0,0 radius=6 color=1,1,1 flux=35.7443428 volumetric=1 shadows=0 flicker=0.300000012,2,11 onAt=0 day=0.5 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point 1: pos=1,2,3 radius=3.70000005 color=0.899999976,0.800000012,0.699999988 flux=1234 volumetric=0.699999988 shadows=1 flicker=0.200000003,5,9 onAt=2 day=0.25 bias=0.600000024 slope=0.400000006 sharpen=0.300000012 source=0.0500000007",
+    "point strict 1: pos=1,2,3 radius=3.70000005 color=0.899999976,0.800000012,0.699999988 flux=1234 volumetric=0.699999988 shadows=1 flicker=0.200000003,5,9 onAt=2 day=0.25 bias=0.600000024 slope=0.400000006 sharpen=0.300000012 source=0.0500000007",
+    "point shifted 1: pos=1,2,3 radius=3.70000005 color=0.899999976,0.800000012,0.699999988 flux=1234 volumetric=0.699999988 shadows=1 flicker=0.200000003,5,9 onAt=2 day=0.25 bias=0.600000024 slope=0.400000006 sharpen=0.300000012 source=0.0500000007",
+    "point 2: pos=0,0,0 radius=4 color=1,1,1 flux=35.7443428 volumetric=1 shadows=0 flicker=0,0,0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point strict 2: pos=0,0,0 radius=4 color=1,1,1 flux=35.7443428 volumetric=1 shadows=0 flicker=0,0,0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point shifted 2: pos=0,0,0 radius=4 color=1,1,1 flux=35.7443428 volumetric=1 shadows=0 flicker=0.300000012,2,11 onAt=0 day=0.5 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point 3: pos=0,0,0 radius=1 color=1,1,1 flux=4.46804285 volumetric=1 shadows=0 flicker=0.100000001,0,0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point strict 3: pos=0,0,0 radius=1 color=1,1,1 flux=4.46804285 volumetric=1 shadows=0 flicker=0.100000001,0,0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point shifted 3: pos=0,0,0 radius=6 color=1,1,1 flux=35.7443428 volumetric=1 shadows=0 flicker=0.100000001,2,0 onAt=0 day=0.5 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point 4: pos=0,0,0 radius=1 color=1,1,1 flux=4.46804285 volumetric=1 shadows=0 flicker=0,0,0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point strict 4: pos=0,0,0 radius=1 color=1,1,1 flux=4.46804285 volumetric=1 shadows=0 flicker=0,0,0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point shifted 4: pos=0,0,0 radius=6 color=1,1,1 flux=35.7443428 volumetric=1 shadows=0 flicker=0.300000012,2,11 onAt=0 day=0.5 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point 5: pos=0,0,0 radius=1 color=1,1,1 flux=4.46804285 volumetric=1 shadows=0 flicker=0,0,0 onAt=0 day=0 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point strict 5: pos=0,0,0 radius=1 color=1,1,1 flux=4.46804285 volumetric=1 shadows=0 flicker=0,0,0 onAt=0 day=0 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point shifted 5: pos=0,0,0 radius=6 color=1,1,1 flux=35.7443428 volumetric=1 shadows=0 flicker=0.300000012,2,11 onAt=0 day=0 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point 6: pos=0,0,0 radius=1 color=1,1,1 flux=4.46804285 volumetric=1 shadows=0 flicker=0,0,0 onAt=0 day=1 bias=0.5 slope=0.5 sharpen=0 source=0",
+    "point strict 6: throws 302",
+    "point shifted 6: pos=0,0,0 radius=6 color=1,1,1 flux=35.7443428 volumetric=1 shadows=0 flicker=0.300000012,2,11 onAt=0 day=0.5 bias=0.5 slope=0.5 sharpen=0 source=0",
+};
+
+void TestSunWindAndLampKeysReadAsBefore()
+{
+    const std::vector<std::string> lines = keysgolden::Lines();
+    const char* print = std::getenv("TC_KEYS_GOLDEN"); // NOLINT: a test's own switch
+    if (print && std::string(print) == "print")
+    {
+        for (const std::string& line : lines) { std::printf("KEYS %s\n", line.c_str()); }
+        return;
+    }
+    Check(lines.size() == std::size(kKeysGolden), "R22.c golden: as many lines as the hand code printed (" +
+                                                      std::to_string(lines.size()) + ")");
+    for (std::size_t i = 0; i < lines.size() && i < std::size(kKeysGolden); ++i)
+    {
+        Check(lines[i] == kKeysGolden[i], "the sun's, the wind's and the lamps' keys read as their hand code did "
+                                          "(R22.c golden): " + lines[i]);
     }
 }
 
@@ -7549,6 +7954,7 @@ int main(int argc, char** argv)
         TestModelAnswersAreRead();
         TestKeyTableReadsAsTheHandCodeDid(); // R9.1
         TestEnvironmentSectionsWriteAsBefore(); // R9.2
+        TestSunWindAndLampKeysReadAsBefore(); // R22.c
         TestJsonFieldsAreReadWithoutThrowing();
         TestALevelFieldReadsAsValueDid(); // R9.6a
         TestSettingsSeriesRestores();

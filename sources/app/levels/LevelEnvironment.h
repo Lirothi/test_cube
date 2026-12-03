@@ -18,7 +18,8 @@ struct PointLightDesc;
 namespace levelenv
 {
 // A local light's keys over the desc's defaults (P16.5's `luminousFluxLm`, else the legacy `intensity` converted).
-// `enabled` is the caller's: a disabled light is not built at all.
+// `enabled` is the caller's: a disabled light is not built at all. R22.c: through the lights' tables of keys
+// (app/scene/LocalLightJson.h).
 void ReadSpotLight(const nlohmann::json& light, SpotLightDesc& desc);
 void ReadPointLight(const nlohmann::json& light, PointLightDesc& desc);
 

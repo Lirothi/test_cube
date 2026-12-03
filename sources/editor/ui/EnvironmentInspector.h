@@ -64,6 +64,8 @@ private:
     void dragKey(const char* label, const char* key, float def, float speed, const char* fmt = "%.3f",
         ImGuiSliderFlags flags = 0);
     void dragKeyInt(const char* label, const char* key, int def, float speed = 1.0f, bool slider = false);
+    // R22.c: dragKey as a slider (the wind's strength, 0..1).
+    void sliderKey(const char* label, const char* key, float def, const char* fmt = "%.3f");
     // The clamp of `key` in the table useKeys named, in the nested section groupKey names (the time of day's "moon")
     // when groupKey is not where the table was named; none outside a section with a table.
     std::optional<schema::Range> keyRange(const char* key) const;
@@ -121,6 +123,7 @@ private:
     void DrawPointLight();      // Lights
     void DrawSpotLight();       // Lights
     void DrawTimeOfDay();
+    void DrawTimeOfDaySun();    // TimeOfDay: the `sun` group -- a DirectionalLight's keys, its own table (R22.c)
     void DrawSkyAtmosphere();   // Sky
     void DrawVolumetricCloud(); // Sky
     void DrawSkybox();          // Sky

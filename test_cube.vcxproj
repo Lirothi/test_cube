@@ -1049,6 +1049,8 @@
     <ClInclude Include="sources/app/scene/TimeOfDay.h" />
     <ClInclude Include="sources/app/scene/TimeOfDaySettingsJson.h" />
     <ClInclude Include="sources/app/scene/DirectionalLightJson.h" />
+    <ClInclude Include="sources/app/scene/WindJson.h" />
+    <ClInclude Include="sources/app/scene/LocalLightJson.h" />
     <ClInclude Include="sources/core/math/AABB.h" />
     <ClInclude Include="sources/core/math/OBB.h" />
     <ClInclude Include="sources/rendering/meshes/GpuInstancedModels.h" />

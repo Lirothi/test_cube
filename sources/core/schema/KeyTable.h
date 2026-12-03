@@ -57,7 +57,8 @@ struct Key
     bool clamped = false;
     bool atLeast = false;
     // Tolerant (Bool, Float): a value of another type is skipped as if absent -- DirectionalLightJson's Number / Flag
-    // -- instead of value()'s throw.
+    // -- instead of value()'s throw. Float3 (R22.c, its Vector): an array of three numbers or more, its first three
+    // all numbers, or nothing.
     bool tolerant = false;
     float lo = 0.0f;
     float hi = 0.0f;
@@ -183,6 +184,15 @@ void ReadKey(const Key<S>& k, const nlohmann::json& j, S& s)
     case Kind::Float3:
     {
         const auto it = j.find(k.key);
+        if (k.tolerant)
+        {
+            if (it != j.end() && it->is_array() && it->size() >= 3 && (*it)[0].is_number() && (*it)[1].is_number() &&
+                (*it)[2].is_number())
+            {
+                s.*k.float3Member = Math::float3((*it)[0].get<float>(), (*it)[1].get<float>(), (*it)[2].get<float>());
+            }
+            break;
+        }
         if (it != j.end() && it->is_array() && it->size() == 3)
         {
             const Math::float3 was = s.*k.float3Member;

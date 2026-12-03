@@ -32,6 +32,7 @@
 #include "app/scene/VolumetricCloudSettingsJson.h"
 #include "app/scene/DirectionalLightJson.h"
 #include "app/scene/TimeOfDaySettingsJson.h"
+#include "app/scene/WindJson.h" // R22.c: the wind's keys
 
 #pragma warning(pop)
 #include "app/levels/LevelMigration.h" // R9.5: the older formats, read in one place
@@ -544,19 +545,7 @@ void JsonLevel::LoadFromSource_(const LevelLoadContext& ctx)
         wind = vfx::WindState{};
         if (j.contains("wind") && j["wind"].is_object())
         {
-            const json& w = j["wind"];
-            wind.active = true;
-            wind.directionDeg = w.value("directionDeg", wind.directionDeg);
-            wind.strength = Saturate(w.value("strength", wind.strength));
-            wind.swayFrequency = std::max(0.0f, w.value("swayFrequency", wind.swayFrequency));
-            wind.foliageSwayMeters = std::max(0.0f, w.value("foliageSwayMeters", wind.foliageSwayMeters));
-            if (w.contains("gust") && w["gust"].is_object())
-            {
-                const json& g = w["gust"];
-                wind.gustAmplitude = std::max(0.0f, g.value("amplitude", wind.gustAmplitude));
-                wind.gustFrequencyHz = std::max(0.0f, g.value("frequencyHz", wind.gustFrequencyHz));
-                wind.gustSeed = g.value("seed", wind.gustSeed);
-            }
+            WindJson::ApplyOverrides(j["wind"], wind); // R22.c: the editor's table too (strict under the load's scope)
         }
     }
 

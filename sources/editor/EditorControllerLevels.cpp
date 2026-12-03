@@ -300,8 +300,8 @@ namespace editorcontroller
         return skybox;
     }
 
-    // The global wind entity. Defaults mirror vfx::WindState's authored fields (see ApplyWind in
-    // EnvironmentRuntime for the exact keys it reads) with a gentle breeze rather than dead calm, so
+    // The global wind entity. Defaults mirror vfx::WindState's authored fields (WindJson::Keys(), the
+    // keys the loader and EnvironmentRuntime's ApplyWind read) with a gentle breeze rather than dead calm, so
     // creating it from the menu produces something visibly moving instead of a no-op entity. The
     // "gust" sub-object must be present or ApplyWind leaves the gust fields at their previous values.
     EditorObject BuildSkyAtmosphereObject()
