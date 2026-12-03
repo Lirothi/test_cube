@@ -260,4 +260,39 @@ struct Table
         return nullptr;
     }
 };
+
+// Architecture plan R22.a: what a key's read clamps a value into -- the level key's one range, which a panel that draws
+// the key takes instead of constants of its own (the Environment Inspector's dragKey). Neither flag: no clamp.
+struct Range
+{
+    bool clamped = false; // [lo, hi]
+    bool atLeast = false; // [lo, +inf)
+    bool whole = false;   // an Int or UInt member: a whole number
+    bool unsignedValue = false;
+    float lo = 0.0f;
+    float hi = 0.0f;
+
+    float Clamp(float v) const { return clamped ? std::clamp(v, lo, hi) : (atLeast ? std::max(lo, v) : v); }
+};
+
+template <class S>
+Range RangeOf(const Key<S>& k)
+{
+    Range r;
+    r.clamped = k.clamped;
+    r.atLeast = k.atLeast;
+    r.whole = k.kind == Kind::Int || k.kind == Kind::UInt;
+    r.unsignedValue = k.kind == Kind::UInt;
+    r.lo = k.lo;
+    r.hi = k.hi;
+    return r;
+}
+
+// The table of the nested object a Section key names ("moon" in the time of day's), or null.
+template <class S>
+const Table<S>* SectionOf(const Table<S>& table, std::string_view key)
+{
+    const Key<S>* k = table.Find(key);
+    return k != nullptr && k->kind == Kind::Section ? k->section : nullptr;
+}
 } // namespace schema

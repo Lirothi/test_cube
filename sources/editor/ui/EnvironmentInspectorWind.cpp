@@ -18,6 +18,7 @@ void EnvironmentInspector::DrawWind()
         0.5f, -360.0f, 360.0f, "%.1f deg");
 
     float strength = JsonFloat(tgt(), "strength", wind.strength);
+    // range-ok: the wind's keys have no table: a strength, 0..1
     const bool strengthChanged = ImGui::SliderFloat("Strength", &strength, 0.0f, 1.0f);
     beginContinuousEdit(strengthChanged);
     if (strengthChanged) { tgt()["strength"] = strength; }
@@ -38,6 +39,7 @@ void EnvironmentInspector::DrawWind()
         {
             value = JsonFloat(*gustIt, key, def);
         }
+        // range-ok: the wind's gust keys have no table
         const bool changed = ImGui::DragFloat(label, &value, speed, lo, hi, fmt);
         beginContinuousEdit(changed);
         if (changed)
@@ -60,7 +62,9 @@ void EnvironmentInspector::DrawWind()
     // the shot, and a value baked into a level would freeze foliage someone else framed
     // deliberately. Off while End <= Start.
     ImGui::SeparatorText("Distance Fade");
+    // range-ok: a render knob's _game twin (vfx::g_windFadeStart): no settings row, no level key
     ImGui::DragFloat("Fade Start", &vfx::g_windFadeStart_game, 1.0f, 0.0f, 5000.0f, "%.0f m");
+    // range-ok: a render knob's _game twin (vfx::g_windFadeEnd): no settings row, no level key
     ImGui::DragFloat("Fade End", &vfx::g_windFadeEnd_game, 1.0f, 0.0f, 5000.0f, "%.0f m");
     if (!(vfx::g_windFadeEnd_game > vfx::g_windFadeStart_game))
     {
@@ -76,6 +80,7 @@ void EnvironmentInspector::DrawWind()
     static float s_windStepSeconds = 1.0f; // UI-only; the freeze itself is a global
     if (ImGui::Button("Step")) { vfx::g_windStep_game = s_windStepSeconds; }
     ImGui::SetNextItemWidth(120.0f);
+    // range-ok: this panel's own step for the Step button
     ImGui::DragFloat("Step size", &s_windStepSeconds, 0.01f, 0.001f, 10.0f, "%.3f s");
     ImGui::EndDisabled();
     ImGui::TextDisabled("Wind clock: %.3f s%s", wind.time,

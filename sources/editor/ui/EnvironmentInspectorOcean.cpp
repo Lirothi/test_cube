@@ -99,6 +99,8 @@ void EnvironmentInspector::DrawOcean()
             float maximum,
             const char* format = "%.3f")
         {
+            // range-ok: the ocean's render config (OceanRenderConfigJson) has no table of keys: the caller's
+            // span, the value clamped to it
             const bool changed = ImGui::DragFloat(
                 label, &value, speed, minimum, maximum, format);
             beginRenderContinuousEdit();
@@ -131,6 +133,8 @@ void EnvironmentInspector::DrawOcean()
             float maximum)
         {
             float values[4] = { value.x, value.y, value.z, value.w };
+            // range-ok: the ocean's render config (OceanRenderConfigJson) has no table of keys: the caller's
+            // span, the value clamped to it
             const bool changed = ImGui::DragFloat4(
                 label, values, speed, minimum, maximum, "%.3f");
             beginRenderContinuousEdit();
@@ -874,6 +878,7 @@ void EnvironmentInspector::DrawOcean()
 
         ImGui::SeparatorText("Simulation overrides");
         float windForce = JsonFloat(tgt(), "windForce", ocean->GetWindForce01());
+        // range-ok: the ocean's keys have no table: a force, 0..1
         const bool windForceChanged =
             ImGui::SliderFloat("Wind Force", &windForce, 0.0f, 1.0f);
         beginContinuousEdit(windForceChanged);
@@ -884,6 +889,7 @@ void EnvironmentInspector::DrawOcean()
             tgt(),
             "windDirectionDeg",
             ocean->GetLocalWindDirectionDegrees());
+        // range-ok: the ocean's keys have no table: an angle
         const bool windDirectionChanged = ImGui::DragFloat(
             "Wind Direction",
             &windDirection,
@@ -899,6 +905,7 @@ void EnvironmentInspector::DrawOcean()
             tgt(),
             "swellDirectionDeg",
             ocean->GetSwellDirectionDegrees());
+        // range-ok: the ocean's keys have no table: an angle
         const bool swellDirectionChanged = ImGui::DragFloat(
             "Swell Direction",
             &swellDirection,

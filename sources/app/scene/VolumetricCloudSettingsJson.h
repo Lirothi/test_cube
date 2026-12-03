@@ -62,7 +62,8 @@ inline const schema::Table<VolumetricCloudSettings>& Keys()
         schema::Field("msContribution", &S::msContribution).Clamp(0.0f, 1.0f),
         schema::Field("msOcclusion", &S::msOcclusion).Clamp(0.0f, 1.0f),
         schema::Field("msEccentricity", &S::msEccentricity).Clamp(0.0f, 1.0f),
-        schema::Field("msOctaves", &S::msOctaves).Clamp(0.0f, 2.0f),
+        // R22.a: the shader's room (kCloudMaxMsOctaves), the one bound of the key
+        schema::Field("msOctaves", &S::msOctaves).Clamp(0.0f, static_cast<float>(kCloudMaxMsOctaves)),
         schema::Field("skyLightBottomOcclusion", &S::skyLightBottomOcclusion).Clamp(0.0f, 1.0f),
         schema::Field("skyLightIntensity", &S::skyLightIntensity).Clamp(0.0f, 10.0f),
         schema::Field("diffuseLight", &S::diffuseLight).Clamp(0.0f, 10.0f),

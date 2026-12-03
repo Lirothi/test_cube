@@ -17,6 +17,8 @@
 
 void EnvironmentInspector::DrawCameraExposure()
 {
+    // R22.a: its clamps are the drags' ranges
+    const auto keys = useKeys(render::PhotographicSettingsJson::CameraKeys());
     // P1: dormant. Everything here round-trips through the level and reaches
     // Scene::SetCameraExposure, but nothing reads it yet -- the metering passes are P2.
     checkB("Enabled", "enabled", false);
@@ -84,6 +86,8 @@ void EnvironmentInspector::DrawCameraExposure()
                 float v[2] = { 0.0f, 0.0f };
                 pointOf(curveNow[i], v[0], v[1]);
                 ImGui::PushID(static_cast<int>(i));
+                // range-ok: a point of the exposure curve: its Custom read clamps the EV into [-16, 24] and
+                // the compensation into [-10, 10], as the write does
                 const bool changed = ImGui::DragFloat2("EV100 -> EV", v, 0.05f, -16.0f, 24.0f, "%.2f");
                 beginContinuousEdit(changed);
                 if (changed)
@@ -91,7 +95,8 @@ void EnvironmentInspector::DrawCameraExposure()
                     const auto live = tgt().find("exposureCurve");
                     if (live != tgt().end() && live->is_array() && i < live->size())
                     {
-                        (*live)[i] = nlohmann::json::array({ v[0], std::clamp(v[1], -10.0f, 10.0f) });
+                        (*live)[i] = nlohmann::json::array(
+                            { std::clamp(v[0], -16.0f, 24.0f), std::clamp(v[1], -10.0f, 10.0f) });
                     }
                 }
                 trackContinuousEdit(changed);
@@ -387,7 +392,7 @@ void EnvironmentInspector::DrawCameraExposure()
                   "bright sky does not lift the base of the water just under the horizon "
                   "(the dark band). 1 = a plain blur only, which bleeds across every "
                   "high-contrast edge -- what shipped before the grid.");
-    dragF("Local Blur Size %", "localBlurredKernelPercent", 50.0f, 0.5f, 0.0f, 100.0f, "%.1f %%");
+    dragKey("Local Blur Size %", "localBlurredKernelPercent", 50.0f, 0.5f, "%.1f %%");
     InspectorHelp("The width of that blur as a percent of the view (UE Blurred Luminance "
                   "Kernel Size Percent, default 50). Narrow makes the operator more local; "
                   "it also lets one tiny, very bright source -- the sun's disc -- lift the "
@@ -430,7 +435,7 @@ void EnvironmentInspector::DrawCameraExposure()
 
     // Time-of-day plan E2.
     ImGui::SeparatorText("Night vision");
-    dragF("Night Vision", "nightVision", 1.0f, 0.01f, 0.0f, 1.0f, "%.2f");
+    dragKey("Night Vision", "nightVision", 1.0f, 0.01f, "%.2f");
     InspectorHelp("The eye's rods taking over in the dark (the Purkinje shift): a cold cast falls "
                   "over the scene and its colours weaken -- why a moonlit night looks COLD although "
                   "moonlight is warmer than sunlight. How much follows the light by itself: none "
@@ -452,7 +457,7 @@ void EnvironmentInspector::DrawCameraExposure()
                       "luminance, so it never brightens or darkens. The default is the rods' "
                       "blue-cyan, mild: the cold LIGHT itself is the moon's (Time of Day > Moon > "
                       "Light Colour). White = no cast.");
-        dragF("Night Desaturation", "nightDesaturation", defaults.nightDesaturation, 0.01f, 0.0f, 1.0f, "%.2f");
+        dragKey("Night Desaturation", "nightDesaturation", defaults.nightDesaturation, 0.01f, "%.2f");
         InspectorHelp("How much colour the rods take at full night vision. 0 = the cold tint alone, "
                       "every hue kept (UDS's look: green palms stay green under blue light); 1 = "
                       "the rods' colourless grey, the physiology taken literally -- which renders a "
@@ -541,6 +546,8 @@ void EnvironmentInspector::DrawCameraExposure()
 
 void EnvironmentInspector::DrawColorPipeline()
 {
+    // R22.a: its clamps are the drags' ranges
+    const auto keys = useKeys(render::PhotographicSettingsJson::ColorPipelineKeys());
     // P3C. Same set the dev window exposes, so a look tuned live can be written into the
     // level here rather than only through the clipboard button.
     const std::string curve = jsonfield::Value(tgt(), "toneCurve", std::string("legacy"));
@@ -556,26 +563,26 @@ void EnvironmentInspector::DrawColorPipeline()
         trackContinuousEdit(changed);
     }
 
-    dragF("Vignette", "vignetteIntensity", 0.4f, 0.01f, 0.0f, 1.0f, "%.2f");
+    dragKey("Vignette", "vignetteIntensity", 0.4f, 0.01f, "%.2f");
     InspectorHelp("UE's natural vignette (VignetteIntensity, default 0.4): the cosine-fourth law, on the "
                   "scene and the bloom before the grade. At 0.4 the top edge's centre keeps 86 %, a corner 57 %. "
                   "0 = none.");
 
     ImGui::SeparatorText("Colour grade (applies to every curve)");
-    dragF("Grade Saturation", "gradeSaturation", 1.30f, 0.01f, 0.0f, 4.0f, "%.3f");
+    dragKey("Grade Saturation", "gradeSaturation", 1.30f, 0.01f, "%.3f");
     InspectorHelp("Chroma around luma, applied in linear BEFORE the curve -- the same place "
                   "Unreal bakes it into its LUT. 1 = unchanged, 0 = greyscale.");
-    dragF("Grade Contrast", "gradeContrast", 1.15f, 0.01f, 0.1f, 4.0f, "%.3f");
+    dragKey("Grade Contrast", "gradeContrast", 1.15f, 0.01f, "%.3f");
     InspectorHelp("Pivoted on middle grey (0.18), so raising it deepens shadows and lifts "
                   "highlights while midtones stay put. This is the control that STRETCHES "
                   "the histogram -- exposure can only slide it.");
-    dragF("Grade Gamma", "gradeGamma", 1.10f, 0.01f, 0.1f, 4.0f, "%.3f");
+    dragKey("Grade Gamma", "gradeGamma", 1.10f, 0.01f, "%.3f");
     InspectorHelp("Midtone weighting. Above 1 opens midtones without moving black or white "
                   "as much as gain would.");
-    dragF("Grade Gain", "gradeGain", 1.0f, 0.01f, 0.0f, 4.0f, "%.3f");
+    dragKey("Grade Gain", "gradeGain", 1.0f, 0.01f, "%.3f");
     InspectorHelp("Plain multiplier. Overlaps with exposure compensation -- prefer the "
                   "camera's compensation for overall brightness or the two will fight.");
-    dragF("Grade Offset", "gradeOffset", 0.0f, 0.001f, -1.0f, 1.0f, "%.4f");
+    dragKey("Grade Offset", "gradeOffset", 0.0f, 0.001f, "%.4f");
     InspectorHelp("Plain lift. Small positive values give the faded, milky-black film look; "
                   "negative crushes the black point.");
 
@@ -622,19 +629,19 @@ void EnvironmentInspector::DrawColorPipeline()
     if (curveIndex == 2)
     {
         ImGui::SeparatorText("Film curve (Unreal's controls)");
-        dragF("Film Slope", "filmSlope", 0.88f, 0.005f, 0.1f, 2.0f, "%.3f");
+        dragKey("Film Slope", "filmSlope", 0.88f, 0.005f, "%.3f");
         InspectorHelp("Steepness of the straight middle section, i.e. the curve's overall "
                       "contrast. Unreal's default is 0.88.");
-        dragF("Film Toe", "filmToe", 0.55f, 0.005f, 0.0f, 1.0f, "%.3f");
+        dragKey("Film Toe", "filmToe", 0.55f, 0.005f, "%.3f");
         InspectorHelp("How much the shadows roll off. Higher keeps shadow detail and lifts "
                       "the black end; lower crushes toward black sooner. Default 0.55.");
-        dragF("Film Shoulder", "filmShoulder", 0.26f, 0.005f, 0.0f, 1.0f, "%.3f");
+        dragKey("Film Shoulder", "filmShoulder", 0.26f, 0.005f, "%.3f");
         InspectorHelp("How much the highlights roll off. LOWER reaches white sooner, which "
                       "is the knob to use when the image reads short of the reference at "
                       "the top end. Default 0.26.");
-        dragF("Film Black Clip", "filmBlackClip", 0.0f, 0.005f, 0.0f, 1.0f, "%.3f");
+        dragKey("Film Black Clip", "filmBlackClip", 0.0f, 0.005f, "%.3f");
         InspectorHelp("How far below zero the toe may reach before clipping. Default 0.");
-        dragF("Film White Clip", "filmWhiteClip", 0.04f, 0.005f, 0.0f, 1.0f, "%.3f");
+        dragKey("Film White Clip", "filmWhiteClip", 0.04f, 0.005f, "%.3f");
         InspectorHelp("How far above one the shoulder may reach. Default 0.04.");
         if (ImGui::SmallButton("Unreal defaults"))
         {
@@ -650,22 +657,22 @@ void EnvironmentInspector::DrawColorPipeline()
                       "the ACES glow and red modifier, Expand Gamut, Blue Correction, and the grade after the "
                       "local exposure and the bloom, where UE's LUT sits. Off = the older linear-sRGB path "
                       "(paler blue skies than UE's at the same numbers).");
-        dragF("Expand Gamut", "expandGamut", 1.0f, 0.01f, 0.0f, 4.0f, "%.2f");
+        dragKey("Expand Gamut", "expandGamut", 1.0f, 0.01f, "%.2f");
         InspectorHelp("UE's ExpandGamut (default 1): bright saturated colour pushed toward a wider gamut. "
                       "UE colour pipeline only.");
-        dragF("Blue Correction", "blueCorrection", 0.6f, 0.01f, 0.0f, 1.0f, "%.2f");
+        dragKey("Blue Correction", "blueCorrection", 0.6f, 0.01f, "%.2f");
         InspectorHelp("UE's BlueCorrection (default 0.6): keeps bright saturated blues from shifting toward "
                       "purple. UE colour pipeline only.");
     }
     else if (curveIndex == 1)
     {
         ImGui::SeparatorText("AgX look");
-        dragF("AgX Slope", "agxSlope", 1.0f, 0.01f, 0.0f, 4.0f, "%.3f");
-        dragF("AgX Power", "agxPower", 1.0f, 0.01f, 0.1f, 4.0f, "%.3f");
+        dragKey("AgX Slope", "agxSlope", 1.0f, 0.01f, "%.3f");
+        dragKey("AgX Power", "agxPower", 1.0f, 0.01f, "%.3f");
         InspectorHelp("Contrast. NOTE it acts on the [0,1] log-encoded value, so raising it "
                       "DARKENS -- unlike the grade contrast above, which pivots on middle "
                       "grey. That is why the AgX 'punchy' look crushes the image.");
-        dragF("AgX Saturation", "agxSaturation", 1.0f, 0.01f, 0.0f, 4.0f, "%.3f");
+        dragKey("AgX Saturation", "agxSaturation", 1.0f, 0.01f, "%.3f");
         ImGui::PushID("agxLook");
         if (ImGui::SmallButton("Neutral"))
         {

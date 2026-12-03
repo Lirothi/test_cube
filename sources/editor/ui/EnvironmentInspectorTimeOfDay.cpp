@@ -12,11 +12,13 @@
 #include "editor/EditorContext.h"
 #include "imgui.h"
 #include "imgui_internal.h" // ImGui::MarkItemEdited
+#include "app/scene/TimeOfDaySettingsJson.h"
 
 // R10.3: the Inspector's time of day -- sun, moon, stars, lamps, the night (EnvironmentInspector.h).
 
 void EnvironmentInspector::DrawTimeOfDay()
 {
+    const auto keys = useKeys(TimeOfDaySettingsJson::Keys()); // R22.a: its clamps are the drags' ranges
     // Time-of-day plan T3: the level's light. The clock and the paths are the object's own
     // properties; the sun's light is the `sun` sub-object (the keys of the old Directional
     // Light, which a converted level carries over unchanged), the moon's the `moon` one.
@@ -52,14 +54,14 @@ void EnvironmentInspector::DrawTimeOfDay()
     const bool real = jsonfield::Value(tgt(), "realPositions", false);
     if (!real)
     {
-        dragF("Day Length (min)", "dayLengthMin", 30.0f, 0.1f, 0.01f, 10000.0f, "%.1f");
-        dragF("Night Length (min)", "nightLengthMin", 15.0f, 0.1f, 0.01f, 10000.0f, "%.1f");
+        dragKey("Day Length (min)", "dayLengthMin", 30.0f, 0.1f, "%.1f");
+        dragKey("Night Length (min)", "nightLengthMin", 15.0f, 0.1f, "%.1f");
         InspectorHelp("Real minutes from dawn to dusk and from dusk to dawn while animating "
                       "(Ultra Dynamic Sky's split: 30 and 15).");
     }
     else
     {
-        dragF("Time Scale", "timeScale", 60.0f, 1.0f, 0.0f, 1.0e6f, "%.0f",
+        dragKey("Time Scale", "timeScale", 60.0f, 1.0f, "%.0f",
               ImGuiSliderFlags_Logarithmic);
         InspectorHelp("Game seconds per real second while animating: 1 = real time, 60 = an hour "
                       "a minute, 1440 = a day a minute.");
@@ -74,15 +76,15 @@ void EnvironmentInspector::DrawTimeOfDay()
                   "the parallax and its real phase.");
     if (!real)
     {
-        dragF("Dawn (h)", "dawn", 6.0f, 0.01f, 0.0f, 24.0f, "%.2f");
-        dragF("Dusk (h)", "dusk", 18.0f, 0.01f, 0.0f, 24.0f, "%.2f");
+        dragKey("Dawn (h)", "dawn", 6.0f, 0.01f, "%.2f");
+        dragKey("Dusk (h)", "dusk", 18.0f, 0.01f, "%.2f");
         dragF("Path Yaw (deg)", "pathYawDeg", 180.0f, 0.5f, -360.0f, 360.0f, "%.1f");
         InspectorHelp("The azimuth the path leans toward: the noon sun stands there (180 = south). "
                       "It rises 90 degrees to the left of it and sets 90 degrees to the right.");
-        dragF("Path Tilt (deg)", "pathTiltDeg", 30.0f, 0.1f, -89.0f, 89.0f, "%.1f");
+        dragKey("Path Tilt (deg)", "pathTiltDeg", 30.0f, 0.1f, "%.1f");
         InspectorHelp("The path's tilt from the zenith: the noon sun stands 90 - tilt high.");
-        dragF("Height Offset", "heightOffset", 0.0f, 0.005f, -1.0f, 1.0f, "%.3f");
-        dragF("Extend Twilight", "extendTwilight", 0.0f, 0.01f, 0.0f, 1.0f, "%.2f");
+        dragKey("Height Offset", "heightOffset", 0.0f, 0.005f, "%.3f");
+        dragKey("Extend Twilight", "extendTwilight", 0.0f, 0.01f, "%.2f");
         InspectorHelp("Flattens the path near the horizon, so dawn and dusk last longer.");
     }
     else
@@ -99,9 +101,9 @@ void EnvironmentInspector::DrawTimeOfDay()
             tgt()["date"] = { std::clamp(date[0], 1, 9999), std::clamp(date[1], 1, 12), std::clamp(date[2], 1, 31) };
         }
         trackContinuousEdit(changed);
-        dragF("Latitude (deg)", "latitude", -16.5f, 0.05f, -90.0f, 90.0f, "%.2f");
-        dragF("Longitude (deg, +E)", "longitude", -151.75f, 0.05f, -180.0f, 180.0f, "%.2f");
-        dragF("UTC Offset (h)", "utcOffset", -10.0f, 0.25f, -14.0f, 14.0f, "%.2f");
+        dragKey("Latitude (deg)", "latitude", -16.5f, 0.05f, "%.2f");
+        dragKey("Longitude (deg, +E)", "longitude", -151.75f, 0.05f, "%.2f");
+        dragKey("UTC Offset (h)", "utcOffset", -10.0f, 0.25f, "%.2f");
     }
     dragF("North Yaw (deg)", "northYawDeg", 0.0f, 0.5f, -360.0f, 360.0f, "%.1f");
     InspectorHelp("Which world direction is north, turned clockwise seen from above; 0 = +Z.");
@@ -208,13 +210,13 @@ void EnvironmentInspector::DrawTimeOfDay()
     scrollAnchor();
     checkB("Moon", "enabled", true);
     InspectorHelp("Off, nobody lights the night: the scene is lit by the sky alone.");
-    dragF("Full Moon Illuminance (lux)", "illuminanceLux", 0.32f, 0.001f, 0.0f, 1000.0f, "%.3f",
+    dragKey("Full Moon Illuminance (lux)", "illuminanceLux", 0.32f, 0.001f, "%.3f",
           ImGuiSliderFlags_Logarithmic);
     InspectorHelp("A FULL moon outside the atmosphere at its mean distance: the sun's 127 klx times the "
                   "full moon's 14 magnitudes fainter = 0.32 lux (~0.27 on the ground with the moon "
                   "overhead). The phase law scales it down (a quarter moon is ~0.1 of full); Real "
                   "positions add the distance.");
-    dragF("New Moon Brightness", "newMoonBrightness", 0.0f, 0.001f, 0.0f, 1.0f, "%.3f");
+    dragKey("New Moon Brightness", "newMoonBrightness", 0.0f, 0.001f, "%.3f");
     InspectorHelp("The least the moon's LIGHT falls to with the phase, as a share of the full moon's. 0 = "
                   "physics: a new moon sheds nothing and the night is the airglow and the stars. Ultra "
                   "Dynamic Sky's New Moon Light Brightness is 0.015 -- its moonless night stays a dark blue "
@@ -241,12 +243,12 @@ void EnvironmentInspector::DrawTimeOfDay()
     InspectorHelp("The colour the drawn DISC is seen in (its light shafts grow out of it). Only "
                   "its hue counts (unit luminance: the disc stays as bright as its light). White, as Ultra "
                   "Dynamic Sky draws its moon; a touch of blue reads silver against the night.");
-    dragF("Glow", "glow", 0.02f, 0.001f, 0.0f, 2.0f, "%.3f");
+    dragKey("Glow", "glow", 0.02f, 0.001f, "%.3f");
     InspectorHelp("A soft glow round the disc, as Ultra Dynamic Sky draws one (its Moon Glow): the peak, as a "
                   "fraction of the full moon's mean brightness, fading to nothing at the radius below; it "
                   "follows the phase. The real moon's is the aureole of the haze in front of it. The light "
                   "shafts seed on it -- without it they drew the whole halo themselves. 0 = none.");
-    dragF("Glow Radius (deg)", "glowRadiusDeg", 11.6f, 0.1f, 0.1f, 90.0f, "%.1f");
+    dragKey("Glow Radius (deg)", "glowRadiusDeg", 11.6f, 0.1f, "%.1f");
     InspectorHelp("How far the glow reaches from the moon's centre (UDS 11.6).");
     {
         const TimeOfDaySettings defaults{};
@@ -263,26 +265,26 @@ void EnvironmentInspector::DrawTimeOfDay()
                   "moon lights its atmosphere). Only its hue counts (used at unit luminance; the lux stay "
                   "physical). The default is UDS's Moon Light Colour. White = the physical moonlight, "
                   "which reads warm on a beige beach.");
-    dragF("Light Source Angle (deg)", "lightSourceAngle", 0.52f, 0.005f, 0.0f, 20.0f, "%.3f");
+    dragKey("Light Source Angle (deg)", "lightSourceAngle", 0.52f, 0.005f, "%.3f");
     InspectorHelp("The moon's angular DIAMETER: the drawn disc and the light's size (the specular "
                   "floor, the soft shadow). 0.52 is the real moon's mean.");
-    dragF("Light Source Soft Angle (deg)", "lightSourceSoftAngle", 0.0f, 0.005f, 0.0f, 10.0f, "%.3f");
+    dragKey("Light Source Soft Angle (deg)", "lightSourceSoftAngle", 0.0f, 0.005f, "%.3f");
     InspectorHelp("UE LightSourceSoftAngle of the moon light (Ultra Dynamic Sky's moon 0.285): softens "
                   "the edge of its glint on glossy surfaces, the energy kept. 0 = Unreal's default.");
-    dragF("Disc Adaptation", "discAdaptation", 1.0f, 0.01f, 0.0f, 1.0f, "%.2f");
+    dragKey("Disc Adaptation", "discAdaptation", 1.0f, 0.01f, "%.2f");
     InspectorHelp("How the drawn disc is seen. 1 = by the eye, which adapts to it: brought into the "
                   "display's range, its maria and relief visible, its edge and terminator smooth. 0 = "
                   "by a camera under the night's exposure: ten thousand times the white, clipped flat "
                   "and hard-edged. Only the disc -- the light it sheds is physical either way.");
-    dragF("Shaft Bloom Scale", "lightShaftBloomScale", 1.0f, 0.01f, 0.0f, 10.0f, "%.2f");
+    dragKey("Shaft Bloom Scale", "lightShaftBloomScale", 1.0f, 0.01f, "%.2f");
     InspectorHelp("The moon's light shafts, which take over once the sun's are gone and the moon lights the "
                   "ground: their strength (Unreal BloomScale on the moon's light). 0 = none. The length, "
                   "smoothing and depth range are the Sun's; Sun > Light Shafts switches both.");
-    dragF("Shaft Bloom Threshold", "lightShaftBloomThreshold", 0.008f, 0.001f, 0.0f, 50.0f, "%.3f");
+    dragKey("Shaft Bloom Threshold", "lightShaftBloomThreshold", 0.008f, 0.001f, "%.3f");
     InspectorHelp("Only pixels brighter than this seed them, on the exposed scale: just above the moonlit "
                   "sky, so the disc AND its glow seed (as Ultra Dynamic Sky's 0.15 does on its ~10x "
                   "brighter night). A brighter night exposure may want it higher -- or the whole sky seeds.");
-    dragF("Shaft Max Brightness", "lightShaftBloomMaxBrightness", 0.03f, 0.001f, 0.0f, 1000.0f, "%.3f");
+    dragKey("Shaft Max Brightness", "lightShaftBloomMaxBrightness", 0.03f, 0.001f, "%.3f");
     InspectorHelp("Caps one pixel's part -- at the glow's level next to the disc, as UDS's 0.15 is at its "
                   "glow's: the seed is wide and flat, a soft halo and long soft rays. High (100) = the "
                   "disc alone seeds and the blur draws its copies.");
@@ -299,12 +301,12 @@ void EnvironmentInspector::DrawTimeOfDay()
     InspectorHelp("The moon's shafts are its light scattered by the air, so they come in the Light "
                   "Colour above; this multiplies that, in place of the sun's Bloom Tint (Unreal's "
                   "BloomTint on the moon's light; Ultra Dynamic Sky's Moon Light Shaft Bloom Tint).");
-    dragF("Glint Phase Falloff", "glintPhaseFalloff", 0.5f, 0.01f, 0.0f, 1.0f, "%.2f");
+    dragKey("Glint Phase Falloff", "glintPhaseFalloff", 0.5f, 0.01f, "%.2f");
     InspectorHelp("The moon's glints on the water, faded again by its phase: 0 = physics (the path follows "
                   "the moon's light alone -- a crescent's only ~3 stops dimmer on screen, the night's "
                   "exposure rising), 1 = faded once more by the phase law. 0.5: the full moon's path as "
                   "it is, a quarter's 1.7 stops down, a thin crescent's 3.3.");
-    dragF("Earthshine", "earthshine", 1.0f, 0.05f, 0.0f, 100.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+    dragKey("Earthshine", "earthshine", 1.0f, 0.05f, "%.2f", ImGuiSliderFlags_Logarithmic);
     InspectorHelp("The ashen light on the moon's dark side -- sunlight reflected by the Earth. 1 = the "
                   "physical estimate (about 1/8000 of the full disc at new moon, fading as the Earth's "
                   "own phase wanes toward full moon). Seen on a thin crescent.");
@@ -318,7 +320,7 @@ void EnvironmentInspector::DrawTimeOfDay()
         checkB("Phase Advances", "phaseAuto", true);
         InspectorHelp("While the clock runs, the phase advances one cycle per 29.53 days.");
         dragF("Moon Path Yaw (deg)", "pathYawDeg", 180.0f, 0.5f, -360.0f, 360.0f, "%.1f");
-        dragF("Moon Path Tilt (deg)", "pathTiltDeg", 35.0f, 0.1f, -89.0f, 89.0f, "%.1f");
+        dragKey("Moon Path Tilt (deg)", "pathTiltDeg", 35.0f, 0.1f, "%.1f");
         dragF("Orbit Offset (deg)", "orbitOffsetDeg", 0.0f, 0.5f, -360.0f, 360.0f, "%.1f");
         InspectorHelp("Turns the moon along its circle away from opposite the sun.");
     }
@@ -336,7 +338,7 @@ void EnvironmentInspector::DrawTimeOfDay()
                       "procedural, physical by default (a moonless sky far from any town). Drawn in "
                       "the sky, in its picture the water and the probes see, and in the clouds' light "
                       "from below; not while the sun stands above 10 degrees, where none of it can show.");
-        dragF("Airglow (cd/m2)", "airglowZenith", defaults.airglowZenith, 1.0e-6f, 0.0f, 1.0f, "%.6f",
+        dragKey("Airglow (cd/m2)", "airglowZenith", defaults.airglowZenith, 1.0e-6f, "%.6f",
               ImGuiSliderFlags_Logarithmic);
         InspectorHelp("The night sky's own glow at the zenith: airglow and zodiacal light, ~1.2e-4 cd/m2 "
                       "at a dark site. Brighter toward the horizon (a layer 90 km up seen edge-on, x6) "
@@ -349,14 +351,14 @@ void EnvironmentInspector::DrawTimeOfDay()
         if (changed) { tgt()["airglowColor"] = { av[0], av[1], av[2] }; }
         trackContinuousEdit(changed);
         InspectorHelp("Its hue only (used at unit luminance); the oxygen line makes it faintly green.");
-        dragF("Stars", "stars", defaults.starsBrightness, 0.01f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+        dragKey("Stars", "stars", defaults.starsBrightness, 0.01f, "%.2f", ImGuiSliderFlags_Logarithmic);
         InspectorHelp("A multiplier on the stars: 1 = the real sky's counts and brightness (~4500 brighter "
                       "than magnitude 6, down to ~9.7). Each a point of exactly its light, so they do not "
                       "grow with the resolution or flicker under DLSS.");
-        dragF("Milky Way", "milkyWay", defaults.milkyWayBrightness, 0.01f, 0.0f, 1000.0f, "%.2f", ImGuiSliderFlags_Logarithmic);
+        dragKey("Milky Way", "milkyWay", defaults.milkyWayBrightness, 0.01f, "%.2f", ImGuiSliderFlags_Logarithmic);
         InspectorHelp("A multiplier on the galaxy's band (1 = physical: about the airglow's brightness, "
                       "which is why it shows only far from towns and to an adapted eye).");
-        dragF("Twinkle", "twinkle", defaults.starTwinkle, 0.01f, 0.0f, 1.0f, "%.2f");
+        dragKey("Twinkle", "twinkle", defaults.starTwinkle, 0.01f, "%.2f");
         InspectorHelp("Scintillation, 0..1, stronger toward the horizon. On the scene's wind clock: "
                       "--wind-freeze stills it.");
         if (!real)
@@ -367,7 +369,7 @@ void EnvironmentInspector::DrawTimeOfDay()
                           "date and longitude). 18 = a southern winter's night, the galaxy's core high.");
             // The section's own latitude (Real mode's field), the only thing Simple mode reads it for.
             groupKey.clear();
-            dragF("Latitude (deg)", "latitude", -16.5f, 0.05f, -90.0f, 90.0f, "%.2f");
+            dragKey("Latitude (deg)", "latitude", -16.5f, 0.05f, "%.2f");
             InspectorHelp("How high the celestial pole stands -- the stars turn about it. Real positions "
                           "use it for the sun and the moon as well.");
             groupKey = "nightSky";
@@ -382,8 +384,8 @@ void EnvironmentInspector::DrawTimeOfDay()
     scrollAnchor();
     {
         const TimeOfDaySettings defaults{};
-        dragF("Sun Leaves Sky From (deg)", "sunSkyStartDeg", defaults.sunSkyStartDeg, 0.05f, -90.0f, 90.0f, "%.2f");
-        dragF("Sun Fully In Sky At (deg)", "sunSkyFullDeg", defaults.sunSkyFullDeg, 0.05f, -90.0f, 90.0f, "%.2f");
+        dragKey("Sun Leaves Sky From (deg)", "sunSkyStartDeg", defaults.sunSkyStartDeg, 0.05f, "%.2f");
+        dragKey("Sun Fully In Sky At (deg)", "sunSkyFullDeg", defaults.sunSkyFullDeg, 0.05f, "%.2f");
         InspectorHelp("The sun's light INTO THE SKY -- the glow of the twilight, the haze, the ambient the "
                       "sky sheds, the clouds -- is 0 with the sun at or below the first elevation and full "
                       "from the second, linear between. Ultra Dynamic Sky's: -9.03 and -6.49. Physics keeps "
@@ -393,6 +395,7 @@ void EnvironmentInspector::DrawTimeOfDay()
         const Math::float3 rt = JsonFloat3(tgt(), "rayleighNightTint",
             Math::float3(defaults.rayleighNightTint[0], defaults.rayleighNightTint[1], defaults.rayleighNightTint[2]));
         float rv[3] = { rt.x, rt.y, rt.z };
+        // range-ok: a tint: its Custom read (detail::Tint) clamps each channel into [0, 10], this span
         const bool changed = ImGui::DragFloat3("Night Rayleigh Tint", rv, 0.005f, 0.0f, 10.0f, "%.3f");
         beginContinuousEdit(changed);
         if (changed) { tgt()["rayleighNightTint"] = { rv[0], rv[1], rv[2] }; }
@@ -401,13 +404,15 @@ void EnvironmentInspector::DrawTimeOfDay()
                       "UDS's night Rayleigh colour against its day one (1.43, 0.85, 0.61) -- less blue "
                       "scattered, a paler moonlit sky and a less purple twilight. The sun's own reddening "
                       "follows, as in UDS. (1, 1, 1) = none. A multiplier, not a colour: it may exceed 1.");
-        dragF("Day Rayleigh From (deg)", "rayleighDayStartDeg", defaults.rayleighDayStartDeg, 0.05f, -90.0f, 90.0f, "%.2f");
-        dragF("Day Rayleigh Full At (deg)", "rayleighDayFullDeg", defaults.rayleighDayFullDeg, 0.05f, -90.0f, 90.0f, "%.2f");
+        dragKey("Day Rayleigh From (deg)", "rayleighDayStartDeg", defaults.rayleighDayStartDeg, 0.05f, "%.2f");
+        dragKey("Day Rayleigh Full At (deg)", "rayleighDayFullDeg", defaults.rayleighDayFullDeg, 0.05f, "%.2f");
         InspectorHelp("Where the night tint gives way to the authored Rayleigh: from the first sun elevation, "
                       "gone by the second, easing out (UDS's blend: -2.07 to 3.68).");
         const auto tint3 = [&](const char* label, const char* key, const float* fallback) {
             const Math::float3 v = JsonFloat3(tgt(), key, Math::float3(fallback[0], fallback[1], fallback[2]));
             float ov[3] = { v.x, v.y, v.z };
+            // range-ok: the two ozone tints: their Custom read (detail::Tint) clamps each channel into
+            // [0, 20], this span
             const bool edited = ImGui::DragFloat3(label, ov, 0.01f, 0.0f, 20.0f, "%.2f");
             beginContinuousEdit(edited);
             if (edited) { tgt()[key] = { ov[0], ov[1], ov[2] }; }
@@ -415,14 +420,14 @@ void EnvironmentInspector::DrawTimeOfDay()
         };
         tint3("Night Ozone Tint", "ozoneNightTint", defaults.ozoneNightTint);
         tint3("Sunrise Ozone Tint", "ozoneSunriseTint", defaults.ozoneSunriseTint);
-        dragF("Ozone Blend (deg)", "ozoneBlendDeg", defaults.ozoneBlendDeg, 0.01f, 0.001f, 90.0f, "%.2f");
+        dragKey("Ozone Blend (deg)", "ozoneBlendDeg", defaults.ozoneBlendDeg, 0.01f, "%.2f");
         InspectorHelp("The atmosphere's ozone, per channel, times the night tint with the sun at or below minus "
                       "this many degrees, the sunrise tint at 0, the level's own ozone from plus this up. "
                       "Earth's ozone absorbs green most, so a twilight sky -- lit by light that crossed the "
                       "ozone layer edge-on -- comes out magenta; UDS's absorbs red as hard and its twilight "
                       "is blue. UDS's values: x(6.15, 1.81, 1.43) at night, x(4.62, 1.56, 4.03) at sunrise, "
                       "1.95 degrees. (1, 1, 1) twice = none.");
-        dragF("Night Aerosol", "mieNightScale", defaults.mieNightScale, 0.005f, 0.0f, 10.0f, "%.3f");
+        dragKey("Night Aerosol", "mieNightScale", defaults.mieNightScale, 0.005f, "%.3f");
         InspectorHelp("The atmosphere's aerosol (its Mie scattering, Sky Atmosphere > Mie Scale) times this at "
                       "night -- none with the sun above -6 degrees, all of it from -12. The glow round a low "
                       "moon is that aerosol's aureole: what a camera sees under a dark sky, not what an eye at a "
@@ -443,7 +448,7 @@ void EnvironmentInspector::DrawTimeOfDay()
                                     uds.glow[0], uds.glow[1], uds.glow[2]);
             }
         }
-        dragF("Light Hand-over (deg)", "lightHandOverDeg", defaults.lightHandOverDeg, 0.05f, 0.0f, 20.0f, "%.2f");
+        dragKey("Light Hand-over (deg)", "lightHandOverDeg", defaults.lightHandOverDeg, 0.05f, "%.2f");
         InspectorHelp("When the light passes between the moon and the sun (the sun's disc wholly under the "
                       "horizon), the body that has it fades out over this many degrees of the sun's height "
                       "before, and the one taking it fades in over as many after -- one light at a time, "
@@ -459,23 +464,23 @@ void EnvironmentInspector::DrawTimeOfDay()
     scrollAnchor();
     {
         const TimeOfDaySettings defaults{};
-        dragF("Switch At Sun (deg)", "sunElevationDeg", defaults.lampSunElevationDeg, 0.05f, -90.0f, 90.0f, "%.2f");
+        dragKey("Switch At Sun (deg)", "sunElevationDeg", defaults.lampSunElevationDeg, 0.05f, "%.2f");
         InspectorHelp("The lamps marked On At: night (lights, and meshes that glow) come on when the sun's centre "
                       "goes under this elevation and go out when it comes back over it. 0 = sunset and "
                       "sunrise, the moment Ultra Dynamic Sky fires its Sunset / Sunrise events; -3 = a little "
                       "into the dusk, as a street's light sensors do.");
-        dragF("Random Delay (s)", "randomDelaySec", defaults.lampRandomDelaySec, 0.01f, 0.0f, 600.0f, "%.2f");
+        dragKey("Random Delay (s)", "randomDelaySec", defaults.lampRandomDelaySec, 0.01f, "%.2f");
         InspectorHelp("Each lamp switches up to this many seconds after the sun crosses -- a smooth noise of where "
                       "it stands, so a street's lamps come on one by one while a light and the glowing bulb "
                       "beside it come on together. UDS's Random Delay: 1. 0 = all at once.");
-        dragF("Turn On (s)", "turnOnSec", defaults.lampTurnOnSec, 0.01f, 0.0f, 600.0f, "%.2f");
-        dragF("Turn On Flicker", "turnOnFlicker", defaults.lampTurnOnFlicker, 0.01f, 0.0f, 1.0f, "%.2f");
-        dragF("Turn On Exponent", "turnOnExponent", defaults.lampTurnOnExponent, 0.01f, 0.01f, 10.0f, "%.2f");
+        dragKey("Turn On (s)", "turnOnSec", defaults.lampTurnOnSec, 0.01f, "%.2f");
+        dragKey("Turn On Flicker", "turnOnFlicker", defaults.lampTurnOnFlicker, 0.01f, "%.2f");
+        dragKey("Turn On Exponent", "turnOnExponent", defaults.lampTurnOnExponent, 0.01f, "%.2f");
         InspectorHelp("How a lamp comes on: over Turn On seconds, its brightness along t^Exponent, flickering by "
                       "up to Flicker while it warms (UDS's Light Day/Night Toggle: 1.5 s, 0.6, 0.2). It goes "
                       "out at once. A clock set by hand -- the time slider, setTime -- switches every lamp at "
                       "once.");
-        dragF("Day Brightness", "dayBrightness", defaults.lampDayBrightness, 1.0f, 0.0f, 100000.0f, "%.0f",
+        dragKey("Day Brightness", "dayBrightness", defaults.lampDayBrightness, 1.0f, "%.0f",
               ImGuiSliderFlags_Logarithmic);
         InspectorHelp("A manual multiplier on the ALWAYS-ON lamps (no On At) by day, as Night Brightness is the "
                       "night's -- by night they take Night Brightness like the night lamps. 1 = physics: a lamp "
@@ -735,9 +740,9 @@ void EnvironmentInspector::DrawTimeOfDay()
                                     nowMinutes % 60, eNow, dNow);
             }
         }
-        dragF("Day Density x", "dayDensity", defaults.fogDayDensity, 0.005f, 0.0f, 100.0f, "%.3f");
-        dragF("Dusk Density x", "duskDensity", defaults.fogDuskDensity, 0.005f, 0.0f, 100.0f, "%.3f");
-        dragF("Night Density x", "nightDensity", defaults.fogNightDensity, 0.005f, 0.0f, 100.0f, "%.3f");
+        dragKey("Day Density x", "dayDensity", defaults.fogDayDensity, 0.005f, "%.3f");
+        dragKey("Dusk Density x", "duskDensity", defaults.fogDuskDensity, 0.005f, "%.3f");
+        dragKey("Night Density x", "nightDensity", defaults.fogNightDensity, 0.005f, "%.3f");
         InspectorHelp("Multipliers on the height fog's Density (Exponential Height Fog), by the sun's height: Day "
                       "with the sun at Day Full and over, Dusk at Dusk, Night at Night Full and under, smoothly "
                       "between; dawn mirrors dusk. Ultra Dynamic Sky's Fog Density Daytime / Nighttime "
@@ -745,9 +750,9 @@ void EnvironmentInspector::DrawTimeOfDay()
                       "~0.0005); the evening's damp air is the sunset haze. Author Density for the dusk and take "
                       "the day down -- e.g. 0.15. The sunset glow itself is the fog's Sun Scatter and the "
                       "volume's Phase G, not this. All 1 = the level's density at every hour.");
-        dragF("Day Full At (deg)", "dayFullDeg", defaults.fogDayFullDeg, 0.1f, -90.0f, 90.0f, "%.1f");
-        dragF("Dusk At (deg)", "duskDeg", defaults.fogDuskDeg, 0.1f, -90.0f, 90.0f, "%.1f");
-        dragF("Night Full At (deg)", "nightFullDeg", defaults.fogNightFullDeg, 0.1f, -90.0f, 90.0f, "%.1f");
+        dragKey("Day Full At (deg)", "dayFullDeg", defaults.fogDayFullDeg, 0.1f, "%.1f");
+        dragKey("Dusk At (deg)", "duskDeg", defaults.fogDuskDeg, 0.1f, "%.1f");
+        dragKey("Night Full At (deg)", "nightFullDeg", defaults.fogNightFullDeg, 0.1f, "%.1f");
         checkB("Ultra Dynamic Sky fog colour", "udsColor", defaults.fogUdsColor);
         InspectorHelp("The fog's COLOUR by the sun's height, as Ultra Dynamic Sky animates it (read off its actor in "
                       "UE every 3 minutes of its day): the sky's light in the fog (Sky Atmosphere > Height Fog "
@@ -768,7 +773,7 @@ void EnvironmentInspector::DrawTimeOfDay()
 
     groupKey.clear();
     ImGui::SeparatorText("Night");
-    dragF("Night Brightness", "nightBrightness", 1.0f, 0.01f, 0.0f, 100000.0f, "%.2f",
+    dragKey("Night Brightness", "nightBrightness", 1.0f, 0.01f, "%.2f",
           ImGuiSliderFlags_Logarithmic);
     InspectorHelp("A manual multiplier on the night's light: the moon's, the night sky's (airglow, "
                   "stars, the Milky Way) and the night lamps' (lights and glows set On At: night), so a "
@@ -776,17 +781,17 @@ void EnvironmentInspector::DrawTimeOfDay()
                   "Sky's moon is 1/33 of its sun -- about 11400 here -- and that is what makes its dawn a "
                   "moonlit blue sky until the sun is nearly up; pair it with an exposure curve that keeps "
                   "the night darker than the day (Camera Exposure > Compensation curve).");
-    dragF("Day Sky Brightness", "daySkyBrightness", 1.0f, 0.01f, 0.0f, 10.0f, "%.2f");
+    dragKey("Day Sky Brightness", "daySkyBrightness", 1.0f, 0.01f, "%.2f");
     InspectorHelp("A manual multiplier on the sky BY DAY: the sky, its haze on distant things, its "
                   "reflections and the light it sheds, together (the sky's luminance scale). It comes in "
                   "with the day sky -- Twilight > Day Rayleigh From / Full At -- so the night and the "
                   "moonlit dawn keep their darkness. 1 = as the atmosphere gives it.");
-    dragF("Night Exposure (stops)", "nightExposureEv", 0.0f, 0.05f, -10.0f, 10.0f, "%+.2f");
+    dragKey("Night Exposure (stops)", "nightExposureEv", 0.0f, 0.05f, "%+.2f");
     InspectorHelp("The night darker or lighter: stops added to the camera's exposure at night -- none "
                   "with the sun above -6 degrees, all of it from -12, smooth between. Only the picture: "
                   "the light, the meter, the exposure curve and the night vision stay as they are. "
                   "Negative darkens; 0 = none.");
-    dragF("Night Camera EV100", "nightCameraEv100", 0.0f, 0.05f, -20.0f, 30.0f, "%.2f");
+    dragKey("Night Camera EV100", "nightCameraEv100", 0.0f, 0.05f, "%.2f");
     InspectorHelp("The steady night: the camera held near this EV100 at night (by the same night share), "
                   "so dim candles stay dim instead of being exposed back up. It is the camera for the full "
                   "moon 45 degrees up with Night Exposure and the compensation at 0 (both move it in full). "
@@ -794,22 +799,22 @@ void EnvironmentInspector::DrawTimeOfDay()
                   "Compensation curve says at that night's physical EV (its points under 0: -3.3 is the full "
                   "moon at 45 degrees, -6.9 a quarter moon 22 degrees up, -11 no moon). Taken from the sky, not "
                   "the meter: a lamp or a turn of the view does not move it. 0 = off, the auto exposure as before.");
-    dragF("Night Camera Follow", "nightCameraFollow", 0.2f, 0.01f, 0.0f, 1.0f, "%.2f");
+    dragKey("Night Camera Follow", "nightCameraFollow", 0.2f, 0.01f, "%.2f");
     InspectorHelp("How much of the auto exposure's departure from the Night Camera EV100 the camera "
                   "still follows: 0 = held exactly, 1 = the auto exposure. The eye's own adaptation "
                   "(the meter, night vision) is not touched.");
-    dragF("Night Camera Open Sky From", "nightCameraOpenFrom", 0.15f, 0.005f, 0.0f, 1.0f, "%.3f");
-    dragF("Night Camera Open Sky Full", "nightCameraOpenFull", 0.35f, 0.005f, 0.0f, 1.0f, "%.3f");
+    dragKey("Night Camera Open Sky From", "nightCameraOpenFrom", 0.15f, 0.005f, "%.3f");
+    dragKey("Night Camera Open Sky Full", "nightCameraOpenFull", 0.35f, 0.005f, "%.3f");
     InspectorHelp("Night Exposure and the steady Night Camera are the OPEN night's: they come in by how "
                   "much open sky the frame sees (the sky itself 1, a surface its RT sky visibility), "
                   "none below From, whole from Full, followed at the exposure's adaptation speeds. Full "
                   "at or below From = always whole. get_readouts' openSky / openNight.");
-    dragF("Night Camera Indoor Lift (stops)", "nightCameraIndoorLift", 5.0f, 0.05f, 0.0f, 30.0f, "%.2f");
+    dragKey("Night Camera Indoor Lift (stops)", "nightCameraIndoorLift", 5.0f, 0.05f, "%.2f");
     InspectorHelp("A closed frame at night follows the auto exposure as by day, but opens at most this "
                   "many stops past the Night Camera EV100: a candle-lit room is exposed for its candles, "
                   "an unlit one stays dark. 0 = never brighter than the open night.");
     ImGui::SeparatorText("Cost");
-    dragF("Light Update Threshold (deg)", "lightUpdateThresholdDeg", 0.05f, 0.005f, 0.0f, 5.0f, "%.3f");
+    dragKey("Light Update Threshold (deg)", "lightUpdateThresholdDeg", 0.05f, 0.005f, "%.3f");
     InspectorHelp("While the clock runs, the scene light (and with it every shadow) turns only once "
                   "the body has moved this far; the sky follows exactly. 0.05 degrees is 12 s of a "
                   "real sun.");

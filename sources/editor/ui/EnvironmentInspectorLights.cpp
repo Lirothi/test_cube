@@ -86,6 +86,7 @@ void EnvironmentInspector::DrawPointLight()
             float def, float speed, float lo, float hi)
         {
             float value = JsonFloat(tgt()["flicker"], key, def);
+            // range-ok: a light's flicker: a light's keys have no table
             const bool changed = ImGui::DragFloat(label, &value, speed, lo, hi);
             beginContinuousEdit(changed);
             if (changed) { tgt()["flicker"][key] = value; }
@@ -95,6 +96,7 @@ void EnvironmentInspector::DrawPointLight()
         dragFlicker("Frequency (Hz)", "frequencyHz", 7.0f, 0.1f, 0.0f, 60.0f);
 
         int seed = jsonfield::Value(tgt()["flicker"], "seed", 3);
+        // range-ok: a light's flicker seed: a light's keys have no table
         const bool seedChanged = ImGui::DragInt("Seed", &seed, 1.0f, 0, 1000000);
         beginContinuousEdit(seedChanged);
         if (seedChanged) { tgt()["flicker"]["seed"] = std::max(seed, 0); }

@@ -1,10 +1,14 @@
 #pragma once
 #if WITH_EDITOR
 
+#include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "core/math/Math.h"
+#include "core/schema/KeyTable.h"             // R22.a: a section's keys and the ranges their reads clamp to
 #include "editor/scene/EditorSceneDocument.h" // EditorObject, EditorObjectId, nlohmann::json
 #include "imgui.h"                            // ImGuiSliderFlags
 
@@ -50,8 +54,51 @@ private:
     void beginContinuousEdit(bool changed);
     void trackContinuousEdit(bool changed);
     void colorEdit();
+    // The widget's own span lo..hi: for a key its section's table does not clamp on both sides. What it writes is
+    // inside the key's clamp all the same (a typed value past it lands on it, as the level's read would put it).
     void dragF(const char* label, const char* key, float def, float speed, float lo, float hi,
         const char* fmt = "%.3f", ImGuiSliderFlags flags = 0);
+    // R22.a: a key its section's table clamps (schema::Field(...).Clamp(lo, hi)): the drag spans that clamp, the one
+    // range of the level key (tools/check_ranges.py). A key with no such clamp draws a line saying so (an Error, once).
+    // dragKeyInt: an Int / UInt key, written as its type.
+    void dragKey(const char* label, const char* key, float def, float speed, const char* fmt = "%.3f",
+        ImGuiSliderFlags flags = 0);
+    void dragKeyInt(const char* label, const char* key, int def, float speed = 1.0f, bool slider = false);
+    // The clamp of `key` in the table useKeys named, in the nested section groupKey names (the time of day's "moon")
+    // when groupKey is not where the table was named; none outside a section with a table.
+    std::optional<schema::Range> keyRange(const char* key) const;
+    // A Draw function of a section with a table of level keys names it first: `const auto keys = useKeys(X::Keys());`
+    // -- for that function's body (the scope puts back what was there).
+    using KeyRanges = std::function<std::optional<schema::Range>(std::string_view group, std::string_view key)>;
+    class KeysScope
+    {
+    public:
+        KeysScope(EnvironmentInspector& self, KeyRanges previous, std::string previousBase)
+            : self_(self), previous_(std::move(previous)), previousBase_(std::move(previousBase)) {}
+        KeysScope(const KeysScope&) = delete;
+        KeysScope& operator=(const KeysScope&) = delete;
+        ~KeysScope()
+        {
+            self_.keyRanges = std::move(previous_);
+            self_.keysBase = std::move(previousBase_);
+        }
+
+    private:
+        EnvironmentInspector& self_;
+        KeyRanges previous_;
+        std::string previousBase_;
+    };
+    template <class S>
+    [[nodiscard]] KeysScope useKeys(const schema::Table<S>& table)
+    {
+        KeyRanges lookup = [&table](std::string_view group, std::string_view key) -> std::optional<schema::Range> {
+            const schema::Table<S>* section = group.empty() ? &table : schema::SectionOf(table, group);
+            const schema::Key<S>* k = section != nullptr ? section->Find(key) : nullptr;
+            if (k == nullptr) { return std::nullopt; }
+            return schema::RangeOf(*k);
+        };
+        return KeysScope(*this, std::exchange(keyRanges, std::move(lookup)), std::exchange(keysBase, groupKey));
+    }
     void dragF3(const char* label, const char* key, const Math::float3& def, float speed);
     void checkB(const char* label, const char* key, bool def);
     void onAtCombo();
@@ -99,6 +146,9 @@ private:
     std::string groupKey;
     nlohmann::json missingGroup = nlohmann::json::object();
     std::string historyLabel; // the undo entry's name, by the object's type
+    // R22.a: the section's table of keys (useKeys) and the groupKey it was named under.
+    KeyRanges keyRanges;
+    std::string keysBase;
 };
 
 #endif // WITH_EDITOR

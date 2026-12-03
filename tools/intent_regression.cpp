@@ -1646,6 +1646,43 @@ void TestMcpDrivesTheSameRoad(const EditorActionContext& actionCtx)
         Check((*burst)["result"]["isError"].get<bool>(), "screenshot burst without a path is a tool error: " + text(burst));
     }
 
+    // R22.a: get_environment hands back an environment object's properties as the document holds them, by type; a
+    // `type` of another JSON type is no throw (jsonfield::Get), it is no filter.
+    {
+        EditorObject clouds;
+        clouds.id = ctx.document.AllocateId();
+        clouds.name = "R22a Clouds";
+        clouds.type = "volumetricCloud";
+        clouds.properties = { { "coverage", 0.25 }, { "viewSampleCountMax", 9999 } };
+        ctx.document.Environment().push_back(clouds);
+        const auto objectsOf = [&](int id, json arguments, std::string& outText)
+        {
+            const std::optional<json> reply = call(id, "tools/call", { { "name", "get_environment" },
+                { "arguments", std::move(arguments) } });
+            outText = reply && (*reply).contains("result") ? text(reply) : reply ? reply->dump() : "no reply";
+            const json answer = json::parse(outText, nullptr, false);
+            return answer.is_object() && answer.contains("objects") && answer["objects"].is_array() ? answer["objects"]
+                                                                                                     : json();
+        };
+        std::string said;
+        const json byType = objectsOf(19, { { "type", "volumetricCloud" } }, said);
+        bool found = false;
+        bool onlyThatType = byType.is_array();
+        for (const json& o : byType.is_array() ? byType : json::array())
+        {
+            onlyThatType = onlyThatType && o.value("type", "") == "volumetricCloud";
+            found = found || (o.value("name", "") == "R22a Clouds" && o["properties"] == clouds.properties);
+        }
+        Check(found && onlyThatType, "get_environment {type} answers that type's objects with their properties as "
+                                     "the document holds them (9999 past the clamp included): " + said);
+        const json noneOfThat = objectsOf(20, { { "type", "noSuchType" } }, said);
+        Check(noneOfThat.is_array() && noneOfThat.empty(), "a type no object has answers none: " + said);
+        const json oddType = objectsOf(21, { { "type", 5 } }, said);
+        Check(oddType.is_array() && oddType.size() == ctx.document.Environment().size(),
+            "a type that is not a string filters nothing, and throws nothing: " + said);
+        ctx.document.Environment().pop_back();
+    }
+
     const std::optional<json> noTool = call(7, "tools/call", { { "name", "format_disk" } });
     Check(noTool && (*noTool)["error"]["code"] == -32602, "a tool that does not exist is a protocol error");
     const std::optional<json> noMethod = call(8, "resources/list", json::object());

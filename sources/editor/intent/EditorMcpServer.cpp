@@ -33,6 +33,7 @@
 #include "app/game/Race.h"
 #include "app/game/RaceCourse.h"
 #include "app/scene/Scene.h"
+#include "core/JsonField.h" // R22.a: get_environment's `type`, of any JSON type, read without a throw
 #include "core/logging/Log.h"
 #include "core/threading/ThreadRole.h" // game thread plan G8b: WaitRenderForGame before a call runs
 #include "editor/EditorContext.h"
@@ -828,6 +829,24 @@ namespace editormcp
             }
             ToolResult result;
             result.text = editorquery::Answer(actionCtx, intent);
+            return result;
+        }
+
+        if (name == "get_environment")
+        {
+            // R22.a: what the Inspector wrote into an environment object -- a value typed past a widget's span stays
+            // in the document as typed unless the widget clamps it, and the runtime's read (clamped by the section's
+            // table) cannot show that.
+            const std::string type = jsonfield::Get(arguments, "type", "");
+            json objects = json::array();
+            for (const EditorObject& object : ctx.document.Environment())
+            {
+                if (!type.empty() && object.type != type) { continue; }
+                objects.push_back({ { "name", object.name }, { "type", object.type }, { "enabled", object.enabled },
+                    { "properties", object.properties } });
+            }
+            ToolResult result;
+            result.text = json{ { "objects", std::move(objects) } }.dump();
             return result;
         }
 

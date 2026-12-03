@@ -89,6 +89,18 @@ namespace editormcp
                     json::array({ "ask" })) },
             },
             {
+                { "name", "get_environment" },
+                { "description",
+                  "The level's environment objects (time of day, sky atmosphere, clouds, post process, ocean, wind, "
+                  "lights, camera) as the document holds them: each one's name, type, enabled and properties -- what "
+                  "the Inspector wrote and Ctrl+S would save, before the runtime reads it through the section's "
+                  "table of keys (which clamps). Changes nothing." },
+                { "inputSchema", ObjectSchema({ { "type", {
+                    { "type", "string" },
+                    { "description", "only the objects of this environment type (timeOfDay, postProcess, "
+                                     "volumetricCloud, ...); absent = all" } } } }) },
+            },
+            {
                 { "name", "physics_raycast" },
                 { "description",
                   "A ray against the physics world (docs/physics_plan.md): what collides, so no leaves; the first surface along it, front or "

@@ -10,12 +10,16 @@
 #include "app/scene/Scene.h"
 #include "core/math/Math.h"
 #include "imgui.h"
+#include "app/scene/GtaoSettingsJson.h"
+#include "app/scene/HeightFogSettingsJson.h"
+#include "app/scene/BloomSettingsJson.h"
 
 // R10.3: the Inspector's ambient occlusion, exponential height fog and bloom, a look group each, drawn as their
 // own object or a section of the folded Post Process (EnvironmentInspector.h).
 
 void EnvironmentInspector::DrawGtao()
 {
+    const auto keys = useKeys(GtaoSettingsJson::Keys()); // R22.a: its clamps are the drags' ranges
     // P6B. Every tooltip states the PERFORMANCE consequence as well as the look one, because
     // three of these knobs are linear in GPU cost and that is not guessable from the name.
     {
@@ -54,6 +58,7 @@ void EnvironmentInspector::DrawGtao()
                   "same exact no-op as Sky Radius at the bottom, kept as its own switch.");
     {
         int skyMip = static_cast<int>(jsonfield::Value(tgt(), "skyMipBias", 2u));
+        // range-ok: skyMipBias has no clamp in the table: the slider's span is its own
         const bool changed = ImGui::SliderInt("Sky Mip Bias", &skyMip, 0, 5);
         beginContinuousEdit(changed);
         if (changed) { tgt()["skyMipBias"] = static_cast<std::uint32_t>(skyMip < 0 ? 0 : skyMip); }
@@ -75,6 +80,7 @@ void EnvironmentInspector::DrawGtao()
     ImGui::SeparatorText("Quality (these cost GPU time)");
     {
         int angles = static_cast<int>(jsonfield::Value(tgt(), "numAngles", 2u));
+        // range-ok: numAngles has no clamp in the table: the slider's span is its own
         const bool changed = ImGui::SliderInt("Directions", &angles, 1, 8);
         beginContinuousEdit(changed);
         if (changed) { tgt()["numAngles"] = static_cast<std::uint32_t>(angles < 1 ? 1 : angles); }
@@ -85,6 +91,7 @@ void EnvironmentInspector::DrawGtao()
                   "leans on the temporal stage to average the rest over time.");
     {
         int steps = static_cast<int>(jsonfield::Value(tgt(), "numSteps", 6u));
+        // range-ok: numSteps has no clamp in the table: the slider's span is its own
         const bool changed = ImGui::SliderInt("Steps", &steps, 2, 16);
         beginContinuousEdit(changed);
         if (changed) { tgt()["numSteps"] = static_cast<std::uint32_t>(steps < 1 ? 1 : steps); }
@@ -166,6 +173,7 @@ void EnvironmentInspector::DrawGtao()
 
 void EnvironmentInspector::DrawHeightFog()
 {
+    const auto keys = useKeys(HeightFogSettingsJson::Keys()); // R22.a: its clamps are the drags' ranges
     // P7. The model is transcribed from UE's HeightFogCommon.ush, so each tooltip names the
     // UE parameter it corresponds to -- and, where a UE default does NOT carry over, says
     // why. That distinction is the whole reason these numbers are not simply theirs.
@@ -241,6 +249,7 @@ void EnvironmentInspector::DrawHeightFog()
     {
         const Math::float3 lum = JsonFloat3(tgt(), "inscatteringLuminance", Math::float3(0.0f, 0.0f, 0.0f));
         float lv[3] = { lum.x, lum.y, lum.z };
+        // range-ok: a colour in cd/m2 with no clamp in the table: raised to 0 on write
         const bool changed = ImGui::DragFloat3("Inscattering Luminance (cd/m2)", lv, 10.0f, 0.0f, 100000.0f, "%.0f");
         beginContinuousEdit(changed);
         if (changed) { tgt()["inscatteringLuminance"] = { std::max(lv[0], 0.0f), std::max(lv[1], 0.0f), std::max(lv[2], 0.0f) }; }
@@ -347,6 +356,7 @@ void EnvironmentInspector::DrawHeightFog()
 
 void EnvironmentInspector::DrawBloom()
 {
+    const auto keys = useKeys(BloomSettingsJson::Keys()); // R22.a: its clamps are the drags' ranges
     // P8. Every tooltip says where the number is measured, because the two that matter --
     // threshold and intensity -- are in units that are easy to assume wrongly.
     {
@@ -542,14 +552,14 @@ void EnvironmentInspector::DrawBloom()
                       "for aliasing and flattens it -- a chrome sphere's sun glint kept about "
                       "a tenth of its energy, so the kernel's star never formed. No effect "
                       "without DLSS.");
-        dragF("Temporal Weight", "convTemporalWeight", 0.1f, 0.005f, 0.01f, 1.0f, "%.3f");
+        dragKey("Temporal Weight", "convTemporalWeight", 0.1f, 0.005f, "%.3f");
         InspectorHelp("With Before the upscaler: the bloom's light (the convolution, the ghosts, "
                       "the streak) is accumulated over frames, and this is the new frame's share. "
                       "The scene before DLSS is jittered, so a glint smaller than a pixel lands in "
                       "it one frame and misses the next -- its star flickered. UE's bloom reads "
                       "TSR's output, which does this averaging. Lower = steadier, and a moving "
                       "glint's flare lags more. 1 = off.");
-        dragF("Sun Kernel Scale", "convSunKernelScale", 1.0f, 0.005f, 0.0f, 10.0f, "%.3f",
+        dragKey("Sun Kernel Scale", "convSunKernelScale", 1.0f, 0.005f, "%.3f",
               ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
         InspectorHelp("ART, not physics: the sun disc's own share of the kernel's light (its "
                       "star, halo and rays). The disc carries thousands of times a glint's "
@@ -621,6 +631,7 @@ void EnvironmentInspector::DrawBloom()
     ImGui::SeparatorText("Lens Ghosts (any bloom method)");
     {
         int ghosts = static_cast<int>(jsonfield::Value(tgt(), "convGhosts", 0u));
+        // range-ok: convGhosts has no clamp in the table: the slider's span is its own
         const bool changed = ImGui::SliderInt("Ghost Count", &ghosts, 0, 8);
         beginContinuousEdit(changed);
         if (changed) { tgt()["convGhosts"] = static_cast<std::uint32_t>(ghosts < 0 ? 0 : ghosts); }
@@ -635,6 +646,7 @@ void EnvironmentInspector::DrawBloom()
                   "atlas exist anywhere: two suns give two chains for free.");
     {
         int blades = static_cast<int>(jsonfield::Value(tgt(), "convBlades", 6u));
+        // range-ok: convBlades has no clamp in the table: the slider's span is its own
         const bool changed = ImGui::SliderInt("Blades", &blades, 0, 12);
         beginContinuousEdit(changed);
         if (changed) { tgt()["convBlades"] = static_cast<std::uint32_t>(blades < 0 ? 0 : blades); }
@@ -677,13 +689,13 @@ void EnvironmentInspector::DrawBloom()
                   "observed). The physical sun disc clears it by thousands, so its ghost "
                   "is the disc defocused through the iris. Raising it also cuts the "
                   "scatter's cost directly: collapsed quads rasterize nothing.");
-    dragF("Sun Ghost Scale", "convSunGhostScale", 1.0f, 0.005f, 0.0f, 10.0f, "%.3f",
+    dragKey("Sun Ghost Scale", "convSunGhostScale", 1.0f, 0.005f, "%.3f",
           ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
     InspectorHelp("ART, not physics: the sun disc's own share of the ghosts. The disc outshines "
                   "a glint by thousands, so its chain is what you see while a glint's barely "
                   "shows -- raise Ghost Intensity for everything and pull the sun back here. "
                   "Found by direction (see Sun Radius). 1 = the sun like any other source.");
-    dragF("Sun Radius (deg)", "convSunSplitRadiusDeg", 8.0f, 0.05f, 0.1f, 45.0f, "%.1f");
+    dragKey("Sun Radius (deg)", "convSunSplitRadiusDeg", 8.0f, 0.05f, "%.1f");
     InspectorHelp("What Sun Kernel Scale and Sun Ghost Scale call the sun: the SKY within this "
                   "angle of it (fully to half of it, fading out to all of it). The disc alone is "
                   "not enough -- the bright sky round it makes as much of its halo and ghosts. "
@@ -710,14 +722,14 @@ void EnvironmentInspector::DrawBloom()
                   "a real lens or eye spreads far across the frame. 0 = core only.");
     dragF("Veil Radius", "sunGlareVeilRadiusDeg", 12.0f, 0.1f, 0.1f, 90.0f, "%.1f deg");
     InspectorHelp("Angle at which the veil has fallen to half.");
-    dragF("Low-Sun Below", "sunGlareLowSunDeg", 12.0f, 0.1f, 0.0f, 90.0f, "%.1f deg");
+    dragKey("Low-Sun Below", "sunGlareLowSunDeg", 12.0f, 0.1f, "%.1f deg");
     InspectorHelp("Sun elevation below which the glare starts to ease down (0 = never). The "
                   "exposure opens up as the sun sets, so a glare sized for noon washes a "
                   "sunset frame white.");
-    dragF("Low-Sun Floor", "sunGlareLowSunFloor", 0.2f, 0.005f, 0.0f, 1.0f, "%.3f");
+    dragKey("Low-Sun Floor", "sunGlareLowSunFloor", 0.2f, 0.005f, "%.3f");
     InspectorHelp("What is left of the glare with the sun on the horizon, as a fraction of "
                   "Sun Glare (1 = no fade).");
-    dragF("Glare Smoothing", "sunGlareSmoothingSec", 0.1f, 0.005f, 0.0f, 2.0f, "%.3f s");
+    dragKey("Glare Smoothing", "sunGlareSmoothingSec", 0.1f, 0.005f, "%.3f s");
     InspectorHelp("How slowly the glare AND the corona follow what shows of the sun disc: the time "
                   "constant of a temporal blend of the disc's metering. Leaves crossing the disc "
                   "made both dance; 0 = every frame as it is.");
@@ -733,7 +745,7 @@ void EnvironmentInspector::DrawBloom()
                   "nominal area), so it follows the disc's light, not its brightness per "
                   "pixel. Colour and strength are the frame's own pixels over the sun "
                   "disc, so anything in front of the sun takes the corona with it.");
-    dragF("Partial Sun", "sunRaysVisibleExponent", 0.5f, 0.005f, 0.0f, 1.0f, "%.2f");
+    dragKey("Partial Sun", "sunRaysVisibleExponent", 0.5f, 0.005f, "%.2f");
     InspectorHelp("How much corona a PARTLY hidden sun keeps: the clear disc's corona x (the share of "
                   "the disc that shows)^this. 1 = physical, the rays follow the light that gets "
                   "through -- a sun 80 % behind leaves keeps a fifth of them and they are gone; "
@@ -790,40 +802,28 @@ void EnvironmentInspector::DrawBloom()
     }
     else
     {
-    {
-        int bundles = static_cast<int>(jsonfield::Value(tgt(), "sunRaysBundles", 12u));
-        const bool changed = ImGui::SliderInt("Bundles", &bundles, 1, 64);
-        beginContinuousEdit(changed);
-        if (changed) { tgt()["sunRaysBundles"] = static_cast<std::uint32_t>(bundles < 1 ? 1 : bundles); }
-        trackContinuousEdit(changed);
-    }
+    dragKeyInt("Bundles", "sunRaysBundles", 12, 1.0f, true);
     InspectorHelp("How many bright wedges around the circle, each at a random angle and "
                   "brightness; the gaps between them stay dim. A bright bundle also reaches "
                   "further.");
-    dragF("Bundle Width", "sunRaysBundleWidthDeg", 5.0f, 0.05f, 0.1f, 90.0f, "%.1f deg");
+    dragKey("Bundle Width", "sunRaysBundleWidthDeg", 5.0f, 0.05f, "%.1f deg");
     InspectorHelp("A bundle's width as an ANGLE around the sun (full width at half maximum), "
                   "so it opens out with distance like a wedge. At most about the spacing "
                   "between bundles (360 / Bundles): wider than that they are one glow.");
-    dragF("Bundle Strength", "sunRaysBundleStrength", 0.5f, 0.01f, 0.0f, 1.0f, "%.2f");
+    dragKey("Bundle Strength", "sunRaysBundleStrength", 0.5f, 0.01f, "%.2f");
     InspectorHelp("How much the bundles rule. 0 = needles evenly round the circle and all "
                   "alike; 1 = every needle gathered into a bundle, dark between them. It "
                   "brightens and gathers together, so the corona's light stays the same "
                   "(measured within 20 % from 0 to 1). On a small corona a high strength "
                   "packs a bundle's needles into one beam.");
-    {
-        int needles = static_cast<int>(jsonfield::Value(tgt(), "sunRaysCount", 100u));
-        const bool changed = ImGui::SliderInt("Needles", &needles, 16, 1000);
-        beginContinuousEdit(changed);
-        if (changed) { tgt()["sunRaysCount"] = static_cast<std::uint32_t>(needles < 16 ? 16 : needles); }
-        trackContinuousEdit(changed);
-    }
+    dragKeyInt("Needles", "sunRaysCount", 100, 1.0f, true);
     InspectorHelp("How many needles around the circle, lit by the bundles they cross; each has "
                   "its own brightness and length, and one in ten reaches about twice as far.\n\n"
                   "Only so many fit side by side: at a distance d from the sun the circle "
                   "holds 2 pi d / width of them. Closer in than that they merge into glow "
                   "-- so a higher count shows as more LONG needles, with the glow reaching "
                   "further out, not as more needles at the core.");
-    dragF("Needle Width", "sunRaysWidthDeg", 0.15f, 0.001f, 0.005f, 2.0f, "%.3f deg");
+    dragKey("Needle Width", "sunRaysWidthDeg", 0.15f, 0.001f, "%.3f deg");
     InspectorHelp("A needle's thickness on the sky (full width at half maximum), the same "
                   "all along it. 0.045 deg is about a pixel at 1440p with a 90-degree field "
                   "of view; a needle is never drawn thinner than a pixel -- below that it "
@@ -836,16 +836,10 @@ void EnvironmentInspector::DrawBloom()
     dragF("Halo Radius", "sunRaysHaloRadiusDeg", 3.5f, 0.05f, 0.1f, 30.0f, "%.2f deg");
     dragF("Star Spikes", "sunRaysSpikes", 0.0f, 0.01f, 0.0f, 3.0f, "%.2f");
     InspectorHelp("An extra REGULAR star on top (eyelashes, an aperture's spikes). 0 = none.");
-    {
-        int spikes = static_cast<int>(jsonfield::Value(tgt(), "sunRaysSpikeCount", 6u));
-        const bool changed = ImGui::SliderInt("Star Spike Count", &spikes, 2, 32);
-        beginContinuousEdit(changed);
-        if (changed) { tgt()["sunRaysSpikeCount"] = static_cast<std::uint32_t>(spikes < 2 ? 2 : spikes); }
-        trackContinuousEdit(changed);
-    }
-    dragF("Star Spike Width", "sunRaysSpikeWidthDeg", 0.1f, 0.001f, 0.005f, 2.0f, "%.3f deg");
+    dragKeyInt("Star Spike Count", "sunRaysSpikeCount", 6, 1.0f, true);
+    dragKey("Star Spike Width", "sunRaysSpikeWidthDeg", 0.1f, 0.001f, "%.3f deg");
     InspectorHelp("A star spike's thickness on the sky, as Needle Width.");
-    dragF("Star Spike Length", "sunRaysSpikeLengthDeg", 10.0f, 0.05f, 0.1f, 60.0f, "%.1f deg");
+    dragKey("Star Spike Length", "sunRaysSpikeLengthDeg", 10.0f, 0.05f, "%.1f deg");
     InspectorHelp("Where a star spike has fallen to half, in degrees on the sky; a tenth at "
                   "three lengths, gone by three and a half.");
     dragF("Corona Rotation", "sunRaysRotationDeg", 0.0f, 0.5f, -180.0f, 180.0f, "%.1f deg");

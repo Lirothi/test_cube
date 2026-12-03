@@ -39,7 +39,8 @@ $b=[IO.File]::ReadAllBytes((Resolve-Path $f).Path);$lf=0;$cr=0;for($i=0;$i -lt $
   setting's range is its row's, `TC_SETTING_RANGE`: a Developer Controls tab draws it with `DrawSetting` /
   `DrawSettingInt`, a row without one with `DrawSettingSpan` -- the value through the row either way; an
   `ImGui::Slider*`/`Drag*` of its own, and a span, say `// range-ok: <why>`; one writing a row's field
-  `// range-ok: own write: <why>`) (exit code = findings).
+  `// range-ok: own write: <why>`; the Environment Inspector names its section's table first, `useKeys(X::Keys())`,
+  and draws a key the table clamps on both sides with `dragKey` / `dragKeyInt` -- that clamp) (exit code = findings).
   A layout C++ and HLSL share lives in `shaders/shared/*.h` (`shader_types.h`: HLSL's type names for C++; HLSL
   includes `"shared/x.h"`, C++ `"shaders/shared/x.h"`; the cook packs them): a cbuffer is a field-list macro both
   spell, HLSL's names; a C++ default is `TC_INIT(one argument)` (FXC has no variadic macros). Tools:
@@ -136,7 +137,8 @@ check: extend MCP first (the owner stopped a ~1 h series of one-exe-a-frame shot
 - Your own editor: `--editor --level=<level> --mcp-port=<n>`, the port checked free first (8128 may be the owner's).
   It rewrites `imgui.ini` and `editor_state.json`: copy both before, put them back after. End it with `Stop-Process` on
   its PID, never by closing it.
-- Tools: `run_action`/`preview_action` (the local model's `{action, target, params}`), `query`, `get_camera`,
+- Tools: `run_action`/`preview_action` (the local model's `{action, target, params}`), `query`,
+  `get_environment {type}` (an environment object's properties as the document holds them), `get_camera`,
   `set_camera`, `screenshot`, `pick` (click-to-select by the object-id channel), `undo`, `open_level`, `save_level` (= Ctrl+S: ONLY when the owner asked), `set_settings`,
   `get_settings`, `reset_settings`, `get_readouts`, `get_profile`, `get_memory`, `thumbnails`, `play`/`stop`,
   `race_bots`, `developer_controls {tab}` (Developer Controls on that tab, `--dev-tab`'s road; no tab closes it),

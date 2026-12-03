@@ -3,11 +3,14 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdint>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 
 #include "core/JsonField.h" // R9.6: jsonfield::Value -- value()'s conversions, no throw outside the loader
+#include "core/logging/Log.h"
 #include "app/scene/Scene.h"
 #include "core/math/Math.h"
 #include "editor/EditorContext.h"
@@ -201,9 +204,66 @@ void EnvironmentInspector::dragF(const char* label, const char* key, float def, 
         flags |= ImGuiSliderFlags_NoRoundToFormat;
     }
     float v = JsonFloat(tgt(), key, def);
+    // range-ok: the helper: its caller's span -- dragKey hands it the key's clamp; the write is clamped to the key's
     const bool changed = ImGui::DragFloat(label, &v, speed, lo, hi, fmt, flags);
     beginContinuousEdit(changed);
-    if (changed) { tgt()[key] = v; }
+    if (changed)
+    {
+        // R22.a: a typed value (Ctrl+click) passes lo..hi; the key's clamp is where the level's read would put it.
+        if (const std::optional<schema::Range> range = keyRange(key)) { v = range->Clamp(v); }
+        tgt()[key] = v;
+    }
+    trackContinuousEdit(changed);
+}
+
+std::optional<schema::Range> EnvironmentInspector::keyRange(const char* key) const
+{
+    if (!keyRanges) { return std::nullopt; }
+    // The table was named where groupKey was keysBase (the section itself, or the folded Post Process's group); a
+    // groupKey set below it names a nested section of that table (the time of day's "moon").
+    const std::string_view group = groupKey == keysBase ? std::string_view() : std::string_view(groupKey);
+    return keyRanges(group, key);
+}
+
+void EnvironmentInspector::dragKey(const char* label, const char* key, float def, float speed, const char* fmt,
+    ImGuiSliderFlags flags)
+{
+    const std::optional<schema::Range> range = keyRange(key);
+    if (!range || !range->clamped || range->whole)
+    {
+        LOG_ERROR_ONCE_PER_MESSAGE(logging::LogCategory::Editor,
+            "Environment Inspector: dragKey '{}' (group '{}') -- its section's table has no float key clamped on both "
+            "sides by that name", key, groupKey);
+        ImGui::TextDisabled("%s: no range in the level's keys", label);
+        return;
+    }
+    dragF(label, key, def, speed, range->lo, range->hi, fmt, flags);
+}
+
+void EnvironmentInspector::dragKeyInt(const char* label, const char* key, int def, float speed, bool slider)
+{
+    const std::optional<schema::Range> range = keyRange(key);
+    if (!range || !range->clamped || !range->whole)
+    {
+        LOG_ERROR_ONCE_PER_MESSAGE(logging::LogCategory::Editor,
+            "Environment Inspector: dragKeyInt '{}' (group '{}') -- its section's table has no whole-number key "
+            "clamped on both sides by that name", key, groupKey);
+        ImGui::TextDisabled("%s: no range in the level's keys", label);
+        return;
+    }
+    const int lo = static_cast<int>(range->lo);
+    const int hi = static_cast<int>(range->hi);
+    int v = range->unsignedValue ? static_cast<int>(jsonfield::Value(tgt(), key, static_cast<std::uint32_t>(def)))
+                                 : jsonfield::Value(tgt(), key, def);
+    // range-ok: the helper: the key's clamp, from its section's table
+    const bool changed = slider ? ImGui::SliderInt(label, &v, lo, hi) : ImGui::DragInt(label, &v, speed, lo, hi);
+    beginContinuousEdit(changed);
+    if (changed)
+    {
+        v = std::clamp(v, lo, hi);
+        if (range->unsignedValue) { tgt()[key] = static_cast<std::uint32_t>(v); }
+        else { tgt()[key] = v; }
+    }
     trackContinuousEdit(changed);
 }
 
@@ -211,6 +271,7 @@ void EnvironmentInspector::dragF3(const char* label, const char* key, const Math
 {
     const Math::float3 d3 = JsonFloat3(tgt(), key, def);
     float v[3] = { d3.x, d3.y, d3.z };
+    // range-ok: a position or a direction: no span
     const bool changed = ImGui::DragFloat3(label, v, speed);
     beginContinuousEdit(changed);
     if (changed) { tgt()[key] = { v[0], v[1], v[2] }; }
