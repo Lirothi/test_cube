@@ -14,7 +14,7 @@
 #include <algorithm>
 #include <array>
 #include "rendering/core/Renderer.h"
-#include "rendering/core/RenderGraph.h" // PrepareCullPass takes a RenderGraphPassContext&
+#include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rendering/core/ComputeDispatch.h"
 #include "rendering/shadows/TessySettings.h" // Tessy N4: tessy::g_atlas
 #include "shaders/shared/tessy_atlas_cull.h" // AtlasCullCB's fields, once (R5.3)

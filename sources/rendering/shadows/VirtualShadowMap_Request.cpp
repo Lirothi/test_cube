@@ -6,7 +6,7 @@
 #include <cstdint>
 #include <cstdio>
 #include "rendering/core/Renderer.h"
-#include "rendering/core/RenderGraph.h" // PrepareRequestPass takes a RenderGraphPassContext&
+#include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 
 VirtualShadowMap::PageRequestPoints VirtualShadowMap::PrepareRequestPass(
     RenderGraphPassContext& ctx) const

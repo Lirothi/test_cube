@@ -20,7 +20,7 @@
 #include "rendering/shadows/GpuScene.h" // R19.7: the scene the moved binders read
 #include "core/profiling/ProfilerScopes.h"
 #include "core/profiling/Profiler.h"
-#include "rendering/core/RenderGraph.h" // PrepareCullPass takes a RenderGraphPassContext&
+#include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rhi/CommandListBindState.h" // A6: the merged draws bypass the bind cache
 #include "rendering/shadows/TessySettings.h" // Tessy N4: tessy::g_atlas
 

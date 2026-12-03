@@ -29,7 +29,7 @@
 #include "rendering/scene/SceneResourceBootstrapper.h"
 #include "materials/Texture2D.h"
 #include "rendering/core/RenderConstants.h"
-#include "rendering/core/RenderGraph.h"
+#include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rendering/core/UploadBatch.h"
 #include "core/threading/Knob.h" // game thread plan G5: knobs with a game twin
 

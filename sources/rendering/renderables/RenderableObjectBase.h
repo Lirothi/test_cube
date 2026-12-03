@@ -10,8 +10,9 @@
 #include "core/math/AABB.h"
 #include "core/math/Math.h"
 #include "rendering/RenderLayers.h"
-#include "rendering/core/RenderGraph.h"
+#include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "core/threading/ThreadRole.h" // game thread plan G4: the game's switches and the render half's copies
+#include <wrl/client.h> // ComPtr: Init's upload keep-alive (R23.1: no longer through RenderGraph.h)
 
 class Renderer;
 class Frustum;

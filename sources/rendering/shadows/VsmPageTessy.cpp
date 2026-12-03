@@ -17,7 +17,7 @@
 #include "rhi/RenderContext.h"
 #include "rendering/core/Renderer.h"
 #include "rendering/core/RenderContextPool.h" // the cluster draw's context
-#include "rendering/core/RenderGraph.h"
+#include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rendering/core/ComputeDispatch.h"
 #include "rendering/meshes/Mesh.h" // VertexPNTUV
 #include "rendering/shadows/GpuScene.h"

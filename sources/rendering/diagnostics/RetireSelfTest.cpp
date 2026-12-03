@@ -5,7 +5,8 @@
 #include "core/threading/ThreadRole.h"
 #include "rhi/DeferredRelease.h"
 #include "rhi/GpuAlloc.h"
-#include "rendering/core/RenderGraph.h" // the pass arm: render::g_passSelfTestHook
+#include "rendering/core/RenderGraphKnobs.h" // the pass arm: render::g_passSelfTestHook
+#include "rendering/core/RenderPass.h" // RenderPass::Main_Tonemap
 #include "rendering/core/Renderer.h"
 #include "rendering/core/UploadBatch.h"
 

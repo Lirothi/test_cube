@@ -16,7 +16,7 @@
 #include "ocean/OceanWake.h"
 #include "rhi/DeferredRelease.h"
 #include "rhi/GpuAlloc.h"
-#include "rendering/core/RenderGraph.h"
+#include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rendering/core/Renderer.h"
 
 namespace

@@ -7,6 +7,8 @@
 #include "core/math/Math.h"
 #include "core/Helpers.h" // GetTimeSeconds: the temporal LOD samples
 #include "core/logging/Log.h"
+#include "core/profiling/Profiler.h" // R23.1: CPU_SCOPE, once through RenderGraph.h
+#include "core/profiling/ProfilerScopes.h"
 #include <chrono>
 #include <cstdint>
 #include "rendering/view/Camera.h"

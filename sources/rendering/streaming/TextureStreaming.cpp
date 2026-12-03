@@ -13,7 +13,7 @@
 #include "rhi/DeferredRelease.h"
 #include "rhi/MemoryReport.h"
 #include "rendering/core/RenderConstants.h"
-#include "rendering/core/RenderGraph.h"
+#include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rendering/core/Renderer.h"
 #include "rhi/TextureCreate.h"
 #include "rendering/streaming/StreamingSettings.h"

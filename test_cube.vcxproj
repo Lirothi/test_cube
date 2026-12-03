@@ -604,6 +604,8 @@
     <ClCompile Include="sources/rendering/streaming/StreamingBounds.cpp" />
     <ClCompile Include="sources/rendering/streaming/TextureStreamingManager.cpp" />
     <ClCompile Include="sources/rendering/core/UploadBatch.cpp" />
+    <ClCompile Include="sources/rendering/core/GpuIdlePoint.cpp" />
+    <ClCompile Include="sources/rendering/core/RenderGraphPassContext.cpp" />
     <ClCompile Include="sources/rendering/debug/DebugGrid.cpp" />
     <ClCompile Include="sources/rendering/debug/DebugDraw.cpp" />
     <ClCompile Include="sources/rendering/debug/LodDebugView.cpp" />
@@ -1004,9 +1006,12 @@
     <ClInclude Include="sources/rhi/SubmitTimeline.h" />
     <ClInclude Include="sources/rhi/SubmitTopology.h" />
     <ClInclude Include="sources/rhi/RhiQueue.h" />
+    <ClInclude Include="sources/rhi/ThreadCL.h" />
     <ClInclude Include="sources/rhi/SwapchainManager.h" />
     <ClInclude Include="sources/rendering/core/UploadBatch.h" />
     <ClInclude Include="sources/rendering/core/GpuIdlePoint.h" />
+    <ClInclude Include="sources/rendering/core/RenderGraphPassContext.h" />
+    <ClInclude Include="sources/rendering/core/RenderGraphKnobs.h" />
     <ClInclude Include="sources/rendering/core/EditorChannels.h" />
     <ClInclude Include="sources/rendering/rt/AccelerationStructure.h" />
     <ClInclude Include="sources/rendering/rt/BindlessTable.h" />

@@ -1104,6 +1104,12 @@
     <ClCompile Include="sources/rendering/core/UploadBatch.cpp">
       <Filter>sources\rendering\core</Filter>
     </ClCompile>
+    <ClCompile Include="sources/rendering/core/GpuIdlePoint.cpp">
+      <Filter>sources\rendering\core</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/rendering/core/RenderGraphPassContext.cpp">
+      <Filter>sources\rendering\core</Filter>
+    </ClCompile>
     <ClCompile Include="sources/rhi/FrameScheduler.cpp">
       <Filter>sources\rhi</Filter>
     </ClCompile>
@@ -2240,6 +2246,12 @@
     <ClInclude Include="sources/rendering/core/GpuIdlePoint.h">
       <Filter>sources\rendering\core</Filter>
     </ClInclude>
+    <ClInclude Include="sources/rendering/core/RenderGraphPassContext.h">
+      <Filter>sources\rendering\core</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/rendering/core/RenderGraphKnobs.h">
+      <Filter>sources\rendering\core</Filter>
+    </ClInclude>
     <ClInclude Include="sources/rendering/core/EditorChannels.h">
       <Filter>sources\rendering\core</Filter>
     </ClInclude>
@@ -2343,6 +2355,9 @@
       <Filter>sources\rhi</Filter>
     </ClInclude>
     <ClInclude Include="sources/rhi/RhiQueue.h">
+      <Filter>sources\rhi</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/rhi/ThreadCL.h">
       <Filter>sources\rhi</Filter>
     </ClInclude>
     <ClInclude Include="sources/rendering/debug/DebugGrid.h">

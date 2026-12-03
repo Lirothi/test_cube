@@ -12,7 +12,7 @@
 #include <cstdint>
 #include <source_location>
 
-#include "rendering/core/Renderer.h"
+class Renderer;
 
 class GpuIdlePoint
 {
@@ -23,18 +23,9 @@ public:
 
     // The GPU idle from here on: a wait, unless this point waited and no work was handed out since. The wait is counted at
     // the need's own site (`gpu idle waits:`), not where the point was made: one point serves every reconcile of a frame.
-    void Ensure(std::source_location where = std::source_location::current())
-    {
-        if (waited_ && renderer_.RhiFrame().WorkHandedOut() == workAtIdle_) { return; }
-        renderer_.WaitForPreviousFrame(where);
-        NoteIdle();
-    }
+    void Ensure(std::source_location where = std::source_location::current());
     // Someone else made the GPU idle just now (UploadBatch::SubmitAndWait waits for everything handed out, its own too).
-    void NoteIdle()
-    {
-        waited_ = true;
-        workAtIdle_ = renderer_.RhiFrame().WorkHandedOut();
-    }
+    void NoteIdle();
     // Did a need of this point wait (or find it idle)?
     bool Waited() const { return waited_; }
 

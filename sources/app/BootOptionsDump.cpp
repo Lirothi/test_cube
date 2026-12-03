@@ -5,7 +5,7 @@
 #include "ocean/OceanSurfSim.h"
 #include "rhi/CommandListBindState.h"
 #include "rhi/FrameResource.h"
-#include "rendering/core/RenderGraph.h"
+#include "rendering/core/RenderGraphKnobs.h" // R23.1: render::g_barrierComparator, g_barrierCompileLog, g_dumpBarriers
 #include "rendering/core/Renderer.h"
 #include "rendering/core/VisibilityStats.h"
 #include "rendering/lighting/VolumetricCloud.h"

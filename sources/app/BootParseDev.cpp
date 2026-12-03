@@ -29,6 +29,9 @@
 #include "rendering/core/GbvPassFilter.h"
 #include "rhi/Device.h"
 #include "rhi/MemoryReport.h"
+#include "rendering/core/Renderer.h" // R23.1: render::g_* (the renderer's switches), once through RenderGraph.h
+#include "rendering/core/RenderGraphKnobs.h" // R23.1: render::g_barrierComparator, g_barrierCompileLog, g_dumpBarriers
+#include "rhi/FrameResource.h" // R23.1: render::g_uploadRingCheck, g_rtConstantsProbe
 #include "rendering/diagnostics/GraphSelfTest.h" // --crash-selftest=pass-throw (R15.3), graphcap (R15.4)
 #include "rendering/diagnostics/RetireSelfTest.h" // --retire-selftest (R16.1)
 #include "core/diagnostics/ThrowSelfTest.h" // --throw-selftest, --crash-selftest=view-throw (the second review of wave 1)

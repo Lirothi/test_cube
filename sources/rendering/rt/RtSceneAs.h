@@ -17,7 +17,7 @@
 
 #include <d3d12.h>
 
-#include "rendering/core/RenderGraph.h"
+#include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rendering/renderables/RenderableObjectBase.h" // RtInstanceDesc
 #include "rendering/rt/AccelerationStructure.h"
 #include "rendering/rt/BindlessTable.h"

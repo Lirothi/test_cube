@@ -1,6 +1,7 @@
 #include "rendering/meshes/StaticMesh.h"
 
 #include "rendering/meshes/MeshManager.h"
+#include "rendering/core/Renderer.h" // R23.1: once through RenderGraph.h
 
 #include <algorithm>
 #include <cctype>

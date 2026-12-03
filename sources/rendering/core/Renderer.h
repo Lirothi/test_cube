@@ -36,6 +36,7 @@ namespace diag { class ArtifactFile; } // device_removed.log writer (ArtifactWri
 #include "rendering/core/RenderTargetManager.h"
 #include "rhi/SubmitTimeline.h"
 #include "rhi/RhiQueue.h"
+#include "rhi/ThreadCL.h" // R23.1: Renderer::ThreadCL
 #include "rendering/core/RenderConstants.h"
 #include "third_party/robin_hood.h"
 #include "streamline/include/sl.h"
@@ -251,11 +252,7 @@ namespace streaming { class TextureStreaming; } // A2; the member is a unique_pt
 
 class Renderer {
 public:
-    struct ThreadCL {
-        ID3D12CommandAllocator* alloc = nullptr;
-        ID3D12GraphicsCommandList* cl = nullptr;
-        D3D12_COMMAND_LIST_TYPE type = D3D12_COMMAND_LIST_TYPE_DIRECT;
-    };
+    using ThreadCL = rhi::ThreadCL; // R23.1: rhi/ThreadCL.h
     enum class ClearMode { None, Color, ColorDepth };
     using DeferredTargets = RenderTargetManager::DeferredTargets;
 

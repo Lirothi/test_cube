@@ -2,7 +2,7 @@
 #include "app/scene/Scene.h"
 #include "app/settings/SettingContext.h"
 #include "core/settings/SettingsRegistry.h"
-#include "rendering/core/RenderGraph.h" // render::g_dumpBarriers (debug.graphDump)
+#include "rendering/core/RenderGraphKnobs.h" // render::g_dumpBarriers (debug.graphDump)
 #include "rendering/scene/SceneFrameData.h"
 
 #include <algorithm>

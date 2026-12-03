@@ -22,7 +22,7 @@
 #include "materials/Material.h"
 #include "rhi/GpuAlloc.h"
 #include "rendering/core/RenderContextPool.h"
-#include "rendering/core/RenderGraph.h"
+#include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rendering/core/RenderStats.h"
 #include "rendering/core/Renderer.h"
 #include "rendering/core/UploadBatch.h"

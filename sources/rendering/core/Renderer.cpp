@@ -35,7 +35,7 @@
 #include "core/threading/RenderThread.h" // G10b: threading::g_rhiThreadEnabled
 #include "core/threading/Knob.h"
 #include "rendering/view/Camera.h"
-#include "rendering/core/RenderGraph.h" // render::DebugObjectLabel (came through the old Camera.h)
+#include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "materials/Texture2D.h" // shared-texture cache stats reported at shutdown
 #include "rendering/core/DlssHandler.h"
 #include "rendering/shadows/ShadowSettings.h" // S5: kCascadeAtlasBorder

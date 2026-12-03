@@ -1,4 +1,4 @@
-#include "rendering/core/RenderGraph.h"
+#include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rendering/lighting/Skybox.h"
 #include "core/logging/Log.h"
 #include "core/vfs/Vfs.h"

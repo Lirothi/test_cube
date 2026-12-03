@@ -14,7 +14,7 @@
 #include "rendering/core/ComputeDispatch.h"
 #include "rhi/GpuAlloc.h"
 #include "rendering/core/Renderer.h"
-#include "rendering/core/RenderGraph.h"
+#include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rendering/core/RenderContextPool.h"
 #include "shaders/shared/shader_types.h"
 #include "shaders/shared/ocean_wake.h" // WakeCB's fields, once (R5.3)
