@@ -1,0 +1,18 @@
+# Architecture plan R23.4 (docs/architecture_review_plan.md): the header reach ratchet. `python tools/arch_metrics.py
+# --check-reach` fails (exit code = findings) when a header below is reached by more .cpp, or drags more project headers,
+# than its row says, or the average .cpp includes more project headers than the `average` row. `--update` lowers a
+# header's row to a number that fell (and drops a header that is gone); it never raises one -- a raise is an edit by
+# hand, with its reason in the commit. `average` is a ceiling, R23's goal, that --update leaves (every new .cpp moves
+# it). The headers are the hubs R23 cut; the include graph is tools/check_layers.py's.
+# <header under sources/> <most .cpp that reach it> <most project headers it drags>
+average 55
+rendering/core/Renderer.h 116 18
+rendering/core/RenderGraph.h 19 35
+rendering/core/RenderTargetManager.h 4 9
+rendering/core/DlssHandler.h 4 1
+rendering/scene/RenderScene.h 3 110
+rendering/scene/SceneRenderer.h 15 99
+app/scene/Scene.h 107 77
+app/Systems.h 22 90
+app/App.h 9 174
+rhi/Frame.h 3 25

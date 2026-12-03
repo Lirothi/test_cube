@@ -15,6 +15,11 @@ that drives it to zero or watches it. Read-only; prints to stdout.
     python tools/arch_metrics.py --calls rendering/core/Renderer.h Renderer
                                                        # the .cpp that reach a header, the class's methods they
                                                        # call and the services behind them (R23.0)
+    python tools/arch_metrics.py --check-reach [--update] [--limits <file>] [--root <tree>]
+                                                       # R23.4: the ratchet -- a header of tools/arch_reach_limits.txt
+                                                       # reached by more .cpp or dragging more headers than its row, or
+                                                       # the average .cpp past its row, is a finding (exit code);
+                                                       # --update only lowers
 
 The include graph and the layer table are tools/check_layers.py's.
 """
@@ -44,34 +49,40 @@ def mod2(rel):
 
 
 def strip_comments(lines):
-    """Lines with // and /* */ comment text removed (string literals are not parsed: good enough for counting)."""
+    """Lines with // and /* */ comment text removed. A string or character literal on one line is kept whole, so a
+    "/*" or "//" inside one starts no comment (R23: "app/settings/*SettingRows.cpp" in a string hid the rest of a
+    file); a ' after a letter or digit is a digit separator (1'000), not a literal. Raw strings are not parsed."""
     out = []
     in_block = False
     for line in lines:
-        text = ""
+        text = []
         i = 0
-        while i < len(line):
+        n = len(line)
+        while i < n:
             if in_block:
                 end = line.find("*/", i)
                 if end < 0:
-                    i = len(line)
-                else:
-                    in_block = False
-                    i = end + 2
+                    break
+                in_block = False
+                i = end + 2
                 continue
-            start_block = line.find("/*", i)
-            start_line = line.find("//", i)
-            if start_line >= 0 and (start_block < 0 or start_line < start_block):
-                text += line[i:start_line]
+            c = line[i]
+            if c == "/" and line.startswith("//", i):
                 break
-            if start_block >= 0:
-                text += line[i:start_block]
+            if c == "/" and line.startswith("/*", i):
                 in_block = True
-                i = start_block + 2
+                i += 2
                 continue
-            text += line[i:]
-            break
-        out.append(text)
+            if c == '"' or (c == "'" and not (i > 0 and (line[i - 1].isalnum() or line[i - 1] == "_"))):
+                j = i + 1
+                while j < n and line[j] != c:
+                    j += 2 if line[j] == "\\" else 1
+                text.append(line[i:j + 1])
+                i = j + 1
+                continue
+            text.append(c)
+            i += 1
+        out.append("".join(text))
     return out
 
 
@@ -315,7 +326,7 @@ def class_surface(lines, cls):
     return len(body), methods, fields
 
 
-LITERAL_RE =re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])+\'')
+LITERAL_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])+\'')
 
 
 def function_range(code, name):
@@ -694,6 +705,82 @@ def print_calls(tree, header_rel, cls):
     return 0
 
 
+REACH_LIMITS = REPO / "tools" / "arch_reach_limits.txt"
+
+
+def closure_of(tree, start):
+    seen = set()
+    todo = [start]
+    while todo:
+        x = todo.pop()
+        for t in tree.out.get(x, ()):
+            if t not in seen:
+                seen.add(t)
+                todo.append(t)
+    return seen
+
+
+def check_reach(tree, limits_path, update):
+    """R23.4: the header reach ratchet. Each row of the limits file is a header with the most .cpp that may reach it and
+    the most project headers it may drag, or `average` with the most project headers the average .cpp may include. A
+    number past its limit is a finding (exit code = findings); --update lowers a header's limit to a number that fell
+    and drops a row whose header is gone -- it never raises one: a raise is an edit by hand, its reason in the commit.
+    The average is a ceiling (the plan's goal) that --update leaves: every new .cpp moves it."""
+    cpps = [rel for rel in tree.files if rel.endswith(".cpp")]
+    rebuild = collections.Counter()
+    total = 0
+    for cpp in cpps:
+        seen = closure_of(tree, cpp)
+        total += len(seen)
+        rebuild.update(seen)
+    average = total / len(cpps)
+    lines = limits_path.read_text("utf-8").splitlines()
+    out = []
+    findings = 0
+    lowered = 0
+    for line in lines:
+        fields = line.split()
+        if not fields or line.lstrip().startswith("#"):
+            out.append(line)
+            continue
+        if fields[0] == "average":
+            limit = float(fields[1])
+            now = average
+            if now > limit:
+                findings += 1
+                print(f"  FAIL average .cpp closure {now:.1f} project headers > {limit:g}")
+            out.append(line)  # a ceiling (the plan's goal), not lowered: every new .cpp moves the average
+            print(f"  average .cpp closure {now:.1f} (limit {limit:g})")
+            continue
+        header, reach_limit, drags_limit = fields[0], int(fields[1]), int(fields[2])
+        if header not in tree.files:
+            if update:
+                lowered += 1
+                print(f"  {header}: gone, its row dropped")
+                continue
+            findings += 1
+            print(f"  FAIL {header}: no such header (--update drops the row)")
+            out.append(line)
+            continue
+        reach, drags = rebuild[header], len(closure_of(tree, header))
+        for what, now, limit in (("is reached by", reach, reach_limit), ("drags", drags, drags_limit)):
+            if now > limit:
+                findings += 1
+                print(f"  FAIL {header} {what} {now} > {limit}")
+        if update:
+            if reach < reach_limit or drags < drags_limit:
+                lowered += 1
+            reach_limit, drags_limit = min(reach_limit, reach), min(drags_limit, drags)
+        print(f"  {header}: reached by {reach} .cpp (limit {reach_limit}), drags {drags} project headers "
+              f"(limit {drags_limit})")
+        out.append(f"{header} {reach_limit} {drags_limit}")
+    if update:
+        limits_path.write_text("\n".join(out) + "\n", "utf-8", newline="\n")
+        print(f"  --update: {lowered} limit(s) lowered or dropped")
+    print(f"check-reach: {findings} finding(s) ({limits_path.name})")
+    return findings
+
+
 def print_counters(tree):
     section("5. Counters of section 11 (the step that moves each)")
     rows = []
@@ -817,6 +904,14 @@ def main(argv):
             print("usage: arch_metrics.py --calls <header under sources/> <class>")
             return 2
         return print_calls(Tree(REPO), argv[1], argv[2])
+    if argv and argv[0] == "--check-reach":
+        limits = REACH_LIMITS
+        if "--limits" in argv:
+            limits = pathlib.Path(argv[argv.index("--limits") + 1]).resolve()
+        root = REPO
+        if "--root" in argv:
+            root = pathlib.Path(argv[argv.index("--root") + 1]).resolve()
+        return check_reach(Tree(root), limits, "--update" in argv)
     started = time.perf_counter()
     root = REPO
     if "--root" in argv:

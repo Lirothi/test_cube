@@ -8229,6 +8229,55 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
   службы — её заголовок (`rhi/Device.h`, `rhi/Frame.h`). **R23.4** — храповик: `arch_metrics.py --check-reach` падает,
   если заголовок из списка вырос в охвате. Готово: `Renderer.h` — не больше 120 `.cpp` и 20 проектных заголовков;
   средний `.cpp` — не больше 55 проектных заголовков (сегодня 64); время полной сборки Debug до и после — в «Сделано».
+  **Сделано (2026-12-03), шесть диффов.** Числа — `arch_metrics.py` (граф включений `check_layers.py`); до R23 (на
+  `fa368731`) `Renderer.h` достаёт 222 `.cpp` из 397 и тянет 37 проектных заголовков, средний `.cpp` — 68,2 (64 в тексте
+  выше считались до R21-R22).
+  - R23.0 (`fa368731`): `arch_metrics.py --calls <заголовок> <класс>` — каждый `.cpp`, достающий заголовок, публичные
+    методы класса, что он зовёт, и службы за ними (поля, которые трогает метод, по типу). В R23.3 найден и исправлен его
+    промах: `strip_comments` не разбирал строковые литералы, и `"app/settings/*SettingRows.cpp"` в строке
+    `DeveloperWindow.cpp` открывал «комментарий» до конца файла — вызовы там были не видны (файл числился «ничего не
+    зовёт»; сборка без `Renderer.h` это показала).
+  - R23.1 (`3c9ce89b`): контекст прохода из `RenderGraph.h` — `RenderGraphPassContext.h/.cpp` (контекст, использования
+    ресурсов, объявленные состояния; `BeginCL` / `EndCL` / `ApplyDeclaredStates` вне класса, дословно),
+    `RenderGraphKnobs.h` (переключатели графа), `rhi/ThreadCL.h` (`Renderer::ThreadCL` — псевдоним); `GpuIdlePoint.h`
+    называет `Renderer` (тела — `GpuIdlePoint.cpp`). Рисуемые объекты, океан, тени, RT и стриминг включают контекст, а
+    не граф: 222 → 208. Из пяти заголовков плана `class Renderer;` хватило двум (`GpuIdlePoint.h`, `RenderGraph.h` —
+    через контекст); `ComputeDispatch.h` (тело шаблона зовёт рендерер, все 29 пользователей зовут его сами) и
+    `SceneRenderInternal.h` (внутренние inline-помощники; 12 `.cpp`, все зовут) оставлены; `Systems.h` — в R23.3.
+  - R23.1b (`3a94905b`, нужен для среднего): `Scene.h` держит `RenderScene` за `std::unique_ptr` (сделан в `Scene()` на
+    месте члена — порядок создания и разрушения прежний), 12 пересылок и конструктор — в `Scene.cpp`; восемь `.cpp`,
+    бравших через него `GpuScene`, `SdsmShadows`, `LocalShadowCache`, `SkyOcclusionMap`, `InstanceTypes` или `Renderer`,
+    включают их сами: 208 → 155, `RenderGraph.h` 125 → 19, средний `.cpp` 64 → 55.
+  - R23.2 (`7d5e2dfb`): Streamline и `RenderTargetManager.h` из `Renderer.h` — цели кадра `render::DeferredTargets` (с
+    размерами цепочек `kHzbMaxMips` и др.) в `rendering/core/DeferredTargets.h` дословно, имя `DeferredTargets` у
+    менеджера и рендерера — псевдоним; менеджер за `std::unique_ptr` (сделан в `Renderer()` на месте члена), его 11
+    inline-читателей — в `Renderer.cpp`; `sl::DLSSMode` — непрозрачное объявление (`eBalanced` — в `Renderer()`),
+    `sl.h` / `sl_dlss.h` — в четырёх `.cpp`, что называют режимы.
+  - R23.3 (`c234c00e`): `Renderer.h` больше не включает `Frame`, `FrameScheduler`, `FrameResource`,
+    `DescriptorAllocator`, `SubmitTimeline`, `SubmitTopology`, `RhiQueue` — называет их; `rhi::Frame` за
+    `std::unique_ptr` (восемь inline-читателей — в `.cpp`), копия `Stage*Table` вне класса по `(first, count)`, шаблоны
+    над `std::array` пересылают туда; `GpuDescHandle` — `rhi/GpuDescHandle.h`. 17 переключателей рендерера — дословно в
+    `RendererKnobs.h` (`Renderer.h` его включает). `AppSystems` держит рендерер за `std::unique_ptr` (делается первым в
+    `AppSystems()`, порядок прежний) — `Systems.h` и `App.h` больше не тянут `Renderer.h`. 30 `.cpp`, ничего не звавших,
+    сняли include; загрузка, меню настроек и `BootTools.cpp` берут `RendererKnobs.h`; 49 строк include служб
+    (`FrameResource.h`, `RhiQueue.h`, `SubmitTopology.h`, `Log.h`, ...) — у их потребителей, `ComputeDispatch.h` — тоже.
+  - R23.4: `arch_metrics.py --check-reach [--update] [--limits <файл>] [--root <дерево>]` по
+    `tools/arch_reach_limits.txt` — десять узлов (`Renderer.h`, `RenderGraph.h`, `RenderTargetManager.h`,
+    `DlssHandler.h`, `RenderScene.h`, `SceneRenderer.h`, `Scene.h`, `Systems.h`, `App.h`, `rhi/Frame.h`) с охватом и
+    числом тянущихся заголовков сегодня, `average 55` — потолок цели; находка — рост (код выхода = число находок),
+    `--update` только опускает. Контроли: на дереве до R23 (`fa368731`) — 14 находок (`Renderer.h` 222 > 116, 37 > 18,
+    средний 68,2 > 55, ...); заниженные строки — FAIL с их именами, `--update` их не поднимает, строку ушедшего заголовка
+    снимает. В списке AGENTS.md «перед коммитом».
+  Готово R23:
+  - `Renderer.h` достаёт 116 `.cpp` (≤ 120; 112 включают его сами — каждый зовёт рендерер, кроме `Systems.cpp`, который
+    его создаёт; 4 — через `ComputeDispatch.h` / `RenderGraph.h`) и тянет 18 проектных заголовков (≤ 20);
+  - средний `.cpp` — 50,7 проектного заголовка (≤ 55), 9657 строк (было 68,2 и ~11 тыс.);
+  - время сборки Debug (32 потока; до — worktree на `fa368731` после прогрева, после — этот checkout; чередовано
+    A B A B): полная пересборка (`/t:Rebuild`, 574–576 `.cpp` со сторонними) — 46,0 / 46,5 с → 41,5 / 40,8 с (−11 %); правка `Renderer.h` (touch) — 222 `.cpp` за 27,5 / 27,9 с → 116 `.cpp` за 12,5 / 12,3 с (−55 %);
+  - каждый дифф: шесть конфигураций без предупреждений, обе регрессии PASS, `check_*.py` — 0, Release `--rt-audit` PASS;
+    R23.3 — ещё `--boot-dump` exe до R23 и нового с пятью перенесёнными переключателями: 116 строк, 0 отличий (пол —
+    старый против старого — 0), переключатели прочитаны (=1); кадр уровня по умолчанию (ветер и время заморожены, облака выключены) exe до R23 и нового: старый против нового 0,55 % и 0,37 % пикселей, пол (старый против старого) — 0,82 % (живые частицы VFX), кадр полный.
+  Не покрыто: ничего из пункта R23 не осталось.
 - **R24. Допуск слоёв 27 → 0** (M; тип A; независим). `tools/arch_layers_allow.txt` по группам, по группе на подшаг,
   после каждого — `check_layers.py --update`:
   - 14 строк `rendering-core → rendering`: настройки фич в слое выше (`ShadowSettings.h` дважды, `TessySettings.h`,
