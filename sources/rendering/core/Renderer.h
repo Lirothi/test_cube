@@ -33,15 +33,12 @@ namespace diag { class ArtifactFile; } // device_removed.log writer (ArtifactWri
 #include "rhi/SubmitTopology.h" // R4.5a: g_submitEdgeRing, g_crossQueueWaits
 #include "rhi/ResourceDeclarations.h"
 #include "rendering/core/ExposureMetering.h"
-#include "rendering/core/RenderTargetManager.h"
+#include "rendering/core/DeferredTargets.h" // R23.2: the per-frame targets (the manager is behind rtManager_)
 #include "rhi/SubmitTimeline.h"
 #include "rhi/RhiQueue.h"
 #include "rhi/ThreadCL.h" // R23.1: Renderer::ThreadCL
 #include "rendering/core/RenderConstants.h"
 #include "third_party/robin_hood.h"
-#include "streamline/include/sl.h"
-#include "streamline/include/sl_core_types.h"
-#include "streamline/include/sl_dlss.h"
 #include "core/threading/Knob.h" // game thread plan G5: knobs with a game twin
 
 using Microsoft::WRL::ComPtr;
@@ -49,6 +46,8 @@ using Microsoft::WRL::ComPtr;
 class Camera;
 
 class DlssHandler;
+class RenderTargetManager; // R23.2: rendering/core/RenderTargetManager.h, behind rtManager_
+namespace sl { enum class DLSSMode : uint32_t; } // R23.2: Streamline's sl_dlss.h stays in the .cpp
 
 // R4.2: the services are named, not included -- a consumer includes the manager it uses (RenderServices.h has them all).
 struct RenderServices;
@@ -254,7 +253,7 @@ class Renderer {
 public:
     using ThreadCL = rhi::ThreadCL; // R23.1: rhi/ThreadCL.h
     enum class ClearMode { None, Color, ColorDepth };
-    using DeferredTargets = RenderTargetManager::DeferredTargets;
+    using DeferredTargets = render::DeferredTargets; // R23.2: rendering/core/DeferredTargets.h
 
     Renderer();
     ~Renderer();
@@ -333,39 +332,33 @@ public:
     DXGI_FORMAT GetReflectionFormat() const { return render::kReflectionFormat; }
     DXGI_FORMAT GetReflectionScratchFormat() const { return render::kReflectionScratchFormat; }
 
-    const DeferredTargets& GetDeferredForFrame() const
-    {
-        threading::WaitRenderForGame("Renderer::GetDeferredForFrame");
-        return rtManager_.Deferred(currentFrameIndex_);
-    }
+    const DeferredTargets& GetDeferredForFrame() const;
 
     // P6B: the set the PREVIOUS frame rendered into. The frame index cycles 0..kFrameCount-1 in
     // order, so this is genuinely frame N-1 and not "some earlier frame" — which is what a temporal
     // history has to be. Only the GTAO history is read this way; everything else in a Deferred set
     // is written and consumed inside one frame.
-    const DeferredTargets& GetDeferredForPrevFrame() const {
-        return rtManager_.Deferred((currentFrameIndex_ + render::kFrameCount - 1u) % render::kFrameCount);
-    }
+    const DeferredTargets& GetDeferredForPrevFrame() const;
 
     // Step 24c: full-res (Legacy) vs 1x1 (VSM) legacy spot/point shadow atlases — the shadow-mode
     // reconcile calls this at GPU idle so only the active mode's shadow memory is resident.
-    void SetLocalShadowResidency(bool full) { if (GetDevice()) { rtManager_.SetLocalShadowResidency(GetDevice(), Declarations(), full); } }
+    void SetLocalShadowResidency(bool full);
     // docs/scalability_plan.md §4.3 (S3): the bloom's convolution grids held at full size only while the FFT method runs.
     // Waits for the GPU when it changes them (and bumps the targets' generation: the kernel spectrum is rebuilt). True if
     // it changed anything.
     bool SetBloomFftResidency(bool held);
-    bool IsLocalShadowFull() const { return rtManager_.IsLocalShadowFull(); }
+    bool IsLocalShadowFull() const;
     // The CSM atlas edge (Legacy and SDSM share it). MUST be called at GPU idle -- it reallocates
     // the atlas and rebuilds every view onto it.
-    void SetCsmAtlasResolution(UINT res) { if (GetDevice()) { rtManager_.SetCsmAtlasResolution(GetDevice(), Declarations(), res); } }
-    UINT CsmAtlasResolution() const { return rtManager_.CsmAtlasResolution(); }
+    void SetCsmAtlasResolution(UINT res);
+    UINT CsmAtlasResolution() const;
     // Local-light shadow plan S4: the spot slice size (point faces are half), from render::g_localShadowMaxRes.
-    void SetLocalShadowMaxResolution(UINT knob) { if (GetDevice()) { rtManager_.SetLocalShadowMaxResolution(GetDevice(), Declarations(), knob); } }
-    UINT LocalShadowMaxResolution() const { return rtManager_.LocalShadowMaxResolution(); }
+    void SetLocalShadowMaxResolution(UINT knob);
+    UINT LocalShadowMaxResolution() const;
     // Plan S9: the local-shadow atlas pages (GPU idle: Scene::ReconcileShadowMode).
-    void SetLocalShadowPages(UINT spotPages, UINT pointPages) { if (GetDevice()) { rtManager_.SetLocalShadowPages(GetDevice(), Declarations(), spotPages, pointPages); } }
-    UINT LocalSpotShadowPages() const { return rtManager_.LocalSpotShadowPages(); }
-    UINT LocalPointShadowPages() const { return rtManager_.LocalPointShadowPages(); }
+    void SetLocalShadowPages(UINT spotPages, UINT pointPages);
+    UINT LocalSpotShadowPages() const;
+    UINT LocalPointShadowPages() const;
 
     // R4.4: what the direct draws (glass, water, lit particles) read of the frame -- the shadow transports, the glass
     // table, the particles' sky fill and water depth (DirectPassInputs.h). The scene renderer's passes write it before
@@ -920,7 +913,7 @@ private:
     // (FrameSubmit, Submit) are rhi::Frame's (frame_).
 
     // Per-frame deferred render targets + their CPU descriptor heaps
-    RenderTargetManager rtManager_;
+    std::unique_ptr<RenderTargetManager> rtManager_; // R23.2: made in Renderer(), where the member stood
 
     // OS / dimensions
     HWND  hWnd_ = nullptr;
@@ -1028,7 +1021,7 @@ private:
     std::mutex bindlessCmdSigMtx_; // the G-buffer passes record on worker lists
 
     // Streamline / DLSS integration
-    sl::DLSSMode dlssMode_ = sl::DLSSMode::eBalanced;
+    sl::DLSSMode dlssMode_; // eBalanced, set in Renderer() (R23.2: the enum is only declared here)
     std::unique_ptr<DlssHandler> dlssHandler_;
     std::unique_ptr<streaming::TextureStreaming> textureStreaming_; // A2; created with the device
     render::BindlessHeap bindlessHeap_;                             // A6; created with the device, before the frame rings

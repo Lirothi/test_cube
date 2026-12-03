@@ -58,6 +58,9 @@
 #include <string>
 #include <thread>
 #include <vector>
+#include "streamline/include/sl.h" // R23.2: sl::DLSSMode, no longer through Renderer.h
+#include "streamline/include/sl_core_types.h"
+#include "streamline/include/sl_dlss.h"
 
 using Microsoft::WRL::ComPtr;
 

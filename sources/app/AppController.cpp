@@ -25,6 +25,9 @@
 #include <cwchar>
 #include "rendering/debug/DebugDraw.h"
 #include "ui/ImGuiRenderer.h" // R4.3: renderer.ImGui()
+#include "streamline/include/sl.h" // R23.2: sl::DLSSMode, no longer through Renderer.h
+#include "streamline/include/sl_core_types.h"
+#include "streamline/include/sl_dlss.h"
 
 void AppController::InitializeGraphicsSettings(Renderer& renderer, Scene& scene)
 {

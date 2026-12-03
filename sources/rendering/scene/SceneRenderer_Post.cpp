@@ -574,7 +574,7 @@ void SceneRenderer::Pass_Tonemap(Renderer* renderer, RenderGraphPassContext ctx,
 
 // ---- PickDebugTexTarget + Pass_Debug ----
 SceneRenderer::DebugTexPick SceneRenderer::PickDebugTexTarget(
-    const RenderTargetManager::DeferredTargets& D, int index)
+    const render::DeferredTargets& D, int index)
 {
     switch (index)
     {

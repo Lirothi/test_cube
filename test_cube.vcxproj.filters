@@ -2309,6 +2309,9 @@
     <ClInclude Include="sources/rendering/core/RenderTargetManager.h">
       <Filter>sources\rendering\core</Filter>
     </ClInclude>
+    <ClInclude Include="sources/rendering/core/DeferredTargets.h">
+      <Filter>sources\rendering\core</Filter>
+    </ClInclude>
     <ClInclude Include="sources/rhi/BarrierTranslation.h">
       <Filter>sources\rhi</Filter>
     </ClInclude>

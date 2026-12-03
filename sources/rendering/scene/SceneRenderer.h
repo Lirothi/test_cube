@@ -213,8 +213,8 @@ private:
         RenderGraph<kMainRenderGraphPassCount>& rg;
         // The deferred targets are stable between BeginFrame and Present, so pass declarations
         // capture the frame's resources directly.
-        const RenderTargetManager::DeferredTargets& D;
-        const RenderTargetManager::DeferredTargets& P; // the PREVIOUS frame's set (temporal history reads)
+        const render::DeferredTargets& D;
+        const render::DeferredTargets& P; // the PREVIOUS frame's set (temporal history reads)
 
         static constexpr size_t kNone = static_cast<size_t>(-1);
 
@@ -567,7 +567,7 @@ private:
         ID3D12Resource* resource = nullptr;
         D3D12_CPU_DESCRIPTOR_HANDLE srv{};
     };
-    static DebugTexPick PickDebugTexTarget(const RenderTargetManager::DeferredTargets& D, int index);
+    static DebugTexPick PickDebugTexTarget(const render::DeferredTargets& D, int index);
     // pass-flow S6: the debug blit's two points. The pass exists at all only when the builder
     // decided the target is pickable, so the body carries no `on` flag any more; `restore` is
     // emitted on EVERY path, including the one where the debug material is missing.

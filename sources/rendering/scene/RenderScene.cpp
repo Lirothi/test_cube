@@ -14,6 +14,7 @@
 #include "rendering/view/Camera.h"
 #include "core/Helpers.h"
 #include "rendering/core/Renderer.h"
+#include "rendering/core/RenderTargetManager.h" // R23.2: LocalShadowSliceRes (Renderer.h no longer brings it)
 #include "rendering/core/GpuIdlePoint.h" // R8.1: the frame's one GPU-idle point
 #include "rendering/core/RenderConstants.h" // g_cleanCapture
 #include "rendering/core/UploadBatch.h"

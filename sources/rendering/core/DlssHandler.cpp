@@ -9,6 +9,7 @@
 #include <cstring>
 
 #include "rendering/core/Renderer.h"
+#include "rendering/core/RenderTargetManager.h" // R23.2: the renderer's rtManager_
 #include "rendering/view/Camera.h"
 #include "core/profiling/Profiler.h"
 #include "core/profiling/ProfilerScopes.h"
@@ -246,7 +247,7 @@ void DlssHandler::OnRenderResolutionScaleChanged()
     outputValid_ = false;
     RefreshRenderResolution();
 
-    if (renderer_.rtManager_.IsCreated())
+    if (renderer_.rtManager_->IsCreated())
     {
         renderer_.RecreateDeferredTargets();
     }
@@ -494,7 +495,7 @@ void DlssHandler::EnsureExposureResources(ID3D12GraphicsCommandList* cl)
 bool DlssHandler::WillEvaluate() const
 {
     if (!IsActive() || frameToken_ == nullptr || skipEvaluateFrames_ > 0) { return false; }
-    const auto& deferred = renderer_.rtManager_.Deferred(renderer_.currentFrameIndex_);
+    const auto& deferred = renderer_.rtManager_->Deferred(renderer_.currentFrameIndex_);
     return deferred.scene && deferred.depth && deferred.gbVelocity && deferred.dlssOutput;
 }
 
@@ -533,7 +534,7 @@ bool DlssHandler::EvaluateInternal(ID3D12GraphicsCommandList* cl)
         return false;
     }
 
-    auto& deferred = renderer_.rtManager_.Deferred(renderer_.currentFrameIndex_);
+    auto& deferred = renderer_.rtManager_->Deferred(renderer_.currentFrameIndex_);
     if (!deferred.scene || !deferred.depth || !deferred.gbVelocity || !deferred.dlssOutput)
     {
         return false;
@@ -779,7 +780,7 @@ void DlssHandler::HandleAllocationFailure()
     RefreshRenderResolution();
     ResetJitterSequence();
 
-    if (renderer_.rtManager_.IsCreated())
+    if (renderer_.rtManager_->IsCreated())
     {
         renderer_.RecreateDeferredTargets();
     }

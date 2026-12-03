@@ -1,4 +1,5 @@
 #include "rendering/core/Renderer.h"
+#include "rendering/core/RenderTargetManager.h" // R23.2: behind rtManager_
 #include "rendering/core/RenderServices.h" // R4.2: the managers behind services_
 #include "rendering/core/GbvPassFilter.h" // R4.5a: the device arms --gbv-passes through it
 #include "ui/ImGuiRenderer.h" // R4.3: the UI's renderer behind imgui_
@@ -43,11 +44,14 @@
 #include "rendering/core/RenderStats.h"       // GPU pipeline statistics per direct list
 #include "rendering/lighting/VolumetricCloudSettings.h" // render::g_cloudTraceMode
 #include "streamline/include/sl.h"
+#include "streamline/include/sl_dlss.h"
 
 #pragma comment(lib, "dxguid.lib")
 
 Renderer::Renderer()
-    : dlssHandler_(std::make_unique<DlssHandler>(*this))
+    : rtManager_(std::make_unique<RenderTargetManager>()) // R23.2: behind a pointer, made where the member stood
+    , dlssMode_(sl::DLSSMode::eBalanced) // R23.2: Renderer.h only declares the enum
+    , dlssHandler_(std::make_unique<DlssHandler>(*this))
     , services_(std::make_unique<RenderServices>())
     , imgui_(std::make_unique<ui::ImGuiRenderer>(*this))
 {
@@ -76,6 +80,26 @@ MaterialDataManager* Renderer::GetMaterialDataManager()
 RenderContextPool* Renderer::GetRenderContextPool() { return &services_->contexts; }
 DebugDrawSystem* Renderer::GetDebugDrawSystem() { return &services_->debugDraw; }
 const DebugDrawSystem* Renderer::GetDebugDrawSystem() const { return &services_->debugDraw; }
+
+// R23.2: the renderer's inline methods that reach the render target manager, as they were in Renderer.h.
+const Renderer::DeferredTargets& Renderer::GetDeferredForFrame() const
+{
+    threading::WaitRenderForGame("Renderer::GetDeferredForFrame");
+    return rtManager_->Deferred(currentFrameIndex_);
+}
+const Renderer::DeferredTargets& Renderer::GetDeferredForPrevFrame() const
+{
+    return rtManager_->Deferred((currentFrameIndex_ + render::kFrameCount - 1u) % render::kFrameCount);
+}
+void Renderer::SetLocalShadowResidency(bool full) { if (GetDevice()) { rtManager_->SetLocalShadowResidency(GetDevice(), Declarations(), full); } }
+bool Renderer::IsLocalShadowFull() const { return rtManager_->IsLocalShadowFull(); }
+void Renderer::SetCsmAtlasResolution(UINT res) { if (GetDevice()) { rtManager_->SetCsmAtlasResolution(GetDevice(), Declarations(), res); } }
+UINT Renderer::CsmAtlasResolution() const { return rtManager_->CsmAtlasResolution(); }
+void Renderer::SetLocalShadowMaxResolution(UINT knob) { if (GetDevice()) { rtManager_->SetLocalShadowMaxResolution(GetDevice(), Declarations(), knob); } }
+UINT Renderer::LocalShadowMaxResolution() const { return rtManager_->LocalShadowMaxResolution(); }
+void Renderer::SetLocalShadowPages(UINT spotPages, UINT pointPages) { if (GetDevice()) { rtManager_->SetLocalShadowPages(GetDevice(), Declarations(), spotPages, pointPages); } }
+UINT Renderer::LocalSpotShadowPages() const { return rtManager_->LocalSpotShadowPages(); }
+UINT Renderer::LocalPointShadowPages() const { return rtManager_->LocalPointShadowPages(); }
 
 Renderer::~Renderer() {
     // Report after everything has been reset
@@ -533,14 +557,14 @@ uint64_t Renderer::GetDeferredTargetsGeneration() const { return s_deferredTarge
 
 bool Renderer::SetBloomFftResidency(bool held)
 {
-    if (!GetDevice() || !rtManager_.IsCreated() || rtManager_.IsBloomFftHeld() == held) { return false; }
+    if (!GetDevice() || !rtManager_->IsCreated() || rtManager_->IsBloomFftHeld() == held) { return false; }
     // R16.10: the grids replaced below go through render::deferred (RenderTargetManager::CreateBloomFftGrids) -- this
     // was a WaitForPreviousFrame.
-    rtManager_.SetBloomFftResidency(GetDevice(), Declarations(), held);
+    rtManager_->SetBloomFftResidency(GetDevice(), Declarations(), held);
     // The grids are deferred targets: a new generation makes the bloom rebuild its cached kernel spectrum
     // (BloomRenderer's BloomKernelKey) -- a grid made again comes back empty.
     ++s_deferredTargetsGeneration;
-    const auto& D = rtManager_.Deferred(0);
+    const auto& D = rtManager_->Deferred(0);
     const double mb = 3.0 * D.bloomFftWidth * D.bloomFftHeight * 16.0 / (1024.0 * 1024.0);
     LOG_INFO(logging::LogCategory::Render, "bloom FFT grids: {} -- 3 x {}x{} ({:.1f} MB)",
              held ? "made (the convolution method runs)" : "freed (the convolution method is off)",
@@ -983,7 +1007,7 @@ void Renderer::EndFrame() {
 bool Renderer::RequestObjectIdPick(float displayX, float displayY)
 {
     threading::WaitRenderForGame("Renderer::RequestObjectIdPick"); // a click: the frame in flight reads the request
-    if (!GetDevice() || !rtManager_.IsCreated() || objectIdPickRequested_ || objectIdPickInFlight_)
+    if (!GetDevice() || !rtManager_->IsCreated() || objectIdPickRequested_ || objectIdPickInFlight_)
     {
         return false;
     }
@@ -1018,7 +1042,7 @@ void Renderer::RecordObjectIdPickReadback(ID3D12GraphicsCommandList* cl)
         return;
     }
 
-    const auto& D = rtManager_.Deferred(currentFrameIndex_);
+    const auto& D = rtManager_->Deferred(currentFrameIndex_);
     if (!D.objectID.Get())
     {
         objectIdPickRequested_ = false;
@@ -2543,11 +2567,11 @@ void Renderer::CreateDeferredTargets(UINT width, UINT height)
         sizes.bloomHistoryHeight = sizes.gtaoHeight;
     }
 
-    rtManager_.Create(GetDevice(), formats, sizes, Declarations());
+    rtManager_->Create(GetDevice(), formats, sizes, Declarations());
 }
 
 void Renderer::DestroyDeferredTargets() {
-    rtManager_.Destroy(Declarations());
+    rtManager_->Destroy(Declarations());
     ResetObjectIdPickState();
 
     reflectionTextureWidth_ = 1;
@@ -2627,7 +2651,7 @@ void Renderer::SetReflectionTextureScale(Math::float2 scale)
 
     reflectionTextureScale_ = sanitized;
 
-    if (rtManager_.IsCreated())
+    if (rtManager_->IsCreated())
     {
         RecreateDeferredTargets();
     }
@@ -2641,7 +2665,7 @@ void Renderer::SetFogGridPixels(UINT pixels)
     while (sanitized < 64u && sanitized * 2u <= std::max(pixels, 4u)) { sanitized *= 2u; }
     if (sanitized == fogGridPixels_) { return; }
     fogGridPixels_ = sanitized;
-    if (rtManager_.IsCreated())
+    if (rtManager_->IsCreated())
     {
         RecreateDeferredTargets();
     }
@@ -2653,7 +2677,7 @@ void Renderer::SetFogGridZ(UINT slices)
     const UINT sanitized = std::clamp(slices, 16u, 128u);
     if (sanitized == fogGridZ_) { return; }
     fogGridZ_ = sanitized;
-    if (rtManager_.IsCreated())
+    if (rtManager_->IsCreated())
     {
         RecreateDeferredTargets();
     }
@@ -2666,7 +2690,7 @@ void Renderer::SetCloudTraceMode(UINT mode)
     cloudTraceMode_ = sanitized;
     LOG_INFO(logging::LogCategory::Render, "volumetric clouds: trace mode {} ({})", sanitized,
              sanitized == 0u ? "quarter-res trace, half-res reconstruction" : "half-res trace, render-res reconstruction");
-    if (rtManager_.IsCreated())
+    if (rtManager_->IsCreated())
     {
         RecreateDeferredTargets();
     }
@@ -2696,7 +2720,7 @@ void Renderer::SetOceanReflectionTextureScale(Math::float2 scale)
 
     oceanReflectionTextureScale_ = sanitized;
 
-    if (rtManager_.IsCreated())
+    if (rtManager_->IsCreated())
     {
         RecreateDeferredTargets();
     }
@@ -2752,7 +2776,7 @@ void Renderer::SetRenderResolutionScale(float scale)
     else
     {
         UpdateRenderResolutionFromScale();
-        if (rtManager_.IsCreated())
+        if (rtManager_->IsCreated())
         {
             RecreateDeferredTargets();
         }
@@ -2834,7 +2858,7 @@ D3D12_CPU_DESCRIPTOR_HANDLE Renderer::MakeDebugPreviewSourceSrv(
     ID3D12Resource* resource, const D3D12_SHADER_RESOURCE_VIEW_DESC& desc)
 {
     const D3D12_CPU_DESCRIPTOR_HANDLE handle =
-        rtManager_.Deferred(currentFrameIndex_).debugPreviewSrcSRV;
+        rtManager_->Deferred(currentFrameIndex_).debugPreviewSrcSRV;
     if (resource && handle.ptr != 0 && GetDevice())
     {
         GetDevice()->CreateShaderResourceView(resource, &desc, handle);
@@ -2896,7 +2920,7 @@ void Renderer::SetDlssActive(bool active)
         SetRenderResolutionScale(1.0f);
     }
 
-    if (rtManager_.IsCreated() &&
+    if (rtManager_->IsCreated() &&
         (renderWidth_ != previousRenderWidth || renderHeight_ != previousRenderHeight))
     {
         RecreateDeferredTargets();
@@ -2931,7 +2955,7 @@ void Renderer::SetDlssMode(sl::DLSSMode mode)
     {
         AllocateDlssResourcesIfNeeded();
 
-        if (rtManager_.IsCreated() &&
+        if (rtManager_->IsCreated() &&
             (renderWidth_ != previousRenderWidth || renderHeight_ != previousRenderHeight))
         {
             RecreateDeferredTargets();
@@ -2940,7 +2964,7 @@ void Renderer::SetDlssMode(sl::DLSSMode mode)
 }
 
 void Renderer::BindGBuffer(ID3D12GraphicsCommandList* cl, ClearMode mode) {
-    auto& D = rtManager_.Deferred(currentFrameIndex_);
+    auto& D = rtManager_->Deferred(currentFrameIndex_);
     // The object-id channel (render::kObjectIdChannel) sits between the velocity and the aux target: the slots the
     // G-buffer shaders write under EDITOR_OBJECT_ID.
     constexpr UINT kAuxRtvIndex = 4u + render::kObjectIdTargets;
@@ -2970,7 +2994,7 @@ void Renderer::BindGBuffer(ID3D12GraphicsCommandList* cl, ClearMode mode) {
 }
 
 void Renderer::BindLightTarget(ID3D12GraphicsCommandList* cl, ClearMode mode, bool withDepth) {
-    auto& D = rtManager_.Deferred(currentFrameIndex_);
+    auto& D = rtManager_->Deferred(currentFrameIndex_);
     cl->OMSetRenderTargets(1, &D.lightRTV, FALSE, withDepth ? &D.dsv : nullptr);
     D3D12_VIEWPORT vp{ 0,0,float(renderWidth_),float(renderHeight_),0,1 };
     D3D12_RECT     sr{ 0,0,(LONG)renderWidth_,(LONG)renderHeight_ };
@@ -2986,7 +3010,7 @@ void Renderer::BindLightTarget(ID3D12GraphicsCommandList* cl, ClearMode mode, bo
 }
 
 void Renderer::BindSceneColor(ID3D12GraphicsCommandList* cl, ClearMode mode, bool withDepth) {
-    auto& D = rtManager_.Deferred(currentFrameIndex_);
+    auto& D = rtManager_->Deferred(currentFrameIndex_);
     cl->OMSetRenderTargets(1, &D.sceneRTV, FALSE, withDepth ? &D.dsv : nullptr);
     D3D12_VIEWPORT vp{ 0,0,float(renderWidth_),float(renderHeight_),0,1 };
     D3D12_RECT     sr{ 0,0,(LONG)renderWidth_,(LONG)renderHeight_ };
@@ -3001,7 +3025,7 @@ void Renderer::BindSceneColor(ID3D12GraphicsCommandList* cl, ClearMode mode, boo
 }
 
 void Renderer::BindLightTargetWithVelocity(ID3D12GraphicsCommandList* cl, ClearMode mode, bool withDepth) {
-    auto& D = rtManager_.Deferred(currentFrameIndex_);
+    auto& D = rtManager_->Deferred(currentFrameIndex_);
     D3D12_CPU_DESCRIPTOR_HANDLE rtvs[2] = { D.lightRTV, D.gbRTV[3] };
     cl->OMSetRenderTargets(2, rtvs, FALSE, withDepth ? &D.dsv : nullptr);
     D3D12_VIEWPORT vp{ 0,0,float(renderWidth_),float(renderHeight_),0,1 };
@@ -3019,7 +3043,7 @@ void Renderer::BindLightTargetWithVelocity(ID3D12GraphicsCommandList* cl, ClearM
 }
 
 void Renderer::BindSceneColorWithVelocity(ID3D12GraphicsCommandList* cl, ClearMode mode, bool withDepth) {
-    auto& D = rtManager_.Deferred(currentFrameIndex_);
+    auto& D = rtManager_->Deferred(currentFrameIndex_);
     // The object-id channel last, where the forward shaders write it under EDITOR_OBJECT_ID.
     D3D12_CPU_DESCRIPTOR_HANDLE rtvs[3] = { D.sceneRTV, D.gbRTV[3], D.objectIDRTV };
     cl->OMSetRenderTargets(2u + render::kObjectIdTargets, rtvs, FALSE, withDepth ? &D.dsv : nullptr);
@@ -3039,7 +3063,7 @@ void Renderer::BindSceneColorWithVelocity(ID3D12GraphicsCommandList* cl, ClearMo
 }
 
 void Renderer::BindWaterTargets(ID3D12GraphicsCommandList* cl) {
-    auto& D = rtManager_.Deferred(currentFrameIndex_);
+    auto& D = rtManager_->Deferred(currentFrameIndex_);
     // The object-id channel last (OceanRenderable's PSO and its shaders agree under EDITOR_OBJECT_ID).
     D3D12_CPU_DESCRIPTOR_HANDLE rtvs[7] = { D.sceneRTV, D.gbRTV[3], D.gbRTV[0], D.gbRTV[1], D.gbRTV[2], D.gbAuxRTV, D.objectIDRTV };
     cl->OMSetRenderTargets(6u + render::kObjectIdTargets, rtvs, FALSE, &D.dsv);
@@ -3051,7 +3075,7 @@ void Renderer::BindWaterTargets(ID3D12GraphicsCommandList* cl) {
 void Renderer::BindShadowTarget(ID3D12GraphicsCommandList* cl, int cascadeIndex, bool clearDepth,
                                 const D3D12_RECT* scissor)
 {
-    auto& D = rtManager_.Deferred(currentFrameIndex_);
+    auto& D = rtManager_->Deferred(currentFrameIndex_);
 
     // Single DSV for the entire atlas
     cl->OMSetRenderTargets(0, nullptr, FALSE, &D.shadowDSV);
@@ -3103,7 +3127,7 @@ void Renderer::BindShadowTarget(ID3D12GraphicsCommandList* cl, int cascadeIndex,
 
 float Renderer::ShadowTileContentTexels() const
 {
-    const auto& D = rtManager_.Deferred(currentFrameIndex_);
+    const auto& D = rtManager_->Deferred(currentFrameIndex_);
     const float tile = float(D.shadowRes) * 0.5f;
     const float border = float(render::kCascadeAtlasBorder);
     return tile > 2.0f * border ? (tile - 2.0f * border) : tile;
@@ -3111,7 +3135,7 @@ float Renderer::ShadowTileContentTexels() const
 
 void Renderer::ClearShadowTiles(ID3D12GraphicsCommandList* cl, std::uint32_t tileMask)
 {
-    auto& D = rtManager_.Deferred(currentFrameIndex_);
+    auto& D = rtManager_->Deferred(currentFrameIndex_);
     cl->OMSetRenderTargets(0, nullptr, FALSE, &D.shadowDSV);
     if ((tileMask & 0xFu) == 0xFu)
     {
@@ -3141,7 +3165,7 @@ void Renderer::ClearShadowTiles(ID3D12GraphicsCommandList* cl, std::uint32_t til
 void Renderer::BindLocalShadowTarget(ID3D12GraphicsCommandList* cl, bool pointPool, UINT page, UINT x, UINT y, UINT size,
                                      bool clearDepth)
 {
-    auto& D = rtManager_.Deferred(currentFrameIndex_);
+    auto& D = rtManager_->Deferred(currentFrameIndex_);
     // Plan S9: the light's rectangle of its atlas PAGE -- one DSV per page, the rectangle is the viewport and scissor
     // (the shaders map their UVs into it and clamp their taps inside it).
     const UINT pages = pointPool ? D.pointShadowPages : D.spotShadowPages;
@@ -3167,17 +3191,17 @@ void Renderer::BindLocalShadowTarget(ID3D12GraphicsCommandList* cl, bool pointPo
 }
 
 D3D12_GPU_DESCRIPTOR_HANDLE Renderer::StageGBufferSrvTable() {
-    auto& D = rtManager_.Deferred(currentFrameIndex_);
+    auto& D = rtManager_->Deferred(currentFrameIndex_);
     auto tbl = StageSrvUavTable({ D.gbSRV[0], D.gbSRV[1], D.gbSRV[2], D.depthSRV });
     return tbl.gpu; // shader key t0
 }
 D3D12_GPU_DESCRIPTOR_HANDLE Renderer::StageComposeSrvTable() {
-    auto& D = rtManager_.Deferred(currentFrameIndex_);
+    auto& D = rtManager_->Deferred(currentFrameIndex_);
     auto tbl = StageSrvUavTable({ D.lightSRV, D.gbSRV[2] }); // Light, Emissive
     return tbl.gpu;
 }
 D3D12_GPU_DESCRIPTOR_HANDLE Renderer::StageTonemapSrvTable() {
-    auto& D = rtManager_.Deferred(currentFrameIndex_);
+    auto& D = rtManager_->Deferred(currentFrameIndex_);
     D3D12_CPU_DESCRIPTOR_HANDLE src = D.sceneSRV;
     if (dlssHandler_ && dlssHandler_->ShouldUseUpscaledOutput() && D.dlssOutputSRV.ptr != 0)
     {
@@ -3189,7 +3213,7 @@ D3D12_GPU_DESCRIPTOR_HANDLE Renderer::StageTonemapSrvTable() {
 
 D3D12_CPU_DESCRIPTOR_HANDLE Renderer::GetTonemapSourceSrvCPU() const
 {
-    const auto& D = rtManager_.Deferred(currentFrameIndex_);
+    const auto& D = rtManager_->Deferred(currentFrameIndex_);
     if (dlssHandler_ && dlssHandler_->ShouldUseUpscaledOutput() && D.dlssOutputSRV.ptr != 0)
     {
         return D.dlssOutputSRV;

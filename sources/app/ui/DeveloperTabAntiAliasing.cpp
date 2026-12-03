@@ -9,6 +9,9 @@
 #include "app/scene/Scene.h"
 #include "imgui.h"
 #include "rendering/core/Renderer.h"
+#include "streamline/include/sl.h" // R23.2: sl::DLSSMode, no longer through Renderer.h
+#include "streamline/include/sl_core_types.h"
+#include "streamline/include/sl_dlss.h"
 
 namespace
 {

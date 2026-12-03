@@ -35,6 +35,9 @@
 #include "core/settings/SettingsRegistry.h"
 #include <array>
 #include <cstring>
+#include "streamline/include/sl.h" // R23.2: sl::DLSSMode, no longer through Renderer.h
+#include "streamline/include/sl_core_types.h"
+#include "streamline/include/sl_dlss.h"
 
 namespace
 {
