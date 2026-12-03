@@ -25,6 +25,16 @@ void EditorController::RegisterPanels()
 {
     EditorExtensionRegistry::RegisterBuiltins(extensions_);
 
+    RegisterAssetPanels();
+    RegisterBuildAndErrorPanels();
+    RegisterScenePanels();
+
+    extensionsRegistered_ = true;
+}
+
+// R25: RegisterPanels' contentBrowser to materialEditor (the assets' panels), as they were there and in its order.
+void EditorController::RegisterAssetPanels()
+{
     extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
         "contentBrowser",
         "Content Browser",
@@ -179,7 +189,11 @@ void EditorController::RegisterPanels()
             // re-registers the preset, evicts its cache, and respawns referencing objects.
             materialEditor_.Draw(panelCtx, assetRegistry_, &showMaterialEditor_);
         }, 80)); // R10.1: its order
+}
 
+// R25: RegisterPanels' buildDistribution and levelErrors, as they were there and in its order.
+void EditorController::RegisterBuildAndErrorPanels()
+{
     extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
         "buildDistribution",
         "Build Distribution",
@@ -270,7 +284,11 @@ void EditorController::RegisterPanels()
             }
             ImGui::End();
         }, 90)); // R10.1: its order
+}
 
+// R25: RegisterPanels' sceneOutliner to viewportGizmo (the scene's panels, the command bar), in its order.
+void EditorController::RegisterScenePanels()
+{
     extensions_.RegisterPanel(std::make_unique<EditorLambdaPanel>(
         "sceneOutliner",
         "Scene Outliner",
@@ -427,8 +445,6 @@ void EditorController::RegisterPanels()
         {
             viewportGizmo_.Update(panelCtx, commandStack_, assetRegistry_, extensions_);
         }, 0, EditorPanelSlot::AfterWindows)); // R10.1: its order (drawn after the windows)
-
-    extensionsRegistered_ = true;
 }
 
 // R21.1: Draw's phase -- the registry's panels in their slots, and the unsaved-changes popup between them.

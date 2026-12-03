@@ -31,9 +31,12 @@ namespace
         "level uses are in editor_guide -- read it before the first call.";
 } // namespace
 
-namespace editormcp
+namespace
 {
-    json ToolList()
+    // R25: ToolList's tools, run by run, each as it was there and in its order (ToolList appends them).
+
+    // The level's own: the guide, actions, queries, the environment, raycast, pick.
+    json LevelTools()
     {
         return json::array({
             {
@@ -129,6 +132,13 @@ namespace editormcp
                     { "v", { { "type", "number" }, { "description", "0..1 down the display, top to bottom" } } } },
                     json::array({ "u", "v" })) },
             },
+        });
+    }
+
+    // The view: the camera, the screenshot, the editor's UI.
+    json ViewTools()
+    {
+        return json::array({
             {
                 { "name", "get_camera" },
                 { "description", "Where the editor's camera is and which way it faces." },
@@ -236,6 +246,13 @@ namespace editormcp
                     { "focus", { { "type", "boolean" }, { "description", "click / hover: bring the window to the front (default true)" } } },
                     { "park", { { "type", "boolean" }, { "description", "move the mouse off the window afterwards (default true)" } } } }) },
             },
+        });
+    }
+
+    // The settings, the readouts, the profile, memory, Developer Controls.
+    json SettingsTools()
+    {
+        return json::array({
             {
                 { "name", "set_settings" },
                 { "description",
@@ -351,6 +368,13 @@ namespace editormcp
                     { "tab", { { "type", "string" },
                         { "description", "the tab's label (gi, fog, lod, contact, tessy, physics, streaming, bindings, ...); \"\" closes" } } } }) },
             },
+        });
+    }
+
+    // Undo, thumbnails, the staging folder and import, Play, the race bots.
+    json AssetAndPlayTools()
+    {
+        return json::array({
             {
                 { "name", "undo" },
                 { "description",
@@ -455,6 +479,13 @@ namespace editormcp
                         { "description", "a place's level when it names none (default hard)" } } },
                     { "camera", { { "description", "the place the camera chases: 1-4, or a kind (its first place); absent = none" } } } }) },
             },
+        });
+    }
+
+    // The local model, the level file, the import's status, the distribution build.
+    json ModelLevelAndBuildTools()
+    {
+        return json::array({
             {
                 { "name", "model" },
                 { "description",
@@ -544,6 +575,24 @@ namespace editormcp
                 { "inputSchema", ObjectSchema({ { "id", { { "type", "integer" } } } }) },
             },
         });
+    }
+} // namespace
+
+namespace editormcp
+{
+    json ToolList()
+    {
+        // R25: one json::array of every tool, 510 lines; the five runs of it are the functions above.
+        json tools = json::array();
+        for (json run : { LevelTools(), ViewTools(), SettingsTools(),
+                          AssetAndPlayTools(), ModelLevelAndBuildTools() })
+        {
+            for (json& tool : run)
+            {
+                tools.push_back(std::move(tool));
+            }
+        }
+        return tools;
     }
 } // namespace editormcp
 

@@ -1677,6 +1677,26 @@ void CommandBarPanel::DrawSettings()
                 "the part the renderer wants back.");
         }
     }
+    DrawModelAnswerSettings();
+
+    DrawModelServerSettings(settings, changed);
+
+    if (changed)
+    {
+        model_->SetSettings(settings);
+        modelSettingsDirty_ = true;
+    }
+
+    if (!model_->Gbnf().empty())
+    {
+        ImGui::TextDisabled("grammar: %zu bytes, prompt: %zu bytes (generated from this level)",
+            model_->Gbnf().size(), model_->SystemPrompt().size());
+    }
+}
+
+// R25: DrawSettings' knobs of the answer (with a command, in prose), as they were there.
+void CommandBarPanel::DrawModelAnswerSettings()
+{
     // THE COMMAND TURN'S OWN SWITCH, which had a setting and no control. `commandReasoning`
     // has been on by default since the lazy grammar made it possible, and the only
     // reasoning-shaped checkbox on this panel was "think out loud" -- which shows the
@@ -1763,7 +1783,11 @@ void CommandBarPanel::DrawSettings()
         ImGui::SetTooltip("A ceiling, not a target: the model stops when it is finished, so "
             "a short answer costs what it costs. Raise it when an answer gets cut off.");
     }
+}
 
+// R25: DrawSettings' server rows (the model on disk, the paths, the endpoint, GPU layers), as they were there.
+void CommandBarPanel::DrawModelServerSettings(LlmIntentSettings& settings, bool& changed)
+{
     if (!model_->Available())
     {
         ImGui::TextDisabled("Run: python tools/fetch_intent_model.py");
@@ -1856,18 +1880,6 @@ void CommandBarPanel::DrawSettings()
             "quality.\n"
             "Leave room for the renderer: filling the card past about 22 GB makes the "
             "driver evict its resources and the whole editor stutters.");
-    }
-
-    if (changed)
-    {
-        model_->SetSettings(settings);
-        modelSettingsDirty_ = true;
-    }
-
-    if (!model_->Gbnf().empty())
-    {
-        ImGui::TextDisabled("grammar: %zu bytes, prompt: %zu bytes (generated from this level)",
-            model_->Gbnf().size(), model_->SystemPrompt().size());
     }
 }
 

@@ -8401,6 +8401,22 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
     `ssr.technique` 0 и 1, Ocean Controls (Ocean > Open Preset Editor...) — 9 списков `ui items`, 1183 элемента, ни
     одного отличия в подписи, окне и прямоугольнике (контроль — выброшенный элемент — найден). Счёт: длиннее 750 — 5,
     длиннее 300 — 41.
+  - R25.d: реестры и меню редактора, тела дословно (`r25_multiset`: пропала одна строка — комментарий о локальных
+    `DrawMenuBar`, у которого их не осталось). Конструктор `EditorActionRegistry` 801 → 8: четыре метода, каждый —
+    подряд идущие `push_back` в том же порядке (select…setLight, delete…addLights, rename…setSurface,
+    group…randomizeScale; комментарии над действием — с ним). `editormcp::ToolList` 510 → 12: пять функций безымянного
+    namespace, каждая — подряд идущие инструменты своего `json::array` (уровень, вид, настройки, ассеты и Play,
+    модель/файл уровня/сборка), `ToolList` склеивает их в том же порядке. `EditorController::RegisterPanels` 407 → 8:
+    три метода, панели подряд в порядке реестра (он же — порядок меню Window и слотов). `EditorController::DrawMenuBar`
+    348 → 17: меню File, Edit, Create, Ocean, Window — методы, каждый объявляет те локальные Draw из `DrawFrame`, что
+    читает, теми же строками (Physics — 7 строк — остался). `CommandBarPanel::DrawSettings` 304 → 127: ручки ответа
+    (`DrawModelAnswerSettings`) и строки сервера (`DrawModelServerSettings(settings, changed)`). Проверка: Debug,
+    Release_Editor, Release без предупреждений, `check_*.py` 0, `--check-reach` 0, обе регрессии PASS, model_reaper
+    собирается; свой редактор, exe до R25 и новый: ответ `tools/list` и текст `editor_guide` (подсказка модели: все
+    действия реестра по порядку, с описаниями и параметрами) — байт в байт, меню File (и Recent Levels), Edit, Create (и
+    Camera, Zone, Mesh, Light, VFX), Ocean, Physics, Window и раздел «Local model» Command Bar — 13 списков `ui items`,
+    180 элементов, ни одного отличия (контроль — выброшенный элемент — найден; у текстов — два действия, переставленные
+    в копии, найдены). Счёт: длиннее 750 — 4 (цель достигнута), длиннее 300 — 36.
 
 ### 12.3 Вопросы владельцу
 

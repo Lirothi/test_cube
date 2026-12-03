@@ -131,9 +131,19 @@ private:
     void PollAssetRegistry();
     void ApplyBootRequests(DrawFrame& f);
     void RegisterPanels();
+    // R25: its runs of panels, each moved verbatim out of it, in its order.
+    void RegisterAssetPanels();
+    void RegisterBuildAndErrorPanels();
+    void RegisterScenePanels();
     void BindLevelFileOps(DrawFrame& f);
     void HandleHotkeys(DrawFrame& f);
     void DrawMenuBar(DrawFrame& f);
+    // R25: its menus, each moved verbatim out of it.
+    void DrawMenuFile(DrawFrame& f);
+    void DrawMenuEdit(DrawFrame& f);
+    void DrawMenuCreate(DrawFrame& f);
+    void DrawMenuOcean(DrawFrame& f);
+    void DrawMenuWindow(DrawFrame& f);
     void DrawLevelStatus(DrawFrame& f);
     void DrawLevelFileDialog(DrawFrame& f);
     void DrawSelectionAndPlacement();

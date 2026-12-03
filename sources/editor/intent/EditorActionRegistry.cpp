@@ -33,6 +33,15 @@ EditorActionRegistry::EditorActionRegistry()
     // Descriptions are written for a reader who has never seen this editor -- that reader is
     // the model. "bury" without its sentence gets confused with hiding; "select" without its
     // sentence gets picked for "delete the palms" because selecting them is a step towards it.
+    AddQueryAndSwitchActions();
+    AddCreateAndRemoveActions();
+    AddObjectEditActions();
+    AddArrangeAndWorldActions();
+}
+
+// R25: the constructor's push_backs select to setLight (the questions, the per-object switches), as they were there.
+void EditorActionRegistry::AddQueryAndSwitchActions()
+{
     actions_.push_back({
         "select",
         "Select the matching objects and change nothing else. Use it when the user only wants to "
@@ -238,7 +247,11 @@ EditorActionRegistry::EditorActionRegistry()
         nullptr, // wholeLevelNeedsParam
         true,    // reachesLights
     });
+}
 
+// R25: the constructor's push_backs delete to addLights (taking objects away, making them), as they were there.
+void EditorActionRegistry::AddCreateAndRemoveActions()
+{
     actions_.push_back({
         "delete",
         "Remove the matching objects from the level entirely.",
@@ -391,7 +404,11 @@ EditorActionRegistry::EditorActionRegistry()
         },
         &BuildAddLights,
     });
+}
 
+// R25: the constructor's push_backs rename to setSurface (name, material, transform, look), as they were there.
+void EditorActionRegistry::AddObjectEditActions()
+{
     // Both of these were REFUSALS first. The editor could already do them -- RenameObject
     // and SetMaterial commands have existed all along, undoable and tested through the
     // Inspector -- but an action the registry does not name is an action the model cannot
@@ -601,7 +618,11 @@ EditorActionRegistry::EditorActionRegistry()
         },
         &BuildSetSurface,
     });
+}
 
+// R25: the constructor's push_backs group to randomizeScale (arranging, environment, time), as they were there.
+void EditorActionRegistry::AddArrangeAndWorldActions()
+{
     // WHAT THE PREVIEW SAYS WHEN THE ANSWER IS "into what". "group 621 objects" is true
     // and useless: it names the verb and the count and leaves out the only thing being
     // decided -- how many folders, called what. The person is looking at that line to

@@ -198,6 +198,11 @@ public:
 
 private:
     EditorActionRegistry();
+    // R25: the constructor's parts, each a run of its push_backs in its order.
+    void AddQueryAndSwitchActions();
+    void AddCreateAndRemoveActions();
+    void AddObjectEditActions();
+    void AddArrangeAndWorldActions();
 
     std::vector<EditorActionDesc> actions_;
 };

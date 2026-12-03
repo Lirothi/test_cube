@@ -139,6 +139,9 @@ private:
     bool WalkHistory(int direction);
     void ClearThread();
     void DrawSettings();
+    // R25: its parts, each moved verbatim out of it.
+    void DrawModelAnswerSettings();
+    void DrawModelServerSettings(LlmIntentSettings& settings, bool& changed);
 
     std::vector<std::unique_ptr<IEditorIntentSource>> sources_;
     LlmIntentSource* model_ = nullptr;   // owned by sources_, kept for the settings UI
