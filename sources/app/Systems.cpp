@@ -1,4 +1,5 @@
 #include "app/Systems.h"
+#include "rendering/core/Renderer.h" // R23.3: AppSystems makes it
 
 #include <cassert>
 #include <memory>
@@ -13,6 +14,9 @@ namespace {
     AppSystems* gSystems = nullptr;
     std::mutex gOceanMutex;
 }
+
+AppSystems::AppSystems() : renderer(std::make_unique<Renderer>()) {}
+AppSystems::~AppSystems() = default;
 
 void Init(AppSystems* systems) {
     assert(gSystems == nullptr && "Systems already initialized");
@@ -29,7 +33,7 @@ AppSystems& Get() {
 }
 
 Renderer& GetRenderer() {
-    return Get().renderer;
+    return *Get().renderer;
 }
 
 Scene& GetScene() {

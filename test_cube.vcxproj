@@ -1002,6 +1002,7 @@
     <ClInclude Include="sources/rendering/visibility/HzbOcclusionTester.h" />
     <ClInclude Include="sources/rendering/core/RenderTargetManager.h" />
     <ClInclude Include="sources/rendering/core/DeferredTargets.h" />
+    <ClInclude Include="sources/rendering/core/RendererKnobs.h" />
     <ClInclude Include="sources/rhi/ResourceDeclarations.h" />
     <ClInclude Include="sources/rhi/RhiConstants.h" />
     <ClInclude Include="sources/rhi/SubmitTimeline.h" />
@@ -1035,6 +1036,7 @@
     <ClInclude Include="sources/rhi/BindlessHeap.h" />
     <ClInclude Include="sources/rhi/DescriptorAllocator.h" />
     <ClInclude Include="sources/rhi/DescriptorHeapGPU.h" />
+    <ClInclude Include="sources/rhi/GpuDescHandle.h" />
     <ClInclude Include="sources/rendering/descriptors/InputLayoutManager.h" />
     <ClInclude Include="sources/rendering/descriptors/SamplerManager.h" />
     <ClInclude Include="sources/rendering/lighting/LightManager.h" />

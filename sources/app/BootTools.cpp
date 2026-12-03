@@ -23,6 +23,7 @@
 #include "app/settings/Scalability.h" // --scalability-selftest
 #include "core/diagnostics/CrashHandler.h"
 #include "rendering/core/StreamlineSignature.h"
+#include "rendering/core/RendererKnobs.h" // R23.3: render::g_noStreamline (Systems.h no longer brings Renderer.h)
 #include "assets/AssetImporter.h"
 #include "editor/assets/MaterialFileGen.h" // --seam-ratio (empty outside WITH_EDITOR)
 #include "app/diagnostics/CullBenchmark.h"

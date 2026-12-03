@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <array>
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rendering/core/ComputeDispatch.h"
 #include "rendering/shadows/TessySettings.h" // Tessy N4: tessy::g_atlas

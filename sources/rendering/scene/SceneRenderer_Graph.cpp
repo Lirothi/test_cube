@@ -38,6 +38,7 @@
 #include "rendering/core/RenderGraph.h"
 #include "rendering/core/RenderPass.h"
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/renderables/RenderableObject.h"
 #include "rendering/shadows/GpuScene.h"
 #include "rendering/shadows/LocalShadowCache.h" // local-light plan S7

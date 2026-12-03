@@ -18,7 +18,6 @@
 #include "core/logging/Log.h"
 #include "input/InputManager.h"
 #include "input/InputActions.h"
-#include "rendering/core/Renderer.h"
 #include "imgui.h"
 
 void PlaySession::DrawBoatCard(Scene& scene)

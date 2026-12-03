@@ -19,7 +19,6 @@
 #include "app/scene/Scene.h"
 #include "editor/serialization/LevelDocumentSerializer.h"
 #include "rendering/core/PhotographicSettingsJson.h"
-#include "rendering/core/Renderer.h"
 #include "rendering/lighting/Skybox.h"
 
 // R21.3: levels as files -- a new level's default objects and its JSON, the Level File dialog (open, save as, a

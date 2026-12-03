@@ -6,6 +6,7 @@
 #include "core/profiling/ProfilerScopes.h"
 #include "core/threading/ThreadRole.h"
 #include "rendering/core/Renderer.h"
+#include "rhi/RhiQueue.h" // R23.3: no longer through Renderer.h
 
 namespace ui
 {

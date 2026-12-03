@@ -25,6 +25,7 @@
 #include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rendering/core/RenderStats.h"
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/core/UploadBatch.h"
 #include "rendering/core/GpuIdlePoint.h" // R8.2d: the caustics atlas waits through the frame's point
 #include "rhi/DeferredRelease.h" // R16.10: the water mask's old crossings

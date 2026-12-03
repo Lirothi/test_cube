@@ -8,7 +8,6 @@
 #include "app/GraphicsSettings.h"
 #include "app/scene/Scene.h"
 #include "imgui.h"
-#include "rendering/core/Renderer.h"
 #include "rendering/meshes/LodSelect.h"
 #include "rendering/debug/LodDebugView.h"
 #include "rendering/shadows/ShadowSettings.h"

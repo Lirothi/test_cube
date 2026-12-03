@@ -15,6 +15,7 @@
 #include "rendering/core/RenderContextPool.h"
 #include "rendering/core/RenderGraph.h"
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/lighting/DirectionalLight.h"
 #include "rendering/lighting/LightManager.h"
 #include "rendering/lighting/Skybox.h"

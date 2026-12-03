@@ -7,7 +7,6 @@
 
 #include "editor/EditorContext.h"
 #include "editor/scene/EnvironmentRuntime.h"
-#include "rendering/core/Renderer.h"
 
 namespace
 {

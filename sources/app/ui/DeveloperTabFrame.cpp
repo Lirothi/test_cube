@@ -12,6 +12,7 @@
 #include "core/logging/Log.h"
 #include "imgui.h"
 #include "rendering/core/Renderer.h"
+#include "rhi/SubmitTopology.h" // R23.3: no longer through Renderer.h
 #include "rendering/core/RenderStats.h"
 #include "rendering/shadows/ShadowSettings.h"
 #include "rendering/core/RasterSettings.h" // A6: the bindless checkbox

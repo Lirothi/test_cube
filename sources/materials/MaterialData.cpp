@@ -1,6 +1,7 @@
 #include "materials/MaterialData.h"
 #include "rendering/core/RasterSettings.h" // render::g_textureAnisotropy
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/streaming/StreamingSettings.h" // A3: material textures load streamable
 #include "rendering/descriptors/SamplerManager.h"
 #include "rhi/BindlessHeap.h" // A6: texture indices for the bindless permutations

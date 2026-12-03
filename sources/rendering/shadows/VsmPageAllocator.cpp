@@ -11,6 +11,7 @@
 #include "core/memory/MemTags.h"
 #include "rhi/GpuAlloc.h"
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/core/ComputeDispatch.h"
 #include "materials/Material.h"
 #include "rendering/shadows/VsmBuffers.h"

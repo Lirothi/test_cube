@@ -10,6 +10,7 @@
 
 #include <utility>
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "core/Helpers.h"
 #include "rendering/descriptors/InputLayoutManager.h"
 #include "rendering/meshes/LodSelect.h"

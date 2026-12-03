@@ -11,6 +11,7 @@
 #include "rendering/meshes/Mesh.h"
 #include "rendering/meshes/LodSelect.h"
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/core/RenderConstants.h"
 #include "rendering/core/VisibilityStats.h" // S1: g_visChunkMask
 #include "rhi/BindlessHeap.h" // A6: the null texture index

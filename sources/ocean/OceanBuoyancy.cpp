@@ -12,7 +12,6 @@
 #include "ocean/OceanReadback.h"
 #include "ocean/OceanRenderable.h"
 #include "ocean/OceanSimulation.h"
-#include "rendering/core/Renderer.h"
 #include "rendering/renderables/ObjectWorldLinks.h" // R7.2b: the settings table forgets an object that leaves the world
 #include "rendering/renderables/RenderableObject.h"
 #include "rendering/renderables/RenderableObjectBase.h"

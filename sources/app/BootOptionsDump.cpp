@@ -6,7 +6,7 @@
 #include "rhi/CommandListBindState.h"
 #include "rhi/FrameResource.h"
 #include "rendering/core/RenderGraphKnobs.h" // R23.1: render::g_barrierComparator, g_barrierCompileLog, g_dumpBarriers
-#include "rendering/core/Renderer.h"
+#include "rendering/core/RendererKnobs.h" // R23.3: the renderer's switches, not the renderer
 #include "rendering/core/VisibilityStats.h"
 #include "rendering/lighting/VolumetricCloud.h"
 #include "rendering/meshes/LodSelect.h"

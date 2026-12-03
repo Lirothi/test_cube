@@ -49,6 +49,7 @@
 #include "rendering/lighting/SpotLight.h"
 #include "rendering/core/UploadBatch.h"
 #include "app/Systems.h"
+#include "rendering/core/Renderer.h" // R23.3: Systems.h no longer brings it
 #include "ocean/OceanRenderConfigJson.h"
 #include "ocean/OceanSimulation.h"
 #if WITH_EDITOR

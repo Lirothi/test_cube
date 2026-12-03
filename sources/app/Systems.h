@@ -3,16 +3,19 @@
 #include <memory>
 #include <string>
 
-#include "rendering/core/Renderer.h"
 #include "app/scene/Scene.h"
 #include "input/InputManager.h"
 #include "app/levels/LevelManager.h"
 #include "ocean/OceanSimulation.h"
 
+class Renderer; // R23.3: rendering/core/Renderer.h, behind AppSystems::renderer
+
 namespace Systems {
 
 struct AppSystems {
-    Renderer renderer;
+    AppSystems();  // R23.3: makes the renderer first, as the member by value was (Systems.cpp)
+    ~AppSystems(); // ... and it goes last
+    std::unique_ptr<Renderer> renderer;
     Scene scene;
     InputManager input;
     LevelManager levelManager;

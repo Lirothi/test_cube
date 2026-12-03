@@ -7,7 +7,6 @@
 #include "ocean/OceanSimulationConfig.h"
 #include "ocean/OceanWakeKnobs.h"
 #include "ocean/WaterMask.h"
-#include "rendering/core/Renderer.h"
 #include "vfx/ParticleTypes.h"
 
 #include <algorithm>

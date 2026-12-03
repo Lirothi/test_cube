@@ -19,6 +19,7 @@
 #include "rendering/descriptors/SamplerManager.h"
 #include "rendering/descriptors/InputLayoutManager.h"
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "text/FontAtlas.h"
 #include "core/profiling/Profiler.h"
 #include "core/profiling/ProfilerScopes.h"

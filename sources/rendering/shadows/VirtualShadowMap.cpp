@@ -16,6 +16,7 @@
 #include <cstring>
 
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/core/ComputeDispatch.h"
 #include "rendering/shadows/GpuScene.h"
 #include "rendering/meshes/Mesh.h"

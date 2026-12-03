@@ -1,4 +1,8 @@
 #include "rendering/core/Renderer.h"
+#include "rhi/SubmitTopology.h" // R23.3: no longer through Renderer.h
+#include "rhi/Frame.h" // R23.3: behind frame_
+#include "rhi/FrameResource.h"
+#include "rhi/DescriptorAllocator.h"
 #include "rendering/core/RenderTargetManager.h" // R23.2: behind rtManager_
 #include "rendering/core/RenderServices.h" // R4.2: the managers behind services_
 #include "rendering/core/GbvPassFilter.h" // R4.5a: the device arms --gbv-passes through it
@@ -50,6 +54,7 @@
 
 Renderer::Renderer()
     : rtManager_(std::make_unique<RenderTargetManager>()) // R23.2: behind a pointer, made where the member stood
+    , frame_(std::make_unique<rhi::Frame>(graphicsDevice_)) // R23.3: behind a pointer, made where the member stood
     , dlssMode_(sl::DLSSMode::eBalanced) // R23.2: Renderer.h only declares the enum
     , dlssHandler_(std::make_unique<DlssHandler>(*this))
     , services_(std::make_unique<RenderServices>())
@@ -100,6 +105,53 @@ UINT Renderer::LocalShadowMaxResolution() const { return rtManager_->LocalShadow
 void Renderer::SetLocalShadowPages(UINT spotPages, UINT pointPages) { if (GetDevice()) { rtManager_->SetLocalShadowPages(GetDevice(), Declarations(), spotPages, pointPages); } }
 UINT Renderer::LocalSpotShadowPages() const { return rtManager_->LocalSpotShadowPages(); }
 UINT Renderer::LocalPointShadowPages() const { return rtManager_->LocalPointShadowPages(); }
+
+// R23.3: the frame's services, as they were inline in Renderer.h.
+void Renderer::WaitForFrameSlot(UINT frameIndex) { frame_->WaitForFrameSlot(frameIndex); }
+bool Renderer::IsFrameNumberComplete(std::uint64_t frameNumber) const { return frame_->IsFrameNumberComplete(frameNumber); }
+RhiQueue& Renderer::Rhi() { return frame_->Queue(); }
+DescriptorAllocator& Renderer::GetDescAlloc() { return frame_->Scheduler().GetFrameResource(currentFrameIndex_)->GetDescAlloc(); }
+DescriptorAllocator& Renderer::GetSamplerAlloc() { return frame_->Scheduler().GetFrameResource(currentFrameIndex_)->GetSamplerAlloc(); }
+FrameResource* Renderer::GetFrameResource() { return frame_->Scheduler().GetFrameResource(currentFrameIndex_); }
+uint64_t Renderer::GetTotalFrameNumber() const { return frame_->FrameNumber(); }
+rhi::Frame& Renderer::RhiFrame() { return *frame_; }
+
+namespace {
+GpuDescHandle StageDescriptorRange(ID3D12Device* device, DescriptorAllocator& alloc, D3D12_DESCRIPTOR_HEAP_TYPE heapType,
+                                   const D3D12_CPU_DESCRIPTOR_HANDLE* first, size_t n)
+{
+    const UINT count = static_cast<UINT>(n);
+    if (count == 0) {
+        return {};
+    }
+
+    GpuDescHandle block = alloc.Alloc(count);
+
+    // ONE DRIVER CALL, NOT ONE PER DESCRIPTOR. This used to loop CopyDescriptorsSimple(1, ...)
+    // over the range, so a compute dispatch with three SRVs and three UAVs cost six calls into
+    // the driver before it could even bind -- and the convolution issues ~18 dispatches a
+    // frame. CopyDescriptors takes the whole set at once; passing null for the source range
+    // SIZES is the documented way of saying "every source range is one descriptor", which is
+    // exactly what these are. Both callers hand in contiguous storage (an initializer_list or
+    // a std::array), so the sources can be pointed at directly rather than gathered.
+    UINT dstRangeSize = count;
+    device->CopyDescriptors(
+        1, &block.cpu, &dstRangeSize,
+        count, first, nullptr,
+        heapType);
+    return block;
+}
+} // namespace
+
+GpuDescHandle Renderer::StageSrvUavRange(const D3D12_CPU_DESCRIPTOR_HANDLE* first, size_t count)
+{
+    return StageDescriptorRange(graphicsDevice_.Native(), GetDescAlloc(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, first, count);
+}
+
+GpuDescHandle Renderer::StageSamplerRange(const D3D12_CPU_DESCRIPTOR_HANDLE* first, size_t count)
+{
+    return StageDescriptorRange(graphicsDevice_.Native(), GetSamplerAlloc(), D3D12_DESCRIPTOR_HEAP_TYPE_SAMPLER, first, count);
+}
 
 Renderer::~Renderer() {
     // Report after everything has been reset
@@ -166,13 +218,13 @@ void Renderer::Shutdown()
     // Nothing to do if the device is missing
     const bool hasDevice = (GetDevice() != nullptr);
     const bool hasQueue = (GetCommandQueue() != nullptr);
-    const bool hasFence = frame_.Scheduler().HasFence();
+    const bool hasFence = frame_->Scheduler().HasFence();
 
     // 0) Fully wait for the GPU (and close all outstanding command lists)
     if (hasDevice && hasQueue && hasFence) {
         WaitForPreviousFrame(); // the full synchronization: both queues drained, the RHI thread's ops done
     }
-    frame_.Queue().SetThreaded(false); // G10b: the RHI thread is joined; anything after this runs inline
+    frame_->Queue().SetThreaded(false); // G10b: the RHI thread is joined; anything after this runs inline
     // R16.1: the GPU is idle -- what still waits for its frame goes now, and what the teardown below retires goes at once.
     render::deferred::Shutdown();
     render::UnregisterMemoryProvider(&g_retireProviderKey);
@@ -243,7 +295,7 @@ void Renderer::Shutdown()
     // 1) Stop the command “timeline”: prevent further submissions. Real clear —
     // releases the pooled per-batch memory (batches refer only to command lists
     // from the frame pools).
-    frame_.Timeline().Clear();
+    frame_->Timeline().Clear();
 
     // 2) Offscreen targets (G-Buffer/Light/Scene/Depth) — destroy these first
     DestroyDeferredTargets(); // resets the targets' resources and heaps, and clears knownStates_
@@ -265,7 +317,7 @@ void Renderer::Shutdown()
 
     // 6) Frame resources: reset pool usage and clear the upload ring
     // (the actual ComPtrs release when Renderer is destroyed, but this removes dependencies)
-    frame_.Scheduler().ResetFrameState(GetDevice());
+    frame_->Scheduler().ResetFrameState(GetDevice());
 
     // 6b) The two lazily-created, renderer-lifetime objects. Left to ~Renderer they were still
     // alive when ReportLiveObjects() runs — that call sits in the DESTRUCTOR BODY, which executes
@@ -286,7 +338,7 @@ void Renderer::Shutdown()
     }
 
     // 7) Fence/Queue
-    frame_.Scheduler().ReleaseFence();
+    frame_->Scheduler().ReleaseFence();
     graphicsDevice_.ReleaseQueue();
 
     // 8) Release the device last
@@ -434,7 +486,7 @@ void Renderer::InitD3D12(HWND window, UINT width, UINT height) {
     }
 
     // --- Fence + event ---
-    frame_.Scheduler().InitFence(GetDevice());
+    frame_->Scheduler().InitFence(GetDevice());
     render::StartDeviceRemovalWatch(GetDevice(), rhi::Device::GbvEnabled() || render::g_deviceRemovalCheck);
     gpu::SetCreationExcludesSubmission(rhi::Device::GbvEnabled());
     if (render::g_uploadRingCheck || render::g_rtConstantsProbe) {
@@ -446,7 +498,7 @@ void Renderer::InitD3D12(HWND window, UINT width, UINT height) {
     // --- Frame resources ---
     {
         BOOT_SCOPE("CreateFrameResources");
-        frame_.Scheduler().CreateFrameResources(GetDevice(), &bindlessHeap_);
+        frame_->Scheduler().CreateFrameResources(GetDevice(), &bindlessHeap_);
     }
 
     {
@@ -528,7 +580,7 @@ void Renderer::RefreshCurrentFrameCaches() {
         return;
     }
 
-    FrameResource* fr = frame_.Scheduler().GetFrameResource(currentFrameIndex_);
+    FrameResource* fr = frame_->Scheduler().GetFrameResource(currentFrameIndex_);
     currentFrameResource_ = fr;
     if (!fr) {
         return;
@@ -693,7 +745,7 @@ void Renderer::ReportDeviceRemovalOnce()
         f.Printf(
             "device removed: reason=0x%08X frame=%llu asyncCompute=%s computeLists=%u crossQueueWaits=%u\n",
             static_cast<unsigned>(reason),
-            static_cast<unsigned long long>(frame_.FrameNumber()),
+            static_cast<unsigned long long>(frame_->FrameNumber()),
             render::g_noAsyncCompute ? "off" : "on",
             render::g_asyncComputeLists, render::g_crossQueueWaits);
         DumpDredBreadcrumbs(f);
@@ -705,7 +757,7 @@ void Renderer::ReportDeviceRemovalOnce()
     std::snprintf(line, sizeof(line),
                   "device removed: reason=0x%08X frame=%llu asyncCompute=%s computeLists=%u "
                   "crossQueueWaits=%u; breadcrumbs in logs/device_removed.log",
-                  static_cast<unsigned>(reason), static_cast<unsigned long long>(frame_.FrameNumber()),
+                  static_cast<unsigned>(reason), static_cast<unsigned long long>(frame_->FrameNumber()),
                   render::g_noAsyncCompute ? "off" : "on", render::g_asyncComputeLists,
                   render::g_crossQueueWaits);
     logging::EmergencyWrite(logging::LogLevel::Error, logging::LogCategory::Render, line);
@@ -858,7 +910,7 @@ void Renderer::BeginFrame() {
 
     // R4.5e1: the RHI half -- frame.rhiThread switched, the RHI thread at most one frame behind, this slot's fence passed on
     // both queues (rhi::Frame::WaitForSlot).
-    frame_.WaitForSlot(currentFrameIndex_, render::g_deviceRemovalCheck);
+    frame_->WaitForSlot(currentFrameIndex_, render::g_deviceRemovalCheck);
 
     // GPU pipeline statistics: freeze how many queries the slot just recorded handed out, publish
     // the slot this frame reuses -- its fence is what WaitForFrame just passed, so its resolves
@@ -874,7 +926,7 @@ void Renderer::BeginFrame() {
     constexpr uint64_t kListStatsSampleFrames = 32;
     const bool requested = render::g_pipelineStatsRequested.exchange(false, std::memory_order_relaxed);
     const bool listStatsWanted = render::g_pipelineStatsMode == 1 ||
-        (render::g_pipelineStatsMode == 2 && requested && frame_.FrameNumber() % kListStatsSampleFrames == 0);
+        (render::g_pipelineStatsMode == 2 && requested && frame_->FrameNumber() % kListStatsSampleFrames == 0);
     if (currentFrameIndex_ < render::kFrameCount) {
         if (listStatsArmed_[currentFrameIndex_]) {
             PublishListStats(currentFrameIndex_);
@@ -905,19 +957,19 @@ void Renderer::BeginFrame() {
     FrameResource* fr = currentFrameResource_;
 
     // R4.5e1: the frame number advanced and the slot's pools reset for reuse (rhi::Frame::BeginSlot).
-    frame_.BeginSlot(currentFrameIndex_, fr, GetDevice());
+    frame_->BeginSlot(currentFrameIndex_, fr, GetDevice());
 
     // R16.1: what was retired for the frames in flight goes once the GPU has finished their frame numbers -- among it
     // the texture slots (A6, R16.2), free again before the streaming boundary below renames any (a swap or a fade
     // clamp takes a fresh slot).
-    render::deferred::BeginFrame(frame_.FrameNumber(), [](const void* self, std::uint64_t frameNumber) {
+    render::deferred::BeginFrame(frame_->FrameNumber(), [](const void* self, std::uint64_t frameNumber) {
         return static_cast<const Renderer*>(self)->IsFrameNumberComplete(frameNumber);
     }, this);
 
     // Texture streaming A2: frame boundary -- release what this slot's fence just retired, adopt
     // last frame's copies, hand out new requests. Before any descriptor of this frame is staged.
     if (textureStreaming_) {
-        textureStreaming_->OnFrameBegin(this, frame_.FrameNumber());
+        textureStreaming_->OnFrameBegin(this, frame_->FrameNumber());
     }
 
     services_->debugDraw.BeginFrame();
@@ -1224,7 +1276,7 @@ void Renderer::Tick(float dt)
     }
 
     // 2) Apply pending rebuilds (the scan found changes, or the toggle above flagged them)
-    if (services_->materials.ApplyPendingHotReloads(this, frame_.FrameNumber())) {
+    if (services_->materials.ApplyPendingHotReloads(this, frame_->FrameNumber())) {
         materialsHotReloaded_ = true;
     }
 }
@@ -1423,7 +1475,7 @@ Renderer::ThreadCL Renderer::BeginThreadCommandList(D3D12_COMMAND_LIST_TYPE type
     ID3D12CommandAllocator* alloc = 0;
     FrameResource* fr = currentFrameResource_;
     if (!fr) {
-        fr = frame_.Scheduler().GetFrameResource(currentFrameIndex_);
+        fr = frame_->Scheduler().GetFrameResource(currentFrameIndex_);
     }
     if (!fr) {
         return {};
@@ -1503,7 +1555,7 @@ void Renderer::EndThreadCommandList(ThreadCL& t, size_t batchIndex, uint32_t loc
         DumpDebugLayerMessages("EndThreadCommandList");
         RendererInvariantFailure(msg);
     }
-    frame_.Timeline().RegisterDirect(t.cl, batchIndex, localOrder);
+    frame_->Timeline().RegisterDirect(t.cl, batchIndex, localOrder);
 
     // Clear the TLS binding for this command list
     //UnregisterCurrentThreadCL();
@@ -1513,20 +1565,20 @@ void Renderer::EndThreadCommandList(ThreadCL& t, size_t batchIndex, uint32_t loc
 }
 
 void Renderer::BeginSubmitTimeline() {
-    frame_.Timeline().BeginTimeline();
+    frame_->Timeline().BeginTimeline();
 }
 
 size_t Renderer::BeginSubmitBatch(RenderQueue queue) {
-    return frame_.Timeline().BeginBatch(queue);
+    return frame_->Timeline().BeginBatch(queue);
 }
 
 void Renderer::SetSubmitBatchCrossQueueWait(size_t batchIndex, size_t waitForBatch) {
-    frame_.Timeline().SetCrossQueueWait(batchIndex, waitForBatch);
+    frame_->Timeline().SetCrossQueueWait(batchIndex, waitForBatch);
 }
 
 void Renderer::RegisterPassDriver(ID3D12GraphicsCommandList* cl, size_t batchIndex)
 {
-    frame_.Timeline().RegisterDriver(cl, batchIndex);
+    frame_->Timeline().RegisterDriver(cl, batchIndex);
 }
 
 void Renderer::EndThreadCommandBundle(ThreadCL& b, size_t batchIndex, uint32_t localOrder)
@@ -1542,7 +1594,7 @@ void Renderer::EndThreadCommandBundle(ThreadCL& b, size_t batchIndex, uint32_t l
     if (FAILED(hr)) {
         RendererInvariantFailure("Renderer::EndThreadCommandBundle: Close() failed");
     }
-    frame_.Timeline().RegisterBundle(b.cl, batchIndex, localOrder);
+    frame_->Timeline().RegisterBundle(b.cl, batchIndex, localOrder);
     b.cl = nullptr;
     b.alloc = nullptr;
 }
@@ -1552,16 +1604,16 @@ void Renderer::ExecuteTimelineAndPresent() {
 
     // GatherFrameLists empties segments itself, recycling its list vectors -- a
     // clear() here would free them first. The slot's own set (G10b): the RHI thread may still be submitting the other.
-    std::vector<SubmitTimeline::Submission>& segments = frame_.Segments(currentFrameIndex_);
+    std::vector<SubmitTimeline::Submission>& segments = frame_->Segments(currentFrameIndex_);
 
     // Gather batches in order, split into per-queue SEGMENTS (step 6). With every pass on the
     // graphics queue — which is every pass until step 8 — this yields exactly ONE segment holding
     // exactly the array a single-queue submit produced.
     {
         CPU_SCOPE(ProfilerScopes::kService1);
-        frame_.Timeline().GatherFrameLists(segments, [this]() {
+        frame_->Timeline().GatherFrameLists(segments, [this]() {
             // Fallback: a batch has bundles but no driver — create a temporary one
-            FrameResource* fr = frame_.Scheduler().GetFrameResource(currentFrameIndex_);
+            FrameResource* fr = frame_->Scheduler().GetFrameResource(currentFrameIndex_);
             ID3D12CommandAllocator* alloc =
                 fr->AcquireCommandAllocator(GetDevice(), D3D12_COMMAND_LIST_TYPE_DIRECT);
             ID3D12GraphicsCommandList* cl =
@@ -1592,7 +1644,7 @@ void Renderer::ExecuteTimelineAndPresent() {
 
     // Acquire a fresh, open DIRECT command list from this frame's pool.
     auto acquireDirectCL = [this]() -> ID3D12GraphicsCommandList* {
-        FrameResource* fr = frame_.Scheduler().GetFrameResource(currentFrameIndex_);
+        FrameResource* fr = frame_->Scheduler().GetFrameResource(currentFrameIndex_);
         ID3D12CommandAllocator* alloc =
             fr->AcquireCommandAllocator(GetDevice(), D3D12_COMMAND_LIST_TYPE_DIRECT);
         return fr->AcquireCommandList(GetDevice(), D3D12_COMMAND_LIST_TYPE_DIRECT, alloc);
@@ -1678,28 +1730,28 @@ void Renderer::ExecuteTimelineAndPresent() {
     rhi::Frame::FrameSubmit submit;
     submit.frameIndex = currentFrameIndex_;
     submit.predictedNext = (currentFrameIndex_ + 1u) % render::kFrameCount;
-    submit.totalFrame = frame_.FrameNumber();
+    submit.totalFrame = frame_->FrameNumber();
     submit.vsync = render::g_vsync;
     submit.orderProbe = render::g_asyncOrderProbe;
     // Recorded here, after the epilogue (its GPU scope where it always was); the submit only executes it.
     submit.emptyCompute = render::g_asyncEmptySubmit ? RecordEmptyComputeWork() : nullptr;
     lastPresentedIndex_ = submit.frameIndex; // the buffer handed to Present (screenshots flush the road first)
     if (render::g_uploadRingCheck) {
-        GetFrameResource()->SealUpload(frame_.FrameNumber()); // the frame's recording has ended: what it wrote is final
+        GetFrameResource()->SealUpload(frame_->FrameNumber()); // the frame's recording has ended: what it wrote is final
     }
-    frame_.NoteWork(); // R8.1: the frame's lists are on their way to the queues -- counted before the RHI thread can run them
-    frame_.NoteSubmission(frame_.Queue().Run([this, submit]() {
+    frame_->NoteWork(); // R8.1: the frame's lists are on their way to the queues -- counted before the RHI thread can run them
+    frame_->NoteSubmission(frame_->Queue().Run([this, submit]() {
         // R4.5e3: the queues' half is rhi::Frame's; a device removal that surfaces in its Present is reported here, before
         // the rethrow (it was a bare throw once: the process died leaving nothing on disk).
         try {
-            frame_.Submit(submit, swapchain_);
+            frame_->Submit(submit, swapchain_);
         }
         catch (...) {
             ReportDeviceRemovalOnce();
             throw;
         }
     }));
-    currentFrameIndex_ = frame_.Queue().Threaded() ? submit.predictedNext : swapchain_.CurrentBackBufferIndex();
+    currentFrameIndex_ = frame_->Queue().Threaded() ? submit.predictedNext : swapchain_.CurrentBackBufferIndex();
     RefreshCurrentFrameCaches();
 }
 
@@ -1761,11 +1813,11 @@ ID3D12CommandList* Renderer::RecordEmptyComputeWork()
 }
 
 // R4.5d: the frame's synchronization is rhi::Frame's (rhi/Frame.h); these forward.
-void Renderer::WaitForPreviousFrame(std::source_location where) { frame_.WaitForPreviousFrame(where); }
+void Renderer::WaitForPreviousFrame(std::source_location where) { frame_->WaitForPreviousFrame(where); }
 void Renderer::LogGpuIdleWaits(double seconds) { rhi::Frame::LogGpuIdleWaits(seconds); }
-void Renderer::ExecuteOrDefer(ID3D12CommandList* list) { frame_.ExecuteOrDefer(list); }
-bool Renderer::SignalOrDefer(ID3D12Fence* fence, UINT64 value) { return frame_.SignalOrDefer(fence, value); }
-void Renderer::FlushHandOverSubmits() { frame_.FlushHandOverSubmits(); }
+void Renderer::ExecuteOrDefer(ID3D12CommandList* list) { frame_->ExecuteOrDefer(list); }
+bool Renderer::SignalOrDefer(ID3D12Fence* fence, UINT64 value) { return frame_->SignalOrDefer(fence, value); }
+void Renderer::FlushHandOverSubmits() { frame_->FlushHandOverSubmits(); }
 
 void Renderer::OnResize(UINT width, UINT height) {
     if (width == 0 || height == 0) {

@@ -23,6 +23,7 @@
 #include "core/diagnostics/DiagPaths.h" // P8C-2o kernel survey verdict
 #include "rendering/core/ComputeDispatch.h"
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/core/RenderGraph.h"
 #include "rendering/core/RenderPass.h"
 #include "rendering/renderables/GBufferRenderable.h" // per-slot RT materials (B3 follow-up)

@@ -11,7 +11,6 @@
 #include "app/GraphicsSettings.h"
 #include "app/scene/Scene.h"
 #include "imgui.h"
-#include "rendering/core/Renderer.h"
 #include "rendering/visibility/OcclusionHistory.h" // S3a: vis::g_occlusion_game
 #include "rendering/shadows/VirtualShadowMap.h"
 #include "rendering/shadows/ShadowSettings.h"

@@ -1,7 +1,6 @@
 #include "materials/MaterialDataManager.h"
 #include "core/logging/Log.h"
 #include "core/vfs/Vfs.h"
-#include "rendering/core/Renderer.h"
 #include "rendering/meshes/MeshManager.h" // GltfMaterialDesc + DescribeGltfMaterial (A3)
 
 #include <algorithm>

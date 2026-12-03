@@ -19,6 +19,7 @@
 #include "rhi/TextureCreate.h"
 #include "rendering/core/UploadBatch.h"
 #include "rendering/descriptors/SamplerManager.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 
 namespace render
 {

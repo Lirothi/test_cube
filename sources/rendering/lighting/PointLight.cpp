@@ -2,6 +2,7 @@
 #include "rendering/core/RenderStats.h"
 #include "rendering/core/PhotographicSettings.h" // P16.5 CandelaFromLumens
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include <algorithm>
 #include <array>
 #include <cmath>

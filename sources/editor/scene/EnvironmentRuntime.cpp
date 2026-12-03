@@ -28,7 +28,6 @@
 #include "editor/EditorContext.h"
 #include "editor/scene/EditorSceneDocument.h"
 #include "rendering/core/PhotographicSettingsJson.h"
-#include "rendering/core/Renderer.h"
 #include "rendering/core/UploadBatch.h"
 #include "rendering/lighting/DirectionalLight.h"
 #include "rendering/lighting/LightManager.h"

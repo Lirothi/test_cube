@@ -13,7 +13,6 @@
 #include "editor/commands/TransformObjectCommand.h"
 #include "editor/scene/EnvironmentRuntime.h"
 #include "editor/ui/InspectorPropertyDelta.h"
-#include "rendering/core/Renderer.h"
 #include "rendering/core/UploadBatch.h"
 #include "rendering/RenderLayers.h"
 #include "rendering/renderables/GBufferRenderable.h"

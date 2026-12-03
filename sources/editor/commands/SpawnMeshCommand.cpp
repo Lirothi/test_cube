@@ -10,7 +10,6 @@
 #include "app/scene/Scene.h"
 #include "app/scene/SceneObjectFactory.h"
 #include "editor/EditorContext.h"
-#include "rendering/core/Renderer.h"
 #include "rendering/core/UploadBatch.h"
 #include "rendering/renderables/RenderableObjectBase.h"
 

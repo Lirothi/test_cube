@@ -24,7 +24,6 @@
 #include "editor/intent/EditorActionRegistry.h"
 #include "ocean/OceanRenderConfigJson.h"
 #include "rendering/core/PhotographicSettingsJson.h"
-#include "rendering/core/Renderer.h"
 #include "rendering/lighting/Skybox.h"
 #include "ocean/OceanSimulation.h"
 #include "app/Systems.h"

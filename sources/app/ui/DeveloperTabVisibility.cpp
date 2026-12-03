@@ -9,7 +9,6 @@
 #include "app/GraphicsSettings.h"
 #include "app/scene/Scene.h"
 #include "imgui.h"
-#include "rendering/core/Renderer.h"
 #include "rendering/streaming/StreamingSettings.h" // Streaming tab (A3)
 #include "rendering/streaming/TextureStreaming.h"
 #include "rendering/core/VisibilityStats.h" // S0 occlusion plan: per-view visibility table

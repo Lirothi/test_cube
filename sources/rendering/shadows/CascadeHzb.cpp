@@ -10,6 +10,7 @@
 #include "rhi/GpuAlloc.h"
 #include "rendering/core/RenderConstants.h"
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rhi/TextureCreate.h"
 #include "materials/Texture2D.h"
 #include "rendering/descriptors/SamplerManager.h"

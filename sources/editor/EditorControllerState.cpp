@@ -16,7 +16,6 @@
 #include "core/profiling/Profiler.h"
 #include "core/profiling/ProfilerScopes.h"
 #include "editor/intent/LlmIntentSource.h"
-#include "rendering/core/Renderer.h"
 
 // R21.3: what the editor remembers between runs -- editor_state.json (the panels, the Content Browser, the
 // Outliner, the gizmo, the Mesh Editor, recent levels), a level's camera and its bookmarks, the Command Bar's

@@ -17,6 +17,7 @@
 #include "rendering/descriptors/SamplerManager.h"
 #include "shaders/shared/shader_types.h"
 #include "shaders/shared/sky_lut_debug.h" // the debug view's Constants: the fields, once (R5.3)
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 
 namespace
 {

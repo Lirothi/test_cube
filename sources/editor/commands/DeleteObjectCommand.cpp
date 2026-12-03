@@ -13,7 +13,6 @@
 #include "app/scene/SceneObjectRegistry.h"
 #include "editor/EditorContext.h"
 #include "editor/scene/EnvironmentRuntime.h"
-#include "rendering/core/Renderer.h"
 #include "rendering/core/UploadBatch.h"
 #include "rendering/renderables/RenderableObjectBase.h"
 

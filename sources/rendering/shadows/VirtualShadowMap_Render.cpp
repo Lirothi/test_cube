@@ -16,6 +16,7 @@
 #include "core/profiling/Profiler.h"
 #include "core/profiling/ProfilerScopes.h" // GPU_SCOPE(kVsmPageSetup): per-page cull sub-scope
 #include "rendering/core/Renderer.h"
+#include "core/logging/Log.h" // R23.3: no longer through Renderer.h
 #include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rendering/core/ComputeDispatch.h"
 #include "rendering/shadows/GpuScene.h"

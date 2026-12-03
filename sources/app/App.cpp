@@ -41,6 +41,8 @@
 #include <dxgi1_4.h> // the auto-detect's GPU identity (EnumAdapterByLuid)
 #include "rendering/wind/WindState.h" // --shot-count phase series steps the frozen wind clock (g_windStep)
 #include "core/JsonField.h" // R9.6: jsonfield::Value -- value()'s conversions, no throw outside the loader
+#include "rhi/RhiQueue.h" // R23.3: no longer through Renderer.h
+#include "rendering/core/Renderer.h" // R23.3: Systems.h no longer brings it
 
 std::atomic<bool> g_modelBusy{ false };
 std::atomic<bool> g_modelBusyBackground{ false };
@@ -605,7 +607,7 @@ LRESULT CALLBACK App::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPa
     }
 
     if (app && app->systems_) {
-        auto& renderer = app->systems_->renderer;
+        auto& renderer = *app->systems_->renderer;
         renderer.ImGui().HandleWndProc(hWnd, message, wParam, lParam);
 
         const bool mouseMessage = message >= WM_MOUSEFIRST && message <= WM_MOUSELAST;
@@ -638,8 +640,8 @@ LRESULT CALLBACK App::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPa
     {
         UINT width = LOWORD(lParam);
         UINT height = HIWORD(lParam);
-        if (app && app->systems_ && app->systems_->renderer.GetDevice() && wParam != SIZE_MINIMIZED) {
-            app->systems_->renderer.OnResize(width, height);
+        if (app && app->systems_ && app->systems_->renderer->GetDevice() && wParam != SIZE_MINIMIZED) {
+            app->systems_->renderer->OnResize(width, height);
         }
         break;
     }
@@ -647,7 +649,7 @@ LRESULT CALLBACK App::WndProc(HWND hWnd, UINT message, WPARAM wParam, LPARAM lPa
     {
         // Another monitor's DPI (docs/scalability_plan.md §6.3, S6): the UI rescales at its next frame. A windowed window
         // dragged across takes the size Windows suggests for it there; one display::Apply placed is where it was put.
-        if (app && app->systems_) { app->systems_->renderer.ImGui().RequestDpi(HIWORD(wParam)); }
+        if (app && app->systems_) { app->systems_->renderer->ImGui().RequestDpi(HIWORD(wParam)); }
         const bool popup = (GetWindowLongPtrW(hWnd, GWL_STYLE) & WS_POPUP) != 0;
         if (!display::Applying() && !popup && lParam)
         {
@@ -781,7 +783,7 @@ void App::InitWindow(HINSTANCE hInstance, int nCmdShow) {
     ShowWindow(hWnd_, nCmdShow);
     UpdateWindow(hWnd_);
 
-    auto& renderer = systems_->renderer;
+    auto& renderer = *systems_->renderer;
     auto& input = systems_->input;
     {
         BOOT_SCOPE("Renderer::InitD3D12");
@@ -822,7 +824,7 @@ void App::InitScene()
     BOOT_SCOPE("App::InitScene");
     assert(systems_);
 
-    auto& renderer = systems_->renderer;
+    auto& renderer = *systems_->renderer;
     auto& scene = systems_->scene;
     auto& input = systems_->input;
     auto& levelManager = systems_->levelManager;
@@ -1523,7 +1525,7 @@ void App::Run(HINSTANCE hInstance, int nCmdShow) {
     }
 
     {
-        auto& renderer = systems_->renderer;
+        auto& renderer = *systems_->renderer;
         auto& scene = systems_->scene;
         auto& input = systems_->input;
         auto& levelManager = systems_->levelManager;

@@ -11,6 +11,7 @@
 #include "rendering/core/RenderContextPool.h"
 #include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rhi/TextureCreate.h" // barrier plan step 11: the ONE place a texture is made
 #include "rendering/renderables/InstanceTypes.h" // render::kShadowViewPlanes
 #include "materials/Texture2D.h"

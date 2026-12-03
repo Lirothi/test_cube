@@ -12,7 +12,7 @@
 #include "core/vfs/Vfs.h"
 #include "imgui.h"
 #include "input/InputManager.h"
-#include "rendering/core/Renderer.h"
+#include "rendering/core/RendererKnobs.h" // R23.3: the renderer's switches, not the renderer
 #include "third_party/json/json.hpp"
 
 namespace

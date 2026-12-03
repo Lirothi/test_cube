@@ -2312,6 +2312,9 @@
     <ClInclude Include="sources/rendering/core/DeferredTargets.h">
       <Filter>sources\rendering\core</Filter>
     </ClInclude>
+    <ClInclude Include="sources/rendering/core/RendererKnobs.h">
+      <Filter>sources\rendering\core</Filter>
+    </ClInclude>
     <ClInclude Include="sources/rhi/BarrierTranslation.h">
       <Filter>sources\rhi</Filter>
     </ClInclude>
@@ -2385,6 +2388,9 @@
       <Filter>sources\rhi</Filter>
     </ClInclude>
     <ClInclude Include="sources/rhi/DescriptorHeapGPU.h">
+      <Filter>sources\rhi</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/rhi/GpuDescHandle.h">
       <Filter>sources\rhi</Filter>
     </ClInclude>
     <ClInclude Include="sources/rendering/descriptors/InputLayoutManager.h">

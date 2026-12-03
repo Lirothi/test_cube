@@ -1,7 +1,6 @@
 #include "text/FontManager.h"
 #include "core/logging/Log.h"
 #include "core/vfs/Vfs.h"
-#include "rendering/core/Renderer.h"
 #include <algorithm>
 
 using Microsoft::WRL::ComPtr;

@@ -11,6 +11,7 @@
 #include "rendering/view/Camera.h"
 #include "core/containers/inl_vector.h"
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/descriptors/SamplerManager.h"
 #include "rendering/renderables/GlassPassSrvs.h" // RenderTranslucent: the glass pass's table
 #include "materials/MaterialDataManager.h"

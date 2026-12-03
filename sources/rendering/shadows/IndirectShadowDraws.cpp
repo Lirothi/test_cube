@@ -9,6 +9,7 @@
 #include "rendering/core/ComputeDispatch.h"    // RecordComputeDispatch, kComputeDispatchGroupSize
 #include "rendering/core/RenderConstants.h"    // render::kFrameCount, kShadowViewCascades
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rhi/BindlessHeap.h"                  // render::BindlessHeap::kInvalidIndex
 #include "rendering/shadows/GpuScene.h" // R19.7: the scene the moved binders read
 #include "core/logging/Log.h"

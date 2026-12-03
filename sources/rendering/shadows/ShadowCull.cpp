@@ -6,6 +6,7 @@
 #include <cstring>
 #include "rendering/core/RenderGraph.h" // the pass builders take a RenderGraphPassContext&
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rhi/GpuAlloc.h"               // gpu::CreateCommittedResource, MemTag
 #include "rendering/shadows/GpuScene.h" // R19.7: the scene the moved binders read
 #include "core/logging/Log.h"

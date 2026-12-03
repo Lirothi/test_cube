@@ -13,6 +13,7 @@
 #include "rendering/core/ComputeDispatch.h"   // RecordComputeDispatch
 #include "rendering/core/RasterSettings.h"    // render::g_rasterBindless
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/meshes/LodSelect.h"       // render::kMaxShadowLods
 #include "rendering/meshes/Mesh.h"
 #include "rhi/Device.h"                       // rhi::Device::GbvEnabled

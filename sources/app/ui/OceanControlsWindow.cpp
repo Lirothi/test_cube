@@ -19,7 +19,6 @@
 #include "ocean/OceanRenderable.h"
 #include "ocean/OceanSimulation.h"
 #include "ocean/OceanSpectrum.h"
-#include "rendering/core/Renderer.h"
 
 namespace
 {

@@ -5,16 +5,11 @@
 #include <stdexcept>
 #include <atomic>
 
+#include "rhi/GpuDescHandle.h" // R23.3: the handle, for headers that only pass it
 #include "rhi/GpuAlloc.h"
 #include "core/logging/Log.h"
 
 using Microsoft::WRL::ComPtr;
-
-struct GpuDescHandle {
-    D3D12_CPU_DESCRIPTOR_HANDLE cpu{};
-    D3D12_GPU_DESCRIPTOR_HANDLE gpu{};
-    uint32_t index = 0;
-};
 
 class DescriptorHeapGPU {
 public:

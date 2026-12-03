@@ -9,6 +9,7 @@
 #include "rendering/core/ComputeDispatch.h"
 #include "rhi/GpuAlloc.h"
 #include "rendering/core/Renderer.h"
+#include "core/profiling/ProfilerScopes.h" // R23.3: no longer through Renderer.h
 #include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rhi/TextureCreate.h"
 #include "materials/Texture2D.h"

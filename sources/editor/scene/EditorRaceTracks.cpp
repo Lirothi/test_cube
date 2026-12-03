@@ -21,7 +21,6 @@
 #include "editor/commands/EditorCommandStack.h"
 #include "editor/commands/SetRaceKeyCommand.h"
 #include "editor/commands/TransformObjectCommand.h"
-#include "rendering/core/Renderer.h"
 #include "rendering/core/UploadBatch.h"
 #include "rendering/renderables/RenderableObjectBase.h"
 #include "imgui.h"

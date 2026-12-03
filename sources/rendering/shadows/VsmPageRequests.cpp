@@ -11,6 +11,7 @@
 #include "core/profiling/Profiler.h"
 #include "core/profiling/ProfilerScopes.h" // GPU_SCOPE(kVsmWaterMask)
 #include "rendering/core/Renderer.h"
+#include "core/logging/Log.h" // R23.3: no longer through Renderer.h
 #include "rendering/core/ComputeDispatch.h"
 #include "rendering/shadows/GpuScene.h" // the water mask's caster bounds
 #include "rendering/meshes/LodSelect.h" // render::g_shadowLodBias (vsm_pages.log)

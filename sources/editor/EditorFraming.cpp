@@ -8,7 +8,6 @@
 
 #include "rendering/view/Camera.h"
 #include "app/scene/Scene.h"
-#include "rendering/core/Renderer.h"
 #include "rendering/renderables/RenderableObjectBase.h"
 
 namespace

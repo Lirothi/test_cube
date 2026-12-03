@@ -34,7 +34,6 @@
 #include "physics/PhysicsBody.h"  // R14.2: the boat pushes a StepBody
 #include "physics/CollisionJson.h"
 #include "physics/PhysicsWorld.h"
-#include "rendering/core/Renderer.h"
 #include "rendering/debug/DebugDraw.h"
 #include "rendering/renderables/RenderableObject.h"
 

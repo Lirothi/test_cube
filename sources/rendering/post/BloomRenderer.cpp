@@ -37,6 +37,7 @@
 #include "rendering/view/Camera.h"                  // stage 9: the sun glare's view
 #include "rendering/lighting/DirectionalLight.h" // stage 9: the sun's direction and disc
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/core/UploadBatch.h" // the ghost sprite sheet is uploaded once, lazily
 #include "rhi/DeferredRelease.h" // R16.10: a reloaded kernel or corona image's old texture
 #include "rendering/descriptors/SamplerManager.h"

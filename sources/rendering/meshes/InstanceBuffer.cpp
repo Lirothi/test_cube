@@ -3,6 +3,7 @@
 #include "core/Helpers.h"
 #include "rhi/GpuAlloc.h"
 #include "rendering/core/Renderer.h"
+#include "rhi/DescriptorAllocator.h" // R23.3: no longer through Renderer.h
 #include "rhi/UploadManager.h"
 
 void InstanceBuffer::Create(ID3D12Device* device, ResourceDeclarations decls, UINT numInstances,

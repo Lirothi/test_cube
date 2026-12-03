@@ -9,6 +9,7 @@
 #include "rendering/core/RenderConstants.h"
 #include "rhi/RenderContext.h"
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/core/RenderContextPool.h"
 
 namespace vis

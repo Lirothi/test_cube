@@ -23,6 +23,7 @@
 #include "rhi/BarrierTranslation.h"
 #include "rhi/MemoryReport.h"
 #include "rendering/core/Renderer.h"
+#include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/renderables/GBufferRenderable.h"
 #include "rendering/renderables/RenderableObject.h"
 
