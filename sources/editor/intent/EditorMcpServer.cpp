@@ -322,28 +322,6 @@ namespace
 
     // ------------------------------------------------------------------ tools
 
-    json ObjectSchema(json properties = json::object(), json required = json::array())
-    {
-        json schema = { { "type", "object" }, { "properties", std::move(properties) } };
-        if (!required.empty())
-        {
-            schema["required"] = std::move(required);
-        }
-        return schema;
-    }
-
-    json Vec3Schema(const char* description)
-    {
-        return { { "type", "array" }, { "items", { { "type", "number" } } },
-                 { "minItems", 3 }, { "maxItems", 3 }, { "description", description } };
-    }
-
-    const char* kCommandDescription =
-        "One editor command, in exactly the shape the editor's own model emits: "
-        "{\"action\": \"<registry id>\", \"target\": {...}, \"params\": {...}}. `kind` may be "
-        "left out. The action ids, what each takes and the exact filter/asset/zone names THIS "
-        "level uses are in editor_guide -- read it before the first call.";
-
     std::string CommandTitle(const std::string& tool, const EditorIntent& intent)
     {
         return intent.action.empty() ? tool : tool + " " + intent.action;
@@ -508,495 +486,6 @@ namespace editormcp
         g_runtimeHost = host;
     }
 
-    json ToolList()
-    {
-        return json::array({
-            {
-                { "name", "editor_guide" },
-                { "description",
-                  "Everything the editor knows how to do and what the OPEN level contains: "
-                  "every action with its parameters, every query, the exact filter/asset/zone/"
-                  "setting names this level uses, and the grammar the local model is held to. "
-                  "It is the local model's own system prompt, rebuilt from the live document, "
-                  "so it is never stale. Read it first; read it again after anything that "
-                  "adds names (a new zone, a spawn of a new kind, a rename)." },
-                { "inputSchema", ObjectSchema() },
-            },
-            {
-                { "name", "run_action" },
-                { "description",
-                  "Run ONE editor action on the open level: spawn, delete, move, rotate, "
-                  "scale, randomizeRotation, group, rename, setColor, traceZone, createZone, "
-                  "thin, align, distribute, snap, isolate, select, frame and the rest -- "
-                  "editor_guide lists them all. It goes through the editor's own resolver, so "
-                  "it is refused with a reason rather than half-applied, lands as ONE undo "
-                  "entry, and answers with the same status line the person sees (\"Spawned 143 "
-                  "... into Rocks; asked for 200; too crowded: ...\"). It shows up in the "
-                  "person's command bar as it happens. It never saves the level; save_level "
-                  "does, and only when the person asked for it." },
-                { "inputSchema", ObjectSchema({ { "command", {
-                    { "type", "object" }, { "description", kCommandDescription } } } },
-                    json::array({ "command" })) },
-            },
-            {
-                { "name", "preview_action" },
-                { "description",
-                  "What run_action WOULD do, without doing it: how many objects the target "
-                  "reaches and in which groups, or why it would be refused. Worth it before "
-                  "anything destructive and for checking that a filter reaches what you "
-                  "meant." },
-                { "inputSchema", ObjectSchema({ { "command", {
-                    { "type", "object" }, { "description", kCommandDescription } } } },
-                    json::array({ "command" })) },
-            },
-            {
-                { "name", "query" },
-                { "description",
-                  "Ask the level questions that change nothing -- bounds of a filter, the "
-                  "water level, ground height at a point, what is selected, what the camera is "
-                  "looking at, a summary of what is in the level. `ask` is a list, "
-                  "[{\"query\": \"bounds\", \"target\": {\"filter\": [\"models/tent/tent.mesh.json\"]}}, "
-                  "{\"query\": \"waterLevel\"}], answered in one JSON object keyed by query. "
-                  "editor_guide lists the queries and what each takes." },
-                { "inputSchema", ObjectSchema({ { "ask", {
-                    { "type", "array" }, { "items", { { "type", "object" } } },
-                    { "description", "the questions, each {query, target?, params?}" } } } },
-                    json::array({ "ask" })) },
-            },
-            {
-                { "name", "physics_raycast" },
-                { "description",
-                  "A ray against the physics world (docs/physics_plan.md): what collides, so no leaves; the first surface along it, front or "
-                  "back. Answers the object, the point, the normal and the distance. Far cheaper than `query lookingAt`, which walks triangles." },
-                { "inputSchema", ObjectSchema({
-                    { "origin", { { "type", "array" }, { "description", "[x, y, z]" } } },
-                    { "direction", { { "type", "array" }, { "description", "[x, y, z]; normalised here" } } },
-                    { "maxDistance", { { "type", "number" }, { "description", "metres, default 1000" } } } }) },
-            },
-            {
-                { "name", "pick" },
-                { "description",
-                  "The viewport's click-to-select, without the mouse: a pick at a point of the screen through the object-id "
-                  "channel the G-buffer and the forward passes write (the editor's own picking road). The frame in flight reads "
-                  "the id under the point back and the viewport selects that object -- or clears the selection on empty "
-                  "space -- a frame or two later, as a click does; read the result with `query` (selection). Refused while "
-                  "another pick is in flight." },
-                { "inputSchema", ObjectSchema({
-                    { "u", { { "type", "number" }, { "description", "0..1 across the display, left to right" } } },
-                    { "v", { { "type", "number" }, { "description", "0..1 down the display, top to bottom" } } } },
-                    json::array({ "u", "v" })) },
-            },
-            {
-                { "name", "get_camera" },
-                { "description", "Where the editor's camera is and which way it faces." },
-                { "inputSchema", ObjectSchema() },
-            },
-            {
-                { "name", "set_camera" },
-                { "description",
-                  "Put the camera somewhere, so a screenshot shows what you want to look at. "
-                  "Give `lookAt` to aim at a point (the easy way) -- or \"sun\" / \"moon\" to face the "
-                  "sky's sun or moon wherever the time of day has it, with offsetYawDeg/offsetPitchDeg to "
-                  "put it off-centre -- or yawDeg/pitchDeg; with none it keeps its heading, and without "
-                  "`position` its place. It moves the person's view too, and they will see it move "
-                  "-- so move it when you need to look, not for fun. A jump is a camera CUT (every "
-                  "temporal history restarts); `cut: false` makes it a very fast move instead, the way "
-                  "a person's dash looks to the renderer -- follow it with screenshot `burst` to watch "
-                  "the histories adapt frame by frame." },
-                { "inputSchema", ObjectSchema({
-                    { "position", Vec3Schema("world position [x, y, z]; y is up (default: where it is)") },
-                    { "lookAt", { { "description",
-                        "a world point to face [x, y, z], or the string \"sun\" or \"moon\"" } } },
-                    { "offsetYawDeg", { { "type", "number" },
-                        { "description", "with lookAt \"sun\"/\"moon\": turn the view this far RIGHT of it" } } },
-                    { "offsetPitchDeg", { { "type", "number" },
-                        { "description", "with lookAt \"sun\"/\"moon\": tilt the view this far BELOW it" } } },
-                    { "yawDeg", { { "type", "number" },
-                        { "description", "heading, 0 = +z, 90 = +x" } } },
-                    { "pitchDeg", { { "type", "number" },
-                        { "description", "positive looks DOWN" } } },
-                    { "cut", { { "type", "boolean" },
-                        { "description", "restart every temporal history (default true); false = a fast move "
-                                         "the histories follow" } } } }) },
-            },
-            {
-                { "name", "screenshot" },
-                { "description",
-                  "A picture of the editor window as it is now, a few frames after the call so "
-                  "the last change is drawn. The way to see whether what you placed looks "
-                  "right. Point the camera first with set_camera. For MEASURING a look (an A/B "
-                  "of set_settings variants, a diff against a headless --shot): `clean` drops "
-                  "the editor's panels (scene + HUD only), `path` keeps the full-size PNG there "
-                  "and sends no picture back unless `image`, `settleFrames` ~60 lets exposure, "
-                  "the temporal filters and the clouds settle after a change. The reply names the "
-                  "captured frame's camera (position, yawDeg, pitchDeg at full precision): a frame "
-                  "taken while set_settings camera.fly / camera.spin move the camera is retaken still "
-                  "from there with set_camera -- the reference a temporal filter's lag is measured "
-                  "against." },
-                { "inputSchema", ObjectSchema({
-                    { "maxWidth", { { "type", "integer" },
-                        { "description", "downscale to at most this many pixels wide, 320-3840; "
-                                         "0 = full size (default 1280, or full size with `path`)" } } },
-                    { "path", { { "type", "string" },
-                        { "description", "keep the PNG at this .png path (relative = the repo root)" } } },
-                    { "image", { { "type", "boolean" },
-                        { "description", "send the picture back too (default: true without `path`, "
-                                         "false with it)" } } },
-                    { "clean", { { "type", "boolean" },
-                        { "description", "the frame without the editor's panels or the selection outline (default false)" } } },
-                    { "settleFrames", { { "type", "integer" },
-                        { "description", "frames to wait before the capture, 1-600 (default 6)" } } },
-                    { "burst", { { "type", "integer" },
-                        { "description", "capture this many CONSECUTIVE frames (1-240, default 1) as "
-                                         "<path stem>_000.png ...; needs `path`, sends no picture" } } } }) },
-            },
-            {
-                { "name", "ui" },
-                { "description",
-                  "Drive the editor's ImGui as a person does -- a menu, a context menu, a modal, a tab, a hotkey -- one "
-                  "frame at a time (architecture plan R21.3). `items` lists what the last frame drew in `window`: each "
-                  "item's label, window and rect (buttons, menu items, selectables, tree nodes, tabs, checkboxes, inputs; "
-                  "plain text is no item; a combo is listed only with `all`, unlabelled -- ImGui gives it no label -- but "
-                  "a click by its label finds it), plus what is focused, hovered and open. `click` finds the item by its label "
-                  "(the part before ## is enough) in `window` (its title as shown -- \"Level Editor\", an unsaved edit's \" *\" "
-                  "aside -- its ### id or the full name `items` lists, a parent of a child window, \"popup\" for an open menu "
-                  "or popup, empty = anywhere), brings that window to the front, moves the mouse onto it, checks it is "
-                  "what is under the mouse -- else it refuses, names what is there and presses nothing (a docked window never "
-                  "comes in front of a floating one) -- and clicks `button` (`double` for a "
-                  "double-click); the answer names what is open after it and the labels of the open popups. `hover` holds "
-                  "the mouse on an item `seconds` (default 0.5: ImGui opens a submenu on hover after 0.30 s of stillness, "
-                  "a delayed tooltip after 0.40 s) and at least `frames` frames; `scroll` turns the wheel `wheel` notches (> 0 up, default -5) "
-                  "over one, and names what its window shows then -- the way to an item scrolled out of view. `key` presses a chord as the keyboard does (\"ctrl+z\", "
-                  "\"escape\", \"f2\", \"delete\"); `type` types text into the active input. The mouse leaves the window "
-                  "after each call unless `park` is false. A docked window behind another tab draws nothing: click its tab "
-                  "first. It is the person's editor: a click does what theirs does -- never Save, never a file write the "
-                  "owner did not ask for." },
-                { "inputSchema", ObjectSchema({
-                    { "action", { { "type", "string" }, { "enum", { "items", "click", "hover", "scroll", "key", "type" } } } },
-                    { "window", { { "type", "string" },
-                        { "description", "ImGui window name (\"Content Browser\", \"Level Editor\"), \"popup\", or empty" } } },
-                    { "label", { { "type", "string" }, { "description", "click / hover: the item's label" } } },
-                    { "index", { { "type", "integer" }, { "description", "which of several items with that label (from 0)" } } },
-                    { "button", { { "type", "string" }, { "enum", { "left", "right", "middle" } } } },
-                    { "double", { { "type", "boolean" } } },
-                    { "seconds", { { "type", "number" }, { "description", "hover: how long to hold the mouse there (default 0.5)" } } },
-                    { "frames", { { "type", "integer" }, { "description", "hover: and at least this many frames (default 40)" } } },
-                    { "wheel", { { "type", "number" }, { "description", "scroll: wheel notches, > 0 up (default -5)" } } },
-                    { "keys", { { "type", "string" }, { "description", "key: a chord, e.g. ctrl+z, ctrl+shift+s, escape, f2" } } },
-                    { "text", { { "type", "string" }, { "description", "type: the characters" } } },
-                    { "match", { { "type", "string" }, { "description", "items: only labels containing this (any case)" } } },
-                    { "all", { { "type", "boolean" }, { "description", "items: also unlabelled and clipped items" } } },
-                    { "limit", { { "type", "integer" }, { "description", "items: at most this many (default 300)" } } },
-                    { "focus", { { "type", "boolean" }, { "description", "click / hover: bring the window to the front (default true)" } } },
-                    { "park", { { "type", "boolean" }, { "description", "move the mouse off the window afterwards (default true)" } } } }) },
-            },
-            {
-                { "name", "set_settings" },
-                { "description",
-                  "Change the running scene's settings the way `--set` does, through the SAME name "
-                  "table (bloom.*, exposure.*, color.*, cloud.*, fog.*, sky.*, tod.*, light.*, "
-                  "cloudTrace.*, frame.* ... -- the settings registry, app/settings/*SettingRows.cpp; "
-                  "get_settings reads them). For A/B'ing a look without "
-                  "relaunching: set, screenshot {clean, path, settleFrames}, reset_settings, next. "
-                  "TRANSIENT: it does not touch the document (no undo entry, nothing to save) and "
-                  "an Inspector edit of the same object re-applies the document over it. The "
-                  "exposure re-meters from scratch afterwards unless `resetExposure` is false. "
-                  "Answers which names were applied and which are unknown." },
-                { "inputSchema", ObjectSchema({
-                    { "set", { { "type", "string" },
-                        { "description", "\"name:value;name:value\", exactly --set's syntax" } } },
-                    { "resetExposure", { { "type", "boolean" },
-                        { "description", "re-meter the exposure from scratch (default true)" } } } },
-                    json::array({ "set" })) },
-            },
-            {
-                { "name", "reset_settings" },
-                { "description",
-                  "Undo set_settings: every name it changed since the last reset goes back to the "
-                  "value it had before (project-wide switches too -- cloudTrace.*, frame.*, vsm.* ...; "
-                  "a name without a reader stays as set and the answer names it), the graphics levels "
-                  "take those names back, and then the scene's settings are re-applied from what the "
-                  "open DOCUMENT says (the level as edited, unsaved edits included): time of day, "
-                  "camera exposure, colour, GTAO, height fog, bloom, sky atmosphere, clouds and the "
-                  "ocean's look, and fog.debugView / fog.skyAlongView back to 0." },
-                { "inputSchema", ObjectSchema() },
-            },
-            {
-                { "name", "get_settings" },
-                { "description",
-                  "Read the running scene's settings by their --set names: \"a.b;c.d\", or a prefix "
-                  "ending in '.' or '*' (\"vsm.\", \"cloud.view*\") for every name under it. Answers "
-                  "{\"values\": {name: value}, \"unreadable\": [...], \"unknown\": [...]} -- unreadable = "
-                  "a name the table knows but cannot read back (an action, each boat's own vessel.*)." },
-                { "inputSchema", ObjectSchema({
-                    { "names", { { "type", "string" },
-                        { "description", "\"name;name;prefix.\" -- names or prefixes, ';'-separated" } } } },
-                    json::array({ "names" })) },
-            },
-            {
-                { "name", "get_readouts" },
-                { "description",
-                  "What the renderer measured on the latest read-back frame: the metered and the "
-                  "adapted EV100, the pre-exposure, the sun probe's disc colour (pre-exposed) and "
-                  "visible share, the frame rate. The numbers behind a look, without a picture. "
-                  "`localShadows` lists every spot / point light holding a shadow slot or being faded "
-                  "as [lightIndex, slot (-1 = none), fade 0..1, resolution, atlasPage, x, y] (UE's shadow fade and size by "
-                  "on-screen radius: a spot's square, a point's cube face). "
-                  "`vsmPages` is VSM's page sample as Developer Controls > VSM draws it (requested, resident, new, "
-                  "failed, per mip level, the pool's pages with an owner; every 30 frames, a few frames old): "
-                  "`valid` false until the first sample after VSM is allocated, and again after it is released. "
-                  "`vsmHzb` is its pages' two-pass HZB cull (vsm.hzbCull): `on` this frame, and of a frame a few "
-                  "back the pairs it deferred, those pass B drew and those past the list. "
-                  "`vsmHistory` is what its page render's history decided last frame: every page redrawn (forceAll), "
-                  "the wind's levels, the levels that took the wind's pose (windTickMask), the wind's reach (0 = no "
-                  "page needs the wind) and the views whose matrix changed (viewsDirty). "
-                  "`history` adds that many of the newest frames, one row EACH (frame, adapted and "
-                  "metered EV100, pre-exposure, pixel-probe mean rgb and max luminance, sun-probe "
-                  "luminance) -- how a flicker is read: two calls land ~10 frames apart." },
-                { "inputSchema", ObjectSchema({
-                    { "history", { { "type", "integer" },
-                        { "description", "per-frame rows to add, newest last, 0-512 (default 0)" } } } }) },
-            },
-            {
-                { "name", "get_profile" },
-                { "description",
-                  "The profiler's rows, the same the HUD overlay shows: per GPU pass and CPU scope its "
-                  "running average (EMA, ms) and its max since the last reset, and how many times it ran "
-                  "last frame. `filter` keeps the names containing it (case-insensitive). `reset: true` "
-                  "restarts the maxima after reading, so the next call's max is the worst frame between "
-                  "the two -- how a stall or a per-frame rebuild is caught while something animates." },
-                { "inputSchema", ObjectSchema({
-                    { "filter", { { "type", "string" }, { "description", "substring of the scope names to keep" } } },
-                    { "reset", { { "type", "boolean" }, { "description", "restart the maxima after reading" } } } }) },
-            },
-            {
-                { "name", "get_memory" },
-                { "description",
-                  "Who holds the memory, now: the process (private, working set, mimalloc's own commit, the "
-                  "NT heaps, operator new calls per frame, live allocations), the adapter (VRAM local / "
-                  "budget / non-local), and the GPU census -- every resource, descriptor heap and query heap "
-                  "the engine created, by owner tag (frame.gbuffer, bloom, shadow.vsm, rt.as, tex.stream, ...), "
-                  "local and non-local MB, plus `untracked` (VRAM the engine did not create: driver, DLSS). "
-                  "`top` lists the largest GPU objects by name (default 20, 0-500); `filter` keeps tags and "
-                  "objects whose name contains it. `snapshot: \"A\"` saves the current state as A; "
-                  "`diff: \"A\"` answers the change since A, per tag (Unreal Insights' Size A / Size B / Diff) "
-                  "-- the diff is taken before the snapshot, so {diff:\"A\", snapshot:\"A\"} reads \"since the "
-                  "last call\". `report: true` also writes the full memory report (every object) into the "
-                  "session log. On this machine private counts the VRAM a second time (write-combined "
-                  "mappings), so read CPU memory as mimalloc + NT heaps, not private." },
-                { "inputSchema", ObjectSchema({
-                    { "filter", { { "type", "string" }, { "description", "substring of tag or object names to keep" } } },
-                    { "top", { { "type", "integer" }, { "description", "largest GPU objects to list, 0-500 (default 20)" } } },
-                    { "snapshot", { { "type", "string" }, { "description", "save the current state under this label" } } },
-                    { "diff", { { "type", "string" }, { "description", "answer the change since the snapshot with this label" } } },
-                    { "report", { { "type", "boolean" }, { "description", "also write the full report into the session log" } } } }) },
-            },
-            {
-                { "name", "developer_controls" },
-                { "description",
-                  "Open Developer Controls (F1) on a tab, as --dev-tab does at boot, so a screenshot shows that tab without a "
-                  "relaunch; without `tab` (or \"\") the window closes. The label is matched case-insensitively, or by its "
-                  "first word (\"aa\" for \"AA / Scale\"). The answer names every tab; an unknown label is refused and the "
-                  "window stays as it was. It is the person's window too: close it when done." },
-                { "inputSchema", ObjectSchema({
-                    { "tab", { { "type", "string" },
-                        { "description", "the tab's label (gi, fog, lod, contact, tessy, physics, streaming, bindings, ...); \"\" closes" } } } }) },
-            },
-            {
-                { "name", "undo" },
-                { "description",
-                  "Undo the newest entry on the editor's undo stack -- WHOEVER made it, you or "
-                  "the person. The answer names what was undone. One entry per call, the same "
-                  "as Ctrl+Z." },
-                { "inputSchema", ObjectSchema() },
-            },
-            {
-                { "name", "thumbnails" },
-                { "description",
-                  "Bake the Content Browser thumbnails of the named assets (mesh.json, material, texture) "
-                  "exactly as the browser does -- the same cache, the same preview renderer, the level's "
-                  "skybox as the environment -- also while the browser is hidden behind another tab (it "
-                  "bakes only what it draws). Returns at once with each asset's state; call again until "
-                  "every one is `ready` (a few frames each, one at a time), then `png` is the cached file "
-                  "under editor_cache/thumbnails. An up-to-date cached PNG answers `ready` straight away." },
-                { "inputSchema", ObjectSchema({
-                    { "assets", { { "type", "array" }, { "items", { { "type", "string" } } },
-                        { "description", "asset paths as the registry knows them, e.g. models/box/box.mesh.json" } } } }) },
-            },
-            {
-                { "name", "list_staging" },
-                { "description",
-                  "What import_staging/ holds, as the editor's Import window sees it: each "
-                  "folder's name, kind (mesh / textureSet / skybox), triangle and material "
-                  "summary, longest side in metres, how many top-level nodes it could be split "
-                  "into, its license line, and whether it is already in the project." },
-                { "inputSchema", ObjectSchema() },
-            },
-            {
-                { "name", "import_asset" },
-                { "description",
-                  "Import one MESH folder from import_staging/ into the project, exactly as the "
-                  "Import window's Import button does: textures to DDS, geometry baked with LODs, "
-                  "models/<name>/<name>.mesh.json written, a CREDITS.md entry added. It WRITES FILES "
-                  "(models/, data/materials/, CREDITS.md) and is not undoable -- only import what "
-                  "the person asked for. It returns at once; the work runs in the background, "
-                  "one import at a time, and finishes only while the Import window is open (this "
-                  "opens it). Poll import_status. `targetSizeM` normalises the longest side to "
-                  "that many metres inside the vertices (0 or absent keeps the source size -- "
-                  "check longestSideM in list_staging first, Sketchfab sources are often in "
-                  "centimetres); `split` makes one asset per top-level node, "
-                  "models/<name>/<name>_node_<node>.mesh.json. Each glTF material is read as a LEAF CARD "
-                  "(foliage shading, wind sway) when it is a two-sided alpha cutout whose cutout "
-                  "removes 20 % or more of its surface, otherwise as a SURFACE (lit opaque, rigid); "
-                  "the answer lists every material with its verdict and the measurement. `surfaces` "
-                  "overrides it by material name, and also switches an already-imported asset's "
-                  "wind slot and material shading -- the Import window's per-material choice." },
-                { "inputSchema", ObjectSchema({
-                    { "name", { { "type", "string" },
-                        { "description", "the folder name under import_staging/" } } },
-                    { "targetSizeM", { { "type", "number" },
-                        { "description", "longest side in metres after import; 0 = keep" } } },
-                    { "split", { { "type", "boolean" },
-                        { "description", "one asset per top-level node (default false)" } } },
-                    { "surfaces", { { "type", "object" },
-                        { "additionalProperties", { { "type", "string" }, { "enum", json::array({ "leaf", "surface" }) } } },
-                        { "description", "glTF material name -> \"leaf\" or \"surface\"; unnamed "
-                                         "materials take the measured verdict" } } } },
-                    json::array({ "name" })) },
-            },
-            {
-                { "name", "play" },
-                { "description",
-                  "Start the play session, as the editor's Play does (UE's Play In Editor): the panels go, the world "
-                  "simulates, the player stands at the level's Player Start, or falls from the camera without one. The "
-                  "person's mouse stays theirs: drive the player with set_settings player.testMoveX / testMoveZ (-1..1, the "
-                  "world's axes) / testJump / testCrouch / testSprint, read get_readouts' block `player`. While it plays the "
-                  "level cannot be edited: run_action (but keepSimulation), undo, save_level and import_asset are refused. Reading, "
-                  "screenshots and set_settings work; open_level ends the session. It starts at this frame's end." },
-                { "inputSchema", ObjectSchema({
-                    { "fromCamera", { { "type", "boolean" },
-                        { "description", "start from the camera even with a Player Start (default false)" } } } }) },
-            },
-            {
-                { "name", "stop" },
-                { "description",
-                  "Stop the play session: every body back where the level has it, the camera where it stood, the panels as "
-                  "they were. Nothing of it is in the level, unless keepSimulation was asked for." },
-                { "inputSchema", ObjectSchema() },
-            },
-            {
-                { "name", "race_bots" },
-                { "description",
-                  "A bots' race on one of the level's courses, as the Inspector's course section \"Race N bots\" starts it: Play "
-                  "starts, a boat of each named kind (1 to 4 places; a kind is the asset of a level boat that carries \"raceBot\" -- "
-                  "the race makes its OWN copies, the boats at the shore stay where they are) is made on the course's grid, the "
-                  "fastest in front, each bot at its level, and the race runs after the countdown; its boats go when it is over. The "
-                  "chase camera on `camera`. In Play, Tab (a person's) moves the camera on, V its view; set_settings race.watch:<grid "
-                  "place> / camera.boatView:0|1|2 do it for a script. get_readouts' block race follows it." },
-                { "inputSchema", ObjectSchema({
-                    { "track", { { "type", "string" },
-                        { "description", "the course: its raceTrack name, \"\" or \"classic\" = the level's first (default)" } } },
-                    { "laps", { { "type", "integer" }, { "description", "1-20 (default race.laps)" } } },
-                    { "boats", { { "type", "array" },
-                        { "items", { { "type", "object" }, { "properties", {
-                            { "kind", { { "type", "string" }, { "description", "the kind of boat: its asset's name (\"police_boat\") or mesh.json path" } } },
-                            { "level", { { "type", "string" }, { "enum", json::array({ "easy", "medium", "hard" }) } } } } } } },
-                        { "description", "the grid's places; absent = four, the fleet's kinds in turn, at `level`" } } },
-                    { "level", { { "type", "string" }, { "enum", json::array({ "easy", "medium", "hard" }) },
-                        { "description", "a place's level when it names none (default hard)" } } },
-                    { "camera", { { "description", "the place the camera chases: 1-4, or a kind (its first place); absent = none" } } } }) },
-            },
-            {
-                { "name", "model" },
-                { "description",
-                  "The Command Bar's local model (llama-server) as a person drives it. status: the server (up, started by this "
-                  "editor or found), busy, the panel's status line, the box's last outcome and the model's last raw answer -- "
-                  "poll it until busy is false. ask {phrase}: the phrase goes down the box exactly as typed (--chat's road) from "
-                  "this frame's end; a command comes back as a preview waiting for Run. run: press Run on that preview (one undo "
-                  "entry; nothing is saved). stop: the panel's \"Stop server\" -- whatever serves the endpoint, started here or "
-                  "not. The model's settings (on, endpoint, keepServerAfterExit) are the editor's own (editor_state.json)." },
-                { "inputSchema", ObjectSchema({
-                    { "action", { { "type", "string" }, { "enum", json::array({ "status", "ask", "run", "stop" }) } } },
-                    { "phrase", { { "type", "string" }, { "description", "ask: what a person would type into the box" } } } },
-                    json::array({ "action" })) },
-            },
-            {
-                { "name", "save_level" },
-                { "description",
-                  "Save the open level to its file, exactly as Ctrl+S writes it (the editor's own "
-                  "serializer): every unsaved edit -- yours and the person's -- goes to disk. Call it "
-                  "ONLY when the person asked you to save; otherwise edits stay theirs to keep or "
-                  "discard. Refused when the level has no file yet (Save As is the person's). The "
-                  "editor camera's per-level state is not saved with it: set_camera moved it for "
-                  "screenshots." },
-                { "inputSchema", ObjectSchema() },
-            },
-            {
-                { "name", "open_level" },
-                { "description",
-                  "Open another level file, as File > Open does: the load runs at the next frame -- poll "
-                  "get_camera or editor_guide until they answer from the new level. Refused while the open "
-                  "level has unsaved edits unless discardChanges is true (those edits are the person's: ask "
-                  "first). For a check across levels; take the person back to their level when done." },
-                { "inputSchema", ObjectSchema({
-                    { "path", { { "type", "string" },
-                        { "description", "the level file, e.g. data/levels/demo.json" } } },
-                    { "discardChanges", { { "type", "boolean" },
-                        { "description", "open even with unsaved edits, which are lost (default false)" } } } },
-                    json::array({ "path" })) },
-            },
-            {
-                { "name", "import_status" },
-                { "description",
-                  "Whether an import is running, its texture progress, the Import window's "
-                  "status line (\"Imported <name> ...\" or \"Import FAILED ... see "
-                  "asset_import.log\"), and the name of the last import that finished." },
-                { "inputSchema", ObjectSchema() },
-            },
-            {
-                { "name", "build_dist" },
-                { "description",
-                  "Starts a distribution build (docs/distribution_build_plan.md §8): tools/build_dist.py with a profile "
-                  "(tools/dist/<name>.json) -- the Build Distribution window's road, one build at a time. mode: check (the "
-                  "dependency walk and its report, seconds), record (Release runs -> shader_list.txt, minutes), content (cook + "
-                  "the folder from the Shipping exe as built, ~1 min), full (MSBuild Cook + Shipping first). levels / bootLevel / "
-                  "version / encrypt override the profile for this build, overrideLicences: true ships the assets a profile with "
-                  "strictLicences refuses (release: no known licence in CREDITS.md; a warning each, listed in the report) -- only "
-                  "when the person asked; flavour picks the exe: shipping (the game) or development "
-                  "(the same packaged game with Developer Controls and the whole command line, folder <product>-<version>-dev, "
-                  "never encrypted). Refused while the level plays, while a build runs, for a "
-                  "level that is not a file, a bootLevel outside levels. Answers {id}; poll build_dist_status. content / full write "
-                  "dist/ and the record mode rewrites tools/dist/*.txt: only when the person asked." },
-                { "inputSchema", ObjectSchema({
-                    { "profile", { { "type", "string" }, { "description", "a profile name in tools/dist (default test)" } } },
-                    { "mode", { { "type", "string" }, { "description", "check | record | content | full (default check)" } } },
-                    { "levels", { { "type", "array" }, { "items", { { "type", "string" } } },
-                        { "description", "the shipped levels, e.g. [\"data/levels/wind_test.json\"] (default: the profile's)" } } },
-                    { "bootLevel", { { "type", "string" }, { "description", "the level the build starts in (one of levels)" } } },
-                    { "version", { { "type", "string" }, { "description", "e.g. 0.1.1 (default: the profile's)" } } },
-                    { "encrypt", { { "type", "boolean" }, { "description", "false = this build unencrypted" } } },
-                    { "overrideLicences", { { "type", "boolean" },
-                        { "description", "true = this build ships assets without a known licence (the profile's strictLicences kept)" } } },
-                    { "flavour", { { "type", "string" },
-                        { "description", "shipping | development (default: the profile's, else shipping)" } } } }) },
-            },
-            {
-                { "name", "build_dist_cancel" },
-                { "description",
-                  "Cancels the running distribution build: its whole process tree (python, MSBuild, the cook, the staged game) "
-                  "ends; nothing reaches the output folder (it is built in .dist_tmp and renamed only when finished)." },
-                { "inputSchema", ObjectSchema() },
-            },
-            {
-                { "name", "build_dist_status" },
-                { "description",
-                  "The distribution build's state: running, stage, fraction, the stages' times, errors, the last 12 events and, "
-                  "when it is done, the folder / zip / report / version / bytes. id: build_dist's (0 = the last)." },
-                { "inputSchema", ObjectSchema({ { "id", { { "type", "integer" } } } }) },
-            },
-        });
-    }
-
     std::optional<json> HandleMessage(const json& message, ToolHost& host)
     {
         const auto reply = [&](json result) -> json
@@ -1078,14 +567,13 @@ namespace editormcp
         return fail(-32601, "no method '" + method + "'");
     }
 
-    ToolResult RunDocumentTool(const EditorActionContext& actionCtx,
-        EditorCommandStack& commandStack,
+    // R21.3: RunDocumentTool's tools of a session -- play / stop, the local model, race_bots: their blocks verbatim, in
+    // their old order; std::nullopt = not one of them.
+    std::optional<ToolResult> RunSessionTool(const EditorActionContext& actionCtx,
         const std::string& name,
         const json& arguments,
         CallRecord& outRecord)
     {
-        outRecord = CallRecord{};
-        outRecord.title = name;
         EditorContext& ctx = actionCtx.editor;
 
         if (name == "play" || name == "stop")
@@ -1215,24 +703,18 @@ namespace editormcp
             outRecord.show = true;
             return result;
         }
-        // A session runs on the level as it stands: an edit under it is a level nobody meant, and Stop would keep half of it.
-        if (g_playHost && g_playHost->Playing())
-        {
-            const json command = (arguments.is_object() && arguments.contains("command")) ? arguments["command"] : arguments;
-            const bool keep = name == "run_action" && command.is_object() && command.value("action", std::string()) == "keepSimulation";
-            if (!keep && (name == "run_action" || name == "undo" || name == "save_level" || name == "import_asset"))
-            {
-                outRecord.failed = true;
-                outRecord.verdict = "refused: the level is playing";
-                return Error("The level is playing: call stop first. Only keepSimulation edits it from here.");
-            }
-        }
+        return std::nullopt;
+    }
 
-        if (name == "ui")
-        {
-            // The server's host hands `ui` to mcpui::Run before it gets here (it spans frames); this road has none.
-            return Error("ui drives the editor's ImGui frame by frame, and this host runs no frames");
-        }
+    // R21.3: RunDocumentTool's tools of the document -- editor_guide, run_action / preview_action, query,
+    // physics_raycast, pick: their blocks verbatim, in their old order; std::nullopt = not one of them.
+    std::optional<ToolResult> RunDocumentEditTool(const EditorActionContext& actionCtx,
+        EditorCommandStack& commandStack,
+        const std::string& name,
+        const json& arguments,
+        CallRecord& outRecord)
+    {
+        EditorContext& ctx = actionCtx.editor;
 
         if (name == "editor_guide")
         {
@@ -1396,6 +878,17 @@ namespace editormcp
                           ") display pixels; the viewport selects what is there within a few frames -- query selection.";
             return result;
         }
+        return std::nullopt;
+    }
+
+    // R21.3: RunDocumentTool's tools of the camera -- get_camera, set_camera: their blocks verbatim, in their old
+    // order; std::nullopt = not one of them.
+    std::optional<ToolResult> RunCameraTool(const EditorActionContext& actionCtx,
+        const std::string& name,
+        const json& arguments,
+        CallRecord& outRecord)
+    {
+        EditorContext& ctx = actionCtx.editor;
 
         if (name == "get_camera")
         {
@@ -1471,6 +964,18 @@ namespace editormcp
             result.text = CameraText(camera);
             return result;
         }
+        return std::nullopt;
+    }
+
+    // R21.3: RunDocumentTool's tools of the level as a file -- undo, save_level, open_level, thumbnails: their blocks
+    // verbatim, in their old order; std::nullopt = not one of them.
+    std::optional<ToolResult> RunLevelTool(const EditorActionContext& actionCtx,
+        EditorCommandStack& commandStack,
+        const std::string& name,
+        const json& arguments,
+        CallRecord& outRecord)
+    {
+        EditorContext& ctx = actionCtx.editor;
 
         if (name == "undo")
         {
@@ -1554,7 +1059,15 @@ namespace editormcp
             result.text = g_thumbnailHost->Request(assets);
             return result;
         }
+        return std::nullopt;
+    }
 
+    // R21.3: RunDocumentTool's tools of the hosts that write -- build_dist*, list_staging, import_asset, import_status:
+    // their blocks verbatim, in their old order; std::nullopt = not one of them.
+    std::optional<ToolResult> RunHostTool(const std::string& name,
+        const json& arguments,
+        CallRecord& outRecord)
+    {
         if (name == "build_dist" || name == "build_dist_status" || name == "build_dist_cancel")
         {
             if (name == "build_dist_cancel")
@@ -1678,6 +1191,17 @@ namespace editormcp
             result.isError = !started;
             return result;
         }
+        return std::nullopt;
+    }
+
+    // R21.3: RunDocumentTool's tools of settings and readouts -- set / get / reset_settings, get_readouts, get_profile,
+    // get_memory, developer_controls: their blocks verbatim, in their old order; std::nullopt = not one of them.
+    std::optional<ToolResult> RunSettingsTool(const EditorActionContext& actionCtx,
+        const std::string& name,
+        const json& arguments,
+        CallRecord& outRecord)
+    {
+        EditorContext& ctx = actionCtx.editor;
 
         if (name == "set_settings" || name == "get_settings" || name == "get_readouts" || name == "get_profile" ||
             name == "get_memory" || name == "developer_controls")
@@ -1869,6 +1393,61 @@ namespace editormcp
             result.text = (restored.empty() ? std::string() : restored + " ") + "Re-applied " + std::to_string(count) +
                 " environment objects from the open document; the exposure re-meters from scratch.";
             return result;
+        }
+        return std::nullopt;
+    }
+
+    ToolResult RunDocumentTool(const EditorActionContext& actionCtx,
+        EditorCommandStack& commandStack,
+        const std::string& name,
+        const json& arguments,
+        CallRecord& outRecord)
+    {
+        outRecord = CallRecord{};
+        outRecord.title = name;
+        // R21.3: each group answers its own tools; the Play guard and `ui` stand between as they stood.
+        if (std::optional<ToolResult> result = RunSessionTool(actionCtx, name, arguments, outRecord))
+        {
+            return *result;
+        }
+        // A session runs on the level as it stands: an edit under it is a level nobody meant, and Stop would keep half of it.
+        if (g_playHost && g_playHost->Playing())
+        {
+            const json command = (arguments.is_object() && arguments.contains("command")) ? arguments["command"] : arguments;
+            const bool keep = name == "run_action" && command.is_object() && command.value("action", std::string()) == "keepSimulation";
+            if (!keep && (name == "run_action" || name == "undo" || name == "save_level" || name == "import_asset"))
+            {
+                outRecord.failed = true;
+                outRecord.verdict = "refused: the level is playing";
+                return Error("The level is playing: call stop first. Only keepSimulation edits it from here.");
+            }
+        }
+
+        if (name == "ui")
+        {
+            // The server's host hands `ui` to mcpui::Run before it gets here (it spans frames); this road has none.
+            return Error("ui drives the editor's ImGui frame by frame, and this host runs no frames");
+        }
+
+        if (std::optional<ToolResult> result = RunDocumentEditTool(actionCtx, commandStack, name, arguments, outRecord))
+        {
+            return *result;
+        }
+        if (std::optional<ToolResult> result = RunCameraTool(actionCtx, name, arguments, outRecord))
+        {
+            return *result;
+        }
+        if (std::optional<ToolResult> result = RunLevelTool(actionCtx, commandStack, name, arguments, outRecord))
+        {
+            return *result;
+        }
+        if (std::optional<ToolResult> result = RunHostTool(name, arguments, outRecord))
+        {
+            return *result;
+        }
+        if (std::optional<ToolResult> result = RunSettingsTool(actionCtx, name, arguments, outRecord))
+        {
+            return *result;
         }
 
         return Error("'" + name + "' is not a document tool.");

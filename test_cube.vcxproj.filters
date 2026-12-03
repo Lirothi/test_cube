@@ -621,6 +621,9 @@
     <ClCompile Include="sources/editor/intent/EditorMcpServer.cpp">
       <Filter>sources\editor\intent</Filter>
     </ClCompile>
+    <ClCompile Include="sources/editor/intent/EditorMcpToolList.cpp">
+      <Filter>sources\editor\intent</Filter>
+    </ClCompile>
     <ClCompile Include="sources/editor/intent/McpUiDriver.cpp">
       <Filter>sources\editor\intent</Filter>
     </ClCompile>

@@ -404,6 +404,7 @@
     <ClCompile Include="sources/editor/intent/hosts/McpThumbnailHost.cpp" />
     <ClCompile Include="sources/editor/intent/LlmClient.cpp" />
     <ClCompile Include="sources/editor/intent/EditorMcpServer.cpp" />
+    <ClCompile Include="sources/editor/intent/EditorMcpToolList.cpp" />
     <ClCompile Include="sources/editor/intent/McpUiDriver.cpp" />
     <ClCompile Include="sources/editor/intent/LlmIntentSource.cpp" />
     <ClCompile Include="sources/editor/intent/GrammarIntentSource.cpp" />
