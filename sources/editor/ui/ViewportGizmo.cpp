@@ -302,8 +302,9 @@ namespace
         // THE PREVIEW IS CREATED OUTSIDE THE COMMAND STACK, so it misses the choke point every
         // editor COMMAND passes through (EditorCommandStack, which calls this after each command).
         // Without it `GpuScene::Rebuild` drops `megaReady_` and nothing ever puts it back, so
-        // VirtualShadowMap::RecordPageRender falls back to per-group binding -- 1024 pool pages x
-        // mesh groups x (bind VB/IB + ExecuteIndirect) -- for the whole drag.
+        // VirtualShadowMap::RecordPageRender fell back to per-group binding -- 1024 pool pages x
+        // mesh groups x (bind VB/IB + ExecuteIndirect) -- for the whole drag (that fallback is gone:
+        // a level without the mega buffer runs SDSM, review of wave 4, item 4).
         //
         // That is the difference the user spotted between dragging the GHOST and dragging an
         // already-spawned object: the spawn went through a command, the ghost did not. Traced at

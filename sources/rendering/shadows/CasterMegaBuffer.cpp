@@ -9,11 +9,13 @@
 #include <unordered_map>
 #include <vector>
 
+#include "core/logging/Log.h"
 #include "rendering/core/Renderer.h"
 #include "rhi/GpuAlloc.h"
 #include "rhi/DeferredRelease.h"      // R16.9: the old mega buffers
 #include "rendering/meshes/Mesh.h"
 #include "rendering/meshes/LodSelect.h" // render::kMaxShadowLods
+#include "rendering/shadows/ShadowSettings.h" // render::g_megaBufferSelfTest (--mega-selftest)
 
 D3D12_CPU_DESCRIPTOR_HANDLE CasterMegaBuffer::GroupLodMegaSrv() const { return groupLodMegaBuf_.Srv(0); }
 
@@ -29,12 +31,13 @@ void CasterMegaBuffer::BuildLayout(const std::vector<const Mesh*>& groupMesh, st
     // Rung 2 mega-buffer layout: concatenate all group meshes into one VB + one IB so the VSM
     // per-page render binds geometry once + issues a single ExecuteIndirect(maxCount=groups) per
     // page. Only when every group shares a vertex stride + R32 index format (the MeshManager/PNTUV
-    // case); else megaWanted_ stays false and the VSM path keeps its per-group binding. The GPU copy
-    // itself is deferred to EnsureMegaBuffer (needs a command list). Offsets are in vertices/indices.
+    // case); else megaWanted_ stays false and the level runs SDSM (VSM draws its pages from this
+    // buffer only: RenderScene::ReconcileShadowMode). The GPU copy itself is deferred to
+    // EnsureMegaBuffer (needs a command list). Offsets are in vertices/indices.
     // Don't free megaVB_/megaIB_ here: Rebuild can run mid-game (editor spawn/delete, not GPU-idle),
-    // and a freed buffer might still be referenced by an in-flight frame. Clearing megaReady_ makes
-    // RecordPageRender fall back to per-group binding; EnsureMegaBuffer (GPU-idle level load only)
-    // frees + reallocates. So a mid-game caster change just drops the mega opt until the next load.
+    // and a freed buffer might still be referenced by an in-flight frame. EnsureMegaBuffer frees +
+    // reallocates on a GPU-idle upload batch: the level load's, or RenderScene::RebuildShadowMegaBuffer
+    // in the same frame as a mid-game Rebuild (TakeMegaRebuildRequest).
     megaWanted_ = megaBuilt_ = megaReady_ = false;
     tessyTables_.Invalidate(); // Tessy N2: the tables follow the mega buffers (EnsureMegaBuffer uploads both)
     megaVBBytes_ = megaIBBytes_ = megaStride_ = 0;
@@ -171,7 +174,7 @@ void CasterMegaBuffer::Reset()
 bool CasterMegaBuffer::EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsCommandList* cl)
 {
     if (!renderer || !renderer->GetDevice() || !cl || megaBuilt_ || !megaWanted_) { return false; }
-    megaBuilt_ = true; // one-shot: never re-attempt (a failed alloc falls back to per-group binding)
+    megaBuilt_ = true; // one-shot: never re-attempt (a failed alloc: VSM runs SDSM, the atlas binds per group)
 
     auto makeBuf = [&](UINT bytes, GpuResource& out, const wchar_t* name) -> bool
     {
@@ -180,6 +183,10 @@ bool CasterMegaBuffer::EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsComman
         // EnsureMegaBuffer runs GPU-idle (a load, or after UpdateForFrame's wait); the old buffer goes to the service
         // anyway (R16.9), so a caller without that wait cannot free it under a frame in flight.
         render::deferred::Retire(std::move(out), "shadow mega buffer");
+        if (render::g_megaBufferSelfTest)
+        {
+            return false; // --mega-selftest: refused where a failed allocation is
+        }
         D3D12_HEAP_PROPERTIES heap{};
         heap.Type = D3D12_HEAP_TYPE_DEFAULT;
         D3D12_RESOURCE_DESC desc{};
@@ -203,7 +210,13 @@ bool CasterMegaBuffer::EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsComman
         !makeBuf(megaIBBytes_, megaIB_, L"ShadowGpuData.MegaIB"))
     {
         megaVB_.Reset(); megaIB_.Reset();
-        return false; // fall back to per-group binding
+        // An event per load: what the casters lose without it (review of wave 4, item 4: this road was silent).
+        LOG_WARNING(logging::LogCategory::RenderShadow,
+                    "shadow mega buffer: {:.1f} + {:.1f} MB not allocated{} -- the casters draw by mesh group: VSM falls "
+                    "back to SDSM, the atlas without compaction, no Tessy",
+                    static_cast<double>(megaVBBytes_) / (1024.0 * 1024.0), static_cast<double>(megaIBBytes_) / (1024.0 * 1024.0),
+                    render::g_megaBufferSelfTest ? " (--mega-selftest)" : "");
+        return false; // MegaOffCode 2: VSM falls back to SDSM, the atlas binds per group
     }
 
     // Concatenate each group's mesh VB/IB into the mega buffers. This runs on the GPU-idle

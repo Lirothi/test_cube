@@ -383,7 +383,7 @@ private:
     };
     D3D12_CPU_DESCRIPTOR_HANDLE WriteRenderSlots(GpuScene* gpuScene, const vsm::ViewProjEntry* views,
                                                  std::uint32_t viewCount, const PageRenderDecisions& dec, UINT f);
-    void LogSingleDrawFallback(bool useMega, std::uint32_t activeCasters, bool singleDraw);
+    void LogSingleDrawFallback(int megaOff, std::uint32_t activeCasters, bool singleDraw);
     void RecordPageBase(const PageRenderFrame& fr);
     void RecordPageScatter(const PageRenderFrame& fr);
     void WriteSetupCB(std::uint8_t* dst, std::uint32_t passB, const PageRenderFrame& fr) const;

@@ -1261,6 +1261,21 @@ void RenderScene::ReconcileShadowMode(Renderer* renderer, GpuIdlePoint& idle)
     // and free/allocate — the same idle-then-realloc pattern the level-load path uses. So only ONE
     // mode's shadow resources are ever resident (memory-optimal). Legacy atlas freeing is Step 24c.
     if (!renderer) { return; }
+    // VSM draws its pages from the casters' mega buffer only (review of wave 4, item 4). Without it the page loop bound
+    // every mesh group of every pool page: wind_test 2048 pages x 253 groups x 4 LODs = 2.07 M ExecuteIndirect a frame,
+    // the device removed on the first one (--mega-selftest). A level whose buffer cannot exist -- caster meshes of mixed
+    // vertex layouts, or its allocation failed -- runs SDSM, as SDSM without its resources runs Legacy (below).
+    if (render::VsmActive() && gpuScene_.MeshGroupCount() > 0u)
+    {
+        const int megaOff = gpuScene_.Mega().MegaOffCode();
+        if (megaOff == 1 || megaOff == 2)
+        {
+            LOG_ERROR(logging::LogCategory::RenderShadow, "VSM: the shadow casters' mega buffer is unavailable ({}) and VSM "
+                      "draws its pages only from it; falling back to SDSM",
+                      megaOff == 1 ? "the caster meshes are not of one vertex layout" : "its allocation failed");
+            render::g_shadowMode = render::ShadowMode::Sdsm;
+        }
+    }
     // The mode that is ACTUALLY active, every time it changes. Without this line a run's shadow
     // mode was only inferable from side effects (an "[VSM] allocated" here, an "SDSM resources
     // ready" there) and Legacy announced nothing at all -- which is how a whole measurement

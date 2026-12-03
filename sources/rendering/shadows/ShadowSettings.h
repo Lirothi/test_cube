@@ -104,6 +104,11 @@ inline const bool g_shadowModePersisted_knob = ::knob::Register(g_shadowModePers
 inline bool g_shadowModeCliUnknown = false;
 inline bool g_shadowModeCliUnknown_game = false;
 inline const bool g_shadowModeCliUnknown_knob = ::knob::Register(g_shadowModeCliUnknown_game, g_shadowModeCliUnknown, "render::g_shadowModeCliUnknown");
+// "--mega-selftest" (app/BootParseDev.cpp; set at boot, read only by the load's CasterMegaBuffer::EnsureMegaBuffer):
+// every mega buffer allocation is refused where a failed one is, so the casters' road without it -- VSM falling back
+// to SDSM, the atlas without compaction, Tessy off -- runs and can be checked (review of wave 4, item 4: only a failed
+// allocation or a caster of another vertex layout opened it, and neither came; its first run removed the device).
+inline bool g_megaBufferSelfTest = false;
 inline const char* ShadowModeLabel(ShadowMode m)
 {
     return (m == ShadowMode::Legacy) ? "Legacy CSM" : (m == ShadowMode::Sdsm) ? "SDSM" : "VSM";

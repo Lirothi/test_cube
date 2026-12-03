@@ -20,7 +20,6 @@
 #include "rendering/core/RenderGraphPassContext.h" // R23.1: the pass context, not the graph
 #include "rendering/core/ComputeDispatch.h"
 #include "rendering/shadows/GpuScene.h"
-#include "rendering/meshes/Mesh.h"
 #include "rendering/meshes/LodSelect.h" // render::kMaxShadowLods (per-view shadow LOD table)
 #include "rendering/wind/WindState.h" // W5: wind params copied into each page's shadow view CB
 #include "shaders/shared/shader_types.h" // HLSL's type names (shader_shared::float4), for the shared CBs
@@ -300,22 +299,22 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
     const bool windAnimating = wind && wind->swayAmplitude > 0.0f && gpuScene->HasWindCasters();
     const std::uint32_t forceAll = dec.forceAll;
 
-    // Consolidated caster VB/IB (built once at level load, GpuScene::EnsureMegaBuffer): when
-    // ready, the draw loop below binds geometry ONCE + issues one ExecuteIndirect(maxCount=groups)
-    // per page instead of a bind + draw per (page, mesh-group).
+    // Consolidated caster VB/IB (built once at level load, GpuScene::EnsureMegaBuffer): the pages
+    // draw from it only -- one ExecuteIndirect, or one per page (vsm.singleDraw:0). Without it the
+    // level runs SDSM (RenderScene::ReconcileShadowMode; review of wave 4, item 4).
     const bool useMega = dec.useMega;
 
     // Single-draw page render: ONE ExecuteIndirect over every (page, group) arg instead of the
     // kPoolPageCount-iteration loop below. Decided HERE, above the scatter dispatch, because it
     // drives gPageIdShift in BOTH the scatter CB and the setup CB — the two writers of
     // PageVisibleList must agree on the packing within a frame.
-    //   - useMega: without the consolidated VB/IB the loop must re-bind geometry per mesh-group, so
-    //     it cannot collapse to one draw at all.
+    //   - useMega: without the consolidated VB/IB there is no page draw at all (see above).
     //   - activeCasters bound: the caster slot id has to survive in the low kPageIdShift bits.
     //   - pageProjSrv_/pageMat: the VS reads the projection from the SRV and needs its own PSO.
     Material* pageMat = gpuScene->Draws().IndirectShadowPageMaterial();
     const bool singleDraw = dec.singleDraw;
-    LogSingleDrawFallback(useMega, activeCasters, singleDraw); // R20.3d
+    const int megaOff = gpuScene->Mega().MegaOffCode();
+    LogSingleDrawFallback(useMega ? 0 : (megaOff != 0 ? megaOff : 2), activeCasters, singleDraw); // R20.3d
 
     // Compacted draw args: only meaningful on the single-draw path — the loop derives each page's
     // argOffset from (page, group), so a compacted buffer would feed it other pages' records.
@@ -394,20 +393,24 @@ D3D12_CPU_DESCRIPTOR_HANDLE VirtualShadowMap::WriteRenderSlots(GpuScene* gpuScen
 }
 
 // RecordPageRender, R20.3d: vsm.singleDraw asked for but off this frame -- an event per distinct cause.
-void VirtualShadowMap::LogSingleDrawFallback(bool useMega, std::uint32_t activeCasters, bool singleDraw)
+void VirtualShadowMap::LogSingleDrawFallback(int megaOff, std::uint32_t activeCasters, bool singleDraw)
 {
     if (vsm::g_pageDrawSingle && !singleDraw)
     {
         // Log the reason ONCE per distinct cause — silently falling back to the loop is exactly the
         // failure mode that makes a "why is this still slow / still blinking" hunt expensive.
-        const int reason = !useMega                                 ? 1
-                         : (activeCasters >= (1u << vsm::kPageIdShift)) ? 2
-                         : (pageProjSrv_.ptr == 0)                  ? 3 : 4;
+        // megaOff: CasterMegaBuffer::MegaOffCode (1-3) -- the mega buffer's own cause, not only one of them (review of
+        // wave 4, item 4: a failed allocation was called "heterogeneous caster meshes").
+        const int reason = megaOff != 0                              ? megaOff
+                         : (activeCasters >= (1u << vsm::kPageIdShift)) ? 4
+                         : (pageProjSrv_.ptr == 0)                  ? 5 : 6;
         if (reason != singleDrawFallbackLogged_)
         {
             singleDrawFallbackLogged_ = reason;
-            static const char* const kReason[5] = { "",
-                "mega buffer unavailable (heterogeneous caster meshes)",
+            static const char* const kReason[7] = { "",
+                "mega buffer unavailable (the caster meshes are not of one vertex layout, or there are none)",
+                "mega buffer unavailable (its allocation failed)",
+                "mega buffer unavailable (not built yet)",
                 "caster count exceeds the packed-id budget",
                 "pageProj SRV missing",
                 "VSM_PAGE PSO unavailable" };
@@ -862,9 +865,13 @@ void VirtualShadowMap::RecordPageSingleDraw(const PageRenderFrame& fr, RenderCon
 // RecordPageRender, R20.3d: the per-page loop (vsm.singleDraw off).
 void VirtualShadowMap::RecordPageLoop(const PageRenderFrame& fr, const std::uint32_t* residentSet)
 {
-    const auto& renderer = fr.renderer; const auto& cl = fr.cl; const auto& gpuScene = fr.gpuScene;
-    const auto& sig = fr.sig; const auto& groups = fr.groups; const auto& useMega = fr.useMega;
-    const auto& groupMeshes = gpuScene->GroupMeshes();
+    const auto& renderer = fr.renderer; const auto& cl = fr.cl;
+    const auto& sig = fr.sig; const auto& groups = fr.groups;
+    // The pages draw from the casters' mega buffer only (review of wave 4, item 4). Its per-group fallback bound every
+    // mesh group of every pool page -- 2.07 M ExecuteIndirect a frame on wind_test, the device removed on the first
+    // (--mega-selftest). A level without the buffer runs SDSM (RenderScene::ReconcileShadowMode); this is the one frame
+    // a mid-session rebuild whose buffer failed can still reach: its pages stay cleared, nothing is drawn.
+    if (!fr.useMega) { return; }
     const D3D12_GPU_VIRTUAL_ADDRESS projVA = pageProj_->GetGPUVirtualAddress();
     const UINT64 argStride = sizeof(D3D12_DRAW_INDEXED_ARGUMENTS);
     for (std::uint32_t p = 0; p < vsm::kPoolPageCount; ++p)
@@ -881,46 +888,10 @@ void VirtualShadowMap::RecordPageLoop(const PageRenderFrame& fr, const std::uint
         cl->RSSetViewports(1, &vp);
         cl->RSSetScissorRects(1, &sc);
         cl->SetGraphicsRootConstantBufferView(0, projVA + static_cast<UINT64>(p) * 256u); // b1 = this page's projection
-
-        if (useMega)
-        {
-            // All of this page's args are contiguous (one per VIRTUAL group = group x LOD
-            // bucket); empty buckets draw 0 instances (no-op).
-            const UINT64 argOff = static_cast<UINT64>(p) * groups * render::kMaxShadowLods * argStride;
-            renderer->ExecuteIndirect(cl, sig, groups * render::kMaxShadowLods,
-                                      pageDrawArgs_.Get(), argOff, nullptr, 0);
-            continue;
-        }
-
-        // Fallback (heterogeneous meshes): bind + draw per (mesh-group, LOD bucket) -- the
-        // per-mesh IB is what varies per bucket here, so each bucket is its own bind + draw.
-        // Empty buckets carry InstanceCount 0 and draw nothing.
-        for (std::uint32_t g = 0; g < groups; ++g)
-        {
-            const Mesh* mesh = (g < groupMeshes.size()) ? groupMeshes[g] : nullptr;
-            if (!mesh) { continue; }
-            ID3D12Resource* vb = mesh->GetVertexBufferResource();
-            if (!vb) { continue; }
-            D3D12_VERTEX_BUFFER_VIEW vbv{};
-            vbv.BufferLocation = vb->GetGPUVirtualAddress();
-            vbv.SizeInBytes = static_cast<UINT>(vb->GetDesc().Width);
-            vbv.StrideInBytes = mesh->GetVertexStride();
-            cl->IASetVertexBuffers(0, 1, &vbv);
-            for (std::uint32_t lod = 0; lod < render::kMaxShadowLods; ++lod)
-            {
-                ID3D12Resource* ib = mesh->GetLodIndexBufferResource(
-                    (g < gpuScene->StaticGroupCount()) ? mesh->ClampExplicitLod(lod) : 0u);
-                if (!ib) { continue; }
-                D3D12_INDEX_BUFFER_VIEW ibv{};
-                ibv.BufferLocation = ib->GetGPUVirtualAddress();
-                ibv.SizeInBytes = static_cast<UINT>(ib->GetDesc().Width);
-                ibv.Format = mesh->GetIndexFormat();
-                cl->IASetIndexBuffer(&ibv);
-                const UINT64 argOff = static_cast<UINT64>(
-                    (p * groups + g) * render::kMaxShadowLods + lod) * argStride;
-                renderer->ExecuteIndirect(cl, sig, 1, pageDrawArgs_.Get(), argOff, nullptr, 0);
-            }
-        }
+        // All of this page's args are contiguous (one per VIRTUAL group = group x LOD bucket); empty buckets draw 0
+        // instances (no-op).
+        const UINT64 argOff = static_cast<UINT64>(p) * groups * render::kMaxShadowLods * argStride;
+        renderer->ExecuteIndirect(cl, sig, groups * render::kMaxShadowLods, pageDrawArgs_.Get(), argOff, nullptr, 0);
     }
 }
 

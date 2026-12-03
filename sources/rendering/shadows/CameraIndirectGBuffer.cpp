@@ -810,6 +810,7 @@ void CameraIndirectGBuffer::DecideTessy(GpuScene& scene, ShadowCull::CullDecisio
         : !dec.gbuffer ? "classic -- the camera's indirect G-buffer is off this frame"
         : readbackWanted ? nullptr // the one validation frame: not an event
         : wireframe ? "classic -- wireframe"
+        : !scene.Mega().MegaReady() ? "classic -- no mega buffer (the shadow mega buffer's event says why)"
         : !scene.Mega().TessyReady() ? "classic -- no caster mesh has clusters"
         : tessyGbufTwins_ == 0 ? "classic -- no G-buffer PSO run has a mesh shader twin (no mesh shader tier, raster.bindless off, or the builds failed)"
         : "classic -- the buffers, the kernel or the DispatchMesh signature are missing";

@@ -157,7 +157,7 @@ void VsmPageTessy::Decide(VsmPageRenderDecisions& d, GpuScene* gpuScene) const
     d.tessyOffReason = !(tessy::g_enabled && tessy::g_vsm) ? ""
         : !d.scatterActive ? "the page scatter is off"
         : !d.singleDraw ? "the single-draw page render is off"
-        : !gpuScene->Mega().TessyReady() ? "no caster mesh has clusters (or the mega buffer is off)"
+        : !gpuScene->Mega().TessyReady() ? "no caster mesh has clusters" // singleDraw above holds the mega buffer
         : gpuScene->Mega().MegaStride() != sizeof(VertexPNTUV) ? "the mega vertex buffer is not VertexPNTUV"
         : (!tessyCullMat_ || !tessyCullMat_->GetPipelineState()) ? "the cluster cull PSO failed"
         : (!tessyMat || !tessyMat->GetPipelineState()) ? "the VSM_TESSY PSO failed"

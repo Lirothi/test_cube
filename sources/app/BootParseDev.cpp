@@ -494,6 +494,16 @@ void WaterMaskSelftest(const char* lpCmdLine)
         }
 }
 
+// "--mega-selftest": the shadow casters' mega buffer is refused where a failed allocation is
+// (rendering/shadows/ShadowSettings.h g_megaBufferSelfTest; review of wave 4, item 4). Set before the first level loads.
+void MegaSelftest(const char* lpCmdLine)
+{
+        if (lpCmdLine && std::strstr(lpCmdLine, "--mega-selftest")) {
+            render::g_megaBufferSelfTest = true;
+            LOG_INFO(logging::LogCategory::RenderShadow, "mega self-test: every shadow mega buffer allocation is refused (--mega-selftest)");
+        }
+}
+
 // "--texstream-selftest=layout|size": the first texture stream-in is built wrong -- its last new mip one row past
 // what is read, or its file expected 4 KB larger than it is (rendering/streaming/TextureStreamingIo.h;
 // docs/architecture_review_plan.md M14). The worker refuses it and the texture goes off streaming.

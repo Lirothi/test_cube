@@ -498,6 +498,7 @@ void TessyAtlas::DecideAtlas(GpuScene& scene, ShadowCull::CullDecisions& dec, bo
     {
         const char* verdict = dec.tessyAtlas ? "on" : !tessy::g_enabled ? "off (tessy.enabled 0)"
             : !tessy::g_atlas ? "off (tessy.atlas 0)"
+            : !scene.Mega().MegaReady() ? "classic -- no mega buffer (the shadow mega buffer's event says why)"
             : !dec.localCompact ? "classic -- no compacted atlas views this frame (VSM, or the compaction is off)"
             : readbackWanted ? nullptr // the one validation frame: not an event
             : !scene.Mega().TessyReady() ? "classic -- no caster mesh has clusters"
@@ -524,6 +525,7 @@ void TessyAtlas::DecideView(GpuScene& scene, ShadowCull::CullDecisions& dec, boo
         : !tessy::g_enabled ? "off (tessy.enabled 0)"
         : tessy::g_debugView == 0u ? "off"
         : !dec.gbuffer ? "off -- the camera's indirect G-buffer is off this frame (the view reads its cull row)"
+        : !scene.Mega().MegaReady() ? "off -- no mega buffer (the shadow mega buffer's event says why)"
         : !scene.Mega().TessyReady() ? "off -- no caster mesh has clusters"
         : !viewPso ? "off -- no cluster view PSO (no mesh shader tier, or it failed)"
         : "off -- the buffers or the DispatchMesh signature are missing";
@@ -557,6 +559,7 @@ void TessyAtlas::DecideSun(GpuScene& scene, ShadowCull::DirectionalCullDecisions
     tessySunVerdict_ = dec.tessySun ? (dec.tessySunDag ? "on (the camera's DAG cut)" : "on")
         : !tessy::g_enabled ? "off (tessy.enabled 0)"
         : !sunWanted ? "off (tessy.sdsm 0)"
+        : !scene.Mega().MegaReady() ? "classic -- no mega buffer (the shadow mega buffer's event says why)"
         : !scene.Mega().TessyReady() ? "classic -- no caster mesh has clusters"
         : !pso ? "classic -- no atlas mesh shader PSO (no mesh shader tier, or it failed)"
         : "classic -- the buffers or the DispatchMesh signature are missing";

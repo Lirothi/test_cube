@@ -192,6 +192,7 @@ bool WriteBootDump(const std::string& path)
     line("dev.render::g_shadowMode_game", Dev(render::g_shadowMode_game));
     line("dev.render::g_uploadRingCheck", Dev(render::g_uploadRingCheck));
     line("dev.render::g_uploadRingCheckSelftest", Dev(render::g_uploadRingCheckSelftest));
+    line("dev.render::g_megaBufferSelfTest", Dev(render::g_megaBufferSelfTest));
     line("dev.render::g_visDumpReadout_game", Dev(render::g_visDumpReadout_game));
     line("dev.render::sdsm::g_dumpReadout_game", Dev(render::sdsm::g_dumpReadout_game));
     line("dev.tessy::g_lodFold_game", Dev(tessy::g_lodFold_game));

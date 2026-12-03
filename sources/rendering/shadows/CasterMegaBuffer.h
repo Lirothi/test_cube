@@ -28,11 +28,15 @@ public:
     // IB, so the per-page render binds geometry ONCE and issues a single ExecuteIndirect(maxCount=
     // groups) per page instead of a bind + draw per (page, mesh-group) — ~4x fewer CPU calls, same
     // frame, no latency. Ready only when every group shares a vertex stride + R32 index format (the
-    // common MeshManager/PNTUV case); otherwise the VSM path falls back to per-group binding. The
-    // per-group offsets are in vertices / indices (added into the draw args by the setup shader).
+    // common MeshManager/PNTUV case); without it VSM cannot draw its pages and the level runs SDSM
+    // (RenderScene::ReconcileShadowMode; review of wave 4, item 4). The per-group offsets are in
+    // vertices / indices (added into the draw args by the setup shader).
     // R19.8a: true once Tessy's cluster tables went up with the buffers (GpuScene then makes the atlas's resources).
     bool EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsCommandList* cl); // one-time build on `cl`
     bool MegaReady() const { return megaReady_; }
+    // Why there is no mega buffer, for the events of the roads without it: 0 = it is ready, 1 = the caster meshes are
+    // not of one vertex layout (or there are none), 2 = its allocation failed, 3 = not built yet.
+    int MegaOffCode() const { return megaReady_ ? 0 : !megaWanted_ ? 1 : megaBuilt_ ? 2 : 3; }
     // True once after UpdateForFrame rebuilt a changed caster set mid-session (an editor setEnabled / spawn): that
     // Rebuild drops the mega buffers, and only an upload batch on the idle GPU (Scene) can make them again.
     bool TakeMegaRebuildRequest()
