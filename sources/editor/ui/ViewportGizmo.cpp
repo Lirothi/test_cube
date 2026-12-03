@@ -618,84 +618,15 @@ void ViewportGizmo::DrawModeButtons(const char* hotkeyHintText)
         std::clamp(scaleIncrement_, 0.001f, 10.0f) : 0.1f;
 }
 
-void ViewportGizmo::Update(EditorContext& ctx,
-    EditorCommandStack& commandStack,
-    const AssetRegistry& registry,
-    const EditorExtensionRegistry& extensions)
+// R25.g: Update's local `struct IconHit`: an icon's box on the screen, which a click inside selects its entity.
+struct ViewportGizmo::IconHit { ImVec2 mn; ImVec2 mx; EditorObjectId id; };
+
+// R25.g: Update's icons, verbatim: the atlas (made on first use), each world-positioned entity's icon drawn and its
+// box kept in iconHits for the click.
+void ViewportGizmo::DrawWorldIcons(EditorContext& ctx, std::vector<IconHit>& iconHits, float width, float height,
+    const Math::mat4& iconViewProjection)
 {
-    CPU_SCOPE(ProfilerScopes::kViewportGizmoUpdate);
-    ImGuiIO& io = ImGui::GetIO();
-
-    const float width = static_cast<float>(ctx.renderer.GetWidth());
-    const float height = static_cast<float>(ctx.renderer.GetHeight());
-    if (width <= 0.0f || height <= 0.0f) { return; }
-
-    DrawViewportDropTarget(ctx, commandStack, registry, extensions, width, height);
-
-    struct IconHit { ImVec2 mn; ImVec2 mx; EditorObjectId id; };
-    std::vector<IconHit> iconHits;
-
-    // A click on a race mark selects its GATE, both marks (Alt+click: the mark alone): a gate is what is edited, and the
-    // gizmo then moves it as one.
-    const auto selectPicked = [&](EditorObjectId id, bool toggle, bool single)
-    {
-        const std::vector<EditorObjectId> gate = single ? std::vector<EditorObjectId>{} : editorrace::GateMarksOf(ctx.document, id);
-        if (gate.size() != 2)
-        {
-            if (toggle) { ctx.selection.Toggle(id); }
-            else { ctx.selection.Replace(id); }
-            return;
-        }
-        if (toggle)
-        {
-            const bool had = ctx.selection.Contains(id);
-            for (const EditorObjectId mark : gate)
-            {
-                if (had) { ctx.selection.Remove(mark); }
-                else { ctx.selection.Add(mark); }
-            }
-            return;
-        }
-        ctx.selection.SetOrdered(gate, id);
-    };
-
-    uint32_t pickedObjectId = 0;
-    if (ctx.renderer.ConsumeObjectIdPick(pickedObjectId))
-    {
-        EditorObjectId id{ static_cast<std::uint64_t>(pickedObjectId) };
-        if (pickedObjectId != 0 && ctx.document.Find(id) && ctx.scene.FindEditorObject(id.value))
-        {
-            selectPicked(id, pendingPickToggle_, pendingPickSingle_);
-        }
-        else if (!pendingPickToggle_)
-        {
-            ctx.selection.Clear();
-        }
-        pendingPickToggle_ = false;
-        pendingPickSingle_ = false; // a pick nobody clicked (MCP pick) takes no Alt of an earlier click
-    }
-
-    // Right mouse = camera look (LookToggle). While flying, keep drawing active
-    // gizmos but disable their mouse handling so they cannot grab the frozen
-    // cursor and interrupt camera look.
-    const bool flying = ImGui::IsMouseDown(ImGuiMouseButton_Right);
-    const bool gizmoVisible = op_ != Op::Select;
-
-    ImGuizmo::BeginFrame();
-    ImGuizmo::SetOrthographic(false);
-    ImGuizmo::SetDrawlist(ImGui::GetBackgroundDrawList());
-    ImGuizmo::SetRect(0.0f, 0.0f, width, height);
-    ImGuizmo::Enable(!flying && gizmoVisible);
-
-    const Camera& camera = ctx.scene.CameraRef();
-    float view[16];
-    float proj[16];
-    ToFloat16(camera.GetViewMatrix(), view);
-    ToFloat16(camera.GetProjMatrixNoJitter(), proj);
-
-    // Shared projection and picking for editor atlas icons.
     ImDrawList* iconDrawList = ImGui::GetBackgroundDrawList();
-    const Math::mat4& iconViewProjection = camera.GetViewProjMatrixNoJitter();
     constexpr float kIconHalf = 15.0f;
     const auto beginWorldIcon = [&](const Math::float3& pos, EditorObjectId id,
                                     ImVec2& mn, ImVec2& mx)
@@ -837,7 +768,12 @@ void ViewportGizmo::Update(EditorContext& ctx,
             }
         }
     }
+}
 
+// R25.g: Update's debug draw of the selection, verbatim: the selected light's shape, the Time of Day's sun and moon,
+// the selected floating objects' pontoons.
+void ViewportGizmo::DrawSelectedShapes(EditorContext& ctx) const
+{
     // Wireframe shape for the SELECTED light (point = sphere at radius, spot =
     // cone at range/outer-angle), via the debug-draw system. Independent of the
     // icon atlas and of on-screen culling; the debug-draw pass clips it in 3D.
@@ -938,7 +874,12 @@ void ViewportGizmo::Update(EditorContext& ctx,
             }
         }
     }
+}
 
+// R25.g: Update's zones, player start and race course, verbatim (the course's labels projected as the icons are).
+void ViewportGizmo::DrawZonesAndRaceCourses(EditorContext& ctx, const Math::mat4& iconViewProjection, float width,
+    float height) const
+{
     // ZONES. Drawn always, not only when selected: a zone is invisible otherwise -- it has
     // no mesh and no billboard -- and a region you cannot see is a region you cannot aim a
     // command at. Through the debug-draw system rather than an ImGui overlay so the outline
@@ -1115,218 +1056,33 @@ void ViewportGizmo::Update(EditorContext& ctx,
             }
         }
     }
+}
 
-    bool gizmoBusy = false;
-
-    const auto snapForOperation = [this](ImGuizmo::OPERATION operation, float values[3]) -> const float*
+// R25.g: Update's gizmo half -- a race gate's gizmo, else the primary selection's, the drag and its undo entry. What
+// it reaches of Update (its locals) and of the gizmo (its members) are references under the same names; Update's
+// lambdas are its methods under their names, so their bodies and call sites are as they were.
+class ViewportGizmo::Manipulation
+{
+public:
+    Manipulation(ViewportGizmo& gizmo, EditorContext& ctxIn, EditorCommandStack& commandStackIn, const Camera& cameraIn,
+        float (&viewIn)[16], float (&projIn)[16], bool gizmoVisibleIn, bool& gizmoBusyIn, bool& gizmoHandledIn,
+        EditorObjectId primaryIn, RenderableObject* primaryRenderableIn, EditorObject* primaryEnvironmentIn,
+        EditorObject* primaryTransformOnlyIn)
+        : ctx(ctxIn), commandStack(commandStackIn), camera(cameraIn), view(viewIn), proj(projIn),
+          gizmoVisible(gizmoVisibleIn), gizmoBusy(gizmoBusyIn), gizmoHandled(gizmoHandledIn), primary(primaryIn),
+          primaryRenderable(primaryRenderableIn), primaryEnvironment(primaryEnvironmentIn),
+          primaryTransformOnly(primaryTransformOnlyIn), op_(gizmo.op_), transformSpace_(gizmo.transformSpace_),
+          snapEnabled_(gizmo.snapEnabled_), temporarySnapInvertHeld_(gizmo.temporarySnapInvertHeld_),
+          translationIncrement_(gizmo.translationIncrement_), rotationIncrement_(gizmo.rotationIncrement_),
+          scaleIncrement_(gizmo.scaleIncrement_), wasUsing_(gizmo.wasUsing_), dragPrimary_(gizmo.dragPrimary_),
+          primaryMatrixBeforeDrag_(gizmo.primaryMatrixBeforeDrag_),
+          splinePropertiesBeforeDrag_(gizmo.splinePropertiesBeforeDrag_), dragSnapshots_(gizmo.dragSnapshots_),
+          gateDragging_(gizmo.gateDragging_), gateDragA_(gizmo.gateDragA_), gateDragB_(gizmo.gateDragB_),
+          gateBeforeA_(gizmo.gateBeforeA_), gateBeforeB_(gizmo.gateBeforeB_)
     {
-        if (snapEnabled_ == temporarySnapInvertHeld_)
-        {
-            return nullptr;
-        }
-
-        const float increment = operation == ImGuizmo::ROTATE ? rotationIncrement_ :
-            operation == ImGuizmo::SCALE ? scaleIncrement_ :
-            translationIncrement_;
-        values[0] = increment;
-        values[1] = increment;
-        values[2] = increment;
-        return values;
-    };
-
-    const auto captureDragSnapshots = [&]()
-    {
-        dragSnapshots_.clear();
-        dragSnapshots_.reserve(ctx.selection.Size());
-        for (const EditorObjectId id : ctx.selection.Ordered())
-        {
-            if (EditorObject* object = ctx.document.Find(id))
-            {
-                RenderableObjectBase* runtime = ctx.scene.FindEditorObject(id.value);
-                RenderableObject* renderable = runtime ? runtime->As<RenderableObject>() : nullptr;
-
-                DragSnapshot snapshot;
-                snapshot.id = id;
-                snapshot.transform = object->transform;
-                // A document object without a renderable is still a thing with a transform,
-                // and skipping it here is why a zone could not be dragged at all. Its model
-                // matrix comes from the document instead of from the scene -- the same
-                // matrix, built from the same numbers, just not by way of a mesh.
-                // AUTHORED, not GetModelMatrix(): a floating boat's model matrix carries this
-                // frame's wave (its render offset), and a drag that started from it would write
-                // the wave into the level.
-                snapshot.model = renderable ? renderable->GetAuthoredModelMatrix()
-                                            : MatrixFromTransform(object->transform);
-                dragSnapshots_.push_back(std::move(snapshot));
-                continue;
-            }
-
-            for (EditorObject& environment : ctx.document.Environment())
-            {
-                if (environment.id.value != id.value ||
-                    (environment.type != "pointLight" && environment.type != "spotLight"))
-                {
-                    continue;
-                }
-
-                DragSnapshot snapshot;
-                snapshot.id = id;
-                snapshot.environment = true;
-                snapshot.hasPosition = true;
-                snapshot.hasDirection = environment.type != "pointLight";
-                snapshot.properties = environment.properties;
-                const Math::float3 pos = snapshot.hasPosition ?
-                    ReadFloat3(snapshot.properties, "position", Math::float3(0.0f, 0.0f, 0.0f)) :
-                    camera.GetPosition() + camera.GetDirection() * 8.0f;
-                const Math::float3 dir = snapshot.hasDirection ?
-                    ReadFloat3(snapshot.properties, "direction", Math::float3(0.0f, -1.0f, 0.0f)) :
-                    Math::float3(0.0f, -1.0f, 0.0f);
-                float lightMatrix[16];
-                BuildLightMatrix(pos, dir, lightMatrix);
-                snapshot.model = FromFloat16(lightMatrix);
-                dragSnapshots_.push_back(std::move(snapshot));
-                break;
-            }
-        }
-    };
-
-    const auto applyDragDelta = [&](const Math::mat4& currentPrimaryMatrix)
-    {
-        const Math::mat4 delta = Math::mat4::Inverse(primaryMatrixBeforeDrag_) * currentPrimaryMatrix;
-        for (const DragSnapshot& snapshot : dragSnapshots_)
-        {
-            if (!snapshot.environment)
-            {
-                TransformObjectCommand::ApplyTransform(
-                    ctx,
-                    snapshot.id,
-                    TransformFromMatrix(snapshot.model * delta));
-                continue;
-            }
-
-            for (EditorObject& environment : ctx.document.Environment())
-            {
-                if (environment.id.value != snapshot.id.value)
-                {
-                    continue;
-                }
-
-                nlohmann::json properties = snapshot.properties;
-                if (snapshot.hasPosition)
-                {
-                    const Math::float3 position = delta.TransformPoint(
-                        ReadFloat3(snapshot.properties, "position", Math::float3(0.0f, 0.0f, 0.0f)));
-                    properties["position"] = { position.x, position.y, position.z };
-                }
-                if (snapshot.hasDirection)
-                {
-                    const Math::float3 direction = delta.TransformDirection(
-                        ReadFloat3(snapshot.properties, "direction", Math::float3(0.0f, -1.0f, 0.0f))).Normalized();
-                    properties["direction"] = { direction.x, direction.y, direction.z };
-                }
-                environment.properties = std::move(properties);
-                EnvironmentRuntime::Apply(ctx, environment);
-                ctx.document.SetDirty(true);
-                break;
-            }
-        }
-    };
-
-    const auto commitDrag = [&]()
-    {
-        std::vector<std::unique_ptr<EditorCommand>> commands;
-        commands.reserve(dragSnapshots_.size());
-        for (const DragSnapshot& snapshot : dragSnapshots_)
-        {
-            if (!snapshot.environment)
-            {
-                const EditorObject* object = ctx.document.Find(snapshot.id);
-                if (object && !TransformMatches(snapshot.transform, object->transform))
-                {
-                    commands.push_back(std::make_unique<TransformObjectCommand>(
-                        snapshot.id, snapshot.transform, object->transform));
-                }
-                continue;
-            }
-
-            for (const EditorObject& environment : ctx.document.Environment())
-            {
-                if (environment.id.value == snapshot.id.value &&
-                    environment.properties != snapshot.properties)
-                {
-                    commands.push_back(std::make_unique<EditEnvironmentCommand>(
-                        snapshot.id,
-                        snapshot.properties,
-                        environment.properties,
-                        "Transform Environment Light"));
-                    break;
-                }
-            }
-        }
-
-        if (commands.size() == 1)
-        {
-            commandStack.Execute(ctx, std::move(commands.front()));
-        }
-        else if (!commands.empty())
-        {
-            auto composite = std::make_unique<CompositeCommand>(
-                "Transform " + std::to_string(commands.size()) + " Objects");
-            for (std::unique_ptr<EditorCommand>& command : commands)
-            {
-                composite->Add(std::move(command));
-            }
-            commandStack.Execute(ctx, std::move(composite));
-        }
-        dragSnapshots_.clear();
-        dragPrimary_ = EditorObjectId{};
-    };
-
-    const EditorObjectId primary = ctx.selection.Primary();
-    EditorObject* primaryObject = ctx.document.Find(primary);
-    RenderableObjectBase* primaryRuntime = primaryObject ? ctx.scene.FindEditorObject(primary.value) : nullptr;
-    RenderableObject* primaryRenderable = primaryRuntime ? primaryRuntime->As<RenderableObject>() : nullptr;
-    EditorObject* primaryEnvironment = nullptr;
-    if (!primaryObject)
-    {
-        for (EditorObject& environment : ctx.document.Environment())
-        {
-            if (environment.id.value == primary.value &&
-                (environment.type == "pointLight" || environment.type == "spotLight"))
-            {
-                primaryEnvironment = &environment;
-                break;
-            }
-        }
     }
 
-    // A document object with a transform and no renderable gets the gizmo from its own
-    // transform. Without this the condition below was "has a mesh in the scene", which
-    // silently excluded every transform-carrying object that is not drawn -- zones, and
-    // freeCameraStart before them.
-    EditorObject* primaryTransformOnly =
-        (primaryObject && !primaryRenderable) ? primaryObject : nullptr;
-
-    bool gizmoHandled = false;
-
-    // A RACE GATE (its two marks selected, EditorRaceTracks.h) takes one gizmo of its own, at its middle with its X axis
-    // along the line between the marks: Translate moves it, Rotate turns it about the vertical through its middle (each
-    // mark's yaw turning with it), Scale (X) widens it -- the marks slide along the line, the middle stays. Live while
-    // dragging; one undo entry when the drag ends.
-    const auto commitGateDrag = [&]()
-    {
-        const EditorObject* markA = ctx.document.Find(gateDragA_);
-        const EditorObject* markB = ctx.document.Find(gateDragB_);
-        if (markA && markB && (!TransformMatches(gateBeforeA_, markA->transform) || !TransformMatches(gateBeforeB_, markB->transform)))
-        {
-            auto composite = std::make_unique<CompositeCommand>(
-                op_ == Op::Rotate ? "Turn Race Gate" : op_ == Op::Scale ? "Widen Race Gate" : "Move Race Gate");
-            composite->Add(std::make_unique<TransformObjectCommand>(gateDragA_, gateBeforeA_, markA->transform));
-            composite->Add(std::make_unique<TransformObjectCommand>(gateDragB_, gateBeforeB_, markB->transform));
-            commandStack.Execute(ctx, std::move(composite));
-        }
-        gateDragging_ = false;
-    };
+    void GateGizmo()
     {
         EditorObjectId gateA{};
         EditorObjectId gateB{};
@@ -1389,157 +1145,495 @@ void ViewportGizmo::Update(EditorContext& ctx,
                 gizmoHandled = true;
             }
         }
+        if (!gizmoHandled && gateDragging_) { commitGateDrag(); }
     }
-    if (!gizmoHandled && gateDragging_) { commitGateDrag(); }
 
-    if (!gizmoHandled && gizmoVisible && (primaryRenderable || primaryEnvironment || primaryTransformOnly))
+    void PrimaryGizmo()
     {
-        bool primaryHasPosition = false;
-        bool primaryHasDirection = false;
-        Math::float3 primaryPosition;
-        Math::mat4 primaryModel;
-        if (primaryRenderable)
+        if (!gizmoHandled && gizmoVisible && (primaryRenderable || primaryEnvironment || primaryTransformOnly))
         {
-            primaryPosition = primaryRenderable->GetPosition();
-            primaryModel = primaryRenderable->GetAuthoredModelMatrix(); // see captureDragSnapshots
-        }
-        else if (primaryTransformOnly)
-        {
-            primaryPosition = primaryTransformOnly->transform.position;
-            primaryModel = MatrixFromTransform(primaryTransformOnly->transform);
-            // A picked spline point takes the gizmo instead of the zone. Handled here
-            // rather than as a separate manipulator so the point gets snapping, the same
-            // drag-commit path and the same undo entry as everything else.
-            editorzone::Zone activeZone;
-            if (ctx.selection.ActivePoint() >= 0 &&
-                editorzone::FromObject(*primaryTransformOnly, activeZone) &&
-                ctx.selection.ActivePoint() < static_cast<int>(activeZone.points.size()))
+            bool primaryHasPosition = false;
+            bool primaryHasDirection = false;
+            Math::float3 primaryPosition;
+            Math::mat4 primaryModel;
+            if (primaryRenderable)
             {
-                primaryPosition = activeZone.points[static_cast<std::size_t>(ctx.selection.ActivePoint())];
-                EditorTransform pointTransform;
-                pointTransform.position = primaryPosition;
-                pointTransform.rotationDeg = Math::float3(0.0f, 0.0f, 0.0f);
-                pointTransform.scale = Math::float3(1.0f, 1.0f, 1.0f);
-                primaryModel = MatrixFromTransform(pointTransform);
+                primaryPosition = primaryRenderable->GetPosition();
+                primaryModel = primaryRenderable->GetAuthoredModelMatrix(); // see captureDragSnapshots
             }
-        }
-        else
-        {
-            primaryHasPosition = true;
-            primaryHasDirection = primaryEnvironment->type != "pointLight";
-            primaryPosition = primaryHasPosition ?
-                ReadFloat3(primaryEnvironment->properties, "position", Math::float3(0.0f, 0.0f, 0.0f)) :
-                camera.GetPosition() + camera.GetDirection() * 8.0f;
-            const Math::float3 direction = primaryHasDirection ?
-                ReadFloat3(primaryEnvironment->properties, "direction", Math::float3(0.0f, -1.0f, 0.0f)) :
-                Math::float3(0.0f, -1.0f, 0.0f);
-            float lightMatrix[16];
-            BuildLightMatrix(primaryPosition, direction, lightMatrix);
-            primaryModel = FromFloat16(lightMatrix);
-        }
-
-        const Math::float3 toPrimary = primaryPosition - camera.GetPosition();
-        const Math::float3 cameraForward = camera.GetDirection();
-        const bool inFront =
-            (toPrimary.x * cameraForward.x + toPrimary.y * cameraForward.y + toPrimary.z * cameraForward.z) > 0.0f;
-        if (inFront)
-        {
-            float model[16];
-            ToFloat16(primaryModel, model);
-            ImGuizmo::OPERATION operation = ToImGuizmo(op_);
-            if (primaryEnvironment)
+            else if (primaryTransformOnly)
             {
-                if (operation == ImGuizmo::SCALE) { operation = ImGuizmo::TRANSLATE; }
-                if (!primaryHasDirection && operation == ImGuizmo::ROTATE) { operation = ImGuizmo::TRANSLATE; }
-                if (!primaryHasPosition && operation == ImGuizmo::TRANSLATE) { operation = ImGuizmo::ROTATE; }
-            }
-
-            const ImGuizmo::MODE mode = primaryEnvironment ||
-                transformSpace_ == TransformSpace::World ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
-            float snapValues[3];
-            ImGuizmo::Manipulate(view, proj, operation, mode, model, nullptr,
-                snapForOperation(operation, snapValues));
-            const bool usingNow = ImGuizmo::IsUsing();
-            // Dragging ONE POINT of a spline is its own small path. It cannot go through
-            // the snapshot machinery, which moves whole objects by a matrix delta -- here
-            // the object does not move at all, one number pair inside its properties does.
-            const bool draggingSplinePoint = primaryTransformOnly && ctx.selection.ActivePoint() >= 0;
-            if (draggingSplinePoint)
-            {
-                if (usingNow && !wasUsing_)
+                primaryPosition = primaryTransformOnly->transform.position;
+                primaryModel = MatrixFromTransform(primaryTransformOnly->transform);
+                // A picked spline point takes the gizmo instead of the zone. Handled here
+                // rather than as a separate manipulator so the point gets snapping, the same
+                // drag-commit path and the same undo entry as everything else.
+                editorzone::Zone activeZone;
+                if (ctx.selection.ActivePoint() >= 0 &&
+                    editorzone::FromObject(*primaryTransformOnly, activeZone) &&
+                    ctx.selection.ActivePoint() < static_cast<int>(activeZone.points.size()))
                 {
-                    splinePropertiesBeforeDrag_ = primaryTransformOnly->properties;
-                }
-                if (usingNow)
-                {
-                    // World back to the object's own frame -- undoing scale and yaw -- so a
-                    // rotated or stretched zone writes the point the user actually pointed
-                    // at rather than one skewed by its own transform.
-                    const Math::float3 world = TransformFromMatrix(FromFloat16(model)).position;
-                    const EditorTransform& t = primaryTransformOnly->transform;
-                    const float yaw = -t.rotationDeg.y * 0.017453293f;
-                    const float c = std::cos(yaw);
-                    const float s = std::sin(yaw);
-                    const float dx = world.x - t.position.x;
-                    const float dz = world.z - t.position.z;
-                    const float sx = std::fabs(t.scale.x) > 1e-4f ? t.scale.x : 1.0f;
-                    const float sz = std::fabs(t.scale.z) > 1e-4f ? t.scale.z : 1.0f;
-                    std::vector<Math::float3> points =
-                        editorzone::LocalPoints(*primaryTransformOnly);
-                    if (ctx.selection.ActivePoint() < static_cast<int>(points.size()))
-                    {
-                        // Y comes back through the transform like the other two. Writing a
-                        // literal 0 here is why a point could be dragged sideways and never
-                        // up: the handle moved, the height was thrown away on the way to the
-                        // document, and the sphere snapped back to the zone's plane.
-                        const float sy = std::fabs(t.scale.y) > 1e-4f ? t.scale.y : 1.0f;
-                        points[static_cast<std::size_t>(ctx.selection.ActivePoint())] = Math::float3(
-                            (dx * c - dz * s) / sx, (world.y - t.position.y) / sy,
-                            (dx * s + dz * c) / sz);
-                        editorzone::StoreLocalPoints(*primaryTransformOnly, points);
-                        ctx.document.SetDirty(true);
-                    }
-                }
-                if (!usingNow && wasUsing_)
-                {
-                    // One history entry for the whole drag, committed by replaying it: the
-                    // live edits above were written straight to the document so the shape
-                    // follows the mouse, and the command puts the BEFORE snapshot behind
-                    // them so Ctrl+Z has something to go back to.
-                    nlohmann::json after = primaryTransformOnly->properties;
-                    primaryTransformOnly->properties = splinePropertiesBeforeDrag_;
-                    commandStack.Execute(ctx, std::make_unique<EditObjectPropertiesCommand>(
-                        primary, splinePropertiesBeforeDrag_, std::move(after),
-                        "Move Spline Point"));
+                    primaryPosition = activeZone.points[static_cast<std::size_t>(ctx.selection.ActivePoint())];
+                    EditorTransform pointTransform;
+                    pointTransform.position = primaryPosition;
+                    pointTransform.rotationDeg = Math::float3(0.0f, 0.0f, 0.0f);
+                    pointTransform.scale = Math::float3(1.0f, 1.0f, 1.0f);
+                    primaryModel = MatrixFromTransform(pointTransform);
                 }
             }
             else
             {
-                if (usingNow && !wasUsing_)
-                {
-                    captureDragSnapshots();
-                    primaryMatrixBeforeDrag_ = primaryModel;
-                    dragPrimary_ = primary;
-                }
-                if (usingNow && !dragSnapshots_.empty())
-                {
-                    applyDragDelta(FromFloat16(model));
-                }
-                if (!usingNow && wasUsing_)
-                {
-                    commitDrag();
-                }
+                primaryHasPosition = true;
+                primaryHasDirection = primaryEnvironment->type != "pointLight";
+                primaryPosition = primaryHasPosition ?
+                    ReadFloat3(primaryEnvironment->properties, "position", Math::float3(0.0f, 0.0f, 0.0f)) :
+                    camera.GetPosition() + camera.GetDirection() * 8.0f;
+                const Math::float3 direction = primaryHasDirection ?
+                    ReadFloat3(primaryEnvironment->properties, "direction", Math::float3(0.0f, -1.0f, 0.0f)) :
+                    Math::float3(0.0f, -1.0f, 0.0f);
+                float lightMatrix[16];
+                BuildLightMatrix(primaryPosition, direction, lightMatrix);
+                primaryModel = FromFloat16(lightMatrix);
             }
-            wasUsing_ = usingNow;
-            gizmoBusy = usingNow || ImGuizmo::IsOver();
-            gizmoHandled = true;
+
+            const Math::float3 toPrimary = primaryPosition - camera.GetPosition();
+            const Math::float3 cameraForward = camera.GetDirection();
+            const bool inFront =
+                (toPrimary.x * cameraForward.x + toPrimary.y * cameraForward.y + toPrimary.z * cameraForward.z) > 0.0f;
+            if (inFront)
+            {
+                float model[16];
+                ToFloat16(primaryModel, model);
+                ImGuizmo::OPERATION operation = ToImGuizmo(op_);
+                if (primaryEnvironment)
+                {
+                    if (operation == ImGuizmo::SCALE) { operation = ImGuizmo::TRANSLATE; }
+                    if (!primaryHasDirection && operation == ImGuizmo::ROTATE) { operation = ImGuizmo::TRANSLATE; }
+                    if (!primaryHasPosition && operation == ImGuizmo::TRANSLATE) { operation = ImGuizmo::ROTATE; }
+                }
+
+                const ImGuizmo::MODE mode = primaryEnvironment ||
+                    transformSpace_ == TransformSpace::World ? ImGuizmo::WORLD : ImGuizmo::LOCAL;
+                float snapValues[3];
+                ImGuizmo::Manipulate(view, proj, operation, mode, model, nullptr,
+                    snapForOperation(operation, snapValues));
+                const bool usingNow = ImGuizmo::IsUsing();
+                // Dragging ONE POINT of a spline is its own small path. It cannot go through
+                // the snapshot machinery, which moves whole objects by a matrix delta -- here
+                // the object does not move at all, one number pair inside its properties does.
+                const bool draggingSplinePoint = primaryTransformOnly && ctx.selection.ActivePoint() >= 0;
+                if (draggingSplinePoint)
+                {
+                    if (usingNow && !wasUsing_)
+                    {
+                        splinePropertiesBeforeDrag_ = primaryTransformOnly->properties;
+                    }
+                    if (usingNow)
+                    {
+                        // World back to the object's own frame -- undoing scale and yaw -- so a
+                        // rotated or stretched zone writes the point the user actually pointed
+                        // at rather than one skewed by its own transform.
+                        const Math::float3 world = TransformFromMatrix(FromFloat16(model)).position;
+                        const EditorTransform& t = primaryTransformOnly->transform;
+                        const float yaw = -t.rotationDeg.y * 0.017453293f;
+                        const float c = std::cos(yaw);
+                        const float s = std::sin(yaw);
+                        const float dx = world.x - t.position.x;
+                        const float dz = world.z - t.position.z;
+                        const float sx = std::fabs(t.scale.x) > 1e-4f ? t.scale.x : 1.0f;
+                        const float sz = std::fabs(t.scale.z) > 1e-4f ? t.scale.z : 1.0f;
+                        std::vector<Math::float3> points =
+                            editorzone::LocalPoints(*primaryTransformOnly);
+                        if (ctx.selection.ActivePoint() < static_cast<int>(points.size()))
+                        {
+                            // Y comes back through the transform like the other two. Writing a
+                            // literal 0 here is why a point could be dragged sideways and never
+                            // up: the handle moved, the height was thrown away on the way to the
+                            // document, and the sphere snapped back to the zone's plane.
+                            const float sy = std::fabs(t.scale.y) > 1e-4f ? t.scale.y : 1.0f;
+                            points[static_cast<std::size_t>(ctx.selection.ActivePoint())] = Math::float3(
+                                (dx * c - dz * s) / sx, (world.y - t.position.y) / sy,
+                                (dx * s + dz * c) / sz);
+                            editorzone::StoreLocalPoints(*primaryTransformOnly, points);
+                            ctx.document.SetDirty(true);
+                        }
+                    }
+                    if (!usingNow && wasUsing_)
+                    {
+                        // One history entry for the whole drag, committed by replaying it: the
+                        // live edits above were written straight to the document so the shape
+                        // follows the mouse, and the command puts the BEFORE snapshot behind
+                        // them so Ctrl+Z has something to go back to.
+                        nlohmann::json after = primaryTransformOnly->properties;
+                        primaryTransformOnly->properties = splinePropertiesBeforeDrag_;
+                        commandStack.Execute(ctx, std::make_unique<EditObjectPropertiesCommand>(
+                            primary, splinePropertiesBeforeDrag_, std::move(after),
+                            "Move Spline Point"));
+                    }
+                }
+                else
+                {
+                    if (usingNow && !wasUsing_)
+                    {
+                        captureDragSnapshots();
+                        primaryMatrixBeforeDrag_ = primaryModel;
+                        dragPrimary_ = primary;
+                    }
+                    if (usingNow && !dragSnapshots_.empty())
+                    {
+                        applyDragDelta(FromFloat16(model));
+                    }
+                    if (!usingNow && wasUsing_)
+                    {
+                        commitDrag();
+                    }
+                }
+                wasUsing_ = usingNow;
+                gizmoBusy = usingNow || ImGuizmo::IsOver();
+                gizmoHandled = true;
+            }
+        }
+        if (!gizmoHandled && wasUsing_)
+        {
+            commitDrag();
+            wasUsing_ = false;
         }
     }
-    if (!gizmoHandled && wasUsing_)
+
+private:
+    const float* snapForOperation(ImGuizmo::OPERATION operation, float values[3])
     {
-        commitDrag();
-        wasUsing_ = false;
+        if (snapEnabled_ == temporarySnapInvertHeld_)
+        {
+            return nullptr;
+        }
+
+        const float increment = operation == ImGuizmo::ROTATE ? rotationIncrement_ :
+            operation == ImGuizmo::SCALE ? scaleIncrement_ :
+            translationIncrement_;
+        values[0] = increment;
+        values[1] = increment;
+        values[2] = increment;
+        return values;
     }
+
+    void captureDragSnapshots()
+    {
+        dragSnapshots_.clear();
+        dragSnapshots_.reserve(ctx.selection.Size());
+        for (const EditorObjectId id : ctx.selection.Ordered())
+        {
+            if (EditorObject* object = ctx.document.Find(id))
+            {
+                RenderableObjectBase* runtime = ctx.scene.FindEditorObject(id.value);
+                RenderableObject* renderable = runtime ? runtime->As<RenderableObject>() : nullptr;
+
+                DragSnapshot snapshot;
+                snapshot.id = id;
+                snapshot.transform = object->transform;
+                // A document object without a renderable is still a thing with a transform,
+                // and skipping it here is why a zone could not be dragged at all. Its model
+                // matrix comes from the document instead of from the scene -- the same
+                // matrix, built from the same numbers, just not by way of a mesh.
+                // AUTHORED, not GetModelMatrix(): a floating boat's model matrix carries this
+                // frame's wave (its render offset), and a drag that started from it would write
+                // the wave into the level.
+                snapshot.model = renderable ? renderable->GetAuthoredModelMatrix()
+                                            : MatrixFromTransform(object->transform);
+                dragSnapshots_.push_back(std::move(snapshot));
+                continue;
+            }
+
+            for (EditorObject& environment : ctx.document.Environment())
+            {
+                if (environment.id.value != id.value ||
+                    (environment.type != "pointLight" && environment.type != "spotLight"))
+                {
+                    continue;
+                }
+
+                DragSnapshot snapshot;
+                snapshot.id = id;
+                snapshot.environment = true;
+                snapshot.hasPosition = true;
+                snapshot.hasDirection = environment.type != "pointLight";
+                snapshot.properties = environment.properties;
+                const Math::float3 pos = snapshot.hasPosition ?
+                    ReadFloat3(snapshot.properties, "position", Math::float3(0.0f, 0.0f, 0.0f)) :
+                    camera.GetPosition() + camera.GetDirection() * 8.0f;
+                const Math::float3 dir = snapshot.hasDirection ?
+                    ReadFloat3(snapshot.properties, "direction", Math::float3(0.0f, -1.0f, 0.0f)) :
+                    Math::float3(0.0f, -1.0f, 0.0f);
+                float lightMatrix[16];
+                BuildLightMatrix(pos, dir, lightMatrix);
+                snapshot.model = FromFloat16(lightMatrix);
+                dragSnapshots_.push_back(std::move(snapshot));
+                break;
+            }
+        }
+    }
+
+    void applyDragDelta(const Math::mat4& currentPrimaryMatrix)
+    {
+        const Math::mat4 delta = Math::mat4::Inverse(primaryMatrixBeforeDrag_) * currentPrimaryMatrix;
+        for (const DragSnapshot& snapshot : dragSnapshots_)
+        {
+            if (!snapshot.environment)
+            {
+                TransformObjectCommand::ApplyTransform(
+                    ctx,
+                    snapshot.id,
+                    TransformFromMatrix(snapshot.model * delta));
+                continue;
+            }
+
+            for (EditorObject& environment : ctx.document.Environment())
+            {
+                if (environment.id.value != snapshot.id.value)
+                {
+                    continue;
+                }
+
+                nlohmann::json properties = snapshot.properties;
+                if (snapshot.hasPosition)
+                {
+                    const Math::float3 position = delta.TransformPoint(
+                        ReadFloat3(snapshot.properties, "position", Math::float3(0.0f, 0.0f, 0.0f)));
+                    properties["position"] = { position.x, position.y, position.z };
+                }
+                if (snapshot.hasDirection)
+                {
+                    const Math::float3 direction = delta.TransformDirection(
+                        ReadFloat3(snapshot.properties, "direction", Math::float3(0.0f, -1.0f, 0.0f))).Normalized();
+                    properties["direction"] = { direction.x, direction.y, direction.z };
+                }
+                environment.properties = std::move(properties);
+                EnvironmentRuntime::Apply(ctx, environment);
+                ctx.document.SetDirty(true);
+                break;
+            }
+        }
+    }
+
+    void commitDrag()
+    {
+        std::vector<std::unique_ptr<EditorCommand>> commands;
+        commands.reserve(dragSnapshots_.size());
+        for (const DragSnapshot& snapshot : dragSnapshots_)
+        {
+            if (!snapshot.environment)
+            {
+                const EditorObject* object = ctx.document.Find(snapshot.id);
+                if (object && !TransformMatches(snapshot.transform, object->transform))
+                {
+                    commands.push_back(std::make_unique<TransformObjectCommand>(
+                        snapshot.id, snapshot.transform, object->transform));
+                }
+                continue;
+            }
+
+            for (const EditorObject& environment : ctx.document.Environment())
+            {
+                if (environment.id.value == snapshot.id.value &&
+                    environment.properties != snapshot.properties)
+                {
+                    commands.push_back(std::make_unique<EditEnvironmentCommand>(
+                        snapshot.id,
+                        snapshot.properties,
+                        environment.properties,
+                        "Transform Environment Light"));
+                    break;
+                }
+            }
+        }
+
+        if (commands.size() == 1)
+        {
+            commandStack.Execute(ctx, std::move(commands.front()));
+        }
+        else if (!commands.empty())
+        {
+            auto composite = std::make_unique<CompositeCommand>(
+                "Transform " + std::to_string(commands.size()) + " Objects");
+            for (std::unique_ptr<EditorCommand>& command : commands)
+            {
+                composite->Add(std::move(command));
+            }
+            commandStack.Execute(ctx, std::move(composite));
+        }
+        dragSnapshots_.clear();
+        dragPrimary_ = EditorObjectId{};
+    }
+
+    // A RACE GATE (its two marks selected, EditorRaceTracks.h) takes one gizmo of its own, at its middle with its X axis
+    // along the line between the marks: Translate moves it, Rotate turns it about the vertical through its middle (each
+    // mark's yaw turning with it), Scale (X) widens it -- the marks slide along the line, the middle stays. Live while
+    // dragging; one undo entry when the drag ends.
+    void commitGateDrag()
+    {
+        const EditorObject* markA = ctx.document.Find(gateDragA_);
+        const EditorObject* markB = ctx.document.Find(gateDragB_);
+        if (markA && markB && (!TransformMatches(gateBeforeA_, markA->transform) || !TransformMatches(gateBeforeB_, markB->transform)))
+        {
+            auto composite = std::make_unique<CompositeCommand>(
+                op_ == Op::Rotate ? "Turn Race Gate" : op_ == Op::Scale ? "Widen Race Gate" : "Move Race Gate");
+            composite->Add(std::make_unique<TransformObjectCommand>(gateDragA_, gateBeforeA_, markA->transform));
+            composite->Add(std::make_unique<TransformObjectCommand>(gateDragB_, gateBeforeB_, markB->transform));
+            commandStack.Execute(ctx, std::move(composite));
+        }
+        gateDragging_ = false;
+    }
+
+    // Update's locals.
+    EditorContext& ctx;
+    EditorCommandStack& commandStack;
+    const Camera& camera;
+    float (&view)[16];
+    float (&proj)[16];
+    const bool gizmoVisible;
+    bool& gizmoBusy;
+    bool& gizmoHandled;
+    const EditorObjectId primary;
+    RenderableObject* const primaryRenderable;
+    EditorObject* const primaryEnvironment;
+    EditorObject* const primaryTransformOnly;
+    // The gizmo's members.
+    const Op& op_;
+    const TransformSpace& transformSpace_;
+    const bool& snapEnabled_;
+    const bool& temporarySnapInvertHeld_;
+    const float& translationIncrement_;
+    const float& rotationIncrement_;
+    const float& scaleIncrement_;
+    bool& wasUsing_;
+    EditorObjectId& dragPrimary_;
+    Math::mat4& primaryMatrixBeforeDrag_;
+    nlohmann::json& splinePropertiesBeforeDrag_;
+    std::vector<DragSnapshot>& dragSnapshots_;
+    bool& gateDragging_;
+    EditorObjectId& gateDragA_;
+    EditorObjectId& gateDragB_;
+    EditorTransform& gateBeforeA_;
+    EditorTransform& gateBeforeB_;
+};
+
+void ViewportGizmo::Update(EditorContext& ctx,
+    EditorCommandStack& commandStack,
+    const AssetRegistry& registry,
+    const EditorExtensionRegistry& extensions)
+{
+    CPU_SCOPE(ProfilerScopes::kViewportGizmoUpdate);
+    ImGuiIO& io = ImGui::GetIO();
+
+    const float width = static_cast<float>(ctx.renderer.GetWidth());
+    const float height = static_cast<float>(ctx.renderer.GetHeight());
+    if (width <= 0.0f || height <= 0.0f) { return; }
+
+    DrawViewportDropTarget(ctx, commandStack, registry, extensions, width, height);
+
+    std::vector<IconHit> iconHits;
+
+    // A click on a race mark selects its GATE, both marks (Alt+click: the mark alone): a gate is what is edited, and the
+    // gizmo then moves it as one.
+    const auto selectPicked = [&](EditorObjectId id, bool toggle, bool single)
+    {
+        const std::vector<EditorObjectId> gate = single ? std::vector<EditorObjectId>{} : editorrace::GateMarksOf(ctx.document, id);
+        if (gate.size() != 2)
+        {
+            if (toggle) { ctx.selection.Toggle(id); }
+            else { ctx.selection.Replace(id); }
+            return;
+        }
+        if (toggle)
+        {
+            const bool had = ctx.selection.Contains(id);
+            for (const EditorObjectId mark : gate)
+            {
+                if (had) { ctx.selection.Remove(mark); }
+                else { ctx.selection.Add(mark); }
+            }
+            return;
+        }
+        ctx.selection.SetOrdered(gate, id);
+    };
+
+    uint32_t pickedObjectId = 0;
+    if (ctx.renderer.ConsumeObjectIdPick(pickedObjectId))
+    {
+        EditorObjectId id{ static_cast<std::uint64_t>(pickedObjectId) };
+        if (pickedObjectId != 0 && ctx.document.Find(id) && ctx.scene.FindEditorObject(id.value))
+        {
+            selectPicked(id, pendingPickToggle_, pendingPickSingle_);
+        }
+        else if (!pendingPickToggle_)
+        {
+            ctx.selection.Clear();
+        }
+        pendingPickToggle_ = false;
+        pendingPickSingle_ = false; // a pick nobody clicked (MCP pick) takes no Alt of an earlier click
+    }
+
+    // Right mouse = camera look (LookToggle). While flying, keep drawing active
+    // gizmos but disable their mouse handling so they cannot grab the frozen
+    // cursor and interrupt camera look.
+    const bool flying = ImGui::IsMouseDown(ImGuiMouseButton_Right);
+    const bool gizmoVisible = op_ != Op::Select;
+
+    ImGuizmo::BeginFrame();
+    ImGuizmo::SetOrthographic(false);
+    ImGuizmo::SetDrawlist(ImGui::GetBackgroundDrawList());
+    ImGuizmo::SetRect(0.0f, 0.0f, width, height);
+    ImGuizmo::Enable(!flying && gizmoVisible);
+
+    const Camera& camera = ctx.scene.CameraRef();
+    float view[16];
+    float proj[16];
+    ToFloat16(camera.GetViewMatrix(), view);
+    ToFloat16(camera.GetProjMatrixNoJitter(), proj);
+
+    // Shared projection and picking for editor atlas icons.
+    const Math::mat4& iconViewProjection = camera.GetViewProjMatrixNoJitter();
+    // R25.g: the icons (a click on one selects it), the selected light's shape and the pontoons, the zones and the
+    // race course -- Update's parts, each taking the locals it reads under their names.
+    DrawWorldIcons(ctx, iconHits, width, height, iconViewProjection);
+    DrawSelectedShapes(ctx);
+    DrawZonesAndRaceCourses(ctx, iconViewProjection, width, height);
+
+    bool gizmoBusy = false;
+
+    const EditorObjectId primary = ctx.selection.Primary();
+    EditorObject* primaryObject = ctx.document.Find(primary);
+    RenderableObjectBase* primaryRuntime = primaryObject ? ctx.scene.FindEditorObject(primary.value) : nullptr;
+    RenderableObject* primaryRenderable = primaryRuntime ? primaryRuntime->As<RenderableObject>() : nullptr;
+    EditorObject* primaryEnvironment = nullptr;
+    if (!primaryObject)
+    {
+        for (EditorObject& environment : ctx.document.Environment())
+        {
+            if (environment.id.value == primary.value &&
+                (environment.type == "pointLight" || environment.type == "spotLight"))
+            {
+                primaryEnvironment = &environment;
+                break;
+            }
+        }
+    }
+
+    // A document object with a transform and no renderable gets the gizmo from its own
+    // transform. Without this the condition below was "has a mesh in the scene", which
+    // silently excluded every transform-carrying object that is not drawn -- zones, and
+    // freeCameraStart before them.
+    EditorObject* primaryTransformOnly =
+        (primaryObject && !primaryRenderable) ? primaryObject : nullptr;
+
+    bool gizmoHandled = false;
+
+    // R25.g: the gizmo -- a race gate's, else the primary selection's -- is Manipulation's: Update's locals and the
+    // gizmo's members it reaches are its references under the same names, the drag's lambdas its methods.
+    Manipulation manipulation(*this, ctx, commandStack, camera, view, proj, gizmoVisible, gizmoBusy, gizmoHandled,
+        primary, primaryRenderable, primaryEnvironment, primaryTransformOnly);
+    manipulation.GateGizmo();
+    manipulation.PrimaryGizmo();
 
     // Click-to-select: only over the 3D view, not on the gizmo, not while flying.
     if (flying || io.WantCaptureMouse || gizmoBusy) { return; }

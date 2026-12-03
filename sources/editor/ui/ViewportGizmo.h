@@ -53,6 +53,15 @@ public:
     static const char* ModeLabel(Op op);
 
 private:
+    // R25.g: Update's parts.
+    struct IconHit;     // an icon's box on the screen (ViewportGizmo.cpp)
+    class Manipulation; // the gizmo: a race gate's or the primary's, the drag, its undo entry (ViewportGizmo.cpp)
+    void DrawWorldIcons(EditorContext& ctx, std::vector<IconHit>& iconHits, float width, float height,
+        const Math::mat4& iconViewProjection);
+    void DrawSelectedShapes(EditorContext& ctx) const;
+    void DrawZonesAndRaceCourses(EditorContext& ctx, const Math::mat4& iconViewProjection, float width,
+        float height) const;
+
     struct DragSnapshot
     {
         EditorObjectId id{};
