@@ -1407,6 +1407,12 @@
     <ClCompile Include="sources/editor/ui/MeshEditorPanel.cpp">
       <Filter>sources\editor\ui</Filter>
     </ClCompile>
+    <ClCompile Include="sources/editor/ui/MeshEditorPanelSections.cpp">
+      <Filter>sources\editor\ui</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/editor/ui/MeshEditorPanelPreview.cpp">
+      <Filter>sources\editor\ui</Filter>
+    </ClCompile>
     <ClCompile Include="sources/editor/ui/MeshEditorPreviewScene.cpp">
       <Filter>sources\editor\ui</Filter>
     </ClCompile>

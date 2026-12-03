@@ -344,6 +344,8 @@
     <ClCompile Include="sources/editor/ui/MeshEditorPreviewScene.cpp" />
     <ClCompile Include="sources/editor/ui/CollisionEditorTab.cpp" />
     <ClCompile Include="sources/editor/ui/MeshEditorPanel.cpp" />
+    <ClCompile Include="sources/editor/ui/MeshEditorPanelSections.cpp" />
+    <ClCompile Include="sources/editor/ui/MeshEditorPanelPreview.cpp" />
     <ClCompile Include="sources/editor/ui/MaterialEditorPanel.cpp" />
     <ClCompile Include="sources/editor/assets/MaterialFileGen.cpp" />
     <ClCompile Include="sources/editor/assets/MeshRestPose.cpp" />
