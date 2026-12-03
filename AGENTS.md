@@ -208,8 +208,8 @@ check: extend MCP first (the owner stopped a ~1 h series of one-exe-a-frame shot
   `memtrace.bat` = run + verify + view.
 - A leak: `--mem-readout=180`, and again with `--no-streamline` (`mem readout: PASS|FAIL <series>`): Streamline moves
   `private` in ~20 MB steps that a 30 s window reads as a slope; an engine leak shows in a tag or `vram.local`.
-  `--scene-stress=150` adds `mem tags:` (fewer iterations = NOT JUDGED; read the largest climb). Prove the gate:
-  `--mem-selftest=leak@<tag>`.
+  `--scene-stress=150` adds `mem tags:` (fewer iterations = NOT JUDGED; read the largest climb; CPU tags only with
+  `--memtrack`). Prove the gate: `--mem-selftest=leak@<tag>,gpu` (its CPU default without `--memtrack` fails the run).
 
 ## The session log
 

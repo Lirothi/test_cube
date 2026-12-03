@@ -33,6 +33,7 @@
 #include <d3d12sdklayers.h> // ID3D12InfoQueue
 #include "core/diagnostics/BootProfile.h"
 #include "core/diagnostics/ArtifactWriter.h"
+#include "core/memory/MemCounters.h" // mem::MemTrackEnabled: whether the mem tags counted the CPU ones
 #include "core/memory/MemTags.h"
 #include "core/memory/MemTrace.h"
 #include "core/threading/ThreadRole.h" // game thread plan G1: the frame's phases, as App::Run gives them
@@ -1315,10 +1316,12 @@ private:
         }
         else if (drift.empty())
         {
-            Log("mem tags: STABLE -- %d levels judged over %d steps (%d short visits skipped); largest climb %s; resolution-sized tags not compared\n",
-                judged, steps, shortVisits_, largestText.c_str());
-            LOG_INFO(logging::LogCategory::App, "scene-stress mem tags: STABLE -- {} levels judged over {} steps, largest climb {}",
-                     judged, steps, largestText);
+            // A STABLE says what it read: the CPU tags enter memgate::ReadTagBytes only with the pointer map (--memtrack).
+            const char* cpuTags = mem::MemTrackEnabled() ? "CPU tags counted" : "CPU tags not counted (no --memtrack)";
+            Log("mem tags: STABLE -- %d levels judged over %d steps (%d short visits skipped); largest climb %s; resolution-sized tags not compared; %s\n",
+                judged, steps, shortVisits_, largestText.c_str(), cpuTags);
+            LOG_INFO(logging::LogCategory::App, "scene-stress mem tags: STABLE -- {} levels judged over {} steps, largest climb {}; {}",
+                     judged, steps, largestText, cpuTags);
         }
         else
         {

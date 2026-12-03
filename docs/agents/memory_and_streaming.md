@@ -51,10 +51,13 @@ Pick the tool by the question:
   steps come in the first minute and stop (architecture plan R17.6). Hence 180 s, both arms.
   `--scene-stress=150` adds `mem tags: STABLE|DRIFT|NOT JUDGED` to `logs/scene_stress.log` (a tag
   that climbs from visit to visit of the same level; first visits are cold and resolution-sized
-  tags are left out); fewer than 150 iterations is `NOT JUDGED`, never a pass.
+  tags are left out); fewer than 150 iterations is `NOT JUDGED`, never a pass. The CPU tags count only
+  with the pointer map (`--memtrack`); a STABLE line says `CPU tags counted` or `not counted`.
 - **Prove a gate catches before trusting its silence**: `--mem-selftest=leak@<tag>[,kb=<n>][,cpu|gpu|both]`
   loses 64 KB a frame under that tag. The line `mem self-test: injected ...` must be in the log;
-  measured: the readout FAILs it at ~28 MB/s, the stress reports DRIFT on every level.
+  measured: the readout FAILs it at ~28 MB/s, the stress reports DRIFT on every level. A CPU leak
+  (the default) without the pointer map is an Error and fails the run: no tag would count it, and the
+  stress read 28.4 MB lost as STABLE (review of wave 4). Use `,gpu`, or `--memtrack` in both arms.
 
 Reading numbers: `private` counts the VRAM twice on this machine (write-combined pages mirror it,
 M1), so a GPU leak FAILs `private` and `vram.local` together. Release stack names of std templates

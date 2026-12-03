@@ -267,6 +267,16 @@ void Verdict()
 bool ParseAndConfigure(const char* cmdLine)
 {
     const bool self = ParseSelfTest(cmdLine);
+    // A CPU leak counts under its tag only where the pointer map runs (--memtrack, or what turns it on: --mem-readout, a
+    // CPU --memtrace). Without it the scene-stress revisit check read 28.4 MB lost under 'ocean' as STABLE (review of
+    // wave 4, item 2): a control that cannot fail proves nothing, so the run fails instead.
+    if (self && g_self.cpu && !mem::MemTrackEnabled())
+    {
+        LOG_ERROR(logging::LogCategory::Core, "--mem-selftest: '{}' leaks CPU memory, which no tag counts without the pointer map "
+                  "-- add --memtrack (or ,gpu); no self-test, the run fails", g_self.spec);
+        g_self.on = false;
+        g_switchBroken = true;
+    }
     const bool read = ParseReadout(cmdLine);
     if (read)
     {
