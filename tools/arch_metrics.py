@@ -20,6 +20,8 @@ that drives it to zero or watches it. Read-only; prints to stdout.
                                                        # reached by more .cpp or dragging more headers than its row, or
                                                        # the average .cpp past its row, is a finding (exit code);
                                                        # --update only lowers
+    python tools/arch_metrics.py --functions [<lines>] # R25: every function body longer than <lines> (300)
+    python tools/arch_metrics.py --functions-selftest  # R25: the cases the function counter must get right
 
 The include graph and the layer table are tools/check_layers.py's.
 """
@@ -268,28 +270,114 @@ def print_headers(tree):
             print(f"    {h}: rebuilds {rebuild[h]} .cpp, drags {len(seen)} project headers")
 
 
-def function_blocks(tree):
-    """[(length, file, line, header)] of brace blocks opened and closed at column 0 in .cpp (functions)."""
-    blocks = []
-    for rel, lines in tree.files.items():
-        if not rel.endswith(".cpp"):
+_LITERAL = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])\'')
+_TEMPLATE = re.compile(r"^template\s*<[^{]*?>\s*")
+_TYPE = re.compile(r"^(?:typedef\s+)?(?:class|struct|union|enum)\b")
+
+
+def block_kind(header):
+    """What a brace opened at namespace or class scope starts, from the code since the last ; { or } before it:
+    "scope" (a namespace, extern "C", a class / struct / union / enum -- what is inside is looked at), "data" (an
+    initializer: `kTable[] = {`, `Foo kFoo{`) or "func" (a parameter list, or nothing -- a constructor body after a
+    brace member initializer)."""
+    text = _TEMPLATE.sub("", header.strip())
+    if re.match(r"(?:inline\s+)?namespace\b", text) or text.startswith("extern"):
+        return "scope"
+    if _TYPE.match(text) and "=" not in text:
+        return "scope"
+    if text.endswith("="):
+        return "data"
+    if "(" in text or not text:
+        return "func"
+    return "data"
+
+
+def function_bodies(lines):
+    """[(length, first line index, header)] of the function bodies in a .cpp's comment-free lines: a brace block opened
+    at namespace or class scope whose declaration has a parameter list; the lambdas and blocks inside one are its own.
+    Architecture plan R25: the old rule -- a brace at column 0 -- took a namespace with a comment above it for a
+    function (editorcontroller's 1333 lines) and saw no function inside a namespace at all."""
+    bodies = []
+    stack = []  # (kind, first line, header); kinds: scope, func, data, inner
+    header = []
+    continued = False  # a preprocessor line ending in a backslash
+    parens = 0  # a { } ; inside ( ) -- a default argument `= {}`, a lambda handed to a call -- opens no block
+    for i, raw in enumerate(lines):
+        stripped = raw.strip().lstrip("\ufeff")  # a file's BOM before its first #include
+        if continued or stripped.startswith("#"):
+            continued = stripped.endswith("\\")
             continue
-        start = None
-        for i, line in enumerate(lines):
-            if line.startswith("{"):
-                start = i
-            elif line.startswith("}") and start is not None:
-                j = start - 1
-                while j >= 0 and not lines[j].strip():
-                    j -= 1
-                k = j
-                while k >= 0 and lines[k].strip() and not lines[k].startswith("}") and j - k < 6:
-                    k -= 1
-                header = " ".join(l.strip() for l in lines[k + 1:j + 1])
-                if "namespace" not in header[:20]:
-                    blocks.append((i - start, rel, start + 1, header[:100]))
-                start = None
+        line = _LITERAL.sub('""', raw)
+        pos = 0
+        for m in re.finditer(r"[(){};]", line):
+            if m.group() in "()":
+                parens = max(0, parens + (1 if m.group() == "(" else -1))
+                continue
+            if parens:
+                continue
+            header.append(line[pos:m.start()])
+            pos = m.end()
+            c = m.group()
+            if c == "{":
+                text = " ".join("".join(header).split())
+                if any(kind != "scope" for kind, _, _ in stack):
+                    stack.append(("inner", i, text))
+                else:
+                    stack.append((block_kind(text), i, text))
+            elif c == "}" and stack:
+                kind, start, text = stack.pop()
+                if kind == "func":
+                    bodies.append((i - start, start, text))
+            header = []
+        header.append(line[pos:] + " ")
+    return bodies
+
+
+def function_blocks(tree):
+    """[(length, file, line, header)] of the function bodies of every .cpp (function_bodies), longest first."""
+    blocks = []
+    for rel, code in tree.code.items():
+        if rel.endswith(".cpp"):
+            blocks += [(n, rel, start + 1, text[:100]) for n, start, text in function_bodies(code)]
     return sorted(blocks, reverse=True)
+
+
+def functions_selftest():
+    """Cases the counter must get right, each with the length it must report (None = no function there)."""
+    cases = [
+        ("a namespace under a comment is no function; the function inside is",
+         ["// a comment", "namespace ns", "{", "    void F(int a)", "    {", "        G();", "        H();", "    }", "}"],
+         [(3, "void F(int a)")]),
+        ("a class in a .cpp is a scope; its inline method is a function",
+         ["class C final : public B", "{", "public:", "    int Get() const", "    {", "        return 1;", "    }", "};"],
+         [(2, "public: int Get() const")]),
+        ("a data table at namespace scope is no function",
+         ["static const int kTable[] =", "{", "    1, 2,", "    3,", "};"], []),
+        ("a brace initializer without '=' is data", ["Foo kFoo{", "    1,", "};"], []),
+        ("a lambda and an if inside a function are the function's",
+         ["void F()", "{", "    auto g = [](int x) {", "        return x;", "    };", "    if (a)", "    {", "    }", "}"],
+         [(7, "void F()")]),
+        ("a brace in a string or a comment does not count",
+         ['void F()', '{', '    Log("{ not a block"); // }', "    char c = '{';", "}"], [(3, "void F()")]),
+        ("a constructor with a brace member initializer: the body after it",
+         ["Foo::Foo()", "    : a_{1}", "{", "    Init();", "}"], [(0, "Foo::Foo() : a_"), (2, "")]),
+        ("a multi-line macro's braces are skipped",
+         ["#define M(x) \\", "    { x; \\", "    }", "void F()", "{", "}"], [(1, "void F()")]),
+        ("a BOM before the first #include: the namespace after it is still a scope",
+         ['\ufeff#include "a.h"', "namespace {", "void F()", "{", "}", "}"], [(1, "void F()")]),
+        ("a default argument '= {}' is the declaration's, not a block",
+         ["void F(int a, Lod lod = {})", "{", "    G();", "}"], [(2, "void F(int a, Lod lod = {})")]),
+        ("a lambda handed to a call inside a function is the function's",
+         ["void F()", "{", "    Sort(v, [](int a) {", "        return a;", "    });", "}"], [(4, "void F()")]),
+    ]
+    failed = 0
+    for name, lines, want in cases:
+        got = [(n, text) for n, _, text in function_bodies(strip_comments(lines))]
+        ok = got == want
+        failed += not ok
+        print(f"  {'ok  ' if ok else 'FAIL'} {name}" + ("" if ok else f": got {got}, want {want}"))
+    print(f"functions selftest: {'PASS' if not failed else 'FAIL'} ({failed} failing)")
+    return failed
 
 
 def print_sizes(tree):
@@ -904,6 +992,15 @@ def main(argv):
             print("usage: arch_metrics.py --calls <header under sources/> <class>")
             return 2
         return print_calls(Tree(REPO), argv[1], argv[2])
+    if argv and argv[0] == "--functions-selftest":
+        return functions_selftest()
+    if argv and argv[0] == "--functions":
+        minimum = int(argv[1]) if len(argv) > 1 else 300
+        blocks = [b for b in function_blocks(Tree(REPO)) if b[0] > minimum]
+        for n, rel, line, header in blocks:
+            print(f"  {n:5d}  {rel}:{line}  {header}")
+        print(f"functions longer than {minimum} lines: {len(blocks)}")
+        return 0
     if argv and argv[0] == "--check-reach":
         limits = REACH_LIMITS
         if "--limits" in argv:
