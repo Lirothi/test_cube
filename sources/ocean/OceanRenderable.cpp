@@ -659,6 +659,14 @@ OceanRenderable::OceanRenderable(Camera* camera, const SceneFrameData* frame, Oc
     foamTrailBlendActive_ = false;
     foamTrailHasHistory_ = false;
     SetRenderLayerMask(RenderLayerMask(RenderLayer::Transparent));
+    // Under the wind freeze the clock starts where Tick will pin it. Scene::FinalizeLevelLoad syncs a new ocean for the
+    // render before its first Tick: from 0, the wet sand's history (OceanWetness) and the surf sim read the jump to the
+    // frozen time as that many seconds passed -- after open_level the beach under --wind-freeze=12 lay wet where the
+    // first load's was dry, 10 % of the frame (review of wave 4, item 1). The game half's twins (G5): a level loads there.
+    if (vfx::g_windFreeze_game)
+    {
+        elapsedTime_ = renderElapsedTime_ = vfx::g_windFrozenTime_game;
+    }
 }
 
 void OceanRenderable::Init(Renderer* renderer,
