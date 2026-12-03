@@ -8054,10 +8054,65 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
   - **R21.3 — `ContentBrowserPanel.cpp` (4045 строк) и `ImportPanel.cpp` (3808)**: разрез определения по
     ответственности, как R10.3 для Инспектора; функция `ContentBrowserPanel.cpp:2852` (1190 строк) — по фазам. Готово: в
     `sources/editor` нет файла длиннее 2500 строк и функции длиннее 750, кроме названных в «Сделано» с причиной.
+    **R21.3 сделано (2026-12-03)** — `1661e747`, `3f49aec4`, `82d8dfe7`, `75f7f7b7`, `162611d7`, `36b64b0b`,
+    `d6bbc79c`, `f85b28c8`, `6b984ac1`, `a70ddc41`. Шесть разрезов и инструмент, которым их проверяли.
+    - MCP `ui` (`editor/intent/McpUiDriver.*`): ImGui редактора как его ведёт человек — пункт по метке в окне, меню,
+      контекстное меню, модальное окно, вкладка, колесо, аккорд клавиш, ввод текста. Щелчок проходит, только если под
+      мышью именно этот пункт; иначе отказ с именем того, что там. Строка дерева нажимается по метке, а не по стрелке.
+      Наведение держит время (0,5 с), а не 40 кадров: ImGui открывает подменю через 0,30 с неподвижности. Комбо ImGui
+      отдаёт без метки — его находит id, который метка даёт в своём окне. Гейт — `inspector_regression`
+      `TestMcpUiDrivesImGui`, у каждого случая свой контроль (AGENTS.md, «Checking live»).
+    - `ContentBrowserPanel.cpp` (4045 строк): безымянное пространство по ответственности — `ContentBrowserMenus` /
+      `Views` / `Thumbnails` / `Files.cpp`, общее в `ContentBrowserInternal.h` (`3f49aec4`); `Draw` (1191 строка) по
+      фазам — 73 строки, фазы в `ContentBrowserPanel.cpp` (937) и `ContentBrowserModals.cpp` (643) (`82d8dfe7`).
+    - `ImportPanel.cpp` (3807): окно и список 808, `ImportPanelManifest` 429, `Sources` 322, `Write` 551, `Details`
+      1080, `Jobs` 669, общее — `ImportPanelInternal.h` (`162611d7`).
+    - `EditorController.cpp` (4787): кадр 1382, `EditorControllerState` 1430 (что редактор помнит между запусками),
+      `Levels` 921 (уровень как файл, диалог «Level File»), `Menus` 594 (горячие клавиши, меню, статус), `Panels` 507,
+      общее — `EditorControllerInternal.h` с записью кадра `DrawFrame` (`36b64b0b`).
+    - `MeshEditorPanel.cpp` (2567): методы-секции ассета — `MeshEditorPanelSections.cpp` 531, небо и свет превью —
+      `MeshEditorPanelPreview.cpp` 351, остаётся 1724 (`f85b28c8`).
+    - `EditorMcpServer.cpp` (2441): `ToolList` (имя, описание и схема каждого инструмента) — в `EditorMcpToolList.cpp`
+      (526); `RunDocumentTool` (790 строк цепочки `if (name == …)`) — по группам инструментов в шесть функций перед
+      ней (сессия, документ, камера, уровень, хосты, настройки), каждая возвращает `std::optional<ToolResult>`,
+      `std::nullopt` — «не мой»; диспетчер — 55 строк, группа сессии, охрана Play и `ui` стоят, где стояли; остаётся
+      2020 (`a70ddc41`).
+    - Тела везде перенесены дословно. Мультимножество непустых строк без `#include` — старый файл из HEAD против новых
+      (scratchpad `ip_multiset.py`): ушли только строка `namespace` и её скобка (в `ImportPanel` ещё аргумент по
+      умолчанию — он в заголовке); пришли шапки файлов, объявления и обёртки. Include'ы сужены компиляцией
+      (`inc_prune.py`) и возвращены по использованию (`inc_iwyu2.py` и правка руками там, где правило по именам
+      ошибалось: `MaterialPreset` — член `EditorAssetType`, а не тип `MaterialDataManager.h`).
+    Готово R21.3:
+    - в `sources/editor` нет файла длиннее 2500 строк: самые длинные — `CommandBarPanel.cpp` 2432,
+      `AssetRegistry.cpp` 2053, `EditorMcpServer.cpp` 2020;
+    - функций длиннее 750 строк в `sources/editor` — шесть, каждая с адресом: `ViewportGizmo::Update` (1028),
+      `SceneOutlinerPanel::Draw` (1004), `MeshEditorPanel::Draw` (950) и конструктор `EditorActionRegistry` (802) —
+      названы в R25 (разрез по фазам — его работа); `EnvironmentInspector::DrawOcean` (886) и `DrawTimeOfDay` (798) —
+      R22: вкладки Инспектора окружения переписываются вызовами `DrawSetting`, разрез сейчас переделывался бы;
+    - каждый разрез: Debug, Release_Editor и Release без предупреждений, `check_*.py` — 0, `intent_regression` и
+      `inspector_regression` PASS, внутренний заголовок собирается сам; правка `editor/intent/` — и
+      `tools/model_reaper.vcxproj`;
+    - живьём через MCP своего редактора, старый exe против нового, ответы с координатами: Content Browser (плитки,
+      миниатюры) и окно Import — 0 % (diff 1); Content Browser через `ui` (папки, меню ассета, модальные Delete File /
+      New Folder / New Collection — Cancel) — 29 ответов одинаковы, окно 0 % (diff 2); окно Import — 10 строк в
+      staging и 10 «In project», 43 ответа, окно 0 % (diff 3); Level Editor — каждое меню и подменю Create, File >
+      Open Level… (Up, Data Levels) и Save Level As… — Cancel, клавиша F — 50 ответов, кадр 0,17 % (diff 4); Mesh
+      Editor на small_yacht — секции открыты и закрыты, 65 ответов, кадр 0,08 % (diff 5); сервер MCP — tools/list (31
+      инструмент, 28617 байт) и вызов в каждую группу (Play, отказ `run_action` под Play, stop, query, raycast, pick,
+      камера, undo, миниатюры, staging, настройки set / get / reset, Developer Controls, readouts, `ui`) — 29 ответов
+      одинаковы (diff 6). В логах ошибок и предупреждений нет.
+    - R21.1 оставлял «горячие клавиши и диалог Level File живьём»: закрыто — `ui` открывает диалог, щёлкает Up / Data
+      Levels / Cancel, жмёт F.
+    Не покрыто — дороги, которые пишут: Import, Reimport, Recreate, Create, Delete, Save и Open в диалогах щёлкнуты
+    только как Cancel (правило владельца: запись — по его слову); `save_level`, `import_asset`, `build_dist`,
+    `race_bots`, `open_level` в diff 6 не вызывались. Тела перенесены дословно, сверка строк — выше. Адрес — первый
+    импорт или правка ассета по слову владельца: тот же `ui` проводит её через новые файлы.
 - **R22. Developer Controls и Inspector окружения** (после В16). Сегодня это ручной ImGui: 16 файлов
   `app/ui/DeveloperTab*.cpp` (3794 строки) и 8 файлов `editor/ui/EnvironmentInspector*.cpp` (4534). `SettingDesc`
   реестра знает имя, тип, флаги, запись и чтение, но не диапазон, шаг и подпись: диапазон живёт в лямбде записи
-  (`std::clamp`) и второй раз — в виджете.
+  (`std::clamp`) и второй раз — в виджете. Две функции длиннее 750 строк, оставленные R21.3, —
+  `EnvironmentInspector::DrawOcean` (886) и `DrawTimeOfDay` (798): их разрез по фазам — вместе с переписью вкладки
+  (сейчас он переделывался бы).
   - **R22.a** (если В16 = «ручной код остаётся»): один диапазон на кноб. `SettingDesc` получает `min` и `max` из того же
     зажима; `DrawSetting("fog.gridZ")` рисует по ним, ручные вкладки зовут его вместо своих констант. Гейт — скрипт: у
     каждого `Slider*` и `Drag*` во вкладках либо `DrawSetting`, либо `// range-ok: <почему>`. Цель раздела 5 «вкладки —
