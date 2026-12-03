@@ -12,6 +12,9 @@ that drives it to zero or watches it. Read-only; prints to stdout.
     python tools/arch_metrics.py --fields rendering/shadows/GpuScene.h GpuScene
                                                        # a class's fields by the .cpp files that read and write them
                                                        # (R19.0, R20.0: where a class is cut into types)
+    python tools/arch_metrics.py --calls rendering/core/Renderer.h Renderer
+                                                       # the .cpp that reach a header, the class's methods they
+                                                       # call and the services behind them (R23.0)
 
 The include graph and the layer table are tools/check_layers.py's.
 """
@@ -494,6 +497,203 @@ def print_fields(tree, header_rel, cls):
     return 0
 
 
+def class_methods(code, cls):
+    """{name: (access, [inline body text])} of the methods a class declares at column 0 directly (not its nested
+    structs'), with the bodies written in the class."""
+    start = next((i for i, l in enumerate(code) if re.match(r"^class\s+" + cls + r"\b", l) and ";" not in l), None)
+    if start is None:
+        return {}
+    end = next((i for i in range(start + 1, len(code)) if code[i].startswith("};")), len(code) - 1)
+    methods = {}
+    depth = 0
+    stmt = ""
+    body = None  # [name, text] while an inline body is read
+    access = "private"
+
+    def name_of(head):
+        m = re.search(r"(~?\w+)\s*\(", strip_nested(head, "<", ">"))
+        return m.group(1) if m else None
+
+    for i in range(start, end + 1):
+        for ch in LITERAL_RE.sub('""', code[i]):
+            if ch == "{":
+                depth += 1
+                if depth == 2 and FUNCTION_HEAD_RE.search(stmt.strip()):
+                    name = name_of(stmt)
+                    body = [name, ""] if name else None
+                    if name:
+                        methods.setdefault(name, (access, []))
+                if depth >= 2:
+                    if body is not None:
+                        body[1] += ch
+                    else:
+                        stmt += ch
+                continue
+            if ch == "}":
+                depth -= 1
+                if depth >= 1:
+                    if body is not None:
+                        body[1] += ch
+                    else:
+                        stmt += ch
+                if depth == 1 and body is not None:
+                    methods[body[0]][1].append(body[1])
+                    body = None
+                    stmt = ""
+                continue
+            if body is not None:
+                body[1] += ch
+            elif depth == 1 and ch == ";":
+                s = stmt.strip()
+                if "(" in s.split("=")[0] and not re.match(r"(using|typedef|friend|struct|class|enum|union)\b", s):
+                    name = name_of(s)
+                    if name and name != cls:
+                        methods.setdefault(name, (access, []))
+                stmt = ""
+            elif depth == 1 and ch == ":" and stmt.strip() in ("public", "private", "protected"):
+                access = stmt.strip()
+                stmt = ""
+            elif depth >= 1:
+                stmt += ch
+        if body is not None:
+            body[1] += "\n"
+        else:
+            stmt += " "
+    methods.pop(cls, None)
+    methods.pop("~" + cls, None)
+    return methods
+
+
+def out_of_line_bodies(tree, cls):
+    """{method: [body text]} of the definitions `cls::method(` at column 0 in every .cpp."""
+    head = re.compile(r"^[^\s#/].*\b" + cls + r"::(~?\w+)\s*\(")
+    bodies = collections.defaultdict(list)
+    for rel, code in tree.code.items():
+        if not rel.endswith(".cpp"):
+            continue
+        for i, line in enumerate(code):
+            m = head.match(line)
+            if not m:
+                continue
+            depth = 0
+            opened = None
+            for k in range(i, len(code)):
+                text = LITERAL_RE.sub('""', code[k])
+                if opened is None and ";" in text and "{" not in text:
+                    break  # a declaration or a call at column 0
+                for ch in text:
+                    if ch == "{":
+                        depth += 1
+                        opened = k if opened is None else opened
+                    elif ch == "}":
+                        depth -= 1
+                if opened is not None and depth == 0:
+                    bodies[m.group(1)].append("\n".join(code[opened:k + 1]))
+                    break
+    return bodies
+
+
+OWN_STATE_RE = re.compile(r"^(std::|Microsoft::|ComPtr\b|ID3D12|D3D12_|DXGI_|UINT\b|HWND\b|bool\b|int\b|float\b|uint\w*\b|"
+                          r"unsigned\b|Math::|robin_hood::|sl::|static\b|constexpr\b)")
+
+
+def field_service(code, line, name):
+    """The service a field stands for: its type (a std::unique_ptr's pointee), or "(state)" for a plain value."""
+    text = code[line]
+    m = re.search(r"^\s*(.*?)\s*\b" + re.escape(name) + r"\b", text)
+    t = m.group(1).strip() if m else ""
+    u = re.match(r"(?:std::unique_ptr|std::shared_ptr)<\s*([\w:]+)\s*>", t)
+    if u:
+        return u.group(1)
+    if not t or OWN_STATE_RE.match(t) or not re.match(r"^[\w:]+$", t):
+        return "(state)"
+    return t
+
+
+def print_calls(tree, header_rel, cls):
+    """Architecture plan R23.0: every .cpp that reaches `header_rel`, the public methods of `cls` it calls and the
+    services (the fields, by type) behind them -- which .cpp can take one service's header, or a `class X;`."""
+    if header_rel not in tree.code:
+        print(f"arch_metrics: no {header_rel} under sources/")
+        return 1
+    code = tree.code[header_rel]
+    methods = class_methods(code, cls)
+    fields = class_fields(code, cls)
+    nested = set(re.findall(r"^[ \t]+(?:struct|class|enum class|enum)\s+(\w+)", "\n".join(code), re.M))
+    service = {name: field_service(code, line, name) for name, line, _ in fields}
+    service = {name: "(state)" if svc in nested else svc for name, svc in service.items()}
+    bodies = out_of_line_bodies(tree, cls)
+    field_rx = {name: re.compile(r"(?<![\w.>:])" + re.escape(name) + r"\b") for name in service}
+    call_rx = {name: re.compile(r"(?<![\w.>:])" + re.escape(name) + r"\s*\(") for name in methods}
+
+    def touched(texts):
+        fs = {f for f, rx in field_rx.items() for t in texts if rx.search(t)}
+        calls = {m for m, rx in call_rx.items() for t in texts if rx.search(t)}
+        return fs, calls
+
+    own = {}
+    for name, (_, inline) in methods.items():
+        own[name] = touched(inline + bodies.get(name, []))
+    services_of = {}
+    for name in methods:
+        fs, calls = own[name]
+        svc = {service[f] for f in fs}
+        if not svc:  # a forwarder: the services of the methods it calls
+            svc = {s for c in calls if c != name for s in {service[f] for f in own[c][0]}}
+        services_of[name] = svc or {"(none)"}
+    public = sorted(n for n, (a, _) in methods.items() if a == "public")
+    section(f"R23.0: the calls of {cls} ({header_rel}) by the .cpp that reach it")
+    by_service = collections.defaultdict(list)
+    for name in public:
+        by_service[", ".join(sorted(services_of[name]))].append(name)
+    print(f"  {len(public)} public methods by the services (fields, by type) they reach:")
+    for svc, names in sorted(by_service.items(), key=lambda x: (-len(x[1]), x[0])):
+        print(f"    {svc}: {', '.join(names)}")
+    receiver = r"(?:\brenderer_?|\br|\.renderer|\->renderer|GetRenderer\(\)|\b[sg]_\w*Renderer|\b\w*[rR]enderer\(\))"
+    call_site = re.compile(receiver + r"\s*(?:\.|->)\s*(\w+)\s*\(|\b" + cls + r"::(\w+)\s*\(")
+
+    def closure(start):
+        seen = set()
+        todo = [start]
+        while todo:
+            x = todo.pop()
+            for t in tree.out.get(x, ()):
+                if t not in seen:
+                    seen.add(t)
+                    todo.append(t)
+        return seen
+
+    rows = []
+    for rel in sorted(tree.files):
+        if not rel.endswith(".cpp") or header_rel not in closure(rel):
+            continue
+        direct = header_rel in tree.out.get(rel, ())
+        defines = any(re.match(r"^[^\s#/].*\b" + cls + r"::~?\w+\s*\(", l) for l in tree.code[rel])
+        calls = collections.Counter()
+        for line in tree.code[rel]:
+            for m in call_site.finditer(LITERAL_RE.sub('""', line)):
+                name = m.group(1) or m.group(2)
+                if name in methods and methods[name][0] == "public":
+                    calls[name] += 1
+        svc = sorted({s for n in calls for s in services_of[n]})
+        rows.append((rel, direct, defines, calls, svc))
+    print(f"\n  {len(rows)} .cpp reach it (D = includes it, H = through a header only; * defines {cls} methods):")
+    for rel, direct, defines, calls, svc in sorted(rows, key=lambda r: (len(r[4]), r[0])):
+        mark = ("D" if direct else "H") + ("*" if defines else " ")
+        listed = ", ".join(f"{n}" + (f" x{k}" if k > 1 else "") for n, k in sorted(calls.items()))
+        print(f"    {mark} {rel}: [{'; '.join(svc) or 'no call'}] {listed}")
+    print("\n  summary:")
+    plain = [r for r in rows if not r[2]]
+    for label, pick in (("include it, call nothing (a `class X;` may do)", lambda r: r[1] and not r[3]),
+                        ("reach it through a header only, call nothing", lambda r: not r[1] and not r[3]),
+                        ("reach it through a header only, call it", lambda r: not r[1] and r[3])):
+        print(f"    {label}: {sum(1 for r in plain if pick(r))}")
+    one = collections.Counter(r[4][0] for r in plain if r[3] and len(r[4]) == 1)
+    print(f"    call one service only: {sum(one.values())} ({', '.join(f'{s} {n}' for s, n in one.most_common())})")
+    print(f"    call two or more: {sum(1 for r in plain if len(r[4]) >= 2)}")
+    return 0
+
+
 def print_counters(tree):
     section("5. Counters of section 11 (the step that moves each)")
     rows = []
@@ -612,6 +812,11 @@ def main(argv):
             print("usage: arch_metrics.py --fields <header under sources/> <class>")
             return 2
         return print_fields(Tree(REPO), argv[1], argv[2])
+    if argv and argv[0] == "--calls":
+        if len(argv) != 3:
+            print("usage: arch_metrics.py --calls <header under sources/> <class>")
+            return 2
+        return print_calls(Tree(REPO), argv[1], argv[2])
     started = time.perf_counter()
     root = REPO
     if "--root" in argv:
