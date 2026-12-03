@@ -2,6 +2,7 @@
 #include "app/settings/SettingContext.h"
 #include "core/settings/SettingsRegistry.h"
 #include "rendering/scene/SceneFrameData.h"
+#include "rendering/scene/SkyOcclusionMap.h" // R23: Scene.h no longer brings the render half
 
 #include <algorithm>
 #include <cmath>

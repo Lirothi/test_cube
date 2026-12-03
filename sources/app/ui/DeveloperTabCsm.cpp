@@ -16,6 +16,7 @@
 #include "rendering/shadows/VirtualShadowMap.h"
 #include "rendering/shadows/ShadowSettings.h"
 #include "rendering/shadows/GpuScene.h" // Tessy N3: the cluster counter
+#include "rendering/shadows/SdsmShadows.h" // R23: Scene.h no longer brings the render half
 #include "rendering/core/RasterSettings.h" // A6: the bindless checkbox
 
 void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSettings& settings,

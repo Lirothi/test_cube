@@ -1,4 +1,5 @@
 #include "app/scene/Scene.h"
+#include "rendering/scene/RenderScene.h" // R23: the render half, behind Scene's pointer
 #include "core/logging/Log.h"
 #include "vfx/ParticleTypes.h" // the spray's runtime ceilings (vfx::g_sprayRateMax / g_sprayMistMax)
 
@@ -29,14 +30,40 @@
 #include "core/profiling/Profiler.h"
 #include "core/profiling/ProfilerScopes.h"
 
+Scene::Scene()
+    : render_(std::make_unique<RenderScene>(objects_, lightManager_, skyBox_))
+{
+#if WITH_EDITOR
+    // The editor's ids of the objects, for the render half (architecture plan R11: RenderScene no longer asks the
+    // build; the list is the world's and lives as long as the render half).
+    render_->SetEditorObjectIds(&objectIds_);
+#endif
+}
+
+Scene::~Scene() = default;
+
+// The render half's readouts and services (Scene.h; RenderScene says what each is).
+const Camera& Scene::RenderCamera() const { return render_->RenderCamera(); }
+const DirectionalLight& Scene::RenderSun() const { return render_->RenderSun(); }
+const SceneFrameData& Scene::FrameData() const { return render_->FrameData(); }
+const SceneFrameData* Scene::FrameDataAddress() const { return render_->FrameDataAddress(); }
+const render::LocalShadowCache& Scene::GetLocalShadowCache() const { return render_->GetLocalShadowCache(); }
+const VirtualShadowMap& Scene::Vsm() const { return render_->Vsm(); }
+bool Scene::IsRtReflectActive() const { return render_->IsRtReflectActive(); }
+void Scene::InvalidateRaytracing() { render_->InvalidateRaytracing(); }
+D3D12_CPU_DESCRIPTOR_HANDLE Scene::GetRtTlasSrv(UINT frameIndex) const { return render_->GetRtTlasSrv(frameIndex); }
+const SceneFrameData::CascadeData& Scene::GetCascadeData() const { return render_->GetCascadeData(); }
+const GpuScene& Scene::Gpu() const { return render_->Gpu(); }
+const SdsmShadows& Scene::Sdsm() const { return render_->Sdsm(); }
+
 void Scene::InitializeCommonResources(Renderer* renderer, ID3D12GraphicsCommandList* uploadCmdList, std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>>* uploadKeepAlive)
 {
-    render_.InitializeCommonResources(renderer, uploadCmdList, uploadKeepAlive);
+    render_->InitializeCommonResources(renderer, uploadCmdList, uploadKeepAlive);
 }
 
 void Scene::FinalizeLevelLoad(Renderer* renderer, ID3D12GraphicsCommandList* uploadCmdList, std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>>* uploadKeepAlive)
 {
-    render_.BeginLevelLoad(renderer, uploadCmdList, uploadKeepAlive); // the scene renderer's level resources
+    render_->BeginLevelLoad(renderer, uploadCmdList, uploadKeepAlive); // the scene renderer's level resources
     SyncObjectsForRender(SceneObjectSyncReason::LevelLoad);
     // Local-light plan S9e: a fresh level starts from the initial shadow capacity -- the last level's lights do not keep
     // their view buffers resident; its own selection grows it again at the first ReconcileShadowMode. GPU idle here, and
@@ -45,7 +72,7 @@ void Scene::FinalizeLevelLoad(Renderer* renderer, ID3D12GraphicsCommandList* upl
     lightManager_.SyncToRender(); // G3: the level's lights as loaded, before anything builds from them
     // The shadow capacity, the casters' buffers and the mega buffer, VSM's pool (RenderScene::FinishLevelLoad). R6.4a:
     // VSM's part now runs before the version bump below, which only drops the render half's queues.
-    render_.FinishLevelLoad(renderer, uploadCmdList);
+    render_->FinishLevelLoad(renderer, uploadCmdList);
     BumpStaticSetVersion(); // Step 11: a fresh level = a new static caster set
 }
 
@@ -62,7 +89,7 @@ void Scene::SyncObjectsForRender(SceneObjectSyncReason reason)
 
 void Scene::StaticSetChanged()
 {
-    render_.ApplyStaticSet(staticSetVersion_); // R6.4b: World::BumpStaticSetVersion, the render half parked or at Sync
+    render_->ApplyStaticSet(staticSetVersion_); // R6.4b: World::BumpStaticSetVersion, the render half parked or at Sync
 }
 
 #if WITH_EDITOR
@@ -81,8 +108,8 @@ void Scene::RefreshGpuSceneForEditor(Renderer& renderer)
     {
         if (obj) { obj->SyncSwitchesToRender(); }
     }
-    if (render_.StaticSetVersion() != staticSetVersion_) { render_.ApplyStaticSet(staticSetVersion_); }
-    render_.RebuildShadowCasters(renderer, idle);
+    if (render_->StaticSetVersion() != staticSetVersion_) { render_->ApplyStaticSet(staticSetVersion_); }
+    render_->RebuildShadowCasters(renderer, idle);
 }
 #endif
 
@@ -246,8 +273,8 @@ void Scene::Sync(Renderer* renderer)
     TC_CHECK_SYNC("Scene::Sync");
     CPU_SCOPE(ProfilerScopes::kSceneSync);
     threading::ClearRenderParked(); // the render half runs again after this
-    render_.syncedThisFrame_ = true;
-    render_.oceanSimulation_ = Systems::GetOceanSimulation(); // R6.4a: PrepareViews' (it read Systems there)
+    render_->syncedThisFrame_ = true;
+    render_->oceanSimulation_ = Systems::GetOceanSimulation(); // R6.4a: PrepareViews' (it read Systems there)
     knob::Exchange(); // G5: the knobs the game half set (and the ones the render half consumed) cross here
     if (renderer) { renderer->FlushHandOverSubmits(); } // G7: the game's GPU work (thumbnails, previews) to the queue
 
@@ -321,7 +348,7 @@ void Scene::Sync(Renderer* renderer)
         ocean->SetWaterMasks(std::move(masks));
     }
     runtimeObjects.Flush(); // R13.1: what the game and the spray made this hand-over, to the GPU once, before anything draws it
-    render_.renderCameraCut_ |= render_.renderCamera_.TakePose(camera_);
+    render_->renderCameraCut_ |= render_->renderCamera_.TakePose(camera_);
     if (renderer) { camera_.CalcMatrices(renderer); }
     // G4: every object's transform, bounds and move flag (SyncSceneState -- the step PostTick used to run), its
     // material params and the render-facing animation of emitters, spinners and the ocean, and its switches.
@@ -337,11 +364,11 @@ void Scene::Sync(Renderer* renderer)
                 if (const RenderableObject* ro = objects_[index]->As<RenderableObject>();
                     ro && ro->MovedThisFrame() && !ro->HasRenderOffset() && !ro->IsDynamicCaster())
                 {
-                    render_.staticCasterMoved_.store(true, std::memory_order_relaxed);
+                    render_->staticCasterMoved_.store(true, std::memory_order_relaxed);
                 }
             }, 64);
     }
-    if (render_.StaticSetVersion() != staticSetVersion_) { render_.ApplyStaticSet(staticSetVersion_); }
+    if (render_->StaticSetVersion() != staticSetVersion_) { render_->ApplyStaticSet(staticSetVersion_); }
     if (renderer) { buoyancy_.SyncReadback(FindOceanRenderable(), *renderer); }
     // W8: the wind's fade origin is the CAMERA, shared by the G-buffer and every shadow view; and the drift push of the
     // GPU particle emitters. Read by the recording and by the emitters' tick (which ran before and reads last frame's,
@@ -353,19 +380,19 @@ void Scene::Sync(Renderer* renderer)
     // G3: the lights' game descs (the editor's edits, the night lamps' levels, the candles' flicker) to the render half.
     lightManager_.SyncToRender();
 
-    render_.frameData_.skyMoon = timeOfDay_.Present() ? timeOfDay_.GetSkyMoon() : SkyMoonFrame{};
-    render_.frameData_.nightSky = timeOfDay_.Present() ? timeOfDay_.GetNightSky() : NightSkyFrame{};
-    render_.frameData_.udsSky = timeOfDay_.Present() ? timeOfDay_.UdsSky() : UdsSkyFrameData{};
+    render_->frameData_.skyMoon = timeOfDay_.Present() ? timeOfDay_.GetSkyMoon() : SkyMoonFrame{};
+    render_->frameData_.nightSky = timeOfDay_.Present() ? timeOfDay_.GetNightSky() : NightSkyFrame{};
+    render_->frameData_.udsSky = timeOfDay_.Present() ? timeOfDay_.UdsSky() : UdsSkyFrameData{};
     // The stars twinkle on the scene's wind clock, so --wind-freeze stills them with everything else.
-    render_.frameData_.nightSky.timeSeconds = windState_.time;
-    render_.frameData_.settings = renderSettings_;
+    render_->frameData_.nightSky.timeSeconds = windState_.time;
+    render_->frameData_.settings = renderSettings_;
     // The atmosphere's authoritative copy is `heightFog_` (HeightFogRef: level load, Inspector,
     // --set). SetRenderSettings mirrors it into renderSettings_, but nothing guarantees a caller
     // between an HeightFogRef edit and this frame -- the scene-stress harness has none, and its
     // GBV gate ran with `volumetric` applied yet never rendered (volumetric fog plan A). The frame
     // takes the source directly.
-    render_.frameData_.settings.heightFog = heightFog_;
-    render_.frameData_.settings.skyAtmosphere = skyAtmosphere_;
+    render_->frameData_.settings.heightFog = heightFog_;
+    render_->frameData_.settings.skyAtmosphere = skyAtmosphere_;
     // Ultra Dynamic Sky's night Rayleigh and twilight ozone (TimeOfDaySettings, "twilight"), on the FRAME's
     // atmosphere: the Inspector, --set and the level file keep the scales as written.
     if (timeOfDay_.Present())
@@ -377,20 +404,20 @@ void Scene::Sync(Renderer* renderer)
         const float mie = timeOfDay_.MieScale();
         for (int c = 0; c < 3; ++c)
         {
-            render_.frameData_.settings.skyAtmosphere.parameters.RayleighScattering[c] *= rayleigh[c];
-            render_.frameData_.settings.skyAtmosphere.parameters.AbsorptionExtinction[c] *= ozone[c];
-            render_.frameData_.settings.skyAtmosphere.parameters.MieScattering[c] *= mie;
-            render_.frameData_.settings.skyAtmosphere.parameters.MieAbsorption[c] *= mie;
+            render_->frameData_.settings.skyAtmosphere.parameters.RayleighScattering[c] *= rayleigh[c];
+            render_->frameData_.settings.skyAtmosphere.parameters.AbsorptionExtinction[c] *= ozone[c];
+            render_->frameData_.settings.skyAtmosphere.parameters.MieScattering[c] *= mie;
+            render_->frameData_.settings.skyAtmosphere.parameters.MieAbsorption[c] *= mie;
         }
         // ...and the day sky's brightness (TimeOfDaySettings::daySkyBrightness), the same way.
-        render_.frameData_.settings.skyAtmosphere.luminanceScale *= timeOfDay_.SkyLuminanceScale();
+        render_->frameData_.settings.skyAtmosphere.luminanceScale *= timeOfDay_.SkyLuminanceScale();
         // ...and the height fog's density by the sun's height (TimeOfDaySettings::fogDayDensity ..), the frame's copy.
-        render_.frameData_.settings.heightFog.density *= timeOfDay_.FogDensityScale();
+        render_->frameData_.settings.heightFog.density *= timeOfDay_.FogDensityScale();
     }
     // The sky's light in the height fog (UE's SkyAtmosphere HeightFogContribution) and Ultra Dynamic Sky's fog colour by
     // the sun's height (TimeOfDaySettings::fogUdsColor), on the frame's copy: HeightFogSettings' frame-only fields.
     {
-        HeightFogSettings& fog = render_.frameData_.settings.heightFog;
+        HeightFogSettings& fog = render_->frameData_.settings.heightFog;
         fog.frameSkyContribution = std::max(skyAtmosphere_.heightFogContribution, 0.0f);
         fog.frameSunScatterTint = float3(1.0f, 1.0f, 1.0f);
         fog.frameInscatterFloor = float3(0.0f, 0.0f, 0.0f);
@@ -403,7 +430,7 @@ void Scene::Sync(Renderer* renderer)
             fog.frameInscatterFloor = float3(lift[0], lift[1], lift[2]);
         }
     }
-    render_.frameData_.settings.volumetricCloud = volumetricCloud_;
+    render_->frameData_.settings.volumetricCloud = volumetricCloud_;
     // B6.2: THE SUN'S TRANSMITTANCE, here because this is where the frame's light is still mutable
     // and because every consumer downstream reads it through GetEffectiveColor(). UE do the same
     // thing in PrepareSunLightProxy and hand it to the light proxy, which each lighting path then
@@ -438,7 +465,7 @@ void Scene::Sync(Renderer* renderer)
         {
             const float throughElevation = elevation >= radius ? elevation : std::max(elevation, 0.5f * (elevation + radius));
             float t[3] = {1.0f, 1.0f, 1.0f};
-            SkyTransmittanceTowardSun(render_.frameData_.settings.skyAtmosphere.parameters, throughElevation, t);
+            SkyTransmittanceTowardSun(render_->frameData_.settings.skyAtmosphere.parameters, throughElevation, t);
             transmittance = Math::float3(t[0], t[1], t[2]);
         }
         transmittance = transmittance * above;
@@ -447,16 +474,16 @@ void Scene::Sync(Renderer* renderer)
         // The clouds need the procedural sky: on a cubemap sky their pass does not run, so nor does this.
         dirLight_.SetCloudVisibility(skyAtmosphere_.mode != 0u ? CloudSunGroundVisibility(volumetricCloud_) : 1.0f);
     }
-    render_.frameData_.cameraExposure = cameraExposure_;
+    render_->frameData_.cameraExposure = cameraExposure_;
     // The owner's night exposure (TimeOfDaySettings::nightExposureEv), on the FRAME's camera after the curve (the
     // curve stays keyed on the scene's own EV), by the frame's open-sky share like the steady camera below: the open
     // night darker, a closed room as by day (exposure_solve_cs.hlsl).
     if (timeOfDay_.Present())
     {
-        render_.frameData_.cameraExposure.nightExposureEv = timeOfDay_.NightExposureEv();
-        render_.frameData_.cameraExposure.nightOpenSkyFrom = timeOfDay_.Settings().nightCameraOpenFrom;
-        render_.frameData_.cameraExposure.nightOpenSkyFull = timeOfDay_.Settings().nightCameraOpenFull;
-        render_.frameData_.cameraExposure.nightIndoorLift = timeOfDay_.Settings().nightCameraIndoorLift;
+        render_->frameData_.cameraExposure.nightExposureEv = timeOfDay_.NightExposureEv();
+        render_->frameData_.cameraExposure.nightOpenSkyFrom = timeOfDay_.Settings().nightCameraOpenFrom;
+        render_->frameData_.cameraExposure.nightOpenSkyFull = timeOfDay_.Settings().nightCameraOpenFull;
+        render_->frameData_.cameraExposure.nightIndoorLift = timeOfDay_.Settings().nightCameraIndoorLift;
     }
     // ...and the steady night camera (TimeOfDaySettings::nightCameraEv100), by the same night share. Its EV is the
     // FULL night's (the light at x nightBrightness); the night's light comes in by TimeOfDay::NightGain, so the
@@ -473,46 +500,46 @@ void Scene::Sync(Renderer* renderer)
         // "we have a special correction curve for the night, edit it"). Steady all the same: computed from the sky's
         // bodies, not the meter, so a lamp or a turn of the view does not move it. A curve flat there = the light in full.
         const float lightEv = timeOfDay_.NightLightEv();
-        const float curveShift = render::EvaluateExposureCurve(render_.frameData_.cameraExposure, timeOfDay_.NightEv100()) -
-                                 render::EvaluateExposureCurve(render_.frameData_.cameraExposure, timeOfDay_.NightRefEv100());
-        render_.frameData_.cameraExposure.nightSteadyEv100 = timeOfDay_.Settings().nightCameraEv100 +
+        const float curveShift = render::EvaluateExposureCurve(render_->frameData_.cameraExposure, timeOfDay_.NightEv100()) -
+                                 render::EvaluateExposureCurve(render_->frameData_.cameraExposure, timeOfDay_.NightRefEv100());
+        render_->frameData_.cameraExposure.nightSteadyEv100 = timeOfDay_.Settings().nightCameraEv100 +
             std::log2(timeOfDay_.NightGain() / std::max(timeOfDay_.Settings().nightBrightness, 1.0e-6f)) +
             lightEv - curveShift;
-        render_.frameData_.cameraExposure.nightSteadyFollow = timeOfDay_.Settings().nightCameraFollow;
-        render_.frameData_.cameraExposure.nightSteadyWeight = timeOfDay_.NightShare();
+        render_->frameData_.cameraExposure.nightSteadyFollow = timeOfDay_.Settings().nightCameraFollow;
+        render_->frameData_.cameraExposure.nightSteadyWeight = timeOfDay_.NightShare();
     }
-    render_.frameData_.colorPipeline = colorPipeline_;
+    render_->frameData_.colorPipeline = colorPipeline_;
 #if WITH_EDITOR
-    render_.renderSelection_ = selectedEditorObjectIds_; // the outline and the LOD view draw THIS frame's selection
-    render_.frameData_.selectedEditorObjectIds = render_.renderSelection_.empty() ? nullptr : render_.renderSelection_.data();
+    render_->renderSelection_ = selectedEditorObjectIds_; // the outline and the LOD view draw THIS frame's selection
+    render_->frameData_.selectedEditorObjectIds = render_->renderSelection_.empty() ? nullptr : render_->renderSelection_.data();
     // A clean MCP capture draws no selection outline (render::g_cleanCapture).
-    render_.frameData_.selectedEditorObjectCount = render::g_cleanCapture.load(std::memory_order_relaxed)
-        ? 0u : static_cast<std::uint32_t>(render_.renderSelection_.size());
-    render_.frameData_.selectionOutlineRadius = std::clamp<std::uint32_t>(selectionOutlineRadius_, 1u, 8u);
+    render_->frameData_.selectedEditorObjectCount = render::g_cleanCapture.load(std::memory_order_relaxed)
+        ? 0u : static_cast<std::uint32_t>(render_->renderSelection_.size());
+    render_->frameData_.selectionOutlineRadius = std::clamp<std::uint32_t>(selectionOutlineRadius_, 1u, 8u);
 #else
-    render_.frameData_.selectedEditorObjectIds = nullptr;
-    render_.frameData_.selectedEditorObjectCount = 0;
-    render_.frameData_.selectionOutlineRadius = 1;
+    render_->frameData_.selectedEditorObjectIds = nullptr;
+    render_->frameData_.selectedEditorObjectCount = 0;
+    render_->frameData_.selectionOutlineRadius = 1;
 #endif
 
     // G2: the render half's copies of the game's sun, sky sun, wind and cascade knobs -- after the transmittance above
     // went into the game light (the Mesh Editor's preview reads its effective colour), so the copy carries it too. With
     // no time of day the sky is lit by the scene light itself, as before: the same copy.
-    render_.renderSun_ = dirLight_;
-    if (timeOfDay_.Present()) { render_.renderSkySun_ = skySun_; }
-    render_.frameData_.dirLight = &render_.renderSun_;
-    render_.frameData_.skyLight = timeOfDay_.Present() ? &render_.renderSkySun_ : &render_.renderSun_;
-    render_.frameData_.sunGlintScale = timeOfDay_.Present() ? timeOfDay_.GlintScale() : 1.0f;
-    render_.renderWind_ = windState_;
-    render_.frameData_.wind = &render_.renderWind_; // W3: gbuffer per-view CB reads this
-    render_.renderCascadeConfig_ = cascadeConfig_;
-    render_.frameData_.cascadeConfig = &render_.renderCascadeConfig_; // S8: a Developer Controls edit reaches the next frame
+    render_->renderSun_ = dirLight_;
+    if (timeOfDay_.Present()) { render_->renderSkySun_ = skySun_; }
+    render_->frameData_.dirLight = &render_->renderSun_;
+    render_->frameData_.skyLight = timeOfDay_.Present() ? &render_->renderSkySun_ : &render_->renderSun_;
+    render_->frameData_.sunGlintScale = timeOfDay_.Present() ? timeOfDay_.GlintScale() : 1.0f;
+    render_->renderWind_ = windState_;
+    render_->frameData_.wind = &render_->renderWind_; // W3: gbuffer per-view CB reads this
+    render_->renderCascadeConfig_ = cascadeConfig_;
+    render_->frameData_.cascadeConfig = &render_->renderCascadeConfig_; // S8: a Developer Controls edit reaches the next frame
 }
 
 void Scene::Render(Renderer* renderer)
 {
     // R6.4a: the render half draws (RenderScene::Render); the hand-over runs here first if the frame loop skipped it.
-    if (renderer && !render_.syncedThisFrame_)
+    if (renderer && !render_->syncedThisFrame_)
     {
         TC_CHECK_RENDER("Scene::Render");
         // Every frame loop calls Sync before Render (App::Run, the scene-stress harness). One that does not would
@@ -521,13 +548,13 @@ void Scene::Render(Renderer* renderer)
         threading::RoleScope syncRole(threading::ThreadRole::Sync);
         Sync(renderer);
     }
-    render_.Render(renderer);
+    render_->Render(renderer);
 }
 
 void Scene::Clear()
 {
     TC_CHECK_GAME_PARKED_OR_SYNC("Scene::Clear");
-    render_.Clear(); // R6.4a: the render half first -- every pointer it holds into the objects below goes
+    render_->Clear(); // R6.4a: the render half first -- every pointer it holds into the objects below goes
     World::Clear();  // R6.4b: the game half -- the objects, their ids, the lights, the sky
     sessionSpawned_.clear();  // R13.3: the journal's objects went with the level (a session goes on in the next one)
     sessionRollBack_.clear();

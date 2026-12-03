@@ -1,15 +1,21 @@
 #pragma once
 
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <vector>
 #include <wrl/client.h>
 
 #include "app/scene/World.h" // R6.4b: the game half
-#include "rendering/scene/RenderScene.h" // R6.4a: the render half
 #include "core/threading/ThreadRole.h"
 
 class Renderer;
+class RenderScene; // R6.4a: the render half (rendering/scene/RenderScene.h), behind a pointer since R23
+class Camera;
+class GpuScene;
+class SdsmShadows;
+class VirtualShadowMap;
+namespace render { class LocalShadowCache; }
 
 // Architecture plan R6: the scene is its game half (World: the objects, the lights, the camera, the clock, the wind, the
 // physics -- Tick), its render half (RenderScene: the copies Sync hands it, the views, the shadow data, the scene
@@ -18,31 +24,25 @@ class Renderer;
 class Scene final : public World
 {
 public:
-    Scene()
-    {
-#if WITH_EDITOR
-        // The editor's ids of the objects, for the render half (architecture plan R11: RenderScene no longer asks the
-        // build; the list is the world's and lives as long as the render half).
-        render_.SetEditorObjectIds(&objectIds_);
-#endif
-    }
+    Scene();
+    ~Scene();
 
     // The render half's camera (RenderScene::RenderCamera).
-    const Camera& RenderCamera() const { return render_.RenderCamera(); }
+    const Camera& RenderCamera() const;
     // The render half's sun (RenderScene::RenderSun).
-    const DirectionalLight& RenderSun() const { return render_.RenderSun(); }
-    const SceneFrameData& FrameData() const { return render_.FrameData(); } // RenderScene::FrameData
-    const SceneFrameData* FrameDataAddress() const { return render_.FrameDataAddress(); } // RenderScene::FrameDataAddress
+    const DirectionalLight& RenderSun() const;
+    const SceneFrameData& FrameData() const; // RenderScene::FrameData
+    const SceneFrameData* FrameDataAddress() const; // RenderScene::FrameDataAddress
 
     // R6.4a: the render half's readouts and services (RenderScene says what each is).
-    const render::LocalShadowCache& GetLocalShadowCache() const { return render_.GetLocalShadowCache(); }
-    const VirtualShadowMap& Vsm() const { return render_.Vsm(); }
-    bool IsRtReflectActive() const { return render_.IsRtReflectActive(); }
-    void InvalidateRaytracing() { render_.InvalidateRaytracing(); }
-    D3D12_CPU_DESCRIPTOR_HANDLE GetRtTlasSrv(UINT frameIndex) const { return render_.GetRtTlasSrv(frameIndex); }
-    const SceneFrameData::CascadeData& GetCascadeData() const { return render_.GetCascadeData(); }
-    const GpuScene& Gpu() const { return render_.Gpu(); }
-    const SdsmShadows& Sdsm() const { return render_.Sdsm(); }
+    const render::LocalShadowCache& GetLocalShadowCache() const;
+    const VirtualShadowMap& Vsm() const;
+    bool IsRtReflectActive() const;
+    void InvalidateRaytracing();
+    D3D12_CPU_DESCRIPTOR_HANDLE GetRtTlasSrv(UINT frameIndex) const;
+    const SceneFrameData::CascadeData& GetCascadeData() const;
+    const GpuScene& Gpu() const;
+    const SdsmShadows& Sdsm() const;
 
     void InitializeCommonResources(Renderer* renderer, ID3D12GraphicsCommandList* uploadCmdList, std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>>* uploadKeepAlive);
     void FinalizeLevelLoad(Renderer* renderer, ID3D12GraphicsCommandList* uploadCmdList, std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>>* uploadKeepAlive);
@@ -105,5 +105,5 @@ private:
 
     // R6.4a: the render half -- what Sync hands it and what it keeps to draw (RenderScene.h). Declared after the world's
     // containers it holds references to (World, the base, is made first and goes last).
-    RenderScene render_{ objects_, lightManager_, skyBox_ };
+    std::unique_ptr<RenderScene> render_; // made in Scene() (Scene.cpp)
 };

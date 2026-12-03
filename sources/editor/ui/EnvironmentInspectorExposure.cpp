@@ -9,6 +9,7 @@
 #include "app/scene/Scene.h"
 #include "core/math/Math.h"
 #include "editor/EditorContext.h"
+#include "rendering/core/Renderer.h" // R23: Scene.h no longer brings the render half
 #include "editor/commands/EditEnvironmentCommand.h"
 #include "imgui.h"
 

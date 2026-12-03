@@ -38,6 +38,7 @@
 #include "rendering/lighting/SpotLight.h" // R9.6b
 #include "app/scene/WindJson.h" // R22.c
 #include "app/scene/Scene.h"
+#include "rendering/scene/SceneRenderer.h" // R23: Scene.h no longer brings the render half (CheckFrameTables)
 #include "app/scene/SceneObjectFactory.h"
 #include "editor/scene/EditorPlayerStart.h"
 #include "editor/EditorContext.h"

@@ -16,6 +16,7 @@
 #include "rendering/shadows/ShadowSettings.h"
 #include "ocean/OceanSimulation.h"
 #include "text/TextManager.h"
+#include "rendering/renderables/InstanceTypes.h" // R23: Scene.h no longer brings the render half
 #if WITH_EDITOR
 #include "editor/EditorController.h"
 #endif

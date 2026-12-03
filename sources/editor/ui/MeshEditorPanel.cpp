@@ -17,6 +17,7 @@
 #include "rendering/core/UploadBatch.h"
 #include "rendering/renderables/RenderableObjectBase.h"
 #include "rendering/shadows/TessySettings.h" // the Tessy section: the process's DAG prune / fold and tessy.lod
+#include "rendering/core/Renderer.h" // R23: Scene.h no longer brings the render half
 
 #include "imgui.h"
 #include "imgui_internal.h"

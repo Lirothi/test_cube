@@ -80,6 +80,8 @@ BootOptions& Boot()
 #include "rendering/debug/DebugDraw.h"
 #include "materials/MaterialDataManager.h"
 #include "ui/ImGuiRenderer.h" // R4.3: renderer.ImGui()
+#include "rendering/shadows/GpuScene.h" // R23: Scene.h no longer brings the render half
+#include "rendering/shadows/LocalShadowCache.h" // R23: Scene.h no longer brings the render half
 #if WITH_EDITOR
 #include "editor/EditorController.h"
 #include "editor/intent/EditorMcpServer.h" // Claude Code's screenshots, taken at the --shot point
