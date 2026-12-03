@@ -40,9 +40,9 @@ const SettingDesc kVisibilityRows[] = {
     TC_SETTING("vis.probablyVisibleTime", Float, SettingTransient,
                [](SettingContext&, float value) { vis::g_occlusion_game.probablyVisibleTime = std::max(0.0f, value); return true; },
                [](SettingContext&, float& out) { out = AsFloat(vis::g_occlusion_game.probablyVisibleTime); return true; }),
-    TC_SETTING("vis.maxPixelsFraction", Float, SettingTransient,
-               [](SettingContext&, float value) { vis::g_occlusion_game.maxPixelsFraction = std::clamp(value, 0.001f, 1.0f); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(vis::g_occlusion_game.maxPixelsFraction); return true; }),
+    TC_SETTING_RANGE("vis.maxPixelsFraction", Float, SettingTransient, 0.001f, 1.0f,
+                     [](SettingContext&, float value) { vis::g_occlusion_game.maxPixelsFraction = value; return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(vis::g_occlusion_game.maxPixelsFraction); return true; }),
     TC_SETTING("vis.cutAngle", Float, SettingTransient,
                [](SettingContext&, float value) { vis::g_occlusion_game.cutAngleDeg = std::max(0.0f, value); return true; },
                [](SettingContext&, float& out) { out = AsFloat(vis::g_occlusion_game.cutAngleDeg); return true; }),
@@ -69,9 +69,9 @@ const SettingDesc kVisibilityRows[] = {
                [](SettingContext&, float value) { render::g_gbufferHzbCullEnabled_game = value != 0.0f; return true; },
                [](SettingContext&, float& out) { out = AsFloat(render::g_gbufferHzbCullEnabled_game); return true; }),
     // GPU triangle statistics for the Frame tab: 0 off, 1 always, 2 while the tab is open.
-    TC_SETTING("stats.pipeline", Int, SettingTransient,
-               [](SettingContext&, float value) { render::g_pipelineStatsMode_game = std::clamp(static_cast<int>(value), 0, 2); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(render::g_pipelineStatsMode_game); return true; }),
+    TC_SETTING_RANGE("stats.pipeline", Int, SettingTransient, 0, 2,
+                     [](SettingContext&, float value) { render::g_pipelineStatsMode_game = static_cast<int>(value); return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(render::g_pipelineStatsMode_game); return true; }),
 };
 TC_SETTINGS(kVisibilityRows);
 }

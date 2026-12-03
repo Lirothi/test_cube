@@ -375,6 +375,13 @@ void SettingsDump(const char* cmd)
     }
 }
 
+// "--settings-selftest[=control]" (architecture plan R22.a): the ranged settings rows clamp through the registry.
+void SettingsSelftest(const char* cmd)
+{
+    Boot().harness.settingsSelftest = std::strstr(cmd, "--settings-selftest") != nullptr;
+    Boot().harness.settingsSelftestControl = std::strstr(cmd, "--settings-selftest=control") != nullptr;
+}
+
 // "--boot-dump=<file>" (architecture plan R3.2b): what the command line set, then out before the App starts.
 void BootDump(const char* cmd)
 {

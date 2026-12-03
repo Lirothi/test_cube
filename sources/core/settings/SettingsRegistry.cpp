@@ -2,6 +2,8 @@
 
 #include "core/logging/Log.h"
 
+#include <algorithm>
+
 namespace settings
 {
 SettingsRegistry& Registry()
@@ -58,7 +60,10 @@ const SettingFamily* SettingsRegistry::FindFamily(std::string_view name, std::st
 
 bool SettingsRegistry::Apply(SettingContext& ctx, std::string_view name, float value) const
 {
-    if (const SettingDesc* d = Find(name)) { return d->apply(ctx, value); }
+    if (const SettingDesc* d = Find(name))
+    {
+        return d->apply(ctx, d->Ranged() ? std::clamp(value, d->min, d->max) : value);
+    }
     std::string_view key;
     const SettingFamily* f = FindFamily(name, key);
     return f && f->apply(ctx, key, value);
@@ -70,6 +75,15 @@ bool SettingsRegistry::Read(SettingContext& ctx, std::string_view name, float& o
     std::string_view key;
     const SettingFamily* f = FindFamily(name, key);
     return f && f->read && f->read(ctx, key, out);
+}
+
+bool SettingsRegistry::Range(std::string_view name, float& min, float& max) const
+{
+    const SettingDesc* d = Find(name);
+    if (!d || !d->Ranged()) { return false; }
+    min = d->min;
+    max = d->max;
+    return true;
 }
 
 bool SettingsRegistry::Knows(std::string_view name) const

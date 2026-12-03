@@ -46,7 +46,7 @@ $b=[IO.File]::ReadAllBytes((Resolve-Path $f).Path);$lf=0;$cr=0;for($i=0;$i -lt $
   `sources/editor/intent/`, rebuild `tools/model_reaper.vcxproj` (close its tray icon: the running exe is locked).
 - Engine gates (`test_cube.exe`; verdict line in the session log + exit code): `--physics-gate[=<name>]` (with `=`),
   `--vfs-selftest`, `--scalability-selftest`, `--scalability-check`, `--scene-stress=<n>` (150 for `mem tags`),
-  `--rt-audit`, `--mem-readout=180`, `--crash-selftest=<arm>`, `--throw-selftest=<site>`;
+  `--rt-audit`, `--mem-readout=180`, `--crash-selftest=<arm>`, `--throw-selftest=<site>`, `--settings-selftest`;
   `python tools/dist/check_gate.py`.
 - A gate or test counts only once shown to FAIL without the fix: every gate has a control arm or a self-test.
 

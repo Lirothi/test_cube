@@ -55,9 +55,16 @@ struct SettingDesc
     bool (*apply)(SettingContext& ctx, float value) = nullptr;
     // Reads the value now; null = no reader (the name cannot be read back). False = cannot be read in this state.
     bool (*read)(SettingContext& ctx, float& out) = nullptr;
+    // The value's range (architecture plan R22.a), a row's clamp moved out of its apply: the registry clamps the value
+    // to it before the apply sees it, and a widget draws it (DrawSetting) -- one range for --set, the scalability table,
+    // the graphics file and the dev UI. min < max = a ranged row (TC_SETTING_RANGE); 0, 0 = none.
+    float min = 0.0f;
+    float max = 0.0f;
     const char* tab = "";         // the dev UI's tab, later (R2.n)
     const char* label = "";
     const char* hint = "";
+
+    bool Ranged() const { return min < max; }
 };
 
 // A family of names: <prefix><key> for the keys of an owner's table (game::RaceKeys, ocean::WakeKnobs, the scalability
@@ -91,10 +98,13 @@ public:
     // static initialisation, before the log: ReportRefused logs the refusals once the log is up (main).
     bool Add(const SettingDesc& desc);
     const SettingDesc* Find(std::string_view name) const;
-    // Applies / reads by name; the value goes to the row's apply as given (the row converts and clamps, as the chain's
-    // branch did). Unknown names are false (the caller then asks the chain).
+    // Applies / reads by name. A ranged row's value is clamped to its range first (std::clamp: a NaN stays NaN), then
+    // the row's apply converts it (and clamps, where its clamp is not a range yet); a family's goes as given. Unknown
+    // names are false (the caller then asks the chain).
     bool Apply(SettingContext& ctx, std::string_view name, float value) const;
     bool Read(SettingContext& ctx, std::string_view name, float& out) const;
+    // A ranged row's range (R22.a); false for a row without one, a family's name, an unknown name.
+    bool Range(std::string_view name, float& min, float& max) const;
     bool Knows(std::string_view name) const; // a row or a family answers it
     const std::vector<SettingDesc>& All() const { return rows_; }
     int ReportRefused() const; // the number of refused rows, each an Error line
@@ -129,6 +139,11 @@ float AsFloat(const T& v)
 // One row: TC_SETTING("bloom.intensity", Float, SettingLevelOwned, apply, read) -- a designated SettingDesc.
 #define TC_SETTING(NAME, TYPE, FLAGS, APPLY, READ) \
     ::settings::SettingDesc{ NAME, ::settings::SettingType::TYPE, (FLAGS), (APPLY), (READ) }
+// A ranged row (R22.a): TC_SETTING_RANGE("fog.gridZ", Float, SettingPersistent, 16.0f, 128.0f, apply, read) -- the
+// registry clamps to [MIN, MAX] before apply, which then only converts.
+#define TC_SETTING_RANGE(NAME, TYPE, FLAGS, MIN, MAX, APPLY, READ) \
+    ::settings::SettingDesc{ NAME, ::settings::SettingType::TYPE, (FLAGS), (APPLY), (READ), static_cast<float>(MIN), \
+                             static_cast<float>(MAX) }
 #define TC_SETTINGS_PASTE2(a, b) a##b
 #define TC_SETTINGS_PASTE(a, b) TC_SETTINGS_PASTE2(a, b)
 #define TC_SETTINGS(TABLE) \

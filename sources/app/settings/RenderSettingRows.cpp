@@ -36,24 +36,24 @@ const SettingDesc kRenderRows[] = {
                [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.rtAlphaMissKeep); return true; }),
     // RT foliage alpha mode: 0 off (solid cards), 1 first-hit holes, 2 full candidates.
     // rt.alphaTest stays as the legacy on/off alias.
-    TC_SETTING("rt.alphaMode", Int, SettingPersistent | SettingScalable | SettingCostNextFrame,
-               [](SettingContext& c, float value) { c.renderSettings.rtAlphaMode = static_cast<uint32_t>(std::clamp(value, 0.0f, 2.0f)); return true; },
-               [](SettingContext& c, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(c.renderSettings.rtAlphaMode)); return true; }),
+    TC_SETTING_RANGE("rt.alphaMode", Int, SettingPersistent | SettingScalable | SettingCostNextFrame, 0.0f, 2.0f,
+                     [](SettingContext& c, float value) { c.renderSettings.rtAlphaMode = static_cast<uint32_t>(value); return true; },
+                     [](SettingContext& c, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(c.renderSettings.rtAlphaMode)); return true; }),
     TC_SETTING("rt.alphaTest", Float, SettingTransient,
                [](SettingContext& c, float value) { c.renderSettings.rtAlphaMode = value != 0.0f ? 2u : 0u; return true; },
                [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.rtAlphaMode); return true; }),
     // Glass refraction: the glass under the surface in metres (0 = straight through, a few mm = a hollow
     // tumbler, >= the shape's radius = solid -- the 0.5 default).
-    TC_SETTING("glass.wall", Float, SettingTransient,
-               [](SettingContext& c, float value) { c.renderSettings.glassWallThickness = std::clamp(value, 0.0f, 0.5f); return true; },
-               [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.glassWallThickness); return true; }),
+    TC_SETTING_RANGE("glass.wall", Float, SettingTransient, 0.0f, 0.5f,
+                     [](SettingContext& c, float value) { c.renderSettings.glassWallThickness = value; return true; },
+                     [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.glassWallThickness); return true; }),
     // RW: wind-deformed BLASes for near casters (sway in RT reflections) + their radius.
     TC_SETTING("rt.windBlas", Bool, SettingPersistent,
                [](SettingContext& c, float value) { c.renderSettings.rtWindBlas = value != 0.0f; return true; },
                [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.rtWindBlas); return true; }),
-    TC_SETTING("rt.meshOpacity", Int, SettingTransient,
-               [](SettingContext& c, float value) { c.renderSettings.rtMeshOpacity = static_cast<uint32_t>(std::clamp(value, 0.0f, 2.0f) + 0.5f); return true; },
-               [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.rtMeshOpacity); return true; }),
+    TC_SETTING_RANGE("rt.meshOpacity", Int, SettingTransient, 0.0f, 2.0f,
+                     [](SettingContext& c, float value) { c.renderSettings.rtMeshOpacity = static_cast<uint32_t>(value + 0.5f); return true; },
+                     [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.rtMeshOpacity); return true; }),
     TC_SETTING("rt.cutoutOpacity", Float, SettingTransient,
                [](SettingContext& c, float value) { c.renderSettings.rtCutoutOpacityOverride = std::min(value, 1.0f); return true; },
                [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.rtCutoutOpacityOverride); return true; }),

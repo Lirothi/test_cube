@@ -166,6 +166,12 @@ struct BootOptions
         // user_settings.json -- a gate's copy) and dump the graphics file again (`graphicsReset:` lines).
         bool graphicsResetAtDump = false;
         std::string graphicsResetSetting; // empty = Reset all
+        // "--settings-selftest[=control]" (architecture plan R22.a): after the warmup, every ranged settings row given a
+        // value past each end through the registry must read back what its end reads back (the registry clamps); with
+        // control the value past the top goes to the row's own apply and must FAIL (app/harness/SettingsSelfTestHarness.h).
+        bool settingsSelftest = false;
+        bool settingsSelftestControl = false;
+        int settingsSelftestExit = 0; // its failures (2 until its verdict, or when nothing was judged): main's exit code
         // "--boot-dump=<file>" (architecture plan R3.2b): every field here as the command line set it, then out before the
         // App starts (app/BootOptionsDump.cpp) -- the gate of moving a switch's parsing.
         std::string bootDumpPath;

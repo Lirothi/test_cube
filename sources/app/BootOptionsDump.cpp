@@ -122,6 +122,9 @@ bool WriteBootDump(const std::string& path)
     line("harness.settingsDumpPath", h.settingsDumpPath);
     line("harness.graphicsResetAtDump", Bool(h.graphicsResetAtDump));
     line("harness.graphicsResetSetting", h.graphicsResetSetting);
+    line("harness.settingsSelftest", Bool(h.settingsSelftest));
+    line("harness.settingsSelftestControl", Bool(h.settingsSelftestControl));
+    line("harness.settingsSelftestExit", Num(h.settingsSelftestExit));
     line("harness.sceneStress", Bool(h.sceneStress));
     line("harness.sceneStressIterations", Num(h.sceneStressIterations));
     line("harness.sceneStressGbv", Bool(h.sceneStressGbv));

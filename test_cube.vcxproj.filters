@@ -288,6 +288,9 @@
     <ClCompile Include="sources/app/harness/SettingsDumpHarness.cpp">
       <Filter>sources\app\harness</Filter>
     </ClCompile>
+    <ClCompile Include="sources/app/harness/SettingsSelfTestHarness.cpp">
+      <Filter>sources\app\harness</Filter>
+    </ClCompile>
     <ClCompile Include="sources/app/settings/Scalability.cpp">
       <Filter>sources\app\settings</Filter>
     </ClCompile>
@@ -1761,6 +1764,9 @@
       <Filter>sources\app\harness</Filter>
     </ClInclude>
     <ClInclude Include="sources/app/harness/SettingsDumpHarness.h">
+      <Filter>sources\app\harness</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/app/harness/SettingsSelfTestHarness.h">
       <Filter>sources\app\harness</Filter>
     </ClInclude>
     <ClInclude Include="sources/app/diagnostics/SceneStress.h">

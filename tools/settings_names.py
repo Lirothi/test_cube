@@ -3,7 +3,8 @@
 them it can read back -- the set a move into the settings registry (R2.1+) must keep whole.
 
 Since R2.2 every name lives in the settings registry (sources/app/settings/*SettingRows.cpp):
-  * a row, `TC_SETTING("a.b", TYPE, FLAGS, APPLY, READ)`: readable unless its READ is nullptr;
+  * a row, `TC_SETTING("a.b", TYPE, FLAGS, APPLY, READ)` or `TC_SETTING_RANGE("a.b", TYPE, FLAGS, MIN, MAX, APPLY,
+    READ)`: readable unless its READ is nullptr;
   * a family, `TC_SETTING_FAMILY("race.", "game::RaceKeys", TYPE, FLAGS, HAS, APPLY, READ, KEYS)`: the names are the
     prefix and every key of the table its label names (FAMILY_KEYS below; a family with a label this script does not
     know is an error, so a new one teaches it here).
@@ -161,7 +162,7 @@ def registry():
             continue
         # Comments out: the registry's own header shows a row in its comments.
         text = "\n".join(strip_comments(path.read_text(encoding="utf-8", errors="replace")))
-        for m in re.finditer(r'\bTC_SETTING\(', text):
+        for m in re.finditer(r'\bTC_SETTING(_RANGE)?\(', text):
             args = macro_args(text, m.end())
             if not args or not re.fullmatch(r'"[^"]+"', args[0]):
                 continue
@@ -169,8 +170,10 @@ def registry():
             if name in names:
                 REGISTERED_TWICE.append(f"{name} ({path.relative_to(SRC).as_posix()})")
             names.add(name)
-            # TC_SETTING(NAME, TYPE, FLAGS, APPLY, READ): a row reads back unless its READ is nullptr.
-            if len(args) == 5 and args[4] not in ("nullptr", "NULL", "0"):
+            # TC_SETTING(NAME, TYPE, FLAGS, APPLY, READ) and TC_SETTING_RANGE(NAME, TYPE, FLAGS, MIN, MAX, APPLY, READ)
+            # (architecture plan R22.a): a row reads back unless its READ is nullptr.
+            count = 7 if m.group(1) else 5
+            if len(args) == count and args[-1] not in ("nullptr", "NULL", "0"):
                 readable.add(name)
         for m in re.finditer(r'\bTC_SETTING_FAMILY\(', text):
             args = macro_args(text, m.end())

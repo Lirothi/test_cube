@@ -286,6 +286,7 @@
     <ClCompile Include="sources/app/harness/GateHarnesses.cpp" />
     <ClCompile Include="sources/app/harness/IntentHarness.cpp" />
     <ClCompile Include="sources/app/harness/SettingsDumpHarness.cpp" />
+    <ClCompile Include="sources/app/harness/SettingsSelfTestHarness.cpp" />
     <ClCompile Include="sources/app/settings/Scalability.cpp" />
     <ClCompile Include="sources/app/settings/BloomSettingRows.cpp" />
     <ClCompile Include="sources/app/settings/TimeOfDaySettingRows.cpp" />
@@ -714,6 +715,7 @@
     <ClInclude Include="sources/app/harness/GateHarnesses.h" />
     <ClInclude Include="sources/app/harness/IntentHarness.h" />
     <ClInclude Include="sources/app/harness/SettingsDumpHarness.h" />
+    <ClInclude Include="sources/app/harness/SettingsSelfTestHarness.h" />
     <ClInclude Include="sources/assets/AssetImporter.h" />
     <ClInclude Include="sources/assets/AssetInvalidation.h" />
     <ClInclude Include="sources/app/diagnostics/SceneStress.h" />

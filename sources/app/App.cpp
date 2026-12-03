@@ -61,6 +61,7 @@ BootOptions& Boot()
 #include "app/harness/GateHarnesses.h" // R3.3: --mem-readout, --scalability-check, --rt-audit
 #include "app/harness/IntentHarness.h" // R3.3: --intent's end
 #include "app/harness/SettingsDumpHarness.h" // R2.0: --settings-dump
+#include "app/harness/SettingsSelfTestHarness.h" // R22.a: --settings-selftest
 #include "app/diagnostics/SceneStress.h"      // R3.3e: --scene-stress, a harness of this loop
 #include "rendering/core/UploadBatch.h"
 #include "rendering/core/RenderStats.h"
@@ -1902,6 +1903,7 @@ void App::Run(HINSTANCE hInstance, int nCmdShow) {
                 }
                 g.DescribeFile(ctx.renderer, ctx.scene, ctx.settings, reset ? "graphicsReset:" : "graphics:", lines);
             });
+        harness::SettingsSelfTestHarness settingsSelfTestHarness;
         std::unique_ptr<harness::Harness> sceneStressHarness = harness::MakeSceneStressHarness(hWnd_, renderer, scene, levelManager);
         // R3.4: the run's harnesses, one list for each of afterFrame's three places, in the order they always ran there;
         // each asked whether its switch is on. Before the renderer's requests: a scalability step's dlss.mode is taken
@@ -1909,7 +1911,7 @@ void App::Run(HINSTANCE hInstance, int nCmdShow) {
         // that judge it.
         harness::Harness* const harnessesBeforeRequests[] = { &scalabilityCheckHarness };
         harness::Harness* const harnessesAfterPresent[] = { &shotHarness, &intentHarness, &profDumpHarness, &settingsDumpHarness,
-                                                            &traceHarness, sceneStressHarness.get() };
+                                                            &settingsSelfTestHarness, &traceHarness, sceneStressHarness.get() };
         harness::Harness* const harnessesAfterFrameEnd[] = { &memGateHarness, &rtAuditHarness };
         const auto runHarnesses = [](harness::Harness* const* list, std::size_t count, harness::FrameContext& ctx)
         {

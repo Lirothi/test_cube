@@ -20,19 +20,19 @@ namespace
 const SettingDesc kReflectionRows[] = {
     // Reflection trace resolution as a fraction of the RENDER resolution, the one DLSS takes
     // (graphics_settings reflections.resolution; the RT and SSR traces run at it), for a 4K sweep.
-    TC_SETTING("reflections.resolution", Float, SettingPersistent | SettingScalable | SettingCostTargets,
-               [](SettingContext&, float value)
-               {
-                   const float scale = std::clamp(value, 0.25f, 1.0f);
-                   Systems::GetRenderer().SetReflectionTextureScale(Math::float2(scale, scale));
-                   return true;
-               },
-               [](SettingContext&, float& out) { out = static_cast<float>(Systems::GetRenderer().GetReflectionTextureScale().x); return true; }),
+    TC_SETTING_RANGE("reflections.resolution", Float, SettingPersistent | SettingScalable | SettingCostTargets, 0.25f, 1.0f,
+                     [](SettingContext&, float value)
+                     {
+                         const float scale = value;
+                         Systems::GetRenderer().SetReflectionTextureScale(Math::float2(scale, scale));
+                         return true;
+                     },
+                     [](SettingContext&, float& out) { out = static_cast<float>(Systems::GetRenderer().GetReflectionTextureScale().x); return true; }),
     // S16's roughness-driven reflection blur (Reflections "Glossy blur", graphics_settings `glossyBlur`):
     // reflection-resolution pixels added to the blur at roughness 1.
-    TC_SETTING("reflections.glossyBlur", Float, SettingPersistent,
-               [](SettingContext& c, float value) { c.renderSettings.reflectionGlossyScale = std::clamp(value, 0.0f, 24.0f); return true; },
-               [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.reflectionGlossyScale); return true; }),
+    TC_SETTING_RANGE("reflections.glossyBlur", Float, SettingPersistent, 0.0f, 24.0f,
+                     [](SettingContext& c, float value) { c.renderSettings.reflectionGlossyScale = value; return true; },
+                     [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.reflectionGlossyScale); return true; }),
     // The RT reflection's GGX-lobe glossy filter; 0 = the separable blur above, the A/B.
     TC_SETTING("reflections.lobe", Bool, SettingTransient,
                [](SettingContext& c, float value) { c.renderSettings.reflectionLobeBlur = value != 0.0f; return true; },
@@ -72,14 +72,14 @@ const SettingDesc kReflectionRows[] = {
     TC_SETTING("ssr.waterNormalCascades", Int, SettingPersistent | SettingScalable | SettingCostNextFrame,
                [](SettingContext& c, float value) { c.renderSettings.waterReflectionNormalCascades = static_cast<uint32_t>(std::clamp(static_cast<int>(value + 0.5f), 1, 4)); return true; },
                [](SettingContext& c, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(c.renderSettings.waterReflectionNormalCascades)); return true; }),
-    TC_SETTING("reflections.oceanResolution", Float, SettingPersistent | SettingScalable | SettingCostTargets,
-               [](SettingContext&, float value)
-               {
-                   const float scale = std::clamp(value, 0.25f, 1.0f);
-                   Systems::GetRenderer().SetOceanReflectionTextureScale(Math::float2(scale, scale));
-                   return true;
-               },
-               [](SettingContext&, float& out) { out = static_cast<float>(Systems::GetRenderer().GetOceanReflectionTextureScale().x); return true; }),
+    TC_SETTING_RANGE("reflections.oceanResolution", Float, SettingPersistent | SettingScalable | SettingCostTargets, 0.25f, 1.0f,
+                     [](SettingContext&, float value)
+                     {
+                         const float scale = value;
+                         Systems::GetRenderer().SetOceanReflectionTextureScale(Math::float2(scale, scale));
+                         return true;
+                     },
+                     [](SettingContext&, float& out) { out = static_cast<float>(Systems::GetRenderer().GetOceanReflectionTextureScale().x); return true; }),
     // The whole water-reflection variant in ONE value, so a single --sweep compares them:
     // 0 = shipped (flat mirror + UV break-up, 0.5 of render, resolve off), 1 = UE (surface normal,
     // full render res, resolve on with inertia 0), 2 = UE without the resolve, 3 = UE at 0.5 res.

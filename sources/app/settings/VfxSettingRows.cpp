@@ -27,9 +27,9 @@ const SettingDesc kVfxRows[] = {
     TC_SETTING("wind.freezeAt", Float, SettingTransient,
                [](SettingContext&, float value) { vfx::g_windFreeze_game = true; vfx::g_windFrozenTime_game = std::max(0.0f, value); return true; },
                [](SettingContext&, float& out) { out = static_cast<float>(vfx::g_windFrozenTime_game); return true; }),
-    TC_SETTING("particles.spawnScale", Float, SettingTransient | SettingScalable | SettingCostNextFrame,
-               [](SettingContext&, float value) { vfx::g_spawnScale = std::clamp(value, 0.0f, 4.0f); return true; },
-               [](SettingContext&, float& out) { out = static_cast<float>(vfx::g_spawnScale); return true; }),
+    TC_SETTING_RANGE("particles.spawnScale", Float, SettingTransient | SettingScalable | SettingCostNextFrame, 0.0f, 4.0f,
+                     [](SettingContext&, float value) { vfx::g_spawnScale = value; return true; },
+                     [](SettingContext&, float& out) { out = static_cast<float>(vfx::g_spawnScale); return true; }),
     // The boats' spray (vfx/VesselSpray): the ocean preset's knobs (OceanRenderConfig::spray*, the Ocean window and the
     // Inspector's "Boat spray") -- on/off, how much (a share of what the presets can keep alive), the shares of the
     // hull's speed a drop leaves with, the drops' albedo and forward lobe, the white water along the hulls' sides.

@@ -104,12 +104,12 @@ const ocean::WakeKnob* FindWakeKnob(std::string_view key)
 const SettingDesc kOceanRows[] = {
     // The boats' spray, capped at runtime over the ocean's own rate and mist (the Effects group): never written into
     // the ocean's config, which the editor saves into the level.
-    TC_SETTING("spray.rateMax", Float, SettingTransient | SettingScalable | SettingCostNextFrame,
-               [](SettingContext&, float value) { vfx::g_sprayRateMax = std::clamp(value, 0.0f, 1.0f); return true; },
-               [](SettingContext&, float& out) { out = static_cast<float>(vfx::g_sprayRateMax); return true; }),
-    TC_SETTING("spray.mistMax", Float, SettingTransient | SettingScalable | SettingCostNextFrame,
-               [](SettingContext&, float value) { vfx::g_sprayMistMax = std::clamp(value, 0.0f, 4.0f); return true; },
-               [](SettingContext&, float& out) { out = static_cast<float>(vfx::g_sprayMistMax); return true; }),
+    TC_SETTING_RANGE("spray.rateMax", Float, SettingTransient | SettingScalable | SettingCostNextFrame, 0.0f, 1.0f,
+                     [](SettingContext&, float value) { vfx::g_sprayRateMax = value; return true; },
+                     [](SettingContext&, float& out) { out = static_cast<float>(vfx::g_sprayRateMax); return true; }),
+    TC_SETTING_RANGE("spray.mistMax", Float, SettingTransient | SettingScalable | SettingCostNextFrame, 0.0f, 4.0f,
+                     [](SettingContext&, float value) { vfx::g_sprayMistMax = value; return true; },
+                     [](SettingContext&, float& out) { out = static_cast<float>(vfx::g_sprayMistMax); return true; }),
     // P16.3b: the sky's horizontal illuminance in lux. 0 = un-authored, the legacy behaviour.
     // Shore contact foam, as a CAPTURE switch rather than a level edit: it is the thing that
     // litters a lighting comparison with moving white speckle, and turning it off in the level
@@ -124,27 +124,27 @@ const SettingDesc kOceanRows[] = {
     TC_SETTING("ocean.sunShadow", Bool, SettingTransient,
                [](SettingContext&, float value) { ocean::g_sunShadow_game = value != 0.0f; return true; },
                [](SettingContext&, float& out) { out = AsFloat(ocean::g_sunShadow_game); return true; }),
-    TC_SETTING("ocean.sunShadowRays", Int, SettingTransient | SettingScalable | SettingCostNextFrame,
-               [](SettingContext&, float value) { ocean::g_sunShadowRays_game = std::clamp(static_cast<int>(value), 0, 16); return true; },
-               [](SettingContext&, float& out) { out = static_cast<float>(ocean::g_sunShadowRays_game); return true; }),
-    TC_SETTING("ocean.sunShadowBody", Float, SettingTransient,
-               [](SettingContext&, float value) { ocean::g_sunShadowBody_game = std::clamp(value, 0.0f, 1.0f); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(ocean::g_sunShadowBody_game); return true; }),
+    TC_SETTING_RANGE("ocean.sunShadowRays", Int, SettingTransient | SettingScalable | SettingCostNextFrame, 0, 16,
+                     [](SettingContext&, float value) { ocean::g_sunShadowRays_game = static_cast<int>(value); return true; },
+                     [](SettingContext&, float& out) { out = static_cast<float>(ocean::g_sunShadowRays_game); return true; }),
+    TC_SETTING_RANGE("ocean.sunShadowBody", Float, SettingTransient, 0.0f, 1.0f,
+                     [](SettingContext&, float value) { ocean::g_sunShadowBody_game = value; return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(ocean::g_sunShadowBody_game); return true; }),
     // The water kept out of the marked hulls (ocean/WaterMask.h): 0 = drawn inside them, the A/B.
-    TC_SETTING("ocean.waterMask", Int, SettingTransient,
-               [](SettingContext&, float value) { ocean::g_waterMask_game = std::clamp(static_cast<int>(value), 0, 3); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(ocean::g_waterMask_game); return true; }),
+    TC_SETTING_RANGE("ocean.waterMask", Int, SettingTransient, 0, 3,
+                     [](SettingContext&, float value) { ocean::g_waterMask_game = static_cast<int>(value); return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(ocean::g_waterMask_game); return true; }),
     TC_SETTING("spray.sidePush", Bool, SettingTransient,
                [](SettingContext&, float value) { vfx::g_spraySidePush_game = value != 0.0f; return true; },
                [](SettingContext&, float& out) { out = AsFloat(vfx::g_spraySidePush_game); return true; }),
     // The water reflection's normal filter in mips (SceneRenderSettings::waterReflectionNormalFilter); 0 = the shading normal.
-    TC_SETTING("ocean.reflectionNormalFilter", Float, SettingPersistent,
-               [](SettingContext& c, float value) { c.renderSettings.waterReflectionNormalFilter = std::clamp(value, 0.0f, 4.0f); return true; },
-               [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.waterReflectionNormalFilter); return true; }),
+    TC_SETTING_RANGE("ocean.reflectionNormalFilter", Float, SettingPersistent, 0.0f, 4.0f,
+                     [](SettingContext& c, float value) { c.renderSettings.waterReflectionNormalFilter = value; return true; },
+                     [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.waterReflectionNormalFilter); return true; }),
     // The water reflection's prefilter (water_composite_cs): sigma across the columns in render px, 0 = off.
-    TC_SETTING("ocean.reflectionPrefilter", Float, SettingPersistent,
-               [](SettingContext& c, float value) { c.renderSettings.waterReflectionPrefilter = std::clamp(value, 0.0f, 3.0f); return true; },
-               [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.waterReflectionPrefilter); return true; }),
+    TC_SETTING_RANGE("ocean.reflectionPrefilter", Float, SettingPersistent, 0.0f, 3.0f,
+                     [](SettingContext& c, float value) { c.renderSettings.waterReflectionPrefilter = value; return true; },
+                     [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.waterReflectionPrefilter); return true; }),
     // Sky-reflection horizon pull (OceanSkyReflectDir; 1 = off). Here so the streak A/B is a
     // command line rather than a level edit — same one-binary discipline as the VSM levers.
     TC_SETTING("ocean.skyHorizonPull", Float, SettingTransient,
@@ -198,21 +198,21 @@ const SettingDesc kOceanRows[] = {
                [](SettingContext&, float& out) { out = AsFloat(ocean::g_wakeExtrapolate_game); return true; }),
     // The surf sim's wave height on the surface (OceanRenderConfig::surfSimDisplacement, 0 = the sim runs, the water does
     // not rise by it): the A/B of what the shore's breakers do to what floats -- OceanReadback adds the same height.
-    TC_SETTING("ocean.surfDisplacement", Float, SettingTransient,
-               [](SettingContext& c, float value)
-               {
-                   if (OceanRenderable* ocean = c.scene.FindOceanRenderable())
-                   {
-                       if (OceanSimulation* sim = ocean->GetSimulation())
-                       {
-                           OceanRenderConfig cfg = sim->GetRenderConfig();
-                           cfg.surfSimDisplacement = std::clamp(value, 0.0f, 2.0f);
-                           sim->SetRenderConfig(cfg);
-                       }
-                   }
-                   return true;
-               },
-               nullptr),
+    TC_SETTING_RANGE("ocean.surfDisplacement", Float, SettingTransient, 0.0f, 2.0f,
+                     [](SettingContext& c, float value)
+                     {
+                         if (OceanRenderable* ocean = c.scene.FindOceanRenderable())
+                         {
+                             if (OceanSimulation* sim = ocean->GetSimulation())
+                             {
+                                 OceanRenderConfig cfg = sim->GetRenderConfig();
+                                 cfg.surfSimDisplacement = value;
+                                 sim->SetRenderConfig(cfg);
+                             }
+                         }
+                         return true;
+                     },
+                     nullptr),
     // The water body's floor under a low sun (OceanRenderConfig::lowSunBodyLight), for a headless
     // sweep at a sunset elevation.
     TC_SETTING("ocean.lowSunBodyLight", Float, SettingTransient,
@@ -250,23 +250,23 @@ const SettingDesc kOceanRows[] = {
     // SetSettings the Ocean controls combo calls. Its point is the LIVE switch: a sweep
     // `ocean.readbackCascades:1,0,1` adopts a surface, drops it, adopts again -- the case a
     // cold start in None never reaches (docs/bug_review_2026-10-01.md, BUG-05).
-    TC_SETTING("ocean.readbackCascades", Int, SettingTransient,
-               [](SettingContext& c, float value)
-               {
-                   if (OceanRenderable* ocean = c.scene.FindOceanRenderable())
-                   {
-                       if (OceanSimulation* sim = ocean->GetSimulation())
-                       {
-                           using Mode = OceanSimulationSettings::ReadbackCascadesMode;
-                           const int cascades = std::clamp(static_cast<int>(value), 0, 2);
-                           OceanSimulationSettings settings = sim->GetSettings();
-                           settings.SetReadbackMode(cascades == 2 ? Mode::Two : cascades == 1 ? Mode::One : Mode::None);
-                           sim->SetSettings(&Systems::GetRenderer(), settings);
-                       }
-                   }
-                   return true;
-               },
-               nullptr),
+    TC_SETTING_RANGE("ocean.readbackCascades", Int, SettingTransient, 0, 2,
+                     [](SettingContext& c, float value)
+                     {
+                         if (OceanRenderable* ocean = c.scene.FindOceanRenderable())
+                         {
+                             if (OceanSimulation* sim = ocean->GetSimulation())
+                             {
+                                 using Mode = OceanSimulationSettings::ReadbackCascadesMode;
+                                 const int cascades = static_cast<int>(value);
+                                 OceanSimulationSettings settings = sim->GetSettings();
+                                 settings.SetReadbackMode(cascades == 2 ? Mode::Two : cascades == 1 ? Mode::One : Mode::None);
+                                 sim->SetSettings(&Systems::GetRenderer(), settings);
+                             }
+                         }
+                         return true;
+                     },
+                     nullptr),
     TC_SETTING("ocean.contactFoam", Float, SettingTransient,
                [](SettingContext& c, float value)
                {
@@ -286,66 +286,66 @@ const SettingDesc kOceanRows[] = {
     TC_SETTING("spray.enabled", Bool, SettingLevelOwned,
                [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayEnabled = value != 0.0f; }); },
                [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayEnabled); return true; }),
-    TC_SETTING("spray.rate", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayRate = std::clamp(value, 0.0f, 1.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayRate); return true; }),
-    TC_SETTING("spray.mist", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayMist = std::clamp(value, 0.0f, 4.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayMist); return true; }),
-    TC_SETTING("spray.out", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayOut = std::clamp(value, 0.0f, 2.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayOut); return true; }),
-    TC_SETTING("spray.up", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayUp = std::clamp(value, 0.0f, 2.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayUp); return true; }),
-    TC_SETTING("spray.forward", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayForward = std::clamp(value, -1.0f, 1.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayForward); return true; }),
-    TC_SETTING("spray.slam", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.spraySlam = std::clamp(value, 0.0f, 4.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->spraySlam); return true; }),
-    TC_SETTING("spray.colorR", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayColor.x = std::clamp(value, 0.0f, 1.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayColor.x); return true; }),
-    TC_SETTING("spray.colorG", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayColor.y = std::clamp(value, 0.0f, 1.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayColor.y); return true; }),
-    TC_SETTING("spray.colorB", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayColor.z = std::clamp(value, 0.0f, 1.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayColor.z); return true; }),
-    TC_SETTING("spray.forwardScatter", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayForwardScatter = std::clamp(value, 0.0f, 1.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayForwardScatter); return true; }),
-    TC_SETTING("spray.opacity", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayOpacity = std::clamp(value, 0.0f, 3.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayOpacity); return true; }),
-    TC_SETTING("spray.softFade", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.spraySoftFade = std::clamp(value, 0.0f, 2.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->spraySoftFade); return true; }),
-    TC_SETTING("spray.foamLight", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayFoamLight = std::clamp(value, 0.0f, 1.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayFoamLight); return true; }),
+    TC_SETTING_RANGE("spray.rate", Float, SettingLevelOwned, 0.0f, 1.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayRate = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayRate); return true; }),
+    TC_SETTING_RANGE("spray.mist", Float, SettingLevelOwned, 0.0f, 4.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayMist = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayMist); return true; }),
+    TC_SETTING_RANGE("spray.out", Float, SettingLevelOwned, 0.0f, 2.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayOut = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayOut); return true; }),
+    TC_SETTING_RANGE("spray.up", Float, SettingLevelOwned, 0.0f, 2.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayUp = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayUp); return true; }),
+    TC_SETTING_RANGE("spray.forward", Float, SettingLevelOwned, -1.0f, 1.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayForward = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayForward); return true; }),
+    TC_SETTING_RANGE("spray.slam", Float, SettingLevelOwned, 0.0f, 4.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.spraySlam = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->spraySlam); return true; }),
+    TC_SETTING_RANGE("spray.colorR", Float, SettingLevelOwned, 0.0f, 1.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayColor.x = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayColor.x); return true; }),
+    TC_SETTING_RANGE("spray.colorG", Float, SettingLevelOwned, 0.0f, 1.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayColor.y = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayColor.y); return true; }),
+    TC_SETTING_RANGE("spray.colorB", Float, SettingLevelOwned, 0.0f, 1.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayColor.z = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayColor.z); return true; }),
+    TC_SETTING_RANGE("spray.forwardScatter", Float, SettingLevelOwned, 0.0f, 1.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayForwardScatter = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayForwardScatter); return true; }),
+    TC_SETTING_RANGE("spray.opacity", Float, SettingLevelOwned, 0.0f, 3.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayOpacity = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayOpacity); return true; }),
+    TC_SETTING_RANGE("spray.softFade", Float, SettingLevelOwned, 0.0f, 2.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.spraySoftFade = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->spraySoftFade); return true; }),
+    TC_SETTING_RANGE("spray.foamLight", Float, SettingLevelOwned, 0.0f, 1.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sprayFoamLight = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sprayFoamLight); return true; }),
     TC_SETTING("ocean.wakeEnabled", Bool, SettingLevelOwned,
                [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.wakeEnabled = value != 0.0f; }); },
                [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->wakeEnabled); return true; }),
-    TC_SETTING("ocean.wakeStrength", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.wakeStrength = std::clamp(value, 0.0f, 4.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->wakeStrength); return true; }),
-    TC_SETTING("ocean.wakeDisplacement", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.wakeDisplacement = std::clamp(value, 0.0f, 2.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->wakeDisplacement); return true; }),
-    TC_SETTING("ocean.wakeNormal", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.wakeNormal = std::clamp(value, 0.0f, 3.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->wakeNormal); return true; }),
-    TC_SETTING("ocean.wakeDamping", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.wakeDamping = std::clamp(value, 0.0f, 20.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->wakeDamping); return true; }),
-    TC_SETTING("ocean.wakeBreaking", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.wakeBreaking = std::clamp(value, 0.0f, 20.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->wakeBreaking); return true; }),
-    TC_SETTING("ocean.wakeTexel", Float, SettingLevelOwned,
-               [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.wakeTexel = std::clamp(value, 0.25f, 2.0f); }); },
-               [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->wakeTexel); return true; }),
+    TC_SETTING_RANGE("ocean.wakeStrength", Float, SettingLevelOwned, 0.0f, 4.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.wakeStrength = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->wakeStrength); return true; }),
+    TC_SETTING_RANGE("ocean.wakeDisplacement", Float, SettingLevelOwned, 0.0f, 2.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.wakeDisplacement = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->wakeDisplacement); return true; }),
+    TC_SETTING_RANGE("ocean.wakeNormal", Float, SettingLevelOwned, 0.0f, 3.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.wakeNormal = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->wakeNormal); return true; }),
+    TC_SETTING_RANGE("ocean.wakeDamping", Float, SettingLevelOwned, 0.0f, 20.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.wakeDamping = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->wakeDamping); return true; }),
+    TC_SETTING_RANGE("ocean.wakeBreaking", Float, SettingLevelOwned, 0.0f, 20.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.wakeBreaking = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->wakeBreaking); return true; }),
+    TC_SETTING_RANGE("ocean.wakeTexel", Float, SettingLevelOwned, 0.25f, 2.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.wakeTexel = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->wakeTexel); return true; }),
     TC_SETTING("ocean.specularStrength", Float, SettingLevelOwned,
                [](SettingContext& c, float value) { return SetGlint(c, "ocean.specularStrength", value); },
                [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = cfg->specularStrength; return true; }),
