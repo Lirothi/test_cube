@@ -441,132 +441,7 @@ void EnvironmentInspector::DrawBloom()
 
     if (jsonfield::Value(tgt(), "method", 0u) == 1u)
     {
-        ImGui::SeparatorText("Kernel (convolution only)");
-        // P8C-2r: WHICH image. Everything downstream -- placement, the core clamp, the
-        // centre/scatter split -- is derived from the pixels, so this one pick changes the
-        // entire character of the glare with nothing else to retune. The list is whatever
-        // square FP16 DDS sits in textures/; it is scanned once and cached, because an
-        // inspector that touches the filesystem every frame is a stutter waiting to happen.
-        {
-            static std::vector<std::string> kernels;
-            static bool scanned = false;
-            if (!scanned)
-            {
-                scanned = true;
-                std::error_code ec;
-                for (const auto& e : std::filesystem::directory_iterator("textures", ec))
-                {
-                    if (ec) { break; }
-                    if (!e.is_regular_file()) { continue; }
-                    const std::filesystem::path& fp = e.path();
-                    std::string ext = fp.extension().string();
-                    for (char& c : ext) { c = static_cast<char>(::tolower(c)); }
-                    if (ext == ".dds") { kernels.push_back("textures/" + fp.filename().string()); }
-                }
-                std::sort(kernels.begin(), kernels.end());
-            }
-            const std::string cur = jsonfield::Value(tgt(), "convKernel", std::string("textures/BloomKernelStar.dds"));
-            int sel = -1;
-            std::vector<const char*> items;
-            items.reserve(kernels.size());
-            for (size_t i = 0; i < kernels.size(); ++i)
-            {
-                items.push_back(kernels[i].c_str());
-                if (kernels[i] == cur) { sel = static_cast<int>(i); }
-            }
-            if (!items.empty())
-            {
-                const bool changed = ImGui::Combo("Kernel Image", &sel, items.data(),
-                                                  static_cast<int>(items.size()));
-                beginContinuousEdit(changed);
-                if (changed && sel >= 0) { tgt()["convKernel"] = kernels[static_cast<size_t>(sel)]; }
-                trackContinuousEdit(changed);
-            }
-        }
-        InspectorHelp("The kernel photograph itself. Anything square and FP16 in textures/ "
-                      "works: BloomKernelStar is the DERIVED one (nine-bladed diffraction, "
-                      "18 rays, measured 7.6-12.3x ray contrast), DefaultBloomKernel is "
-                      "UE's original photograph (2.6-4.2x -- their weak rays are the "
-                      "arithmetic consequence of their broad glow, not a defect). "
-                      "Switching reloads the image and re-surveys it; nothing else needs "
-                      "retuning, though the centre/scatter fractions differ per image so "
-                      "Intensity will not mean quite the same thing across a swap.");
-        // P8C-2: the kernel is UE's photographed DefaultBloomKernel. The star, its rays,
-        // the halo and the rainbow dispersion are IN the image -- the aperture generator
-        // and its shape controls (kernel radius, spokes, chroma) are retired.
-        dragF("Kernel Size", "convSize", 1.0f, 0.01f, 0.02f, 1.0f, "%.2f");
-        InspectorHelp("The kernel photograph's width as a fraction of the viewport -- "
-                      "UE's BloomConvolutionSize, same units and same default of 1.0. "
-                      "This is the ONE size control: the visible glare is the kernel "
-                      "image, scaled.");
-        {
-            float ktint[3] = { 1.0f, 1.0f, 1.0f };
-            if (tgt().contains("convKernelTint") && tgt()["convKernelTint"].is_array() &&
-                tgt()["convKernelTint"].size() == 3)
-            {
-                for (int i = 0; i < 3; ++i)
-                {
-                    ktint[i] = jsonfield::As(tgt()["convKernelTint"][i], ktint[i]);
-                }
-            }
-            const bool changed = ImGui::ColorEdit3("Kernel Tint", ktint,
-                ImGuiColorEditFlags_Float);
-            beginContinuousEdit(changed);
-            if (changed) { tgt()["convKernelTint"] = { ktint[0], ktint[1], ktint[2] }; }
-            trackContinuousEdit(changed);
-        }
-        InspectorHelp("How strongly each channel SCATTERS (ours; UE's ScatterDispersion is "
-                      "one number): a bluish tint gives a bluish flare, and the light a "
-                      "channel does not scatter stays in the scene, so the frame's colour "
-                      "balance is kept. It cannot sit in the kernel image: the transform "
-                      "normalises each channel by its own sum, as UE's does.");
-
-        ImGui::SeparatorText("Bright-pixel gain (UE's prefilter)");
-        dragF("Gain Slope", "convPreFilterMult", 15.0f, 0.05f, 0.0f, 64.0f, "%.2f");
-        InspectorHelp("UE's BloomConvolutionPreFilterMult (default 15), and the ONLY "
-                      "filtering their FFT bloom has -- there is no threshold anywhere in "
-                      "that path. Nothing is cut: a pixel below Min passes untouched, a "
-                      "pixel above Min has its luminance remapped with this slope and "
-                      "clamped at Max. 0 = off (under UE's own gate 0 would clamp every "
-                      "pixel above Min to Min).");
-        dragF("Gain Min", "convPreFilterMin", 7.0f, 0.05f, 0.0f, 1000.0f, "%.2f",
-              ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
-        InspectorHelp("Where the boost starts (UE default 7), in the PRE-EXPOSED units the "
-                      "scene is stored in -- UE's FilterPixel runs on the pre-exposed scene "
-                      "colour too. Below it, pixels are left exactly as they are. Off when "
-                      "Min >= Max (UE's gate).");
-        dragF("Gain Max", "convPreFilterMax", 15000.0f, 10.0f, 0.0f, 65504.0f, "%.1f",
-              ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
-        InspectorHelp("The CEILING the boosted luminance is clamped to (UE default 15000, "
-                      "pre-exposed) -- what any single pixel can contribute, however bright "
-                      "it gets. The physical sun disc sits far above everything else in "
-                      "the frame; this is what bounds its flare.");
-        dragF("Resolution %", "convPercent", 50.0f, 0.5f, 10.0f, 50.0f, "%.0f %%");
-        InspectorHelp("Resolution of the convolution as a percent of the display -- UE's "
-                      "r.Bloom.ScreenPercentage (their default is 100; 50 is this "
-                      "engine's grid ceiling). The first P8C ran at 12.5, and a 1-2 texel "
-                      "diffraction ray upscaled 4x per axis is a dashed line of squares "
-                      "-- the 'ragged crown'. Lowering this buys the transform cost back.");
-        checkB("Before the upscaler", "convBeforeUpscale", true);
-        InspectorHelp("Convolve the scene BEFORE DLSS. DLSS takes a glint of a few pixels "
-                      "for aliasing and flattens it -- a chrome sphere's sun glint kept about "
-                      "a tenth of its energy, so the kernel's star never formed. No effect "
-                      "without DLSS.");
-        dragKey("Temporal Weight", "convTemporalWeight", 0.1f, 0.005f, "%.3f");
-        InspectorHelp("With Before the upscaler: the bloom's light (the convolution, the ghosts, "
-                      "the streak) is accumulated over frames, and this is the new frame's share. "
-                      "The scene before DLSS is jittered, so a glint smaller than a pixel lands in "
-                      "it one frame and misses the next -- its star flickered. UE's bloom reads "
-                      "TSR's output, which does this averaging. Lower = steadier, and a moving "
-                      "glint's flare lags more. 1 = off.");
-        dragKey("Sun Kernel Scale", "convSunKernelScale", 1.0f, 0.005f, "%.3f",
-              ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
-        InspectorHelp("ART, not physics: the sun disc's own share of the kernel's light (its "
-                      "star, halo and rays). The disc carries thousands of times a glint's "
-                      "light, so with one Intensity the sun's star dominates and a glint's "
-                      "barely shows -- raise Intensity for everything and pull the sun back "
-                      "here. The sun is the sky within Sun Radius of it (with the ghosts), "
-                      "applied after Boost. 1 = the sun like any other source.");
+        DrawBloomConvolution();
     }
 
     // P8C-2l: THE FLARES ARE NOT PART OF EITHER BLOOM METHOD. They read the HDR image
@@ -702,6 +577,151 @@ void EnvironmentInspector::DrawBloom()
                   "Geometry never counts, so a glint next to the sun on screen (the sea under "
                   "a low sun) keeps the common share.");
 
+    DrawBloomSun();
+
+    ImGui::TextDisabled("Runs after the upscaler on the image the tone curve reads,");
+    ImGui::TextDisabled("so the pyramid is sized off the DISPLAY resolution and does");
+    ImGui::TextDisabled("not change shape with the DLSS quality mode.");
+    ImGui::TextDisabled("Fix exposure when comparing: bloom moves average luminance");
+    ImGui::TextDisabled("and auto-exposure will chase it.");
+    ImGui::TextDisabled("Streak and ghosts run with EITHER bloom method: they read the");
+    ImGui::TextDisabled("HDR image and add into the same target both methods write.");
+}
+
+// R25: DrawBloom's Convolution method, as it was in its `method == 1` branch.
+void EnvironmentInspector::DrawBloomConvolution()
+{
+    ImGui::SeparatorText("Kernel (convolution only)");
+    // P8C-2r: WHICH image. Everything downstream -- placement, the core clamp, the
+    // centre/scatter split -- is derived from the pixels, so this one pick changes the
+    // entire character of the glare with nothing else to retune. The list is whatever
+    // square FP16 DDS sits in textures/; it is scanned once and cached, because an
+    // inspector that touches the filesystem every frame is a stutter waiting to happen.
+    {
+        static std::vector<std::string> kernels;
+        static bool scanned = false;
+        if (!scanned)
+        {
+            scanned = true;
+            std::error_code ec;
+            for (const auto& e : std::filesystem::directory_iterator("textures", ec))
+            {
+                if (ec) { break; }
+                if (!e.is_regular_file()) { continue; }
+                const std::filesystem::path& fp = e.path();
+                std::string ext = fp.extension().string();
+                for (char& c : ext) { c = static_cast<char>(::tolower(c)); }
+                if (ext == ".dds") { kernels.push_back("textures/" + fp.filename().string()); }
+            }
+            std::sort(kernels.begin(), kernels.end());
+        }
+        const std::string cur = jsonfield::Value(tgt(), "convKernel", std::string("textures/BloomKernelStar.dds"));
+        int sel = -1;
+        std::vector<const char*> items;
+        items.reserve(kernels.size());
+        for (size_t i = 0; i < kernels.size(); ++i)
+        {
+            items.push_back(kernels[i].c_str());
+            if (kernels[i] == cur) { sel = static_cast<int>(i); }
+        }
+        if (!items.empty())
+        {
+            const bool changed = ImGui::Combo("Kernel Image", &sel, items.data(),
+                                              static_cast<int>(items.size()));
+            beginContinuousEdit(changed);
+            if (changed && sel >= 0) { tgt()["convKernel"] = kernels[static_cast<size_t>(sel)]; }
+            trackContinuousEdit(changed);
+        }
+    }
+    InspectorHelp("The kernel photograph itself. Anything square and FP16 in textures/ "
+                  "works: BloomKernelStar is the DERIVED one (nine-bladed diffraction, "
+                  "18 rays, measured 7.6-12.3x ray contrast), DefaultBloomKernel is "
+                  "UE's original photograph (2.6-4.2x -- their weak rays are the "
+                  "arithmetic consequence of their broad glow, not a defect). "
+                  "Switching reloads the image and re-surveys it; nothing else needs "
+                  "retuning, though the centre/scatter fractions differ per image so "
+                  "Intensity will not mean quite the same thing across a swap.");
+    // P8C-2: the kernel is UE's photographed DefaultBloomKernel. The star, its rays,
+    // the halo and the rainbow dispersion are IN the image -- the aperture generator
+    // and its shape controls (kernel radius, spokes, chroma) are retired.
+    dragF("Kernel Size", "convSize", 1.0f, 0.01f, 0.02f, 1.0f, "%.2f");
+    InspectorHelp("The kernel photograph's width as a fraction of the viewport -- "
+                  "UE's BloomConvolutionSize, same units and same default of 1.0. "
+                  "This is the ONE size control: the visible glare is the kernel "
+                  "image, scaled.");
+    {
+        float ktint[3] = { 1.0f, 1.0f, 1.0f };
+        if (tgt().contains("convKernelTint") && tgt()["convKernelTint"].is_array() &&
+            tgt()["convKernelTint"].size() == 3)
+        {
+            for (int i = 0; i < 3; ++i)
+            {
+                ktint[i] = jsonfield::As(tgt()["convKernelTint"][i], ktint[i]);
+            }
+        }
+        const bool changed = ImGui::ColorEdit3("Kernel Tint", ktint,
+            ImGuiColorEditFlags_Float);
+        beginContinuousEdit(changed);
+        if (changed) { tgt()["convKernelTint"] = { ktint[0], ktint[1], ktint[2] }; }
+        trackContinuousEdit(changed);
+    }
+    InspectorHelp("How strongly each channel SCATTERS (ours; UE's ScatterDispersion is "
+                  "one number): a bluish tint gives a bluish flare, and the light a "
+                  "channel does not scatter stays in the scene, so the frame's colour "
+                  "balance is kept. It cannot sit in the kernel image: the transform "
+                  "normalises each channel by its own sum, as UE's does.");
+
+    ImGui::SeparatorText("Bright-pixel gain (UE's prefilter)");
+    dragF("Gain Slope", "convPreFilterMult", 15.0f, 0.05f, 0.0f, 64.0f, "%.2f");
+    InspectorHelp("UE's BloomConvolutionPreFilterMult (default 15), and the ONLY "
+                  "filtering their FFT bloom has -- there is no threshold anywhere in "
+                  "that path. Nothing is cut: a pixel below Min passes untouched, a "
+                  "pixel above Min has its luminance remapped with this slope and "
+                  "clamped at Max. 0 = off (under UE's own gate 0 would clamp every "
+                  "pixel above Min to Min).");
+    dragF("Gain Min", "convPreFilterMin", 7.0f, 0.05f, 0.0f, 1000.0f, "%.2f",
+          ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
+    InspectorHelp("Where the boost starts (UE default 7), in the PRE-EXPOSED units the "
+                  "scene is stored in -- UE's FilterPixel runs on the pre-exposed scene "
+                  "colour too. Below it, pixels are left exactly as they are. Off when "
+                  "Min >= Max (UE's gate).");
+    dragF("Gain Max", "convPreFilterMax", 15000.0f, 10.0f, 0.0f, 65504.0f, "%.1f",
+          ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
+    InspectorHelp("The CEILING the boosted luminance is clamped to (UE default 15000, "
+                  "pre-exposed) -- what any single pixel can contribute, however bright "
+                  "it gets. The physical sun disc sits far above everything else in "
+                  "the frame; this is what bounds its flare.");
+    dragF("Resolution %", "convPercent", 50.0f, 0.5f, 10.0f, 50.0f, "%.0f %%");
+    InspectorHelp("Resolution of the convolution as a percent of the display -- UE's "
+                  "r.Bloom.ScreenPercentage (their default is 100; 50 is this "
+                  "engine's grid ceiling). The first P8C ran at 12.5, and a 1-2 texel "
+                  "diffraction ray upscaled 4x per axis is a dashed line of squares "
+                  "-- the 'ragged crown'. Lowering this buys the transform cost back.");
+    checkB("Before the upscaler", "convBeforeUpscale", true);
+    InspectorHelp("Convolve the scene BEFORE DLSS. DLSS takes a glint of a few pixels "
+                  "for aliasing and flattens it -- a chrome sphere's sun glint kept about "
+                  "a tenth of its energy, so the kernel's star never formed. No effect "
+                  "without DLSS.");
+    dragKey("Temporal Weight", "convTemporalWeight", 0.1f, 0.005f, "%.3f");
+    InspectorHelp("With Before the upscaler: the bloom's light (the convolution, the ghosts, "
+                  "the streak) is accumulated over frames, and this is the new frame's share. "
+                  "The scene before DLSS is jittered, so a glint smaller than a pixel lands in "
+                  "it one frame and misses the next -- its star flickered. UE's bloom reads "
+                  "TSR's output, which does this averaging. Lower = steadier, and a moving "
+                  "glint's flare lags more. 1 = off.");
+    dragKey("Sun Kernel Scale", "convSunKernelScale", 1.0f, 0.005f, "%.3f",
+          ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
+    InspectorHelp("ART, not physics: the sun disc's own share of the kernel's light (its "
+                  "star, halo and rays). The disc carries thousands of times a glint's "
+                  "light, so with one Intensity the sun's star dominates and a glint's "
+                  "barely shows -- raise Intensity for everything and pull the sun back "
+                  "here. The sun is the sky within Sun Radius of it (with the ghosts), "
+                  "applied after Boost. 1 = the sun like any other source.");
+}
+
+// R25: DrawBloom's sun glare and sun corona -- they run with either method -- as they were there.
+void EnvironmentInspector::DrawBloomSun()
+{
     ImGui::SeparatorText("Sun glare");
     dragF("Sun Glare", "sunGlareIntensity", 0.0065f, 0.0002f, 0.0f, 1.0f, "%.4f",
           ImGuiSliderFlags_Logarithmic | ImGuiSliderFlags_NoRoundToFormat);
@@ -845,14 +865,6 @@ void EnvironmentInspector::DrawBloom()
     dragF("Corona Rotation", "sunRaysRotationDeg", 0.0f, 0.5f, -180.0f, 180.0f, "%.1f deg");
     InspectorHelp("Turns the whole pattern on screen.");
     }
-
-    ImGui::TextDisabled("Runs after the upscaler on the image the tone curve reads,");
-    ImGui::TextDisabled("so the pyramid is sized off the DISPLAY resolution and does");
-    ImGui::TextDisabled("not change shape with the DLSS quality mode.");
-    ImGui::TextDisabled("Fix exposure when comparing: bloom moves average luminance");
-    ImGui::TextDisabled("and auto-exposure will chase it.");
-    ImGui::TextDisabled("Streak and ghosts run with EITHER bloom method: they read the");
-    ImGui::TextDisabled("HDR image and add into the same target both methods write.");
 }
 
 #endif // WITH_EDITOR

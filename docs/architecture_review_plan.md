@@ -8371,6 +8371,21 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
     **Честный счёт сегодня: длиннее 750 строк — 6, длиннее 300 — 49.** Цели остаются: не больше 4 и не больше 35. «Не
     кандидаты» `PhysicsSelfTest.cpp:28` и `SceneStress.cpp:228` в список больше не попадают (namespace и класс); длиннее
     750 строк — пять кандидатов выше и `App::Run` (802).
+  - R25.b: Environment Inspector, четыре функции, тела дословно (`r25_multiset`: пропали только заголовки шести лямбд
+    и их `};`). `DrawOcean` 892 → 102: её секции делили локальный `render` и шесть лямбд над ним — они у вложенного
+    `EnvironmentInspector::OceanSections` (ссылка на `render` DrawOcean, лямбды — его методы, что они брали у инспектора —
+    его члены-ссылки под теми же именами), каждая секция `CollapsingHeader` — его метод, «Shore and surf» — ещё на три
+    (surf sim, legacy, modern). `DrawTimeOfDay` 711 → 173: группы moon, nightSky, twilight, lamps, fog — методы, каждый —
+    то, что было между его `PushID` и `PopID` (как R22.c вынес `DrawTimeOfDaySun`; moon и nightSky берут `real`).
+    `DrawCameraExposure` 526 → 260: ветка `automatic` — `DrawCameraExposureAuto`. `DrawBloom` 498 → 232: ветка
+    Convolution — `DrawBloomConvolution`, sun glare и corona — `DrawBloomSun`. `check_ranges.py` знал таблицу ключей
+    функции только по её собственному `useKeys` (51 находка на частях): часть проверяется под таблицей и группой, что
+    действуют в точке её вызова (так и во время выполнения: `useKeys` и `groupKey` — члены), самотест +4 случая (49);
+    `--list` старым скриптом на дереве HEAD и новым на новом — те же 461 строки (158 ключей с теми же диапазонами).
+    Проверка: Debug, Release_Editor, Release без предупреждений, `check_*.py` 0, `--check-reach` 0, обе регрессии PASS;
+    свой редактор, exe до R25 и новый: Inspector Time of Day, Ocean (шесть закрытых секций открыты по одной), Post
+    Process (пять секций) — 13 списков `ui items`, 1499 элементов, ни одного отличия в подписи, окне и прямоугольнике
+    (контроль — один выброшенный элемент — найден). Счёт: длиннее 750 — 5, длиннее 300 — 45.
 
 ### 12.3 Вопросы владельцу
 

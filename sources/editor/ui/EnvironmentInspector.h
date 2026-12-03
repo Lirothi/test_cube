@@ -120,14 +120,27 @@ private:
     void DrawHeightFog();       // PostEffects
     void DrawBloom();           // PostEffects
     void DrawPostProcess();     // EnvironmentInspector.cpp: the five above as sections of one object
+    // R25: parts of the long ones, each moved verbatim out of the function it names.
+    void DrawCameraExposureAuto(); // Exposure: DrawCameraExposure's automatic branch
+    void DrawBloomConvolution();   // PostEffects: DrawBloom's Convolution method
+    void DrawBloomSun();           // PostEffects: DrawBloom's sun glare and corona
     void DrawPointLight();      // Lights
     void DrawSpotLight();       // Lights
     void DrawTimeOfDay();
     void DrawTimeOfDaySun();    // TimeOfDay: the `sun` group -- a DirectionalLight's keys, its own table (R22.c)
+    // R25: DrawTimeOfDay's other groups, each between its PushID and PopID there (TimeOfDay).
+    void DrawTimeOfDayMoon(bool real); // real: Real Positions is on (the rows of Simple's paths are not drawn)
+    void DrawTimeOfDayNightSky(bool real);
+    void DrawTimeOfDayTwilight();
+    void DrawTimeOfDayLamps();
+    void DrawTimeOfDayFog();
     void DrawSkyAtmosphere();   // Sky
     void DrawVolumetricCloud(); // Sky
     void DrawSkybox();          // Sky
     void DrawOcean();
+    // R25: DrawOcean's sections, and its `render` and the lambdas over it they share, under their old names
+    // (EnvironmentInspectorOcean.cpp).
+    class OceanSections;
     void DrawWind();
 
     EditorContext& ctx;

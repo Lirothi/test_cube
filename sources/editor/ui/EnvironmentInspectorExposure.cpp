@@ -41,274 +41,7 @@ void EnvironmentInspector::DrawCameraExposure()
     const bool automatic = jsonfield::Value(tgt(), "autoExposure", true);
     if (automatic)
     {
-        ImGui::SeparatorText("Target");
-        dragF("Compensation (EV)", "compensationEv", 0.0f, 0.05f, -8.0f, 8.0f, "%.2f");
-        InspectorHelp("Offsets whatever the meter decides. This is the artistic knob - "
-                      "negative darkens the whole image, positive lifts it.\n\n"
-                      "P16.13: AUTO MODE ONLY. Manual mode has its own field, so a trim you "
-                      "dial here cannot follow you into a fixed-exposure shot and back.");
-        ImGui::SeparatorText("Range (clamps on the metered result)");
-        dragF("Min EV100", "minEv100", -6.0f, 0.1f, -16.0f, 20.0f, "%.2f");
-        dragF("Max EV100", "maxEv100", 16.0f, 0.1f, -16.0f, 20.0f, "%.2f");
-        InspectorHelp("A safety net on the ADAPTED value, not a look control. The default "
-                      "span is 22 stops, which clamps essentially nothing - it is \"off\", "
-                      "not \"tuned\". Narrowing it is how a scene stops the camera opening "
-                      "all the way up in a dark frame.\n\n"
-                      "It is deliberately NOT the way to keep different lighting conditions "
-                      "apart: percentile metering is scale-invariant, so a correctly "
-                      "metered night and a correctly metered noon land on the same target, "
-                      "and clamping the result flattens rather than fixes that. The "
-                      "compensation CURVE below is the real answer.");
-
-        // Time-of-day plan E1.
-        ImGui::SeparatorText("Compensation curve (by the light)");
-        {
-            // The rows are the document's own pairs, in its order; the runtime sorts them by EV
-            // (PhotographicSettingsJson::ApplyOverrides), so a row dragged past its neighbour
-            // still evaluates in order.
-            // A COPY, read once: releasing a row's drag commits an EditEnvironmentCommand that
-            // replaces the object's properties under this loop, and an iterator into them dangled --
-            // the next row dereferenced it (nlohmann invalid_iterator, owner 2026-10-13). Writes go
-            // through a fresh lookup each time, checked.
-            const auto curveIt = tgt().find("exposureCurve");
-            const bool hasCurve = curveIt != tgt().end() && curveIt->is_array();
-            const nlohmann::json curveNow = hasCurve ? *curveIt : nlohmann::json::array();
-            const std::size_t count = curveNow.size();
-            const auto pointOf = [](const nlohmann::json& p, float& ev, float& comp)
-            {
-                const bool ok = p.is_array() && p.size() >= 2 && p[0].is_number() && p[1].is_number();
-                ev = ok ? p[0].get<float>() : 0.0f;
-                comp = ok ? p[1].get<float>() : 0.0f;
-            };
-            std::size_t removeAt = count;
-            ImGui::PushID("exposureCurve");
-            for (std::size_t i = 0; i < count; ++i)
-            {
-                float v[2] = { 0.0f, 0.0f };
-                pointOf(curveNow[i], v[0], v[1]);
-                ImGui::PushID(static_cast<int>(i));
-                // range-ok: a point of the exposure curve: its Custom read clamps the EV into [-16, 24] and
-                // the compensation into [-10, 10], as the write does
-                const bool changed = ImGui::DragFloat2("EV100 -> EV", v, 0.05f, -16.0f, 24.0f, "%.2f");
-                beginContinuousEdit(changed);
-                if (changed)
-                {
-                    const auto live = tgt().find("exposureCurve");
-                    if (live != tgt().end() && live->is_array() && i < live->size())
-                    {
-                        (*live)[i] = nlohmann::json::array(
-                            { std::clamp(v[0], -16.0f, 24.0f), std::clamp(v[1], -10.0f, 10.0f) });
-                    }
-                }
-                trackContinuousEdit(changed);
-                ImGui::SameLine();
-                if (ImGui::SmallButton("x")) { removeAt = i; }
-                ImGui::PopID();
-            }
-            if (count == 0u)
-            {
-                ImGui::TextDisabled("None: the meter's middle grey at any light.");
-            }
-            else
-            {
-                // The curve as the solve will run it -- parsed (sorted, clamped) by the same
-                // ApplyOverrides and evaluated by the CPU twin of the shader's ExposureCurve.
-                render::CameraExposureSettings parsed;
-                render::PhotographicSettingsJson::ApplyOverrides(tgt(), parsed);
-                constexpr int kSamples = 57;
-                constexpr float kLoEv = -12.0f, kHiEv = 16.0f; // the night's section included (under ~0)
-                float samples[kSamples];
-                float lo = -1.0f, hi = 0.0f; // always show 0 and a stop below it
-                for (int s = 0; s < kSamples; ++s)
-                {
-                    const float ev = kLoEv + (kHiEv - kLoEv) * static_cast<float>(s) / (kSamples - 1);
-                    samples[s] = render::EvaluateExposureCurve(parsed, ev);
-                    lo = std::min(lo, samples[s]);
-                    hi = std::max(hi, samples[s]);
-                }
-                ImGui::PlotLines("##curvePlot", samples, kSamples, 0, "EV100 -12 .. 16", lo - 0.5f, hi + 0.5f,
-                                 ImVec2(ImGui::GetContentRegionAvail().x, 50.0f));
-            }
-            if (removeAt < count)
-            {
-                nlohmann::json curve = curveNow;
-                curve.erase(removeAt);
-                executeChange(withField("exposureCurve", std::move(curve)), historyLabel);
-            }
-            else if (count < render::CameraExposureSettings::kExposureCurveMaxPoints &&
-                     ImGui::SmallButton("Add point"))
-            {
-                // Two stops of light past the last point at its compensation: a flat start.
-                nlohmann::json curve = curveNow;
-                float ev = 0.0f, comp = 0.0f;
-                if (!curve.empty()) { pointOf(curve.back(), ev, comp); ev += 2.0f; }
-                curve.push_back(nlohmann::json::array({ ev, comp }));
-                executeChange(withField("exposureCurve", std::move(curve)), historyLabel);
-            }
-            ImGui::PopID();
-
-            ImGui::PushID("curvePresets");
-            if (ImGui::SmallButton("None"))
-            {
-                executeChange(withField("exposureCurve", nlohmann::json::array()), historyLabel);
-            }
-            if (ImGui::IsItemHovered()) { ImGui::SetTooltip("No curve: every level renders as it did before E1."); }
-            ImGui::SameLine();
-            if (ImGui::SmallButton("Eye"))
-            {
-                render::CameraExposureSettings eye;
-                render::SetEyeExposureCurve(eye);
-                nlohmann::json curve = nlohmann::json::array();
-                for (std::uint32_t i = 0; i < eye.exposureCurvePoints; ++i)
-                {
-                    curve.push_back(nlohmann::json::array({ eye.exposureCurveEv[i], eye.exposureCurveComp[i] }));
-                }
-                executeChange(withField("exposureCurve", std::move(curve)), historyLabel);
-            }
-            if (ImGui::IsItemHovered())
-            {
-                ImGui::SetTooltip("What a level with a time of day wants: a day untouched, the end of "
-                                  "twilight 1.3 stops down, a full-moon night about 3.6, a moonless one 5 "
-                                  "(with Min EV100 low enough for the eye to reach it, about -11).");
-            }
-            ImGui::SameLine();
-            if (ImGui::SmallButton("UDS"))
-            {
-                render::CameraExposureSettings uds;
-                render::SetUdsExposureCurve(uds);
-                nlohmann::json curve = nlohmann::json::array();
-                for (std::uint32_t i = 0; i < uds.exposureCurvePoints; ++i)
-                {
-                    curve.push_back(nlohmann::json::array({ uds.exposureCurveEv[i], uds.exposureCurveComp[i] }));
-                }
-                // UDS's Exposure Bias is 0: the curve and the compensation together, one undo entry.
-                nlohmann::json after = withField("exposureCurve", std::move(curve));
-                after["compensationEv"] = 0.0f;
-                executeChange(std::move(after), historyLabel);
-            }
-            if (ImGui::IsItemHovered())
-            {
-                ImGui::SetTooltip("Ultra Dynamic Sky's curve one to one (its Exposure_Compensation_Curve's five cubic "
-                                  "keys, +14.55 EV for its 5-lux sun, eight points within 0.015 EV) and its "
-                                  "Exposure Bias 0 -- for UDS's moon (Time of Day > Night Brightness ~11400: the "
-                                  "moon 1/33 of the sun). Below EV 5.3 a flat -1.5: the steady night camera follows "
-                                  "the night's light in full. With the physical moon (Night Brightness 1) it leaves "
-                                  "the night far too dark -- that one wants Eye.");
-            }
-            ImGui::SameLine();
-            if (ImGui::SmallButton("UDS Steady Night"))
-            {
-                render::CameraExposureSettings steady;
-                render::SetUdsSteadyNightExposureCurve(steady);
-                nlohmann::json curve = nlohmann::json::array();
-                for (std::uint32_t i = 0; i < steady.exposureCurvePoints; ++i)
-                {
-                    curve.push_back(nlohmann::json::array({ steady.exposureCurveEv[i], steady.exposureCurveComp[i] }));
-                }
-                executeChange(withField("exposureCurve", std::move(curve)), historyLabel);
-            }
-            if (ImGui::IsItemHovered())
-            {
-                ImGui::SetTooltip("UDS's curve with a night that holds: the same from EV 10.55 up (the day, the "
-                                  "bright twilight), steeper below, so at night the camera follows only 40 %% "
-                                  "of the scene's darkening (UDS: 80 %%). Among dark palms the sky through the "
-                                  "leaves no longer lights up: the camera opened 1.3 stops there, now 0.6. "
-                                  "The open night comes out ~0.6 stops darker -- Time of Day > Night "
-                                  "Exposure to taste. Under 0 the same night section as UDS: a quarter or "
-                                  "a low moon darker than the full one, not exposed up to a dim day.");
-            }
-            ImGui::SameLine();
-            if (ImGui::SmallButton("UE"))
-            {
-                render::CameraExposureSettings ue;
-                render::SetUeExposureCurve(ue);
-                nlohmann::json curve = nlohmann::json::array();
-                for (std::uint32_t i = 0; i < ue.exposureCurvePoints; ++i)
-                {
-                    curve.push_back(nlohmann::json::array({ ue.exposureCurveEv[i], ue.exposureCurveComp[i] }));
-                }
-                executeChange(withField("exposureCurve", std::move(curve)), historyLabel);
-            }
-            if (ImGui::IsItemHovered())
-            {
-                ImGui::SetTooltip("Unreal's: no compensation curve, one constant Exposure Compensation at every "
-                                  "EV -- +0.5, what the owner's UE wind_test PPV carries (UE's project default "
-                                  "is 1.0). The night is followed in full like a day; for UE's whole picture "
-                                  "also set Time of Day > Night Camera EV100 to 0 (UE has no steady night).");
-            }
-            ImGui::PopID();
-        }
-        InspectorHelp("Extra compensation, in EV, by how much light the eye is adapted to -- the "
-                      "scene's EV100 in this renderer's numbers (log2 cd/m2 + 3; Live below shows it "
-                      "as Eye): wind_test's beach meters 15 at noon, 2.5 at the end of civil twilight, "
-                      "-3.5 under a full moon. NEGATIVE DARKENS, like the "
-                      "Compensation above, and adds to it.\n\n"
-                      "Why: percentile metering lands any correctly lit scene on the same middle "
-                      "grey, so under auto exposure a moonlit beach reads as a dim day. The eye "
-                      "adapts only part of the way and a night stays dark; this curve is the rest "
-                      "(UE's Exposure Compensation Curve). Piecewise linear through up to eight "
-                      "points, flat past its ends. It follows the eye's SMOOTHED adaptation, so a "
-                      "dark room darkens the picture as the eye adapts rather than on one frame. "
-                      "Min/Max EV100 still bound the camera. Night vision reads the eye's "
-                      "adaptation, not the darkened camera. The SLOPE is the adaptation's strength: where the "
-                      "compensation rises s stops a stop, the camera follows (1 - s) of the scene's change.\n\n"
-                      "THE NIGHT'S SECTION: with a time of day and its Night Camera EV100, the open night's "
-                      "camera reads this curve at the night's PHYSICAL light (middle grey under the moon, the "
-                      "twilight and the stars, before Night Brightness): -3.3 a full moon at 45 degrees (the "
-                      "Night Camera EV100 itself), -6.9 a quarter moon 22 degrees up, -11 no moon. Points there "
-                      "set how much darker a darker night looks; the day's EVs (a dim room meters 4-8) are "
-                      "not touched by them. Flat there = the camera follows the night's light in full. "
-                      "--set=exposure.curve:<0 none|1 eye|2 uds|3 uds steady night>");
-        ImGui::SeparatorText("Metering (which pixels set the exposure)");
-        dragF("Low Percentile", "lowPercentile", 0.15f, 0.005f, 0.0f, 1.0f, "%.3f");
-        InspectorHelp("The histogram window the meter averages between. Widening it makes "
-                      "exposure react to more of the frame; narrowing it makes the meter "
-                      "pickier and steadier.");
-        InspectorHelp("Measured on the canonical views: 0.15 is what the scene was "
-                      "flown at and preferred; about 0.30 lands nearest the reference "
-                      "photograph if a little more contrast is wanted. Raise it toward 0.5 "
-                      "ONLY if shaded interiors read over-exposed and the weight mask below "
-                      "is already doing its job - the two solve different problems and "
-                      "stacking them over-corrects.");
-        dragF("High Percentile", "highPercentile", 0.80f, 0.005f, 0.0f, 1.0f, "%.3f");
-        InspectorHelp("The top of that window. Lowering it makes the meter ignore more of "
-                      "the bright end, which is the blunt version of what the mask below "
-                      "does selectively: it discards bright samples EVERYWHERE, including "
-                      "ones that are the subject.");
-        ImGui::SeparatorText("Weight mask (centre-weighted metering)");
-        dragF("Meter Mask Strength", "meterMaskStrength", 0.7f, 0.01f, 0.0f, 1.0f, "%.3f");
-        InspectorHelp("How strongly the frame edges are discounted. 0 meters the whole "
-                      "frame evenly, which lets a bright sky at the top drag the whole "
-                      "image dark.");
-        dragF("Meter Mask Inner", "meterMaskInnerRadius", 0.35f, 0.01f, 0.0f, 2.0f, "%.3f");
-        dragF("Meter Mask Outer", "meterMaskOuterRadius", 1.0f, 0.01f, 0.0f, 2.0f, "%.3f");
-        InspectorHelp("Where the falloff runs, as fractions of the HALF-DIAGONAL: 1.0 is "
-                      "the frame corner. Inside the inner radius a sample counts fully, "
-                      "past the outer one it counts least. The shader floors the weight at "
-                      "0.05 (as UE does), so the edges always contribute a little - a "
-                      "subject filling the border must still be metered, not dropped.");
-        dragF("Meter Mask Sky Bias", "meterMaskSkyBias", 0.6f, 0.01f, 0.0f, 1.0f, "%.3f");
-        InspectorHelp("Extra discount applied to the upper part of the frame, on top of the "
-                      "radial mask. This is the sky-specific version of the same problem.");
-        ImGui::SeparatorText("Adaptation (how fast it moves)");
-        dragF("Speed Up (stops/s)", "speedUp", 3.0f, 0.05f, 0.0f, 20.0f, "%.2f");
-        InspectorHelp("Rate towards a BRIGHTER target (stepping into sun). Faster than "
-                      "the down rate on purpose - that asymmetry is how a real eye behaves.");
-        dragF("Speed Down (stops/s)", "speedDown", 1.0f, 0.05f, 0.0f, 20.0f, "%.2f");
-        InspectorHelp("Rate towards a DARKER target (stepping into shade).");
-        dragF("Ease-in Distance", "adaptationStartDistance", 1.5f, 0.05f, 0.05f, 20.0f, "%.2f");
-        InspectorHelp("Distance from the target, IN STOPS, where adaptation stops running "
-                      "at a constant rate and starts easing in. Far away it holds the "
-                      "stops/second above, so a big transition is time-bounded; inside this "
-                      "distance the last fraction of a stop decelerates instead of arriving "
-                      "at full speed and stopping dead. UE's "
-                      "r.EyeAdaptation.ExponentialTransitionDistance, same default of 1.5.");
-        dragF("Black Bucket Influence", "blackBucketInfluence", 1.0f, 0.01f, 0.0f, 1.0f, "%.3f");
-        InspectorHelp("Weight of the DARKEST histogram bucket. 1 counts it normally. Lower "
-                      "it when a scene has large regions of pure black - letterboxing, an "
-                      "unlit interior - which would otherwise drag the meter down and open "
-                      "the camera on nothing. UE call it "
-                      "r.EyeAdaptation.BlackHistogramBucketInfluence.");
+        DrawCameraExposureAuto();
     }
     else
     {
@@ -543,6 +276,279 @@ void EnvironmentInspector::DrawCameraExposure()
             ImGui::TextDisabled("histogram appears once metering has run");
         }
     }
+}
+
+// R25: DrawCameraExposure's automatic branch (Auto Exposure on), as it was there.
+void EnvironmentInspector::DrawCameraExposureAuto()
+{
+    ImGui::SeparatorText("Target");
+    dragF("Compensation (EV)", "compensationEv", 0.0f, 0.05f, -8.0f, 8.0f, "%.2f");
+    InspectorHelp("Offsets whatever the meter decides. This is the artistic knob - "
+                  "negative darkens the whole image, positive lifts it.\n\n"
+                  "P16.13: AUTO MODE ONLY. Manual mode has its own field, so a trim you "
+                  "dial here cannot follow you into a fixed-exposure shot and back.");
+    ImGui::SeparatorText("Range (clamps on the metered result)");
+    dragF("Min EV100", "minEv100", -6.0f, 0.1f, -16.0f, 20.0f, "%.2f");
+    dragF("Max EV100", "maxEv100", 16.0f, 0.1f, -16.0f, 20.0f, "%.2f");
+    InspectorHelp("A safety net on the ADAPTED value, not a look control. The default "
+                  "span is 22 stops, which clamps essentially nothing - it is \"off\", "
+                  "not \"tuned\". Narrowing it is how a scene stops the camera opening "
+                  "all the way up in a dark frame.\n\n"
+                  "It is deliberately NOT the way to keep different lighting conditions "
+                  "apart: percentile metering is scale-invariant, so a correctly "
+                  "metered night and a correctly metered noon land on the same target, "
+                  "and clamping the result flattens rather than fixes that. The "
+                  "compensation CURVE below is the real answer.");
+
+    // Time-of-day plan E1.
+    ImGui::SeparatorText("Compensation curve (by the light)");
+    {
+        // The rows are the document's own pairs, in its order; the runtime sorts them by EV
+        // (PhotographicSettingsJson::ApplyOverrides), so a row dragged past its neighbour
+        // still evaluates in order.
+        // A COPY, read once: releasing a row's drag commits an EditEnvironmentCommand that
+        // replaces the object's properties under this loop, and an iterator into them dangled --
+        // the next row dereferenced it (nlohmann invalid_iterator, owner 2026-10-13). Writes go
+        // through a fresh lookup each time, checked.
+        const auto curveIt = tgt().find("exposureCurve");
+        const bool hasCurve = curveIt != tgt().end() && curveIt->is_array();
+        const nlohmann::json curveNow = hasCurve ? *curveIt : nlohmann::json::array();
+        const std::size_t count = curveNow.size();
+        const auto pointOf = [](const nlohmann::json& p, float& ev, float& comp)
+        {
+            const bool ok = p.is_array() && p.size() >= 2 && p[0].is_number() && p[1].is_number();
+            ev = ok ? p[0].get<float>() : 0.0f;
+            comp = ok ? p[1].get<float>() : 0.0f;
+        };
+        std::size_t removeAt = count;
+        ImGui::PushID("exposureCurve");
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            float v[2] = { 0.0f, 0.0f };
+            pointOf(curveNow[i], v[0], v[1]);
+            ImGui::PushID(static_cast<int>(i));
+            // range-ok: a point of the exposure curve: its Custom read clamps the EV into [-16, 24] and
+            // the compensation into [-10, 10], as the write does
+            const bool changed = ImGui::DragFloat2("EV100 -> EV", v, 0.05f, -16.0f, 24.0f, "%.2f");
+            beginContinuousEdit(changed);
+            if (changed)
+            {
+                const auto live = tgt().find("exposureCurve");
+                if (live != tgt().end() && live->is_array() && i < live->size())
+                {
+                    (*live)[i] = nlohmann::json::array(
+                        { std::clamp(v[0], -16.0f, 24.0f), std::clamp(v[1], -10.0f, 10.0f) });
+                }
+            }
+            trackContinuousEdit(changed);
+            ImGui::SameLine();
+            if (ImGui::SmallButton("x")) { removeAt = i; }
+            ImGui::PopID();
+        }
+        if (count == 0u)
+        {
+            ImGui::TextDisabled("None: the meter's middle grey at any light.");
+        }
+        else
+        {
+            // The curve as the solve will run it -- parsed (sorted, clamped) by the same
+            // ApplyOverrides and evaluated by the CPU twin of the shader's ExposureCurve.
+            render::CameraExposureSettings parsed;
+            render::PhotographicSettingsJson::ApplyOverrides(tgt(), parsed);
+            constexpr int kSamples = 57;
+            constexpr float kLoEv = -12.0f, kHiEv = 16.0f; // the night's section included (under ~0)
+            float samples[kSamples];
+            float lo = -1.0f, hi = 0.0f; // always show 0 and a stop below it
+            for (int s = 0; s < kSamples; ++s)
+            {
+                const float ev = kLoEv + (kHiEv - kLoEv) * static_cast<float>(s) / (kSamples - 1);
+                samples[s] = render::EvaluateExposureCurve(parsed, ev);
+                lo = std::min(lo, samples[s]);
+                hi = std::max(hi, samples[s]);
+            }
+            ImGui::PlotLines("##curvePlot", samples, kSamples, 0, "EV100 -12 .. 16", lo - 0.5f, hi + 0.5f,
+                             ImVec2(ImGui::GetContentRegionAvail().x, 50.0f));
+        }
+        if (removeAt < count)
+        {
+            nlohmann::json curve = curveNow;
+            curve.erase(removeAt);
+            executeChange(withField("exposureCurve", std::move(curve)), historyLabel);
+        }
+        else if (count < render::CameraExposureSettings::kExposureCurveMaxPoints &&
+                 ImGui::SmallButton("Add point"))
+        {
+            // Two stops of light past the last point at its compensation: a flat start.
+            nlohmann::json curve = curveNow;
+            float ev = 0.0f, comp = 0.0f;
+            if (!curve.empty()) { pointOf(curve.back(), ev, comp); ev += 2.0f; }
+            curve.push_back(nlohmann::json::array({ ev, comp }));
+            executeChange(withField("exposureCurve", std::move(curve)), historyLabel);
+        }
+        ImGui::PopID();
+
+        ImGui::PushID("curvePresets");
+        if (ImGui::SmallButton("None"))
+        {
+            executeChange(withField("exposureCurve", nlohmann::json::array()), historyLabel);
+        }
+        if (ImGui::IsItemHovered()) { ImGui::SetTooltip("No curve: every level renders as it did before E1."); }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Eye"))
+        {
+            render::CameraExposureSettings eye;
+            render::SetEyeExposureCurve(eye);
+            nlohmann::json curve = nlohmann::json::array();
+            for (std::uint32_t i = 0; i < eye.exposureCurvePoints; ++i)
+            {
+                curve.push_back(nlohmann::json::array({ eye.exposureCurveEv[i], eye.exposureCurveComp[i] }));
+            }
+            executeChange(withField("exposureCurve", std::move(curve)), historyLabel);
+        }
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("What a level with a time of day wants: a day untouched, the end of "
+                              "twilight 1.3 stops down, a full-moon night about 3.6, a moonless one 5 "
+                              "(with Min EV100 low enough for the eye to reach it, about -11).");
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("UDS"))
+        {
+            render::CameraExposureSettings uds;
+            render::SetUdsExposureCurve(uds);
+            nlohmann::json curve = nlohmann::json::array();
+            for (std::uint32_t i = 0; i < uds.exposureCurvePoints; ++i)
+            {
+                curve.push_back(nlohmann::json::array({ uds.exposureCurveEv[i], uds.exposureCurveComp[i] }));
+            }
+            // UDS's Exposure Bias is 0: the curve and the compensation together, one undo entry.
+            nlohmann::json after = withField("exposureCurve", std::move(curve));
+            after["compensationEv"] = 0.0f;
+            executeChange(std::move(after), historyLabel);
+        }
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("Ultra Dynamic Sky's curve one to one (its Exposure_Compensation_Curve's five cubic "
+                              "keys, +14.55 EV for its 5-lux sun, eight points within 0.015 EV) and its "
+                              "Exposure Bias 0 -- for UDS's moon (Time of Day > Night Brightness ~11400: the "
+                              "moon 1/33 of the sun). Below EV 5.3 a flat -1.5: the steady night camera follows "
+                              "the night's light in full. With the physical moon (Night Brightness 1) it leaves "
+                              "the night far too dark -- that one wants Eye.");
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("UDS Steady Night"))
+        {
+            render::CameraExposureSettings steady;
+            render::SetUdsSteadyNightExposureCurve(steady);
+            nlohmann::json curve = nlohmann::json::array();
+            for (std::uint32_t i = 0; i < steady.exposureCurvePoints; ++i)
+            {
+                curve.push_back(nlohmann::json::array({ steady.exposureCurveEv[i], steady.exposureCurveComp[i] }));
+            }
+            executeChange(withField("exposureCurve", std::move(curve)), historyLabel);
+        }
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("UDS's curve with a night that holds: the same from EV 10.55 up (the day, the "
+                              "bright twilight), steeper below, so at night the camera follows only 40 %% "
+                              "of the scene's darkening (UDS: 80 %%). Among dark palms the sky through the "
+                              "leaves no longer lights up: the camera opened 1.3 stops there, now 0.6. "
+                              "The open night comes out ~0.6 stops darker -- Time of Day > Night "
+                              "Exposure to taste. Under 0 the same night section as UDS: a quarter or "
+                              "a low moon darker than the full one, not exposed up to a dim day.");
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("UE"))
+        {
+            render::CameraExposureSettings ue;
+            render::SetUeExposureCurve(ue);
+            nlohmann::json curve = nlohmann::json::array();
+            for (std::uint32_t i = 0; i < ue.exposureCurvePoints; ++i)
+            {
+                curve.push_back(nlohmann::json::array({ ue.exposureCurveEv[i], ue.exposureCurveComp[i] }));
+            }
+            executeChange(withField("exposureCurve", std::move(curve)), historyLabel);
+        }
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("Unreal's: no compensation curve, one constant Exposure Compensation at every "
+                              "EV -- +0.5, what the owner's UE wind_test PPV carries (UE's project default "
+                              "is 1.0). The night is followed in full like a day; for UE's whole picture "
+                              "also set Time of Day > Night Camera EV100 to 0 (UE has no steady night).");
+        }
+        ImGui::PopID();
+    }
+    InspectorHelp("Extra compensation, in EV, by how much light the eye is adapted to -- the "
+                  "scene's EV100 in this renderer's numbers (log2 cd/m2 + 3; Live below shows it "
+                  "as Eye): wind_test's beach meters 15 at noon, 2.5 at the end of civil twilight, "
+                  "-3.5 under a full moon. NEGATIVE DARKENS, like the "
+                  "Compensation above, and adds to it.\n\n"
+                  "Why: percentile metering lands any correctly lit scene on the same middle "
+                  "grey, so under auto exposure a moonlit beach reads as a dim day. The eye "
+                  "adapts only part of the way and a night stays dark; this curve is the rest "
+                  "(UE's Exposure Compensation Curve). Piecewise linear through up to eight "
+                  "points, flat past its ends. It follows the eye's SMOOTHED adaptation, so a "
+                  "dark room darkens the picture as the eye adapts rather than on one frame. "
+                  "Min/Max EV100 still bound the camera. Night vision reads the eye's "
+                  "adaptation, not the darkened camera. The SLOPE is the adaptation's strength: where the "
+                  "compensation rises s stops a stop, the camera follows (1 - s) of the scene's change.\n\n"
+                  "THE NIGHT'S SECTION: with a time of day and its Night Camera EV100, the open night's "
+                  "camera reads this curve at the night's PHYSICAL light (middle grey under the moon, the "
+                  "twilight and the stars, before Night Brightness): -3.3 a full moon at 45 degrees (the "
+                  "Night Camera EV100 itself), -6.9 a quarter moon 22 degrees up, -11 no moon. Points there "
+                  "set how much darker a darker night looks; the day's EVs (a dim room meters 4-8) are "
+                  "not touched by them. Flat there = the camera follows the night's light in full. "
+                  "--set=exposure.curve:<0 none|1 eye|2 uds|3 uds steady night>");
+    ImGui::SeparatorText("Metering (which pixels set the exposure)");
+    dragF("Low Percentile", "lowPercentile", 0.15f, 0.005f, 0.0f, 1.0f, "%.3f");
+    InspectorHelp("The histogram window the meter averages between. Widening it makes "
+                  "exposure react to more of the frame; narrowing it makes the meter "
+                  "pickier and steadier.");
+    InspectorHelp("Measured on the canonical views: 0.15 is what the scene was "
+                  "flown at and preferred; about 0.30 lands nearest the reference "
+                  "photograph if a little more contrast is wanted. Raise it toward 0.5 "
+                  "ONLY if shaded interiors read over-exposed and the weight mask below "
+                  "is already doing its job - the two solve different problems and "
+                  "stacking them over-corrects.");
+    dragF("High Percentile", "highPercentile", 0.80f, 0.005f, 0.0f, 1.0f, "%.3f");
+    InspectorHelp("The top of that window. Lowering it makes the meter ignore more of "
+                  "the bright end, which is the blunt version of what the mask below "
+                  "does selectively: it discards bright samples EVERYWHERE, including "
+                  "ones that are the subject.");
+    ImGui::SeparatorText("Weight mask (centre-weighted metering)");
+    dragF("Meter Mask Strength", "meterMaskStrength", 0.7f, 0.01f, 0.0f, 1.0f, "%.3f");
+    InspectorHelp("How strongly the frame edges are discounted. 0 meters the whole "
+                  "frame evenly, which lets a bright sky at the top drag the whole "
+                  "image dark.");
+    dragF("Meter Mask Inner", "meterMaskInnerRadius", 0.35f, 0.01f, 0.0f, 2.0f, "%.3f");
+    dragF("Meter Mask Outer", "meterMaskOuterRadius", 1.0f, 0.01f, 0.0f, 2.0f, "%.3f");
+    InspectorHelp("Where the falloff runs, as fractions of the HALF-DIAGONAL: 1.0 is "
+                  "the frame corner. Inside the inner radius a sample counts fully, "
+                  "past the outer one it counts least. The shader floors the weight at "
+                  "0.05 (as UE does), so the edges always contribute a little - a "
+                  "subject filling the border must still be metered, not dropped.");
+    dragF("Meter Mask Sky Bias", "meterMaskSkyBias", 0.6f, 0.01f, 0.0f, 1.0f, "%.3f");
+    InspectorHelp("Extra discount applied to the upper part of the frame, on top of the "
+                  "radial mask. This is the sky-specific version of the same problem.");
+    ImGui::SeparatorText("Adaptation (how fast it moves)");
+    dragF("Speed Up (stops/s)", "speedUp", 3.0f, 0.05f, 0.0f, 20.0f, "%.2f");
+    InspectorHelp("Rate towards a BRIGHTER target (stepping into sun). Faster than "
+                  "the down rate on purpose - that asymmetry is how a real eye behaves.");
+    dragF("Speed Down (stops/s)", "speedDown", 1.0f, 0.05f, 0.0f, 20.0f, "%.2f");
+    InspectorHelp("Rate towards a DARKER target (stepping into shade).");
+    dragF("Ease-in Distance", "adaptationStartDistance", 1.5f, 0.05f, 0.05f, 20.0f, "%.2f");
+    InspectorHelp("Distance from the target, IN STOPS, where adaptation stops running "
+                  "at a constant rate and starts easing in. Far away it holds the "
+                  "stops/second above, so a big transition is time-bounded; inside this "
+                  "distance the last fraction of a stop decelerates instead of arriving "
+                  "at full speed and stopping dead. UE's "
+                  "r.EyeAdaptation.ExponentialTransitionDistance, same default of 1.5.");
+    dragF("Black Bucket Influence", "blackBucketInfluence", 1.0f, 0.01f, 0.0f, 1.0f, "%.3f");
+    InspectorHelp("Weight of the DARKEST histogram bucket. 1 counts it normally. Lower "
+                  "it when a scene has large regions of pure black - letterboxing, an "
+                  "unlit interior - which would otherwise drag the meter down and open "
+                  "the camera on nothing. UE call it "
+                  "r.EyeAdaptation.BlackHistogramBucketInfluence.");
 }
 
 void EnvironmentInspector::DrawColorPipeline()

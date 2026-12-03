@@ -117,6 +117,85 @@ void EnvironmentInspector::DrawTimeOfDay()
     ImGui::PopID();
     groupKey = "moon";
     ImGui::PushID("moon");
+    DrawTimeOfDayMoon(real);
+    ImGui::PopID();
+    // Time-of-day plan N2: the night sky's own layers.
+    groupKey = "nightSky";
+    ImGui::PushID("nightSky");
+    DrawTimeOfDayNightSky(real);
+    ImGui::PopID();
+
+    // The twilight as Ultra Dynamic Sky draws it.
+    groupKey = "twilight";
+    ImGui::PushID("twilight");
+    DrawTimeOfDayTwilight();
+    ImGui::PopID();
+
+    // Plan L: when the lamps marked "On At: night" (lights, glowing meshes) switch, and how they come on.
+    groupKey = "lamps";
+    ImGui::PushID("lamps");
+    DrawTimeOfDayLamps();
+    ImGui::PopID();
+
+    // The height fog's density by the sun's height (timeOfDay.fog), UDS's day / night fog multipliers.
+    groupKey = "fog";
+    ImGui::PushID("fog");
+    DrawTimeOfDayFog();
+    ImGui::PopID();
+
+    groupKey.clear();
+    ImGui::SeparatorText("Night");
+    dragKey("Night Brightness", "nightBrightness", 1.0f, 0.01f, "%.2f",
+          ImGuiSliderFlags_Logarithmic);
+    InspectorHelp("A manual multiplier on the night's light: the moon's, the night sky's (airglow, "
+                  "stars, the Milky Way) and the night lamps' (lights and glows set On At: night), so a "
+                  "lamp keeps its place against the moonlight. 1 = physics: the full moon 1/375000 of the sun. Ultra Dynamic "
+                  "Sky's moon is 1/33 of its sun -- about 11400 here -- and that is what makes its dawn a "
+                  "moonlit blue sky until the sun is nearly up; pair it with an exposure curve that keeps "
+                  "the night darker than the day (Camera Exposure > Compensation curve).");
+    dragKey("Day Sky Brightness", "daySkyBrightness", 1.0f, 0.01f, "%.2f");
+    InspectorHelp("A manual multiplier on the sky BY DAY: the sky, its haze on distant things, its "
+                  "reflections and the light it sheds, together (the sky's luminance scale). It comes in "
+                  "with the day sky -- Twilight > Day Rayleigh From / Full At -- so the night and the "
+                  "moonlit dawn keep their darkness. 1 = as the atmosphere gives it.");
+    dragKey("Night Exposure (stops)", "nightExposureEv", 0.0f, 0.05f, "%+.2f");
+    InspectorHelp("The night darker or lighter: stops added to the camera's exposure at night -- none "
+                  "with the sun above -6 degrees, all of it from -12, smooth between. Only the picture: "
+                  "the light, the meter, the exposure curve and the night vision stay as they are. "
+                  "Negative darkens; 0 = none.");
+    dragKey("Night Camera EV100", "nightCameraEv100", 0.0f, 0.05f, "%.2f");
+    InspectorHelp("The steady night: the camera held near this EV100 at night (by the same night share), "
+                  "so dim candles stay dim instead of being exposed back up. It is the camera for the full "
+                  "moon 45 degrees up with Night Exposure and the compensation at 0 (both move it in full). "
+                  "Another night -- a quarter moon, no moon, the twilight -- moves it as Camera Exposure > "
+                  "Compensation curve says at that night's physical EV (its points under 0: -3.3 is the full "
+                  "moon at 45 degrees, -6.9 a quarter moon 22 degrees up, -11 no moon). Taken from the sky, not "
+                  "the meter: a lamp or a turn of the view does not move it. 0 = off, the auto exposure as before.");
+    dragKey("Night Camera Follow", "nightCameraFollow", 0.2f, 0.01f, "%.2f");
+    InspectorHelp("How much of the auto exposure's departure from the Night Camera EV100 the camera "
+                  "still follows: 0 = held exactly, 1 = the auto exposure. The eye's own adaptation "
+                  "(the meter, night vision) is not touched.");
+    dragKey("Night Camera Open Sky From", "nightCameraOpenFrom", 0.15f, 0.005f, "%.3f");
+    dragKey("Night Camera Open Sky Full", "nightCameraOpenFull", 0.35f, 0.005f, "%.3f");
+    InspectorHelp("Night Exposure and the steady Night Camera are the OPEN night's: they come in by how "
+                  "much open sky the frame sees (the sky itself 1, a surface its RT sky visibility), "
+                  "none below From, whole from Full, followed at the exposure's adaptation speeds. Full "
+                  "at or below From = always whole. get_readouts' openSky / openNight.");
+    dragKey("Night Camera Indoor Lift (stops)", "nightCameraIndoorLift", 5.0f, 0.05f, "%.2f");
+    InspectorHelp("A closed frame at night follows the auto exposure as by day, but opens at most this "
+                  "many stops past the Night Camera EV100: a candle-lit room is exposed for its candles, "
+                  "an unlit one stays dark. 0 = never brighter than the open night.");
+    ImGui::SeparatorText("Cost");
+    dragKey("Light Update Threshold (deg)", "lightUpdateThresholdDeg", 0.05f, 0.005f, "%.3f");
+    InspectorHelp("While the clock runs, the scene light (and with it every shadow) turns only once "
+                  "the body has moved this far; the sky follows exactly. 0.05 degrees is 12 s of a "
+                  "real sun.");
+}
+
+// R25: DrawTimeOfDay's groups after the sun's, each what it drew between its PushID and PopID there
+// (as R22.c cut DrawTimeOfDaySun). `real` is Real Positions: the moon's path and the sky's sidereal time are Simple's.
+void EnvironmentInspector::DrawTimeOfDayMoon(bool real)
+{
     ImGui::SeparatorText("Moon");
     scrollAnchor();
     checkB("Moon", "enabled", true);
@@ -235,11 +314,10 @@ void EnvironmentInspector::DrawTimeOfDay()
         dragF("Orbit Offset (deg)", "orbitOffsetDeg", 0.0f, 0.5f, -360.0f, 360.0f, "%.1f");
         InspectorHelp("Turns the moon along its circle away from opposite the sun.");
     }
+}
 
-    ImGui::PopID();
-    // Time-of-day plan N2: the night sky's own layers.
-    groupKey = "nightSky";
-    ImGui::PushID("nightSky");
+void EnvironmentInspector::DrawTimeOfDayNightSky(bool real)
+{
     ImGui::SeparatorText("Night sky");
     scrollAnchor();
     {
@@ -286,11 +364,10 @@ void EnvironmentInspector::DrawTimeOfDay()
             groupKey = "nightSky";
         }
     }
-    ImGui::PopID();
+}
 
-    // The twilight as Ultra Dynamic Sky draws it.
-    groupKey = "twilight";
-    ImGui::PushID("twilight");
+void EnvironmentInspector::DrawTimeOfDayTwilight()
+{
     ImGui::SeparatorText("Twilight");
     scrollAnchor();
     {
@@ -366,11 +443,10 @@ void EnvironmentInspector::DrawTimeOfDay()
                       "no jump of the glint on the water. The sun's disc and the sky are not faded. 0 = the "
                       "hard switch.");
     }
-    ImGui::PopID();
+}
 
-    // Plan L: when the lamps marked "On At: night" (lights, glowing meshes) switch, and how they come on.
-    groupKey = "lamps";
-    ImGui::PushID("lamps");
+void EnvironmentInspector::DrawTimeOfDayLamps()
+{
     ImGui::SeparatorText("Lamps");
     scrollAnchor();
     {
@@ -399,11 +475,10 @@ void EnvironmentInspector::DrawTimeOfDay()
                       "lamp shows by day in UE; 24000 weighs it as UDS does.");
         ImGui::TextDisabled("Now: %s", ctx.scene.GetNightLamps().Night() ? "night (lamps on)" : "day (lamps off)");
     }
-    ImGui::PopID();
+}
 
-    // The height fog's density by the sun's height (timeOfDay.fog), UDS's day / night fog multipliers.
-    groupKey = "fog";
-    ImGui::PushID("fog");
+void EnvironmentInspector::DrawTimeOfDayFog()
+{
     ImGui::SeparatorText("Fog By Sun Height");
     scrollAnchor();
     {
@@ -680,55 +755,6 @@ void EnvironmentInspector::DrawTimeOfDay()
                                 tod.FogSkyContribution(), t[0], t[1], t[2], f[0], f[1], f[2]);
         }
     }
-    ImGui::PopID();
-
-    groupKey.clear();
-    ImGui::SeparatorText("Night");
-    dragKey("Night Brightness", "nightBrightness", 1.0f, 0.01f, "%.2f",
-          ImGuiSliderFlags_Logarithmic);
-    InspectorHelp("A manual multiplier on the night's light: the moon's, the night sky's (airglow, "
-                  "stars, the Milky Way) and the night lamps' (lights and glows set On At: night), so a "
-                  "lamp keeps its place against the moonlight. 1 = physics: the full moon 1/375000 of the sun. Ultra Dynamic "
-                  "Sky's moon is 1/33 of its sun -- about 11400 here -- and that is what makes its dawn a "
-                  "moonlit blue sky until the sun is nearly up; pair it with an exposure curve that keeps "
-                  "the night darker than the day (Camera Exposure > Compensation curve).");
-    dragKey("Day Sky Brightness", "daySkyBrightness", 1.0f, 0.01f, "%.2f");
-    InspectorHelp("A manual multiplier on the sky BY DAY: the sky, its haze on distant things, its "
-                  "reflections and the light it sheds, together (the sky's luminance scale). It comes in "
-                  "with the day sky -- Twilight > Day Rayleigh From / Full At -- so the night and the "
-                  "moonlit dawn keep their darkness. 1 = as the atmosphere gives it.");
-    dragKey("Night Exposure (stops)", "nightExposureEv", 0.0f, 0.05f, "%+.2f");
-    InspectorHelp("The night darker or lighter: stops added to the camera's exposure at night -- none "
-                  "with the sun above -6 degrees, all of it from -12, smooth between. Only the picture: "
-                  "the light, the meter, the exposure curve and the night vision stay as they are. "
-                  "Negative darkens; 0 = none.");
-    dragKey("Night Camera EV100", "nightCameraEv100", 0.0f, 0.05f, "%.2f");
-    InspectorHelp("The steady night: the camera held near this EV100 at night (by the same night share), "
-                  "so dim candles stay dim instead of being exposed back up. It is the camera for the full "
-                  "moon 45 degrees up with Night Exposure and the compensation at 0 (both move it in full). "
-                  "Another night -- a quarter moon, no moon, the twilight -- moves it as Camera Exposure > "
-                  "Compensation curve says at that night's physical EV (its points under 0: -3.3 is the full "
-                  "moon at 45 degrees, -6.9 a quarter moon 22 degrees up, -11 no moon). Taken from the sky, not "
-                  "the meter: a lamp or a turn of the view does not move it. 0 = off, the auto exposure as before.");
-    dragKey("Night Camera Follow", "nightCameraFollow", 0.2f, 0.01f, "%.2f");
-    InspectorHelp("How much of the auto exposure's departure from the Night Camera EV100 the camera "
-                  "still follows: 0 = held exactly, 1 = the auto exposure. The eye's own adaptation "
-                  "(the meter, night vision) is not touched.");
-    dragKey("Night Camera Open Sky From", "nightCameraOpenFrom", 0.15f, 0.005f, "%.3f");
-    dragKey("Night Camera Open Sky Full", "nightCameraOpenFull", 0.35f, 0.005f, "%.3f");
-    InspectorHelp("Night Exposure and the steady Night Camera are the OPEN night's: they come in by how "
-                  "much open sky the frame sees (the sky itself 1, a surface its RT sky visibility), "
-                  "none below From, whole from Full, followed at the exposure's adaptation speeds. Full "
-                  "at or below From = always whole. get_readouts' openSky / openNight.");
-    dragKey("Night Camera Indoor Lift (stops)", "nightCameraIndoorLift", 5.0f, 0.05f, "%.2f");
-    InspectorHelp("A closed frame at night follows the auto exposure as by day, but opens at most this "
-                  "many stops past the Night Camera EV100: a candle-lit room is exposed for its candles, "
-                  "an unlit one stays dark. 0 = never brighter than the open night.");
-    ImGui::SeparatorText("Cost");
-    dragKey("Light Update Threshold (deg)", "lightUpdateThresholdDeg", 0.05f, 0.005f, "%.3f");
-    InspectorHelp("While the clock runs, the scene light (and with it every shadow) turns only once "
-                  "the body has moved this far; the sky follows exactly. 0.05 degrees is 12 s of a "
-                  "real sun.");
 }
 
 // R22.c: the time of day's `sun` -- a DirectionalLight's keys (the level's old `directionalLight` has the same), so

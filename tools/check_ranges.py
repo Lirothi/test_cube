@@ -17,7 +17,8 @@ The Environment Inspector (INSPECTOR) edits a level's sections, whose keys are a
 headers *SettingsJson.h): a key the table clamps on both sides (`.Clamp(lo, hi)`) has its one range there.
   * a Draw function names its section's table first (`const auto keys = useKeys(X::Keys());`), and the group it then
     writes (`groupKey = "moon";`) is that table's nested section of the name -- a group the table has not (the time of
-    day's "sun") has no keys;
+    day's "sun") has no keys; a part of a Draw function (R25: DrawTimeOfDayMoon, DrawBloomSun) names none of its own: it
+    is checked under the table and the group in force where it is called;
   * dragF of a key its section clamps on both sides is dragKey (dragKeyInt for an int member, sliderKey for a float
     drawn as a slider), which takes that clamp; dragKey / sliderKey / dragKeyInt name such a key (a float member / an
     int one);
@@ -52,6 +53,7 @@ FUNC = re.compile(r"^void EnvironmentInspector::(\w+)\(", re.M)
 USE_KEYS = re.compile(r"\buseKeys\(\s*([\w:]+)\(\)\s*\)")
 GROUP = re.compile(r"\bgroupKey\s*=(?!=)\s*([^;]+);|\bgroupKey\.clear\(\)")
 DRAG = re.compile(r"(?<![\w.:>])(dragF|dragKey|dragKeyInt|sliderKey)\(")
+CALL = re.compile(r"(?<![\w.:>])(Draw\w+)\(")  # R25: a call of another Draw function of the Inspector (a part)
 WRITES = re.compile(r"(?:tgt\(\)\s*\[|withField\()\s*\"(\w+)\"")
 
 WIDGET = re.compile(r"\bImGui::((?:Slider|Drag)\w*)\(")
@@ -319,8 +321,24 @@ def parse_tables(headers, structs):
 
 
 def check_inspector(files, tables, out=print, listing=False):
-    """files: {relative path: text}; tables: parse_tables'. Returns the number of findings."""
+    """files: {relative path: text}; tables: parse_tables'. Returns the number of findings.
+    R25: a Draw function cut into parts (DrawTimeOfDayMoon, DrawBloomSun...) -- a part names no table of its own: it
+    runs under the table and the group in force where its caller calls it (useKeys' scope and groupKey are members),
+    so it is checked under those. Walked until the calls' contexts stop changing (a part of a part); a part called
+    under two different contexts gets none."""
+    inherited = {}
+    for _ in range(4):
+        calls = {}
+        _check_inspector(files, tables, inherited, calls, lambda _m: None, False)
+        if calls == inherited:
+            break
+        inherited = calls
+    return _check_inspector(files, tables, inherited, {}, out, listing)
+
+
+def _check_inspector(files, tables, inherited, calls, out, listing):
     findings = 0
+    names = {m.group(1) for text in files.values() for m in FUNC.finditer(strip_code(text))}
     for path in sorted(files):
         text = files[path]
         lines = text.split("\n")
@@ -338,12 +356,16 @@ def check_inspector(files, tables, out=print, listing=False):
                 events.append((m.start(), "drag", m))
             for m in WIDGET.finditer(code, start, end):
                 events.append((m.start(), "widget", m))
-            table, group = None, ""
+            for m in CALL.finditer(code, start, end):
+                if m.group(1) in names and m.group(1) != fname:
+                    events.append((m.start(), "call", m))
+            tname, group = inherited.get(fname, (None, ""))
+            table = tables.get(tname) if tname else None
             for pos, what, m in sorted(events, key=lambda e: e[0]):
                 i = line_of(pos)
                 if what == "use":
-                    name = "::".join(m.group(1).split("::")[-2:])
-                    table = tables.get(name)
+                    tname = "::".join(m.group(1).split("::")[-2:])
+                    table = tables.get(tname)
                     group = ""
                     if table is None:
                         out(f"{path}:{i + 1}: useKeys({m.group(1)}()): no table of keys by that name in {TABLES}")
@@ -353,6 +375,11 @@ def check_inspector(files, tables, out=print, listing=False):
                     value = (m.group(1) or "").strip()
                     lit = re.fullmatch(r"\"(\w*)\"", value)
                     group = "" if m.group(1) is None else (lit.group(1) if lit else "?")
+                    continue
+                if what == "call":
+                    here = (tname if table is not None else None, group)
+                    callee = m.group(1)
+                    calls[callee] = here if calls.get(callee, here) == here else (None, "")
                     continue
                 section = None
                 if table is not None:
@@ -496,9 +523,12 @@ def selftest():
                    '        schema::Field("k", &S::k).Clamp(1.0f, 4.0f),\n    } };\n    return table;\n}\n}\n')
     tables = parse_tables([("TJson", header), ("WJson", wind_header)], parse_structs([header, wind_struct]))
 
-    def insp(body, use="TJson::Keys"):
+    def insp(body, use="TJson::Keys", name="DrawT"):
         head = f"    const auto keys = useKeys({use}());\n" if use else ""
-        return f"void EnvironmentInspector::DrawT()\n{{\n{head}{body}\n}}\n"
+        return f"void EnvironmentInspector::{name}()\n{{\n{head}{body}\n}}\n"
+
+    def part(body):
+        return f"void EnvironmentInspector::DrawTPart()\n{{\n{body}\n}}\n"
 
     inspector_cases = [
         ("dragKey of a clamped float", insp('dragKey("A", "a", 0.5f, 0.01f);'), 0),
@@ -531,6 +561,16 @@ def selftest():
         ("a table over a struct in a namespace", insp('sliderKey("S", "s", 0.5f);\ndragKeyInt("K", "k", 2);',
                                                       use="WJson::Keys"), 0),
         ("dragF of its clamped key", insp('dragF("S", "s", 0.5f, 0.01f, 0.0f, 1.0f);', use="WJson::Keys"), 1),
+        # R25: a part runs under its caller's table and group
+        ("a part called under its caller's table and group",
+         insp('groupKey = "sub";\nDrawTPart();') + part('dragKey("M", "m", 1.0f, 0.1f);'), 0),
+        ("a part's dragF of the group's clamped key",
+         insp('groupKey = "sub";\nDrawTPart();') + part('dragF("M", "m", 1.0f, 0.1f, 0.0f, 5.0f);'), 1),
+        ("a part called where no table is named",
+         insp('DrawTPart();', use=None) + part('dragKey("A", "a", 0.5f, 0.01f);'), 1),
+        ("a part called under two tables",
+         insp('DrawTPart();') + insp('DrawTPart();', use="WJson::Keys", name="DrawW") +
+         part('dragKey("A", "a", 0.5f, 0.01f);'), 1),
     ]
     failed = 0
     for label, text, want in cases:
