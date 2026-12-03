@@ -3,7 +3,6 @@
 
 #include <cassert>
 #include <memory>
-#include <mutex>
 
 namespace Systems {
 
@@ -12,7 +11,6 @@ namespace {
     // stop, so plain reads are safe — Get() is called from task threads every frame
     // and must not take a lock.
     AppSystems* gSystems = nullptr;
-    std::mutex gOceanMutex;
 }
 
 AppSystems::AppSystems() : renderer(std::make_unique<Renderer>()) {}
@@ -50,23 +48,17 @@ LevelManager& GetLevelManager() {
 
 OceanSimulation* GetOceanSimulation()
 {
-    auto& systems = Get();
-    return systems.oceanSimulation.get();
+    return Get().scene.GetOceanSimulation();
 }
 
 OceanSimulation* CreateOceanSimulation(const std::wstring& configPath)
 {
-    auto& systems = Get();
-    std::lock_guard<std::mutex> lock(gOceanMutex);
-    systems.oceanSimulation = std::make_unique<OceanSimulation>(configPath);
-    return systems.oceanSimulation.get();
+    return Get().scene.CreateOceanSimulation(configPath);
 }
 
 void DestroyOceanSimulation()
 {
-    auto& systems = Get();
-    std::lock_guard<std::mutex> lock(gOceanMutex);
-    systems.oceanSimulation.reset();
+    Get().scene.DestroyOceanSimulation();
 }
 
 } // namespace Systems

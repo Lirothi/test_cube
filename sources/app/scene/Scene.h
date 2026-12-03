@@ -12,6 +12,7 @@
 class Renderer;
 class RenderScene; // R6.4a: the render half (rendering/scene/RenderScene.h), behind a pointer since R23
 class Camera;
+class OceanSimulation; // R24: the scene's (ocean/OceanSimulation.h)
 class GpuScene;
 class SdsmShadows;
 class VirtualShadowMap;
@@ -91,6 +92,13 @@ public:
     }
     void CloseSessionJournal();
 
+    // R24: the level's ocean simulation -- the level's "ocean" object makes it (SceneObjectRegistry), a level without
+    // one and an unload drop it, Sync hands it to the render half; the app and the editor reach it through
+    // Systems::GetOceanSimulation, which answers from here. It was AppSystems' (app/Systems.h), and the world reached up.
+    OceanSimulation* GetOceanSimulation() const { return oceanSimulation_.get(); }
+    OceanSimulation* CreateOceanSimulation(const std::wstring& configPath);
+    void DestroyOceanSimulation();
+
 private:
     void StaticSetChanged() override; // R6.4b: World::BumpStaticSetVersion -> RenderScene::ApplyStaticSet
     void SyncObjectsForRender(SceneObjectSyncReason reason);
@@ -102,6 +110,7 @@ private:
     std::vector<const RenderableObjectBase*> sessionSpawned_;
     std::vector<const RenderableObjectBase*> sessionRollBack_;
     bool sessionJournalOpen_ = false;
+    std::unique_ptr<OceanSimulation> oceanSimulation_; // R24: was AppSystems::oceanSimulation
 
     // R6.4a: the render half -- what Sync hands it and what it keeps to draw (RenderScene.h). Declared after the world's
     // containers it holds references to (World, the base, is made first and goes last).

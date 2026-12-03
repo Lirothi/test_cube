@@ -48,7 +48,6 @@
 #include "rendering/lighting/Skybox.h"
 #include "rendering/lighting/SpotLight.h"
 #include "rendering/core/UploadBatch.h"
-#include "app/Systems.h"
 #include "rendering/core/Renderer.h" // R23.3: Systems.h no longer brings it
 #include "ocean/OceanRenderConfigJson.h"
 #include "ocean/OceanSimulation.h"
@@ -564,7 +563,7 @@ void JsonLevel::LoadFromSource_(const LevelLoadContext& ctx)
         // Older levels without this block keep the preset/default values unchanged.
         if (oceanJson.is_object() && oceanJson.contains("render") && oceanJson["render"].is_object())
         {
-            if (OceanSimulation* ocean = Systems::GetOceanSimulation())
+            if (OceanSimulation* ocean = scene.GetOceanSimulation())
             {
                 OceanRenderConfig render = ocean->GetRenderConfig();
                 OceanRenderConfigJson::ApplyOverrides(oceanJson["render"], render);
@@ -577,7 +576,7 @@ void JsonLevel::LoadFromSource_(const LevelLoadContext& ctx)
         if (oceanJson.is_object() &&
             (oceanJson.contains("windForce") || oceanJson.contains("windDirectionDeg") || oceanJson.contains("swellDirectionDeg")))
         {
-            if (OceanSimulation* ocean = Systems::GetOceanSimulation())
+            if (OceanSimulation* ocean = scene.GetOceanSimulation())
             {
                 const float windDir = oceanJson.value("windDirectionDeg", ocean->GetLocalWindDirectionDegrees());
                 const float swellDir = oceanJson.value("swellDirectionDeg", ocean->GetSwellDirectionDegrees());
@@ -593,7 +592,7 @@ void JsonLevel::LoadFromSource_(const LevelLoadContext& ctx)
         // re-push under a GPU idle in W6.
         if (scene.GetWindState().active)
         {
-            if (OceanSimulation* ocean = Systems::GetOceanSimulation())
+            if (OceanSimulation* ocean = scene.GetOceanSimulation())
             {
                 const vfx::WindState& wind = scene.GetWindState();
                 ocean->SetSceneVariables(&renderer, wind.directionDeg,
@@ -605,7 +604,7 @@ void JsonLevel::LoadFromSource_(const LevelLoadContext& ctx)
         // be forced into a sea state the level does not author.
         if (ocean::g_windForceOverride >= 0.0f)
         {
-            if (OceanSimulation* ocean = Systems::GetOceanSimulation())
+            if (OceanSimulation* ocean = scene.GetOceanSimulation())
             {
                 ocean->SetSceneVariables(&renderer, ocean->GetLocalWindDirectionDegrees(),
                     ocean->GetSwellDirectionDegrees(), ocean::g_windForceOverride);
@@ -614,7 +613,7 @@ void JsonLevel::LoadFromSource_(const LevelLoadContext& ctx)
     }
     else
     {
-        Systems::DestroyOceanSimulation();
+        scene.DestroyOceanSimulation();
     }
 
     //AddAnonymousObjects(scene, objectRegistry.Create("debugGrid", creationCtx, json::object()));
@@ -657,5 +656,5 @@ void JsonLevel::LoadFromSource_(const LevelLoadContext& ctx)
 void JsonLevel::Unload(const LevelLoadContext& ctx)
 {
     Level::Unload(ctx);
-    Systems::DestroyOceanSimulation();
+    ctx.scene.DestroyOceanSimulation();
 }

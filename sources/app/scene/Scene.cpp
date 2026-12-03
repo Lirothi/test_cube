@@ -4,6 +4,7 @@
 #include "vfx/ParticleTypes.h" // the spray's runtime ceilings (vfx::g_sprayRateMax / g_sprayMistMax)
 
 #include <memory>
+#include <mutex> // R24: the ocean simulation's lock (it was Systems.cpp's)
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -14,7 +15,6 @@
 #include <utility>
 
 #include "rendering/view/Camera.h"
-#include "app/Systems.h"
 #include "core/Helpers.h"
 #include "rendering/core/Renderer.h"
 #include "rendering/core/RenderConstants.h" // g_cleanCapture
@@ -274,7 +274,7 @@ void Scene::Sync(Renderer* renderer)
     CPU_SCOPE(ProfilerScopes::kSceneSync);
     threading::ClearRenderParked(); // the render half runs again after this
     render_->syncedThisFrame_ = true;
-    render_->oceanSimulation_ = Systems::GetOceanSimulation(); // R6.4a: PrepareViews' (it read Systems there)
+    render_->oceanSimulation_ = oceanSimulation_.get(); // R6.4a: PrepareViews' (it read Systems there; R24: the scene's)
     knob::Exchange(); // G5: the knobs the game half set (and the ones the render half consumed) cross here
     if (renderer) { renderer->FlushHandOverSubmits(); } // G7: the game's GPU work (thumbnails, previews) to the queue
 
@@ -568,4 +568,23 @@ void Scene::CloseSessionJournal()
     sessionJournalOpen_ = false;
     sessionRollBack_.insert(sessionRollBack_.end(), sessionSpawned_.begin(), sessionSpawned_.end());
     sessionSpawned_.clear();
+}
+
+// R24: the ocean simulation, Systems' three calls as they were (AppSystems held it); their mutex goes with them.
+namespace
+{
+    std::mutex gOceanMutex;
+}
+
+OceanSimulation* Scene::CreateOceanSimulation(const std::wstring& configPath)
+{
+    std::lock_guard<std::mutex> lock(gOceanMutex);
+    oceanSimulation_ = std::make_unique<OceanSimulation>(configPath);
+    return oceanSimulation_.get();
+}
+
+void Scene::DestroyOceanSimulation()
+{
+    std::lock_guard<std::mutex> lock(gOceanMutex);
+    oceanSimulation_.reset();
 }

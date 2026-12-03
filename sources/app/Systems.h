@@ -19,7 +19,6 @@ struct AppSystems {
     Scene scene;
     InputManager input;
     LevelManager levelManager;
-    std::unique_ptr<OceanSimulation> oceanSimulation;
 };
 
 // Explicit lifecycle control to avoid implicit global mutation.
@@ -31,6 +30,7 @@ Renderer& GetRenderer();
 Scene& GetScene();
 InputManager& GetInput();
 LevelManager& GetLevelManager();
+// R24: the ocean simulation is the scene's (Scene::GetOceanSimulation & co); these answer from the app's scene.
 OceanSimulation* GetOceanSimulation();
 OceanSimulation* CreateOceanSimulation(const std::wstring& configPath);
 void DestroyOceanSimulation();

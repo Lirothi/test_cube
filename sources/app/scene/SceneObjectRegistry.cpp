@@ -9,7 +9,6 @@
 
 #include <DirectXMath.h>
 
-#include "app/Systems.h"
 #include "app/scene/Scene.h"
 #include "app/scene/SceneObjectFactory.h"
 #include "core/JsonField.h" // R9.6b: Value / As -- strict only under the level loader's scope
@@ -203,12 +202,12 @@ SceneObjectRegistry::ObjectList CreateOcean(SceneObjectRegistry::CreationContext
     {
         if (!ocean.get<bool>())
         {
-            Systems::DestroyOceanSimulation();
+            ctx.scene.DestroyOceanSimulation();
             return objects;
         }
 
         assert(false && "Level ocean requires a preset file path");
-        Systems::DestroyOceanSimulation();
+        ctx.scene.DestroyOceanSimulation();
         return objects;
     }
 
@@ -216,11 +215,11 @@ SceneObjectRegistry::ObjectList CreateOcean(SceneObjectRegistry::CreationContext
     if (presetPath.empty())
     {
         assert(false && "Level ocean requires preset/config path");
-        Systems::DestroyOceanSimulation();
+        ctx.scene.DestroyOceanSimulation();
         return objects;
     }
 
-    OceanSimulation* oceanSimulation = Systems::CreateOceanSimulation(Widen(presetPath));
+    OceanSimulation* oceanSimulation = ctx.scene.CreateOceanSimulation(Widen(presetPath));
     if (oceanSimulation)
     {
         objects.push_back(std::make_unique<OceanRenderable>(&ctx.scene.CameraRef(), ctx.scene.FrameDataAddress(), oceanSimulation));
