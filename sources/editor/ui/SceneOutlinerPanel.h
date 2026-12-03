@@ -69,6 +69,9 @@ public:
     void SetPersistentState(const PersistentState& state);
 
 private:
+    // R25: Draw's parts.
+    class OutlinerTable; // its table's body (SceneOutlinerPanel.cpp)
+    void DrawFilters();  // its search box and filters
     // One filtered row (a document object or an environment entry). Bucketed into
     // the per-group scratch vectors below during Draw.
     struct OutlinerRowRef

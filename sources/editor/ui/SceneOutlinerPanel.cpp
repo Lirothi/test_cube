@@ -369,6 +369,94 @@ void SceneOutlinerPanel::SetPersistentState(const PersistentState& state)
     trackSelection_ = state.trackSelection;
 }
 
+// R25: SceneOutlinerPanel::Draw's table was 692 lines of one function: four lambdas over Draw's locals and the
+// panel's members, and the statements between them. Those locals and members are this class's references UNDER
+// THEIR NAMES, so the lambdas are its methods and the statements four more, each moved verbatim (as R25.b cut the
+// Inspector's ocean). It lives for one draw of the table.
+class SceneOutlinerPanel::OutlinerTable
+{
+public:
+    OutlinerTable(SceneOutlinerPanel& panel, EditorSceneDocument& documentIn, EditorSelection& selectionIn,
+        OutlinerAction& actionIn, const EditorObjectId primarySelectionIn, bool& scrollToPrimaryIn,
+        bool& primaryRowOnScreenIn, const int totalRowsIn, const int visibleRowsIn, const bool bucketsDirtyIn,
+        std::vector<OutlinerRowRef>& badAssetsIn, std::vector<OutlinerRowRef>& meshesIn,
+        std::map<std::string, std::vector<OutlinerRowRef>>& namedGroupsIn, std::vector<OutlinerRowRef>& lightsIn,
+        std::vector<OutlinerRowRef>& camerasIn, std::vector<OutlinerRowRef>& environmentRowsIn,
+        std::vector<OutlinerRowRef>& postProcessRowsIn, std::vector<OutlinerRowRef>& otherIn,
+        std::map<std::string, std::map<int, std::vector<OutlinerRowRef>>>& raceIn)
+        : document(documentIn), selection(selectionIn), action(actionIn), primarySelection(primarySelectionIn),
+        scrollToPrimary(scrollToPrimaryIn), primaryRowOnScreen(primaryRowOnScreenIn), totalRows(totalRowsIn),
+        visibleRows(visibleRowsIn), bucketsDirty(bucketsDirtyIn), badAssets(badAssetsIn), meshes(meshesIn),
+        namedGroups(namedGroupsIn), lights(lightsIn), cameras(camerasIn), environmentRows(environmentRowsIn),
+        postProcessRows(postProcessRowsIn), other(otherIn), race(raceIn), displayedOrder(panel.scratchDisplayedOrder_),
+        badAssetsGroupOpen_(panel.badAssetsGroupOpen_), meshesGroupOpen_(panel.meshesGroupOpen_),
+        lightsGroupOpen_(panel.lightsGroupOpen_), camerasGroupOpen_(panel.camerasGroupOpen_),
+        environmentGroupOpen_(panel.environmentGroupOpen_), postProcessGroupOpen_(panel.postProcessGroupOpen_),
+        otherGroupOpen_(panel.otherGroupOpen_), rangeAnchor_(panel.rangeAnchor_),
+        renamingObject_(panel.renamingObject_), renameBuffer_(panel.renameBuffer_),
+        groupNameBuffer_(panel.groupNameBuffer_), renameFocusRequested_(panel.renameFocusRequested_),
+        namedGroupOpen_(panel.namedGroupOpen_), raceGroupOpen_(panel.raceGroupOpen_), raceNodeOpen_(panel.raceNodeOpen_)
+    {
+    }
+    OutlinerTable(const OutlinerTable&) = delete;
+    OutlinerTable& operator=(const OutlinerTable&) = delete;
+
+    // The table's body, in its order.
+    void SetupAndSort();
+    void BuildDisplayedOrder();
+    void EmptyMessage();
+    void Rows();
+
+private:
+    // Draw's lambdas, under their names.
+    void appendDisplayedRows(const std::vector<OutlinerRowRef>& rows, bool groupOpen);
+    void selectRow(EditorObjectId id);
+    void drawRow(const OutlinerRowRef& row);
+    void drawGroup(const char* id,
+        const char* label,
+        const std::vector<OutlinerRowRef>& rows,
+        bool& groupOpen,
+        const char* tooltip = nullptr);
+
+    // Draw's locals.
+    EditorSceneDocument& document;
+    EditorSelection& selection;
+    OutlinerAction& action;
+    const EditorObjectId primarySelection;
+    bool& scrollToPrimary;
+    bool& primaryRowOnScreen;
+    const int totalRows;
+    const int visibleRows;
+    const bool bucketsDirty;
+    std::vector<OutlinerRowRef>& badAssets;
+    std::vector<OutlinerRowRef>& meshes;
+    std::map<std::string, std::vector<OutlinerRowRef>>& namedGroups;
+    std::vector<OutlinerRowRef>& lights;
+    std::vector<OutlinerRowRef>& cameras;
+    std::vector<OutlinerRowRef>& environmentRows;
+    std::vector<OutlinerRowRef>& postProcessRows;
+    std::vector<OutlinerRowRef>& other;
+    std::map<std::string, std::map<int, std::vector<OutlinerRowRef>>>& race;
+    std::vector<EditorObjectId>& displayedOrder; // the panel's scratchDisplayedOrder_, as Draw bound it
+
+    // The panel's members the table reads and writes.
+    bool& badAssetsGroupOpen_;
+    bool& meshesGroupOpen_;
+    bool& lightsGroupOpen_;
+    bool& camerasGroupOpen_;
+    bool& environmentGroupOpen_;
+    bool& postProcessGroupOpen_;
+    bool& otherGroupOpen_;
+    EditorObjectId& rangeAnchor_;
+    EditorObjectId& renamingObject_;
+    char (&renameBuffer_)[256];
+    char (&groupNameBuffer_)[64];
+    bool& renameFocusRequested_;
+    std::map<std::string, bool>& namedGroupOpen_;
+    bool& raceGroupOpen_;
+    std::map<std::string, bool>& raceNodeOpen_;
+};
+
 OutlinerAction SceneOutlinerPanel::Draw(EditorSceneDocument& document, EditorSelection& selection,
     const std::unordered_map<std::uint64_t, std::vector<std::string>>& assetErrors, bool* open)
 {
@@ -382,41 +470,7 @@ OutlinerAction SceneOutlinerPanel::Draw(EditorSceneDocument& document, EditorSel
         return action;
     }
 
-    if (typeFilterIndex_ < 0 || typeFilterIndex_ >= IM_ARRAYSIZE(kTypeFilters))
-    {
-        typeFilterIndex_ = 0;
-    }
-
-    DrawSearchInputWithClear("##outlinerSearch", "Search name, type, id, or asset...", searchBuffer_,
-        sizeof(searchBuffer_));
-
-    ImGui::Checkbox("Objects", &showObjects_);
-    ImGui::SameLine();
-    ImGui::Checkbox("Environment", &showEnvironment_);
-    ImGui::Checkbox("Track in Outliner", &trackSelection_);
-    if (ImGui::IsItemHovered())
-    {
-        ImGui::SetTooltip("Keep the primary selection visible and centered in the outliner.");
-    }
-    ImGui::TextUnformatted("Type");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-1.0f);
-    if (ImGui::BeginCombo("##outlinerTypeFilter", kTypeFilters[typeFilterIndex_].label))
-    {
-        for (int i = 0; i < IM_ARRAYSIZE(kTypeFilters); ++i)
-        {
-            const bool selected = (typeFilterIndex_ == i);
-            if (ImGui::Selectable(kTypeFilters[i].label, selected))
-            {
-                typeFilterIndex_ = i;
-            }
-            if (selected)
-            {
-                ImGui::SetItemDefaultFocus();
-            }
-        }
-        ImGui::EndCombo();
-    }
+    DrawFilters();
 
     const std::string lowerNeedle = LowerCopy(searchBuffer_);
     const OutlinerTypeFilter typeFilter = kTypeFilters[typeFilterIndex_].filter;
@@ -666,698 +720,14 @@ OutlinerAction SceneOutlinerPanel::Draw(EditorSceneDocument& document, EditorSel
         ImGuiTableFlags_Sortable;
     if (ImGui::BeginTable("##outliner", 4, flags, ImVec2(0.0f, -footerHeight)))
     {
-        ImGui::TableSetupColumn("Name",
-            ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_DefaultSort,
-            0.0f,
-            OutlinerColumn_Name);
-        ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 110.0f, OutlinerColumn_Type);
-        ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed, 48.0f, OutlinerColumn_Id);
-        ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthFixed, 28.0f, OutlinerColumn_Enabled);
-        ImGui::TableSetupScrollFreeze(0, 1);
-        ImGui::TableHeadersRow();
-
-        // Re-sort only when the buckets were rebuilt this frame or the user changed
-        // the sort column/direction (ImGui flags that via SpecsDirty). Otherwise the
-        // member buckets keep their prior sorted order.
-        ImGuiTableSortSpecs* sortSpecs = ImGui::TableGetSortSpecs();
-        if (bucketsDirty || (sortSpecs && sortSpecs->SpecsDirty))
-        {
-            SortRows(badAssets, sortSpecs);
-            SortRows(meshes, sortSpecs);
-            for (auto& entry : namedGroups)
-            {
-                SortRows(entry.second, sortSpecs);
-            }
-            SortRows(lights, sortSpecs);
-            SortRows(cameras, sortSpecs);
-            SortRows(environmentRows, sortSpecs);
-            SortRows(postProcessRows, sortSpecs);
-            SortRows(other, sortSpecs);
-            if (sortSpecs)
-            {
-                sortSpecs->SpecsDirty = false;
-            }
-        }
-
-        std::vector<EditorObjectId>& displayedOrder = scratchDisplayedOrder_;
-        displayedOrder.clear();
-        displayedOrder.reserve(static_cast<std::size_t>(visibleRows));
-        const auto appendDisplayedRows = [&](const std::vector<OutlinerRowRef>& rows, bool groupOpen)
-        {
-            if (!groupOpen)
-            {
-                return;
-            }
-            for (const OutlinerRowRef& row : rows)
-            {
-                if (row.object)
-                {
-                    displayedOrder.push_back(row.object->id);
-                }
-            }
-        };
-        appendDisplayedRows(badAssets, badAssetsGroupOpen_);
-        // In the SAME order they are drawn below, because this list is what the up/down
-        // keys walk: a keyboard order that disagrees with the screen order is a cursor that
-        // jumps.
-        if (raceGroupOpen_)
-        {
-            for (const auto& course : race)
-            {
-                if (!raceNodeOpen_[course.first]) { continue; }
-                for (const auto& gate : course.second)
-                {
-                    appendDisplayedRows(gate.second, raceNodeOpen_[course.first + "#" + std::to_string(gate.first)]);
-                }
-            }
-        }
-        for (const auto& entry : namedGroups)
-        {
-            appendDisplayedRows(entry.second, namedGroupOpen_[entry.first]);
-        }
-        appendDisplayedRows(meshes, meshesGroupOpen_);
-        appendDisplayedRows(lights, lightsGroupOpen_);
-        appendDisplayedRows(cameras, camerasGroupOpen_);
-        appendDisplayedRows(environmentRows, environmentGroupOpen_);
-        appendDisplayedRows(postProcessRows, postProcessGroupOpen_);
-        appendDisplayedRows(other, otherGroupOpen_);
-
-        const auto selectRow = [&](EditorObjectId id)
-        {
-            const ImGuiIO& io = ImGui::GetIO();
-            if (io.KeyShift)
-            {
-                EditorObjectId anchor = rangeAnchor_.value != 0 ? rangeAnchor_ : selection.Primary();
-                const auto anchorIt = std::find_if(displayedOrder.begin(), displayedOrder.end(),
-                    [anchor](EditorObjectId item) { return item.value == anchor.value; });
-                const auto clickedIt = std::find_if(displayedOrder.begin(), displayedOrder.end(),
-                    [id](EditorObjectId item) { return item.value == id.value; });
-                if (anchorIt != displayedOrder.end() && clickedIt != displayedOrder.end())
-                {
-                    auto first = anchorIt < clickedIt ? anchorIt : clickedIt;
-                    auto last = anchorIt < clickedIt ? clickedIt : anchorIt;
-                    std::vector<EditorObjectId> range(first, last + 1);
-                    selection.SetOrdered(std::move(range), id);
-                    return;
-                }
-            }
-
-            rangeAnchor_ = id;
-            if (io.KeyCtrl)
-            {
-                selection.Toggle(id);
-            }
-            else
-            {
-                selection.Replace(id);
-            }
-        };
-
-        if (visibleRows == 0)
-        {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::TextDisabled(totalRows == 0 ? "No rows in document." : "No rows match current filters.");
-            ImGui::TableNextColumn();
-            ImGui::TableNextColumn();
-            ImGui::TableNextColumn();
-        }
-
-        const auto drawRow = [&](const OutlinerRowRef& row)
-        {
-            EditorObject* obj = row.object;
-            if (!obj)
-            {
-                return;
-            }
-
-            // Lock data rows to one exact height. Table cell padding otherwise gets added on top
-            // of framed controls (the checkbox), while text-only rows only honor the minimum.
-            // That made Ocean taller than Skybox/Wind and invalidated the clipper's uniform-height
-            // assumption. Capture zero Y padding for this row and position each item explicitly.
-            const ImGuiStyle& style = ImGui::GetStyle();
-            const float rowHeight = ImGui::GetFrameHeight() + style.CellPadding.y * 2.0f;
-            ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(style.CellPadding.x, 0.0f));
-            ImGui::TableNextRow(ImGuiTableRowFlags_None, rowHeight);
-            ImGui::PopStyleVar();
-            PushEditorObjectId(obj->id);
-
-            ImGui::TableNextColumn();
-            const bool isSelected = selection.Contains(obj->id);
-            const bool renaming =
-                !row.environment && renamingObject_.value == obj->id.value;
-            if (renaming)
-            {
-                ImGui::SetCursorPosY(ImGui::GetCursorPosY() + style.CellPadding.y);
-                if (renameFocusRequested_)
-                {
-                    ImGui::SetKeyboardFocusHere();
-                    renameFocusRequested_ = false;
-                }
-
-                ImGui::SetNextItemWidth(-1.0f);
-                const bool submitted = ImGui::InputText(
-                    "##rename",
-                    renameBuffer_,
-                    sizeof(renameBuffer_),
-                    ImGuiInputTextFlags_EnterReturnsTrue |
-                        ImGuiInputTextFlags_AutoSelectAll);
-                const bool cancelRename = ImGui::IsKeyPressed(ImGuiKey_Escape);
-                const bool finishRename = submitted || ImGui::IsItemDeactivated();
-                if (cancelRename)
-                {
-                    renamingObject_ = EditorObjectId{};
-                }
-                else if (finishRename)
-                {
-                    if (std::string(renameBuffer_) != obj->name)
-                    {
-                        action.type = OutlinerAction::Type::RenameObject;
-                        action.target = obj->id;
-                        action.nameValue = renameBuffer_;
-                    }
-                    renamingObject_ = EditorObjectId{};
-                }
-            }
-            else
-            {
-                // AllowOverlap so the "On" checkbox in a later column stays
-                // clickable instead of being covered by this row-spanning item.
-                ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f));
-                if (ImGui::Selectable(obj->name.c_str(), isSelected,
-                        ImGuiSelectableFlags_SpanAllColumns |
-                            ImGuiSelectableFlags_AllowOverlap |
-                            ImGuiSelectableFlags_NoPadWithHalfSpacing,
-                        ImVec2(0.0f, rowHeight)))
-                {
-                    selectRow(obj->id);
-                }
-                ImGui::PopStyleVar();
-                if (obj->id.value == primarySelection.value)
-                {
-                    // The clipper is told to draw this row even when it is far off screen (see
-                    // IncludeItemByIndex), so "drawn" does not mean "visible" -- ask ImGui whether
-                    // the item actually intersects the clip rect.
-                    primaryRowOnScreen = ImGui::IsItemVisible();
-                }
-
-                if (ImGui::BeginPopupContextItem())
-                {
-                    if (!selection.Contains(obj->id))
-                    {
-                        selection.Replace(obj->id);
-                        rangeAnchor_ = obj->id;
-                    }
-
-                    bool hasAction = false;
-                    if (!row.environment)
-                    {
-                        if (ImGui::MenuItem("Rename"))
-                        {
-                            std::snprintf(renameBuffer_, sizeof(renameBuffer_), "%s", obj->name.c_str());
-                            renamingObject_ = obj->id;
-                            renameFocusRequested_ = true;
-                        }
-                        hasAction = true;
-                    }
-                    if (SupportsDuplicate(*obj, row.environment))
-                    {
-                        if (ImGui::MenuItem("Duplicate"))
-                        {
-                            action.type = OutlinerAction::Type::DuplicateObject;
-                            action.target = obj->id;
-                        }
-                        hasAction = true;
-                    }
-                    if (SupportsFrameSelection(*obj, row.environment))
-                    {
-                        if (ImGui::MenuItem("Frame Selected"))
-                        {
-                            action.type = OutlinerAction::Type::FrameSelection;
-                            action.target = obj->id;
-                        }
-                        hasAction = true;
-                    }
-                    // Grouping acts on the SELECTION, not on the row that was right-clicked,
-                    // because "put these in a folder" is a thing said about several objects.
-                    // The row still matters: right-clicking outside the selection selects it
-                    // first, the way every other entry here behaves.
-                    if (!row.environment && IsMeshType(obj->type))
-                    {
-                        if (ImGui::BeginMenu("Group"))
-                        {
-                            // Existing groups first: joining one is commoner than inventing
-                            // one, and typing a name that differs by a character makes a
-                            // second folder that looks like a typo because it is.
-                            for (const auto& entry : namedGroups)
-                            {
-                                if (ImGui::MenuItem(entry.first.c_str()))
-                                {
-                                    action.type = OutlinerAction::Type::GroupSelection;
-                                    action.target = obj->id;
-                                    action.nameValue = entry.first;
-                                }
-                            }
-                            if (!namedGroups.empty())
-                            {
-                                ImGui::Separator();
-                            }
-                            ImGui::SetNextItemWidth(160.0f);
-                            const bool entered = ImGui::InputTextWithHint("##newGroup",
-                                "new group name", groupNameBuffer_, sizeof(groupNameBuffer_),
-                                ImGuiInputTextFlags_EnterReturnsTrue);
-                            if (entered && groupNameBuffer_[0] != '\0')
-                            {
-                                action.type = OutlinerAction::Type::GroupSelection;
-                                action.target = obj->id;
-                                action.nameValue = groupNameBuffer_;
-                                groupNameBuffer_[0] = '\0';
-                                ImGui::CloseCurrentPopup();
-                            }
-                            ImGui::Separator();
-                            // An EMPTY name is how you leave a group, said in one place
-                            // rather than as a second verb somewhere else.
-                            if (ImGui::MenuItem("Remove from group"))
-                            {
-                                action.type = OutlinerAction::Type::GroupSelection;
-                                action.target = obj->id;
-                                action.nameValue.clear();
-                            }
-                            ImGui::EndMenu();
-                        }
-                        hasAction = true;
-                    }
-
-                    const bool supportsEnable =
-                        row.environment ? SupportsEnvironmentEnable(*obj) : true;
-                    if (supportsEnable || !row.environment)
-                    {
-                        if (hasAction)
-                        {
-                            ImGui::Separator();
-                        }
-                        const bool enabled = RowEnabledValue(*obj, row.environment);
-                        if (ImGui::MenuItem(enabled ? "Disable" : "Enable"))
-                        {
-                            action.type = row.environment ?
-                                OutlinerAction::Type::SetEnvEnabled :
-                                OutlinerAction::Type::SetEnabled;
-                            action.target = obj->id;
-                            action.enabledValue = !enabled;
-                        }
-                        hasAction = true;
-                    }
-
-                    if (!row.environment || SupportsDuplicate(*obj, true))
-                    {
-                        if (ImGui::MenuItem("Delete"))
-                        {
-                            action.type = OutlinerAction::Type::DeleteObject;
-                            action.target = obj->id;
-                        }
-                        hasAction = true;
-                    }
-
-                    if (!hasAction)
-                    {
-                        ImGui::TextDisabled("No available actions.");
-                    }
-                    ImGui::EndPopup();
-                }
-            }
-
-            ImGui::TableNextColumn();
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() +
-                (rowHeight - ImGui::GetTextLineHeight()) * 0.5f);
-            ImGui::TextUnformatted(obj->type.c_str());
-
-            ImGui::TableNextColumn();
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() +
-                (rowHeight - ImGui::GetTextLineHeight()) * 0.5f);
-            ImGui::Text("%llu", static_cast<unsigned long long>(obj->id.value));
-
-            ImGui::TableNextColumn();
-            ImGui::SetCursorPosY(ImGui::GetCursorPosY() + style.CellPadding.y);
-            if (row.environment)
-            {
-                if (SupportsEnvironmentEnable(*obj))
-                {
-                    bool enabled = jsonfield::Value(obj->properties, "enabled", true);
-                    if (ImGui::Checkbox("##enabled", &enabled))
-                    {
-                        if (action.type == OutlinerAction::Type::None)
-                        {
-                            action.type = OutlinerAction::Type::SetEnvEnabled;
-                            action.target = obj->id;
-                            action.enabledValue = enabled;
-                        }
-                    }
-                }
-            }
-            else
-            {
-                bool enabled = obj->enabled;
-                if (ImGui::Checkbox("##enabled", &enabled))
-                {
-                    if (action.type == OutlinerAction::Type::None)
-                    {
-                        action.type = OutlinerAction::Type::SetEnabled;
-                        action.target = obj->id;
-                        action.enabledValue = enabled;
-                    }
-                }
-            }
-
-            if (scrollToPrimary && obj->id.value == primarySelection.value)
-            {
-                if (!primaryRowOnScreen)
-                {
-                    ImGui::SetScrollHereY(0.5f);
-                }
-                scrollToPrimary = false;
-            }
-
-            ImGui::PopID();
-        };
-
-        const auto drawGroup = [&](const char* id,
-            const char* label,
-            const std::vector<OutlinerRowRef>& rows,
-            bool& groupOpen,
-            const char* tooltip = nullptr)
-        {
-            if (rows.empty())
-            {
-                return;
-            }
-
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::SetNextItemOpen(groupOpen, ImGuiCond_Always);
-            // AllowOverlap so the category's "On" box below stays clickable over this row-spanning node.
-            const ImGuiTreeNodeFlags groupFlags =
-                ImGuiTreeNodeFlags_SpanAllColumns |
-                ImGuiTreeNodeFlags_LabelSpanAllColumns |
-                ImGuiTreeNodeFlags_FramePadding |
-                ImGuiTreeNodeFlags_NoTreePushOnOpen |
-                ImGuiTreeNodeFlags_AllowOverlap;
-
-            // TRUNCATED TO THE NAME COLUMN, with the full text on hover. The label is
-            // allowed to span the row, which is right for a heading, but a name long
-            // enough to reach the ID column stops reading as one -- it reads as text that
-            // escaped its cell. Measured rather than cut at a fixed character count,
-            // because the column is resizable and the font is not monospaced.
-            char shown[128];
-            std::snprintf(shown, sizeof(shown), "%s (%zu)", label, rows.size());
-            const float room = ImGui::GetContentRegionAvail().x -
-                ImGui::GetTreeNodeToLabelSpacing();
-            if (ImGui::CalcTextSize(shown).x > room && room > 0.0f)
-            {
-                std::string fitted(shown);
-                while (!fitted.empty() &&
-                    ImGui::CalcTextSize((fitted + "...").c_str()).x > room)
-                {
-                    fitted.pop_back();
-                }
-                std::snprintf(shown, sizeof(shown), "%s...", fitted.c_str());
-            }
-            const bool openNow = ImGui::TreeNodeEx(id, groupFlags, "%s", shown);
-            if (ImGui::IsItemHovered())
-            {
-                ImGui::BeginTooltip();
-                ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
-                // THE FULL NAME FIRST, ALWAYS -- which is what the label above promises by
-                // cutting itself to the column, and what this code stopped doing the moment
-                // a group was given an explanation: the name was dropped for it. Three
-                // folders whose names were all elided to "Rock..." then showed one identical
-                // sentence, so the hover said nothing about which one was under the pointer.
-                ImGui::Text("%s -- %zu rows", label, rows.size());
-                if (tooltip != nullptr)
-                {
-                    ImGui::Separator();
-                    ImGui::TextUnformatted(tooltip);
-                }
-                ImGui::PopTextWrapPos();
-                ImGui::EndTooltip();
-            }
-            if (ImGui::IsItemToggledOpen())
-            {
-                groupOpen = openNow;
-            }
-
-            // THE CATEGORY'S OWN "On" (owner, 2026-10-22: "над категорией можно было делать enable/disable"):
-            // checked when every row is on, empty when every row is off, the mixed mark otherwise, and one click
-            // sets them all -- a mix turns everything on -- through the rows' own setEnabled, as one undo entry.
-            // It acts on the rows the category shows, so a search narrows it with the list. Only where EVERY row
-            // can be switched: a box over Environment that moved only the ocean would say the sky was off.
-            bool anyOn = false;
-            bool anyOff = false;
-            bool allSwitchable = true;
-            for (const OutlinerRowRef& row : rows)
-            {
-                if (!row.object) { continue; }
-                if (row.environment && !SupportsEnvironmentEnable(*row.object))
-                {
-                    allSwitchable = false;
-                    break;
-                }
-                if (RowEnabledValue(*row.object, row.environment)) { anyOn = true; } else { anyOff = true; }
-            }
-            if (allSwitchable && (anyOn || anyOff))
-            {
-                ImGui::TableSetColumnIndex(OutlinerColumn_Enabled - 1); // the ids count from Name = 1
-                ImGui::PushID(id);
-                bool allOn = anyOn && !anyOff;
-                ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, anyOn && anyOff);
-                const bool clicked = ImGui::Checkbox("##groupEnabled", &allOn);
-                ImGui::PopItemFlag();
-                if (ImGui::IsItemHovered())
-                {
-                    ImGui::SetTooltip("%s all %zu rows of %s (one undo step)", allOn ? "Disable" : "Enable",
-                        rows.size(), label);
-                }
-                if (clicked && action.type == OutlinerAction::Type::None)
-                {
-                    action.type = OutlinerAction::Type::SetGroupEnabled;
-                    action.enabledValue = allOn;
-                    action.targets.clear();
-                    action.targets.reserve(rows.size());
-                    for (const OutlinerRowRef& row : rows)
-                    {
-                        if (row.object) { action.targets.push_back(row.object->id); }
-                    }
-                }
-                ImGui::PopID();
-            }
-            if (!openNow)
-            {
-                return;
-            }
-
-            // Only emit the rows actually scrolled into view. Group headers stay
-            // unclipped (there are at most five), and each open group clips its
-            // own uniform-height data rows independently.
-            ImGuiListClipper clipper;
-            clipper.Begin(static_cast<int>(rows.size()));
-            // An in-progress rename must keep being submitted even if it scrolls
-            // out of view, or its text field loses focus and the edit is dropped.
-            if (renamingObject_.value != 0)
-            {
-                for (std::size_t i = 0; i < rows.size(); ++i)
-                {
-                    const OutlinerRowRef& row = rows[i];
-                    if (row.object && !row.environment &&
-                        row.object->id.value == renamingObject_.value)
-                    {
-                        clipper.IncludeItemByIndex(static_cast<int>(i));
-                        break;
-                    }
-                }
-            }
-            if (scrollToPrimary)
-            {
-                for (std::size_t i = 0; i < rows.size(); ++i)
-                {
-                    const OutlinerRowRef& row = rows[i];
-                    if (row.object && row.object->id.value == primarySelection.value)
-                    {
-                        clipper.IncludeItemByIndex(static_cast<int>(i));
-                        break;
-                    }
-                }
-            }
-            while (clipper.Step())
-            {
-                for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
-                {
-                    drawRow(rows[static_cast<std::size_t>(i)]);
-                }
-            }
-        };
-
-        drawGroup("##badAssetsGroup", "Bad Assets", badAssets, badAssetsGroupOpen_);
-
-        // RACE TRACKS (owner, 2026-11-13: "make the tracks entities in the editor"): every course, its gates in the order
-        // they are run, each gate's two marks. Clicking a course selects all its marks, a gate its two -- the Inspector then
-        // shows the course's or the gate's own section and the viewport gizmo moves the gate as one (EditorRaceTracks.h).
-        if (!race.empty())
-        {
-            ImGui::TableNextRow();
-            ImGui::TableNextColumn();
-            ImGui::SetNextItemOpen(raceGroupOpen_, ImGuiCond_Always);
-            const ImGuiTreeNodeFlags headerFlags = ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_LabelSpanAllColumns |
-                ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_NoTreePushOnOpen;
-            const bool raceOpen = ImGui::TreeNodeEx("##raceTracksGroup", headerFlags, "Race Tracks (%zu)", race.size());
-            if (ImGui::IsItemHovered())
-            {
-                ImGui::SetTooltip("The level's race courses: their marks are the meshes with a race gate number.\n"
-                                  "Click a course to select every mark of it, a gate to select its two marks: the Inspector\n"
-                                  "shows the course or the gate, and the gizmo moves, turns (Rotate) and widens (Scale) a gate.");
-            }
-            if (ImGui::IsItemToggledOpen()) { raceGroupOpen_ = raceOpen; }
-            if (raceOpen)
-            {
-                const ImGuiTreeNodeFlags nodeFlags = ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_OpenOnArrow |
-                    ImGuiTreeNodeFlags_OpenOnDoubleClick;
-                const std::vector<editorrace::Track> courses = editorrace::Collect(document);
-                const auto selectionIs = [&](const std::vector<EditorObjectId>& ids)
-                {
-                    if (ids.empty() || ids.size() != selection.Size()) { return false; }
-                    for (const EditorObjectId id : ids)
-                    {
-                        if (!selection.Contains(id)) { return false; }
-                    }
-                    return true;
-                };
-                const auto selectIds = [&](const std::vector<EditorObjectId>& ids)
-                {
-                    if (ids.empty()) { return; }
-                    if (ImGui::GetIO().KeyCtrl)
-                    {
-                        for (const EditorObjectId id : ids) { selection.Add(id); }
-                    }
-                    else
-                    {
-                        selection.SetOrdered(ids, ids.front());
-                    }
-                    rangeAnchor_ = ids.front();
-                };
-                for (const auto& course : race)
-                {
-                    const std::string& courseName = course.first;
-                    std::vector<EditorObjectId> courseMarks;
-                    float courseLength = 0.0f;
-                    std::size_t courseGates = 0;
-                    for (const editorrace::Track& track : courses)
-                    {
-                        if (track.name != courseName) { continue; }
-                        courseMarks = editorrace::TrackMarks(track);
-                        courseLength = editorrace::TrackLength(document, track);
-                        courseGates = track.gates.size();
-                    }
-                    bool& courseOpen = raceNodeOpen_[courseName];
-                    ImGui::TableNextRow();
-                    ImGui::TableNextColumn();
-                    ImGui::PushID(("race:" + courseName).c_str());
-                    ImGui::SetNextItemOpen(courseOpen, ImGuiCond_Always);
-                    const std::string display = game::TrackDisplayName(courseName);
-                    const bool courseNodeOpen = ImGui::TreeNodeEx("##course",
-                        nodeFlags | (selectionIs(courseMarks) ? ImGuiTreeNodeFlags_Selected : 0), "%s", display.c_str());
-                    if (ImGui::IsItemToggledOpen()) { courseOpen = courseNodeOpen; }
-                    else if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) { selectIds(courseMarks); }
-                    if (ImGui::IsItemHovered())
-                    {
-                        ImGui::SetTooltip("Course '%s': %zu gates, %.0f m through their middles.\nClick: select all its marks.",
-                            display.c_str(), courseGates, courseLength);
-                    }
-                    ImGui::TableNextColumn();
-                    ImGui::TextDisabled("%zu gates", courseGates);
-                    if (courseNodeOpen)
-                    {
-                        for (const auto& gate : course.second)
-                        {
-                            std::vector<EditorObjectId> gateMarks;
-                            for (const editorrace::Track& track : courses)
-                            {
-                                if (track.name != courseName) { continue; }
-                                for (const editorrace::Gate& g : track.gates)
-                                {
-                                    if (g.number == gate.first) { gateMarks = g.marks; }
-                                }
-                            }
-                            bool& gateOpen = raceNodeOpen_[courseName + "#" + std::to_string(gate.first)];
-                            ImGui::TableNextRow();
-                            ImGui::TableNextColumn();
-                            ImGui::PushID(gate.first);
-                            ImGui::SetNextItemOpen(gateOpen, ImGuiCond_Always);
-                            const bool odd = gateMarks.size() != 2;
-                            if (odd) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.55f, 0.3f, 1.0f)); }
-                            const bool gateNodeOpen = ImGui::TreeNodeEx("##gate",
-                                nodeFlags | (selectionIs(gateMarks) ? ImGuiTreeNodeFlags_Selected : 0),
-                                gate.first == 1 ? "Gate %d (start)" : "Gate %d", gate.first);
-                            if (odd) { ImGui::PopStyleColor(); }
-                            if (ImGui::IsItemToggledOpen()) { gateOpen = gateNodeOpen; }
-                            else if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) { selectIds(gateMarks); }
-                            if (ImGui::IsItemHovered())
-                            {
-                                ImGui::SetTooltip(odd ? "Gate %d has %zu marks: a gate is two, so the race leaves it out."
-                                                      : "Gate %d. Click: select its two marks -- the gizmo then moves, turns (Rotate) and widens (Scale) it.",
-                                    gate.first, gateMarks.size());
-                            }
-                            ImGui::TableNextColumn();
-                            const EditorObject* markA = gateMarks.size() == 2 ? document.Find(gateMarks[0]) : nullptr;
-                            const EditorObject* markB = gateMarks.size() == 2 ? document.Find(gateMarks[1]) : nullptr;
-                            if (markA && markB)
-                            {
-                                ImGui::TextDisabled("%.1f m wide", editorrace::FrameOf(markA->transform, markB->transform).width);
-                            }
-                            else
-                            {
-                                ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.3f, 1.0f), "%zu marks", gateMarks.size());
-                            }
-                            if (gateNodeOpen)
-                            {
-                                for (const OutlinerRowRef& row : gate.second) { drawRow(row); }
-                                ImGui::TreePop();
-                            }
-                            ImGui::PopID();
-                        }
-                        ImGui::TreePop();
-                    }
-                    ImGui::PopID();
-                }
-            }
-        }
-
-        // The designer's own groups first: they are the folders somebody made on purpose,
-        // and "Meshes" below them is what is left over.
-        for (auto& entry : namedGroups)
-        {
-            const auto openIt = namedGroupOpen_.find(entry.first);
-            if (openIt == namedGroupOpen_.end())
-            {
-                namedGroupOpen_[entry.first] = true;
-            }
-            drawGroup(entry.first.c_str(), entry.first.c_str(), entry.second,
-                namedGroupOpen_[entry.first],
-                "A group somebody put these in. Its name works as a filter everywhere -- in "
-                "the search box above and in a typed phrase.");
-        }
-        drawGroup("##meshesGroup", "Meshes",
-            meshes, meshesGroupOpen_,
-            namedGroups.empty() ? "Placed geometry."
-                                : "Placed geometry that is not in any group.");
-        drawGroup("##lightsGroup", "Lights", lights, lightsGroupOpen_,
-            "The directional light plus every placed point and spot light.");
-        drawGroup("##camerasGroup", "Cameras", cameras, camerasGroupOpen_);
-        drawGroup("##environmentGroup", "Environment", environmentRows, environmentGroupOpen_,
-            "Things that exist in the world and have a place in it: the sky, the ocean, the wind.");
-        drawGroup("##postProcessGroup", "Post Process", postProcessRows, postProcessGroupOpen_,
-            "Level-wide look settings, applied to the whole frame rather than placed anywhere: "
-            "camera exposure, the display transform, ambient occlusion. One of each per level, "
-            "always in effect. Saved with the level like any other object."); // P6B+
-        drawGroup("##otherGroup", "Other", other, otherGroupOpen_);
-
+        // R25: the table's body is OutlinerTable's (Draw's locals and the panel's members by reference).
+        OutlinerTable table(*this, document, selection, action, primarySelection, scrollToPrimary, primaryRowOnScreen,
+            totalRows, visibleRows, bucketsDirty, badAssets, meshes, namedGroups, lights, cameras, environmentRows,
+            postProcessRows, other, race);
+        table.SetupAndSort();
+        table.BuildDisplayedOrder();
+        table.EmptyMessage();
+        table.Rows();
         ImGui::EndTable();
     }
 
@@ -1374,6 +744,758 @@ OutlinerAction SceneOutlinerPanel::Draw(EditorSceneDocument& document, EditorSel
 
     ImGui::End();
     return action;
+}
+
+// R25: Draw's search box and filters (the panel's members), as they were there.
+void SceneOutlinerPanel::DrawFilters()
+{
+    if (typeFilterIndex_ < 0 || typeFilterIndex_ >= IM_ARRAYSIZE(kTypeFilters))
+    {
+        typeFilterIndex_ = 0;
+    }
+
+    DrawSearchInputWithClear("##outlinerSearch", "Search name, type, id, or asset...", searchBuffer_,
+        sizeof(searchBuffer_));
+
+    ImGui::Checkbox("Objects", &showObjects_);
+    ImGui::SameLine();
+    ImGui::Checkbox("Environment", &showEnvironment_);
+    ImGui::Checkbox("Track in Outliner", &trackSelection_);
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::SetTooltip("Keep the primary selection visible and centered in the outliner.");
+    }
+    ImGui::TextUnformatted("Type");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1.0f);
+    if (ImGui::BeginCombo("##outlinerTypeFilter", kTypeFilters[typeFilterIndex_].label))
+    {
+        for (int i = 0; i < IM_ARRAYSIZE(kTypeFilters); ++i)
+        {
+            const bool selected = (typeFilterIndex_ == i);
+            if (ImGui::Selectable(kTypeFilters[i].label, selected))
+            {
+                typeFilterIndex_ = i;
+            }
+            if (selected)
+            {
+                ImGui::SetItemDefaultFocus();
+            }
+        }
+        ImGui::EndCombo();
+    }
+}
+
+// R25: the table's part: the columns, and the sort when the buckets or the sort spec changed, as it was there.
+void SceneOutlinerPanel::OutlinerTable::SetupAndSort()
+{
+    ImGui::TableSetupColumn("Name",
+        ImGuiTableColumnFlags_WidthStretch | ImGuiTableColumnFlags_DefaultSort,
+        0.0f,
+        OutlinerColumn_Name);
+    ImGui::TableSetupColumn("Type", ImGuiTableColumnFlags_WidthFixed, 110.0f, OutlinerColumn_Type);
+    ImGui::TableSetupColumn("ID", ImGuiTableColumnFlags_WidthFixed, 48.0f, OutlinerColumn_Id);
+    ImGui::TableSetupColumn("On", ImGuiTableColumnFlags_WidthFixed, 28.0f, OutlinerColumn_Enabled);
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableHeadersRow();
+
+    // Re-sort only when the buckets were rebuilt this frame or the user changed
+    // the sort column/direction (ImGui flags that via SpecsDirty). Otherwise the
+    // member buckets keep their prior sorted order.
+    ImGuiTableSortSpecs* sortSpecs = ImGui::TableGetSortSpecs();
+    if (bucketsDirty || (sortSpecs && sortSpecs->SpecsDirty))
+    {
+        SortRows(badAssets, sortSpecs);
+        SortRows(meshes, sortSpecs);
+        for (auto& entry : namedGroups)
+        {
+            SortRows(entry.second, sortSpecs);
+        }
+        SortRows(lights, sortSpecs);
+        SortRows(cameras, sortSpecs);
+        SortRows(environmentRows, sortSpecs);
+        SortRows(postProcessRows, sortSpecs);
+        SortRows(other, sortSpecs);
+        if (sortSpecs)
+        {
+            sortSpecs->SpecsDirty = false;
+        }
+    }
+}
+
+// R25: the table's part: the rows in the order they are drawn: what the up/down keys walk, as it was there.
+void SceneOutlinerPanel::OutlinerTable::BuildDisplayedOrder()
+{
+    displayedOrder.clear();
+    displayedOrder.reserve(static_cast<std::size_t>(visibleRows));
+    appendDisplayedRows(badAssets, badAssetsGroupOpen_);
+    // In the SAME order they are drawn below, because this list is what the up/down
+    // keys walk: a keyboard order that disagrees with the screen order is a cursor that
+    // jumps.
+    if (raceGroupOpen_)
+    {
+        for (const auto& course : race)
+        {
+            if (!raceNodeOpen_[course.first]) { continue; }
+            for (const auto& gate : course.second)
+            {
+                appendDisplayedRows(gate.second, raceNodeOpen_[course.first + "#" + std::to_string(gate.first)]);
+            }
+        }
+    }
+    for (const auto& entry : namedGroups)
+    {
+        appendDisplayedRows(entry.second, namedGroupOpen_[entry.first]);
+    }
+    appendDisplayedRows(meshes, meshesGroupOpen_);
+    appendDisplayedRows(lights, lightsGroupOpen_);
+    appendDisplayedRows(cameras, camerasGroupOpen_);
+    appendDisplayedRows(environmentRows, environmentGroupOpen_);
+    appendDisplayedRows(postProcessRows, postProcessGroupOpen_);
+    appendDisplayedRows(other, otherGroupOpen_);
+}
+
+// R25: the table's part: the line shown when no row matches, as it was there.
+void SceneOutlinerPanel::OutlinerTable::EmptyMessage()
+{
+    if (visibleRows == 0)
+    {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextDisabled(totalRows == 0 ? "No rows in document." : "No rows match current filters.");
+        ImGui::TableNextColumn();
+        ImGui::TableNextColumn();
+        ImGui::TableNextColumn();
+    }
+}
+
+// R25: the table's part: the groups and their rows, the race tracks among them, as it was there.
+void SceneOutlinerPanel::OutlinerTable::Rows()
+{
+    drawGroup("##badAssetsGroup", "Bad Assets", badAssets, badAssetsGroupOpen_);
+
+    // RACE TRACKS (owner, 2026-11-13: "make the tracks entities in the editor"): every course, its gates in the order
+    // they are run, each gate's two marks. Clicking a course selects all its marks, a gate its two -- the Inspector then
+    // shows the course's or the gate's own section and the viewport gizmo moves the gate as one (EditorRaceTracks.h).
+    if (!race.empty())
+    {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::SetNextItemOpen(raceGroupOpen_, ImGuiCond_Always);
+        const ImGuiTreeNodeFlags headerFlags = ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_LabelSpanAllColumns |
+            ImGuiTreeNodeFlags_FramePadding | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+        const bool raceOpen = ImGui::TreeNodeEx("##raceTracksGroup", headerFlags, "Race Tracks (%zu)", race.size());
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("The level's race courses: their marks are the meshes with a race gate number.\n"
+                              "Click a course to select every mark of it, a gate to select its two marks: the Inspector\n"
+                              "shows the course or the gate, and the gizmo moves, turns (Rotate) and widens (Scale) a gate.");
+        }
+        if (ImGui::IsItemToggledOpen()) { raceGroupOpen_ = raceOpen; }
+        if (raceOpen)
+        {
+            const ImGuiTreeNodeFlags nodeFlags = ImGuiTreeNodeFlags_SpanAllColumns | ImGuiTreeNodeFlags_OpenOnArrow |
+                ImGuiTreeNodeFlags_OpenOnDoubleClick;
+            const std::vector<editorrace::Track> courses = editorrace::Collect(document);
+            const auto selectionIs = [&](const std::vector<EditorObjectId>& ids)
+            {
+                if (ids.empty() || ids.size() != selection.Size()) { return false; }
+                for (const EditorObjectId id : ids)
+                {
+                    if (!selection.Contains(id)) { return false; }
+                }
+                return true;
+            };
+            const auto selectIds = [&](const std::vector<EditorObjectId>& ids)
+            {
+                if (ids.empty()) { return; }
+                if (ImGui::GetIO().KeyCtrl)
+                {
+                    for (const EditorObjectId id : ids) { selection.Add(id); }
+                }
+                else
+                {
+                    selection.SetOrdered(ids, ids.front());
+                }
+                rangeAnchor_ = ids.front();
+            };
+            for (const auto& course : race)
+            {
+                const std::string& courseName = course.first;
+                std::vector<EditorObjectId> courseMarks;
+                float courseLength = 0.0f;
+                std::size_t courseGates = 0;
+                for (const editorrace::Track& track : courses)
+                {
+                    if (track.name != courseName) { continue; }
+                    courseMarks = editorrace::TrackMarks(track);
+                    courseLength = editorrace::TrackLength(document, track);
+                    courseGates = track.gates.size();
+                }
+                bool& courseOpen = raceNodeOpen_[courseName];
+                ImGui::TableNextRow();
+                ImGui::TableNextColumn();
+                ImGui::PushID(("race:" + courseName).c_str());
+                ImGui::SetNextItemOpen(courseOpen, ImGuiCond_Always);
+                const std::string display = game::TrackDisplayName(courseName);
+                const bool courseNodeOpen = ImGui::TreeNodeEx("##course",
+                    nodeFlags | (selectionIs(courseMarks) ? ImGuiTreeNodeFlags_Selected : 0), "%s", display.c_str());
+                if (ImGui::IsItemToggledOpen()) { courseOpen = courseNodeOpen; }
+                else if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) { selectIds(courseMarks); }
+                if (ImGui::IsItemHovered())
+                {
+                    ImGui::SetTooltip("Course '%s': %zu gates, %.0f m through their middles.\nClick: select all its marks.",
+                        display.c_str(), courseGates, courseLength);
+                }
+                ImGui::TableNextColumn();
+                ImGui::TextDisabled("%zu gates", courseGates);
+                if (courseNodeOpen)
+                {
+                    for (const auto& gate : course.second)
+                    {
+                        std::vector<EditorObjectId> gateMarks;
+                        for (const editorrace::Track& track : courses)
+                        {
+                            if (track.name != courseName) { continue; }
+                            for (const editorrace::Gate& g : track.gates)
+                            {
+                                if (g.number == gate.first) { gateMarks = g.marks; }
+                            }
+                        }
+                        bool& gateOpen = raceNodeOpen_[courseName + "#" + std::to_string(gate.first)];
+                        ImGui::TableNextRow();
+                        ImGui::TableNextColumn();
+                        ImGui::PushID(gate.first);
+                        ImGui::SetNextItemOpen(gateOpen, ImGuiCond_Always);
+                        const bool odd = gateMarks.size() != 2;
+                        if (odd) { ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.55f, 0.3f, 1.0f)); }
+                        const bool gateNodeOpen = ImGui::TreeNodeEx("##gate",
+                            nodeFlags | (selectionIs(gateMarks) ? ImGuiTreeNodeFlags_Selected : 0),
+                            gate.first == 1 ? "Gate %d (start)" : "Gate %d", gate.first);
+                        if (odd) { ImGui::PopStyleColor(); }
+                        if (ImGui::IsItemToggledOpen()) { gateOpen = gateNodeOpen; }
+                        else if (ImGui::IsItemClicked(ImGuiMouseButton_Left)) { selectIds(gateMarks); }
+                        if (ImGui::IsItemHovered())
+                        {
+                            ImGui::SetTooltip(odd ? "Gate %d has %zu marks: a gate is two, so the race leaves it out."
+                                                  : "Gate %d. Click: select its two marks -- the gizmo then moves, turns (Rotate) and widens (Scale) it.",
+                                gate.first, gateMarks.size());
+                        }
+                        ImGui::TableNextColumn();
+                        const EditorObject* markA = gateMarks.size() == 2 ? document.Find(gateMarks[0]) : nullptr;
+                        const EditorObject* markB = gateMarks.size() == 2 ? document.Find(gateMarks[1]) : nullptr;
+                        if (markA && markB)
+                        {
+                            ImGui::TextDisabled("%.1f m wide", editorrace::FrameOf(markA->transform, markB->transform).width);
+                        }
+                        else
+                        {
+                            ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.3f, 1.0f), "%zu marks", gateMarks.size());
+                        }
+                        if (gateNodeOpen)
+                        {
+                            for (const OutlinerRowRef& row : gate.second) { drawRow(row); }
+                            ImGui::TreePop();
+                        }
+                        ImGui::PopID();
+                    }
+                    ImGui::TreePop();
+                }
+                ImGui::PopID();
+            }
+        }
+    }
+
+    // The designer's own groups first: they are the folders somebody made on purpose,
+    // and "Meshes" below them is what is left over.
+    for (auto& entry : namedGroups)
+    {
+        const auto openIt = namedGroupOpen_.find(entry.first);
+        if (openIt == namedGroupOpen_.end())
+        {
+            namedGroupOpen_[entry.first] = true;
+        }
+        drawGroup(entry.first.c_str(), entry.first.c_str(), entry.second,
+            namedGroupOpen_[entry.first],
+            "A group somebody put these in. Its name works as a filter everywhere -- in "
+            "the search box above and in a typed phrase.");
+    }
+    drawGroup("##meshesGroup", "Meshes",
+        meshes, meshesGroupOpen_,
+        namedGroups.empty() ? "Placed geometry."
+                            : "Placed geometry that is not in any group.");
+    drawGroup("##lightsGroup", "Lights", lights, lightsGroupOpen_,
+        "The directional light plus every placed point and spot light.");
+    drawGroup("##camerasGroup", "Cameras", cameras, camerasGroupOpen_);
+    drawGroup("##environmentGroup", "Environment", environmentRows, environmentGroupOpen_,
+        "Things that exist in the world and have a place in it: the sky, the ocean, the wind.");
+    drawGroup("##postProcessGroup", "Post Process", postProcessRows, postProcessGroupOpen_,
+        "Level-wide look settings, applied to the whole frame rather than placed anywhere: "
+        "camera exposure, the display transform, ambient occlusion. One of each per level, "
+        "always in effect. Saved with the level like any other object."); // P6B+
+    drawGroup("##otherGroup", "Other", other, otherGroupOpen_);
+}
+
+// R25: Draw's lambda `appendDisplayedRows`, as it was there.
+void SceneOutlinerPanel::OutlinerTable::appendDisplayedRows(const std::vector<OutlinerRowRef>& rows, bool groupOpen)
+{
+    if (!groupOpen)
+    {
+        return;
+    }
+    for (const OutlinerRowRef& row : rows)
+    {
+        if (row.object)
+        {
+            displayedOrder.push_back(row.object->id);
+        }
+    }
+}
+
+// R25: Draw's lambda `selectRow`, as it was there.
+void SceneOutlinerPanel::OutlinerTable::selectRow(EditorObjectId id)
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.KeyShift)
+    {
+        EditorObjectId anchor = rangeAnchor_.value != 0 ? rangeAnchor_ : selection.Primary();
+        const auto anchorIt = std::find_if(displayedOrder.begin(), displayedOrder.end(),
+            [anchor](EditorObjectId item) { return item.value == anchor.value; });
+        const auto clickedIt = std::find_if(displayedOrder.begin(), displayedOrder.end(),
+            [id](EditorObjectId item) { return item.value == id.value; });
+        if (anchorIt != displayedOrder.end() && clickedIt != displayedOrder.end())
+        {
+            auto first = anchorIt < clickedIt ? anchorIt : clickedIt;
+            auto last = anchorIt < clickedIt ? clickedIt : anchorIt;
+            std::vector<EditorObjectId> range(first, last + 1);
+            selection.SetOrdered(std::move(range), id);
+            return;
+        }
+    }
+
+    rangeAnchor_ = id;
+    if (io.KeyCtrl)
+    {
+        selection.Toggle(id);
+    }
+    else
+    {
+        selection.Replace(id);
+    }
+}
+
+// R25: Draw's lambda `drawRow`, as it was there.
+void SceneOutlinerPanel::OutlinerTable::drawRow(const OutlinerRowRef& row)
+{
+    EditorObject* obj = row.object;
+    if (!obj)
+    {
+        return;
+    }
+
+    // Lock data rows to one exact height. Table cell padding otherwise gets added on top
+    // of framed controls (the checkbox), while text-only rows only honor the minimum.
+    // That made Ocean taller than Skybox/Wind and invalidated the clipper's uniform-height
+    // assumption. Capture zero Y padding for this row and position each item explicitly.
+    const ImGuiStyle& style = ImGui::GetStyle();
+    const float rowHeight = ImGui::GetFrameHeight() + style.CellPadding.y * 2.0f;
+    ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(style.CellPadding.x, 0.0f));
+    ImGui::TableNextRow(ImGuiTableRowFlags_None, rowHeight);
+    ImGui::PopStyleVar();
+    PushEditorObjectId(obj->id);
+
+    ImGui::TableNextColumn();
+    const bool isSelected = selection.Contains(obj->id);
+    const bool renaming =
+        !row.environment && renamingObject_.value == obj->id.value;
+    if (renaming)
+    {
+        ImGui::SetCursorPosY(ImGui::GetCursorPosY() + style.CellPadding.y);
+        if (renameFocusRequested_)
+        {
+            ImGui::SetKeyboardFocusHere();
+            renameFocusRequested_ = false;
+        }
+
+        ImGui::SetNextItemWidth(-1.0f);
+        const bool submitted = ImGui::InputText(
+            "##rename",
+            renameBuffer_,
+            sizeof(renameBuffer_),
+            ImGuiInputTextFlags_EnterReturnsTrue |
+                ImGuiInputTextFlags_AutoSelectAll);
+        const bool cancelRename = ImGui::IsKeyPressed(ImGuiKey_Escape);
+        const bool finishRename = submitted || ImGui::IsItemDeactivated();
+        if (cancelRename)
+        {
+            renamingObject_ = EditorObjectId{};
+        }
+        else if (finishRename)
+        {
+            if (std::string(renameBuffer_) != obj->name)
+            {
+                action.type = OutlinerAction::Type::RenameObject;
+                action.target = obj->id;
+                action.nameValue = renameBuffer_;
+            }
+            renamingObject_ = EditorObjectId{};
+        }
+    }
+    else
+    {
+        // AllowOverlap so the "On" checkbox in a later column stays
+        // clickable instead of being covered by this row-spanning item.
+        ImGui::PushStyleVar(ImGuiStyleVar_SelectableTextAlign, ImVec2(0.0f, 0.5f));
+        if (ImGui::Selectable(obj->name.c_str(), isSelected,
+                ImGuiSelectableFlags_SpanAllColumns |
+                    ImGuiSelectableFlags_AllowOverlap |
+                    ImGuiSelectableFlags_NoPadWithHalfSpacing,
+                ImVec2(0.0f, rowHeight)))
+        {
+            selectRow(obj->id);
+        }
+        ImGui::PopStyleVar();
+        if (obj->id.value == primarySelection.value)
+        {
+            // The clipper is told to draw this row even when it is far off screen (see
+            // IncludeItemByIndex), so "drawn" does not mean "visible" -- ask ImGui whether
+            // the item actually intersects the clip rect.
+            primaryRowOnScreen = ImGui::IsItemVisible();
+        }
+
+        if (ImGui::BeginPopupContextItem())
+        {
+            if (!selection.Contains(obj->id))
+            {
+                selection.Replace(obj->id);
+                rangeAnchor_ = obj->id;
+            }
+
+            bool hasAction = false;
+            if (!row.environment)
+            {
+                if (ImGui::MenuItem("Rename"))
+                {
+                    std::snprintf(renameBuffer_, sizeof(renameBuffer_), "%s", obj->name.c_str());
+                    renamingObject_ = obj->id;
+                    renameFocusRequested_ = true;
+                }
+                hasAction = true;
+            }
+            if (SupportsDuplicate(*obj, row.environment))
+            {
+                if (ImGui::MenuItem("Duplicate"))
+                {
+                    action.type = OutlinerAction::Type::DuplicateObject;
+                    action.target = obj->id;
+                }
+                hasAction = true;
+            }
+            if (SupportsFrameSelection(*obj, row.environment))
+            {
+                if (ImGui::MenuItem("Frame Selected"))
+                {
+                    action.type = OutlinerAction::Type::FrameSelection;
+                    action.target = obj->id;
+                }
+                hasAction = true;
+            }
+            // Grouping acts on the SELECTION, not on the row that was right-clicked,
+            // because "put these in a folder" is a thing said about several objects.
+            // The row still matters: right-clicking outside the selection selects it
+            // first, the way every other entry here behaves.
+            if (!row.environment && IsMeshType(obj->type))
+            {
+                if (ImGui::BeginMenu("Group"))
+                {
+                    // Existing groups first: joining one is commoner than inventing
+                    // one, and typing a name that differs by a character makes a
+                    // second folder that looks like a typo because it is.
+                    for (const auto& entry : namedGroups)
+                    {
+                        if (ImGui::MenuItem(entry.first.c_str()))
+                        {
+                            action.type = OutlinerAction::Type::GroupSelection;
+                            action.target = obj->id;
+                            action.nameValue = entry.first;
+                        }
+                    }
+                    if (!namedGroups.empty())
+                    {
+                        ImGui::Separator();
+                    }
+                    ImGui::SetNextItemWidth(160.0f);
+                    const bool entered = ImGui::InputTextWithHint("##newGroup",
+                        "new group name", groupNameBuffer_, sizeof(groupNameBuffer_),
+                        ImGuiInputTextFlags_EnterReturnsTrue);
+                    if (entered && groupNameBuffer_[0] != '\0')
+                    {
+                        action.type = OutlinerAction::Type::GroupSelection;
+                        action.target = obj->id;
+                        action.nameValue = groupNameBuffer_;
+                        groupNameBuffer_[0] = '\0';
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::Separator();
+                    // An EMPTY name is how you leave a group, said in one place
+                    // rather than as a second verb somewhere else.
+                    if (ImGui::MenuItem("Remove from group"))
+                    {
+                        action.type = OutlinerAction::Type::GroupSelection;
+                        action.target = obj->id;
+                        action.nameValue.clear();
+                    }
+                    ImGui::EndMenu();
+                }
+                hasAction = true;
+            }
+
+            const bool supportsEnable =
+                row.environment ? SupportsEnvironmentEnable(*obj) : true;
+            if (supportsEnable || !row.environment)
+            {
+                if (hasAction)
+                {
+                    ImGui::Separator();
+                }
+                const bool enabled = RowEnabledValue(*obj, row.environment);
+                if (ImGui::MenuItem(enabled ? "Disable" : "Enable"))
+                {
+                    action.type = row.environment ?
+                        OutlinerAction::Type::SetEnvEnabled :
+                        OutlinerAction::Type::SetEnabled;
+                    action.target = obj->id;
+                    action.enabledValue = !enabled;
+                }
+                hasAction = true;
+            }
+
+            if (!row.environment || SupportsDuplicate(*obj, true))
+            {
+                if (ImGui::MenuItem("Delete"))
+                {
+                    action.type = OutlinerAction::Type::DeleteObject;
+                    action.target = obj->id;
+                }
+                hasAction = true;
+            }
+
+            if (!hasAction)
+            {
+                ImGui::TextDisabled("No available actions.");
+            }
+            ImGui::EndPopup();
+        }
+    }
+
+    ImGui::TableNextColumn();
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() +
+        (rowHeight - ImGui::GetTextLineHeight()) * 0.5f);
+    ImGui::TextUnformatted(obj->type.c_str());
+
+    ImGui::TableNextColumn();
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() +
+        (rowHeight - ImGui::GetTextLineHeight()) * 0.5f);
+    ImGui::Text("%llu", static_cast<unsigned long long>(obj->id.value));
+
+    ImGui::TableNextColumn();
+    ImGui::SetCursorPosY(ImGui::GetCursorPosY() + style.CellPadding.y);
+    if (row.environment)
+    {
+        if (SupportsEnvironmentEnable(*obj))
+        {
+            bool enabled = jsonfield::Value(obj->properties, "enabled", true);
+            if (ImGui::Checkbox("##enabled", &enabled))
+            {
+                if (action.type == OutlinerAction::Type::None)
+                {
+                    action.type = OutlinerAction::Type::SetEnvEnabled;
+                    action.target = obj->id;
+                    action.enabledValue = enabled;
+                }
+            }
+        }
+    }
+    else
+    {
+        bool enabled = obj->enabled;
+        if (ImGui::Checkbox("##enabled", &enabled))
+        {
+            if (action.type == OutlinerAction::Type::None)
+            {
+                action.type = OutlinerAction::Type::SetEnabled;
+                action.target = obj->id;
+                action.enabledValue = enabled;
+            }
+        }
+    }
+
+    if (scrollToPrimary && obj->id.value == primarySelection.value)
+    {
+        if (!primaryRowOnScreen)
+        {
+            ImGui::SetScrollHereY(0.5f);
+        }
+        scrollToPrimary = false;
+    }
+
+    ImGui::PopID();
+}
+
+// R25: Draw's lambda `drawGroup`, as it was there.
+void SceneOutlinerPanel::OutlinerTable::drawGroup(const char* id,
+    const char* label,
+    const std::vector<OutlinerRowRef>& rows,
+    bool& groupOpen,
+    const char* tooltip)
+{
+    if (rows.empty())
+    {
+        return;
+    }
+
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::SetNextItemOpen(groupOpen, ImGuiCond_Always);
+    // AllowOverlap so the category's "On" box below stays clickable over this row-spanning node.
+    const ImGuiTreeNodeFlags groupFlags =
+        ImGuiTreeNodeFlags_SpanAllColumns |
+        ImGuiTreeNodeFlags_LabelSpanAllColumns |
+        ImGuiTreeNodeFlags_FramePadding |
+        ImGuiTreeNodeFlags_NoTreePushOnOpen |
+        ImGuiTreeNodeFlags_AllowOverlap;
+
+    // TRUNCATED TO THE NAME COLUMN, with the full text on hover. The label is
+    // allowed to span the row, which is right for a heading, but a name long
+    // enough to reach the ID column stops reading as one -- it reads as text that
+    // escaped its cell. Measured rather than cut at a fixed character count,
+    // because the column is resizable and the font is not monospaced.
+    char shown[128];
+    std::snprintf(shown, sizeof(shown), "%s (%zu)", label, rows.size());
+    const float room = ImGui::GetContentRegionAvail().x -
+        ImGui::GetTreeNodeToLabelSpacing();
+    if (ImGui::CalcTextSize(shown).x > room && room > 0.0f)
+    {
+        std::string fitted(shown);
+        while (!fitted.empty() &&
+            ImGui::CalcTextSize((fitted + "...").c_str()).x > room)
+        {
+            fitted.pop_back();
+        }
+        std::snprintf(shown, sizeof(shown), "%s...", fitted.c_str());
+    }
+    const bool openNow = ImGui::TreeNodeEx(id, groupFlags, "%s", shown);
+    if (ImGui::IsItemHovered())
+    {
+        ImGui::BeginTooltip();
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 30.0f);
+        // THE FULL NAME FIRST, ALWAYS -- which is what the label above promises by
+        // cutting itself to the column, and what this code stopped doing the moment
+        // a group was given an explanation: the name was dropped for it. Three
+        // folders whose names were all elided to "Rock..." then showed one identical
+        // sentence, so the hover said nothing about which one was under the pointer.
+        ImGui::Text("%s -- %zu rows", label, rows.size());
+        if (tooltip != nullptr)
+        {
+            ImGui::Separator();
+            ImGui::TextUnformatted(tooltip);
+        }
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+    }
+    if (ImGui::IsItemToggledOpen())
+    {
+        groupOpen = openNow;
+    }
+
+    // THE CATEGORY'S OWN "On" (owner, 2026-10-22: "над категорией можно было делать enable/disable"):
+    // checked when every row is on, empty when every row is off, the mixed mark otherwise, and one click
+    // sets them all -- a mix turns everything on -- through the rows' own setEnabled, as one undo entry.
+    // It acts on the rows the category shows, so a search narrows it with the list. Only where EVERY row
+    // can be switched: a box over Environment that moved only the ocean would say the sky was off.
+    bool anyOn = false;
+    bool anyOff = false;
+    bool allSwitchable = true;
+    for (const OutlinerRowRef& row : rows)
+    {
+        if (!row.object) { continue; }
+        if (row.environment && !SupportsEnvironmentEnable(*row.object))
+        {
+            allSwitchable = false;
+            break;
+        }
+        if (RowEnabledValue(*row.object, row.environment)) { anyOn = true; } else { anyOff = true; }
+    }
+    if (allSwitchable && (anyOn || anyOff))
+    {
+        ImGui::TableSetColumnIndex(OutlinerColumn_Enabled - 1); // the ids count from Name = 1
+        ImGui::PushID(id);
+        bool allOn = anyOn && !anyOff;
+        ImGui::PushItemFlag(ImGuiItemFlags_MixedValue, anyOn && anyOff);
+        const bool clicked = ImGui::Checkbox("##groupEnabled", &allOn);
+        ImGui::PopItemFlag();
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("%s all %zu rows of %s (one undo step)", allOn ? "Disable" : "Enable",
+                rows.size(), label);
+        }
+        if (clicked && action.type == OutlinerAction::Type::None)
+        {
+            action.type = OutlinerAction::Type::SetGroupEnabled;
+            action.enabledValue = allOn;
+            action.targets.clear();
+            action.targets.reserve(rows.size());
+            for (const OutlinerRowRef& row : rows)
+            {
+                if (row.object) { action.targets.push_back(row.object->id); }
+            }
+        }
+        ImGui::PopID();
+    }
+    if (!openNow)
+    {
+        return;
+    }
+
+    // Only emit the rows actually scrolled into view. Group headers stay
+    // unclipped (there are at most five), and each open group clips its
+    // own uniform-height data rows independently.
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(rows.size()));
+    // An in-progress rename must keep being submitted even if it scrolls
+    // out of view, or its text field loses focus and the edit is dropped.
+    if (renamingObject_.value != 0)
+    {
+        for (std::size_t i = 0; i < rows.size(); ++i)
+        {
+            const OutlinerRowRef& row = rows[i];
+            if (row.object && !row.environment &&
+                row.object->id.value == renamingObject_.value)
+            {
+                clipper.IncludeItemByIndex(static_cast<int>(i));
+                break;
+            }
+        }
+    }
+    if (scrollToPrimary)
+    {
+        for (std::size_t i = 0; i < rows.size(); ++i)
+        {
+            const OutlinerRowRef& row = rows[i];
+            if (row.object && row.object->id.value == primarySelection.value)
+            {
+                clipper.IncludeItemByIndex(static_cast<int>(i));
+                break;
+            }
+        }
+    }
+    while (clipper.Step())
+    {
+        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i)
+        {
+            drawRow(rows[static_cast<std::size_t>(i)]);
+        }
+    }
 }
 
 #endif // WITH_EDITOR
