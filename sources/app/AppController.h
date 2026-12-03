@@ -6,9 +6,7 @@
 #include "app/game/PlaySession.h"
 #include "rendering/scene/SceneFrameData.h"
 #include "core/task/TaskSystem.h"
-#if WITH_EDITOR
-#include "editor/EditorController.h"
-#endif
+#include "app/EditorPort.h" // R24: the Level Editor behind its port (WITH_EDITOR inside)
 
 class InputManager;
 class LevelManager;
@@ -38,6 +36,7 @@ public:
     // buffer -- at the hand-over (App's Sync).
     void PublishHud(Renderer& renderer);
 #if WITH_EDITOR
+    EditorPort& Editor() { return *editorController_; } // R24: App's boot asks it for the last level
     void OnLevelChangeRequestCompleted(const LevelChangeRequest& request,
         bool loaded,
         Renderer& renderer,
@@ -101,6 +100,6 @@ private:
     std::wstring hudBigText_; // the race's countdown, in the middle of the screen
     DeveloperWindow developerWindow_;
 #if WITH_EDITOR
-    EditorController editorController_;
+    std::unique_ptr<EditorPort> editorController_ = MakeEditor(); // R24: made where the member by value stood
 #endif
 };

@@ -50,7 +50,7 @@ void AppController::ReleaseGpuResources(Renderer& renderer)
 {
     developerWindow_.ReleaseGpuResources();
 #if WITH_EDITOR
-    editorController_.ReleaseGpuResources(renderer);
+    editorController_->ReleaseGpuResources(renderer);
 #else
     (void)renderer;
 #endif
@@ -91,7 +91,7 @@ void AppController::Tick(InputManager& input, Renderer& renderer, Scene& scene, 
 #if WITH_EDITOR
     if (toggleLevelEditor && !playSession_.Playing()) // in Play it stops the session (TickPlay), and that opens the editor
     {
-        editorController_.ToggleOpen();
+        editorController_->ToggleOpen();
     }
 #endif
     if (toggleTextureInspector)
@@ -133,7 +133,7 @@ void AppController::Tick(InputManager& input, Renderer& renderer, Scene& scene, 
     if (Boot().editor.openEditor)
     {
         Boot().editor.openEditor = false; // once: "--editor" opens the editor for a headless capture
-        editorController_.SetOpen(true);
+        editorController_->SetOpen(true);
     }
 #endif
 
@@ -250,7 +250,7 @@ void AppController::Tick(InputManager& input, Renderer& renderer, Scene& scene, 
     const bool graphicsSettingsDirty = developerWindow_.Draw(
         renderer, scene, input, levelManager, settings_, graphicsSettings_
 #if WITH_EDITOR
-        , editorController_
+        , *editorController_
 #endif
     );
     graphicsSettings_.ObserveUiEdit(renderer, scene, settings_, graphicsSettingsDirty, deltaTime);
@@ -259,14 +259,14 @@ void AppController::Tick(InputManager& input, Renderer& renderer, Scene& scene, 
 #if WITH_EDITOR
     {
         MEM_SCOPE(MemTag::Editor); // memory profiling M3: the editor's panels, document and tasks
-        editorController_.Draw(
+        editorController_->Draw(
             renderer, scene, levelManager, developerWindow_.IsLogWindowOpen());
     }
-    if (editorController_.ConsumeOpenOceanPresetEditorRequest())
+    if (editorController_->ConsumeOpenOceanPresetEditorRequest())
     {
         developerWindow_.OpenOceanControls();
     }
-    if (editorController_.ConsumeToggleLogWindowRequest())
+    if (editorController_->ConsumeToggleLogWindowRequest())
     {
         developerWindow_.ToggleLogWindow();
     }
@@ -291,7 +291,7 @@ void AppController::Tick(InputManager& input, Renderer& renderer, Scene& scene, 
     {
         ImGuiIO& io = ImGui::GetIO();
 #if WITH_EDITOR
-        const bool panelsOpen = editorController_.IsOpen() || developerWindow_.AnyWindowOpen() || raceResults;
+        const bool panelsOpen = editorController_->IsOpen() || developerWindow_.AnyWindowOpen() || raceResults;
 #else
         const bool panelsOpen = developerWindow_.AnyWindowOpen() || raceResults || gameMenuOpen_ || settingsMenu_.IsOpen();
 #endif
@@ -316,7 +316,7 @@ void AppController::Tick(InputManager& input, Renderer& renderer, Scene& scene, 
     {
         bool allowCameraInput = !uiCapturingInput && !gameMenuOpen_ && !detecting;
 #if WITH_EDITOR
-        if (allowCameraInput && editorController_.IsOpen())
+        if (allowCameraInput && editorController_->IsOpen())
         {
             allowCameraInput = input.IsActionDown(actions::kLookToggle) && !input.IsKeyDown(VK_MENU);
         }
@@ -343,8 +343,8 @@ void AppController::TickPlay(InputManager& input, Renderer& renderer, Scene& sce
     const bool freeMouse = !typing && input.TakeActionPress(actions::kFreeMouse);
 #if WITH_EDITOR
     // The editor's world stands: only a session runs it. The panels go with the start and come back with the stop.
-    using PlayRequest = EditorController::PlayRequest;
-    PlayRequest request = editorController_.ConsumePlayRequest();
+    using PlayRequest = EditorPort::PlayRequest;
+    PlayRequest request = editorController_->ConsumePlayRequest();
     if (!typing && ((ImGui::IsKeyPressed(ImGuiKey_P, false) && ImGui::GetIO().KeyAlt) || input.TakeActionPress(actions::kPlay)))
     {
         request = PlayRequest{ PlayRequest::Kind::Play, false, true };
@@ -360,20 +360,20 @@ void AppController::TickPlay(InputManager& input, Renderer& renderer, Scene& sce
         if (request.kind == PlayRequest::Kind::Play)
         {
             game::PlayerStart start;
-            const bool hasStart = !request.fromCamera && editorController_.FindPlayerStart(start);
+            const bool hasStart = !request.fromCamera && editorController_->FindPlayerStart(start);
             game::RaceCourse course;
-            editorController_.FindRaceCourse(course);
+            editorController_->FindRaceCourse(course);
             course.level = std::string(playSession_.World().levelRaceCourse.level); // the document has no file of its own: the loaded level's
-            editorOpenBeforePlay_ = editorController_.IsOpen();
-            editorController_.SetOpen(false);
+            editorOpenBeforePlay_ = editorController_->IsOpen();
+            editorController_->SetOpen(false);
             playSession_.Begin(renderer, scene, input, hasStart ? &start : nullptr, &course, request.takeMouse, !fromBoot);
         }
     }
-    else if (request.kind == PlayRequest::Kind::Stop || escape || editorKeyPressed || editorController_.IsOpen()) // open by F2 or Developer Controls' checkbox: opening it stops the session
+    else if (request.kind == PlayRequest::Kind::Stop || escape || editorKeyPressed || editorController_->IsOpen()) // open by F2 or Developer Controls' checkbox: opening it stops the session
     {
-        const bool editorAsked = editorKeyPressed || editorController_.IsOpen();
+        const bool editorAsked = editorKeyPressed || editorController_->IsOpen();
         playSession_.End(renderer, scene, input);
-        editorController_.SetOpen(editorOpenBeforePlay_ || editorAsked);
+        editorController_->SetOpen(editorOpenBeforePlay_ || editorAsked);
     }
     else
     {
@@ -381,10 +381,10 @@ void AppController::TickPlay(InputManager& input, Renderer& renderer, Scene& sce
         if (freeMouse) { playSession_.ToggleFreeMouse(); }
         if (!typing && input.TakeActionPress(actions::kKeepSimulation))
         {
-            playSession_.SetStatus(editorController_.KeepSimulation(renderer, scene, levelManager), 4.0);
+            playSession_.SetStatus(editorController_->KeepSimulation(renderer, scene, levelManager), 4.0);
         }
     }
-    editorController_.SetPlaying(playSession_.Playing());
+    editorController_->SetPlaying(playSession_.Playing());
     physics::GameSettings().simulate = playSession_.Playing();
 #else
     // The game: the world always runs, and there is no Stop. The camera is free until --play or F8: every shot and measurement of a Release build stands on that.
@@ -581,14 +581,14 @@ void AppController::OnLevelLoaded(Renderer& renderer, Scene& scene, InputManager
 {
 #if WITH_EDITOR
     game::PlayerStart start;
-    const bool hasStart = editorController_.FindPlayerStart(start);
+    const bool hasStart = editorController_->FindPlayerStart(start);
     game::RaceCourse course;
-    editorController_.FindRaceCourse(course);
+    editorController_->FindRaceCourse(course);
     course.level = std::string(playSession_.World().levelRaceCourse.level);
     if (!playSession_.OnLevelLoaded(renderer, scene, input, hasStart ? &start : nullptr, &course))
     {
-        editorController_.SetOpen(editorOpenBeforePlay_);
-        editorController_.SetPlaying(false);
+        editorController_->SetOpen(editorOpenBeforePlay_);
+        editorController_->SetPlaying(false);
     }
 #else
     const std::optional<game::PlayerStart>& start = playSession_.World().levelPlayerStart;
@@ -719,7 +719,7 @@ void AppController::OnLevelChangeRequestCompleted(const LevelChangeRequest& requ
     Scene& scene,
     LevelManager& levelManager)
 {
-    editorController_.OnLevelChangeRequestCompleted(request, loaded, renderer, scene, levelManager);
+    editorController_->OnLevelChangeRequestCompleted(request, loaded, renderer, scene, levelManager);
 }
 #endif
 

@@ -9,7 +9,7 @@
 // 4000 lines and the windows it owns (the ocean's, the texture inspector, the log viewer, the memory tab) are not
 // compiled in -- the linker drops what nothing reaches. The same interface, every call a no-op.
 #if WITH_EDITOR
-class EditorController;
+class EditorPort; // R24: the Level Editor (app/EditorPort.h)
 #endif
 class InputManager;
 class GraphicsSettingsManager;
@@ -46,7 +46,7 @@ public:
 #include "ui/ImGuiWindowUtils.h"
 
 #if WITH_EDITOR
-class EditorController;
+class EditorPort; // R24: the Level Editor (app/EditorPort.h)
 #endif
 class InputManager;
 enum class GraphicsControl;
@@ -87,7 +87,7 @@ public:
     bool Draw(Renderer& renderer, Scene& scene, const InputManager& input, LevelManager& levelManager,
         SceneRenderSettings& settings, GraphicsSettingsManager& graphicsSettings
 #if WITH_EDITOR
-        , EditorController& editorController
+        , EditorPort& editorController
 #endif
     );
 
@@ -120,7 +120,7 @@ private:
     void DrawSkyTab(Scene& scene, SceneRenderSettings& settings);
     void DrawDebugTab(Renderer& renderer, Scene& scene, LevelManager& levelManager, SceneRenderSettings& settings
 #if WITH_EDITOR
-        , EditorController& editorController
+        , EditorPort& editorController
 #endif
     );
     void DrawGiTab(Renderer& renderer, Scene& scene, SceneRenderSettings& settings,

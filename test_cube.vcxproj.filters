@@ -1472,6 +1472,12 @@
     <ClInclude Include="sources/app/AppController.h">
       <Filter>sources\app</Filter>
     </ClInclude>
+    <ClInclude Include="sources/app/EditorPort.h">
+      <Filter>sources\app</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/app/EditorMcpHost.h">
+      <Filter>sources\app</Filter>
+    </ClInclude>
     <ClInclude Include="sources/editor/EditorContext.h">
       <Filter>sources\editor</Filter>
     </ClInclude>

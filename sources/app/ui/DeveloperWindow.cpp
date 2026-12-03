@@ -731,7 +731,7 @@ bool DeveloperWindow::Draw(Renderer& renderer, Scene& scene, const InputManager&
     LevelManager& levelManager, SceneRenderSettings& settings,
     GraphicsSettingsManager& graphicsSettings
 #if WITH_EDITOR
-    , EditorController& editorController
+    , EditorPort& editorController
 #endif
 )
 {

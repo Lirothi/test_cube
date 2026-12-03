@@ -25,7 +25,7 @@
 #include "rendering/core/StreamlineSignature.h"
 #include "rendering/core/RendererKnobs.h" // R23.3: render::g_noStreamline (Systems.h no longer brings Renderer.h)
 #include "assets/AssetImporter.h"
-#include "editor/assets/MaterialFileGen.h" // --seam-ratio (empty outside WITH_EDITOR)
+#include "app/EditorPort.h" // --seam-ratio: RunSeamRatioTool (R24; empty outside WITH_EDITOR)
 #include "app/diagnostics/CullBenchmark.h"
 #include "app/diagnostics/RtAudit.h" // game thread plan G9: --rt-audit
 #include "rendering/scene/SceneRenderQueue.h"
@@ -517,40 +517,7 @@ int RunAssetTools(const char* lpCmdLine)
         const char* p = flag + std::strlen("--seam-ratio=");
         std::string list;
         while (*p && !std::isspace(static_cast<unsigned char>(*p))) { list.push_back(*p); ++p; }
-        int failed = 0;
-        for (size_t i = 0; i < list.size();) {
-            size_t j = list.find(',', i);
-            if (j == std::string::npos) { j = list.size(); }
-            const std::string path = list.substr(i, j - i);
-            i = j + 1;
-            if (path.empty()) { continue; }
-            const std::vector<float> ratios = materialgen::MeasureSeamRatios(path);
-            if (ratios.empty()) {
-                LOG_ERROR(logging::LogCategory::Asset, "--seam-ratio: could not read {}", path);
-                ++failed;
-                continue;
-            }
-            // The leaf-card verdict the importer reaches for each slot, from the same call.
-            const std::vector<materialgen::LeafVerdict> leaves = materialgen::ClassifyLeafCards(path);
-            for (size_t s = 0; s < ratios.size(); ++s) {
-                const GltfMaterialDesc material =
-                    MeshManager::DescribeGltfMaterial(path, static_cast<int>(s));
-                if (!material.valid) {
-                    LOG_INFO(logging::LogCategory::Asset,
-                        "--seam-ratio: {} submesh {}: {:.5f}, no glTF material (slot stays auto)",
-                        path, s, ratios[s]);
-                    continue;
-                }
-                const materialgen::TwoSidedDecision decision = materialgen::DecideTwoSided(
-                    material.doubleSided, material.alphaMask, true, ratios[s]);
-                LOG_INFO(logging::LogCategory::Asset,
-                    "--seam-ratio: {} submesh {} '{}': {:.5f}, glTF doubleSided={}{} -> {}; {}",
-                    path, s, material.name, ratios[s], material.doubleSided ? 1 : 0,
-                    material.alphaMask ? " MASK" : (material.alphaBlend ? " BLEND" : ""), decision.reason,
-                    s < leaves.size() ? leaves[s].reason : std::string("leaf verdict missing"));
-            }
-        }
-        return failed;
+        return RunSeamRatioTool(list); // R24: the importer's verdicts are the editor's (editor/assets/MaterialFileGen.cpp)
     }
 #endif
     // Tessy N1 (docs/tessy_plan.md): "--tessy-upgrade=<a.mesh.bin>,<b.mesh.bin>" rewrites each older

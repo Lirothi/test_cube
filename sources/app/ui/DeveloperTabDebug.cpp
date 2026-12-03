@@ -18,7 +18,7 @@
 #include "text/TextManager.h"
 #include "rendering/renderables/InstanceTypes.h" // R23: Scene.h no longer brings the render half
 #if WITH_EDITOR
-#include "editor/EditorController.h"
+#include "app/EditorPort.h" // R24: the Level Editor behind its port
 #endif
 
 namespace
@@ -81,7 +81,7 @@ void DeveloperWindow::RefreshLevelList()
 
 void DeveloperWindow::DrawDebugTab(Renderer& renderer, Scene& scene, LevelManager& levelManager, SceneRenderSettings& settings
 #if WITH_EDITOR
-    , EditorController& editorController
+    , EditorPort& editorController
 #endif
 )
 {

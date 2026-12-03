@@ -735,6 +735,8 @@
     <ClInclude Include="sources/app/ui/GameMenuStrings.h" />
     <ClInclude Include="sources/app/ui/GameSettingsMenu.h" />
     <ClInclude Include="sources/app/AppController.h" />
+    <ClInclude Include="sources/app/EditorPort.h" />
+    <ClInclude Include="sources/app/EditorMcpHost.h" />
     <ClInclude Include="sources/editor/EditorContext.h" />
     <ClInclude Include="sources/editor/EditorSelection.h" />
     <ClInclude Include="sources/editor/EditorObjectMatch.h" />

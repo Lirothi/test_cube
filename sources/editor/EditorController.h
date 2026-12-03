@@ -9,6 +9,7 @@
 
 #include "app/game/PlayerStart.h"
 #include "app/game/RaceCourse.h"
+#include "app/EditorPort.h" // R24: what the app drives, this implements
 #include "editor/assets/AssetRegistry.h"
 #include "editor/assets/AssetThumbnailCache.h"
 #include "editor/commands/EditorCommandStack.h"
@@ -42,68 +43,51 @@ struct LevelChangeRequest;
 // Minimal Level Editor shell: owns open/closed state and draws a placeholder
 // ImGui window. The content browser, outliner, and inspector panels arrive in
 // later steps.
-class EditorController
+class EditorController final : public EditorPort
 {
 public:
     // The MRU list is already persisted in editor_state.json after every successful open/save.
     // Startup uses its first valid entry unless an explicit --level override was supplied.
     static std::string LoadLastOpenedLevelPath();
 
-    bool IsOpen() const { return open_; }
-    void SetOpen(bool open) { open_ = open; }
-    void ToggleOpen() { open_ = !open_; }
-    void Draw(Renderer& renderer, Scene& scene, LevelManager& levelManager, bool logWindowOpen);
-    // Shutdown, before the renderer's: the editor's GPU textures (thumbnails, icon atlases) go while the device is
-    // there -- the controller itself outlives it, and the debug layer's exit report named them live.
-    void ReleaseGpuResources(Renderer& renderer);
+    // EditorPort (app/EditorPort.h, R24): what the app drives -- each call's comment is there.
+    std::string LastOpenedLevelPath() const override { return LoadLastOpenedLevelPath(); }
+    bool IsOpen() const override { return open_; }
+    void SetOpen(bool open) override { open_ = open; }
+    void ToggleOpen() override { open_ = !open_; }
+    void Draw(Renderer& renderer, Scene& scene, LevelManager& levelManager, bool logWindowOpen) override;
+    void ReleaseGpuResources(Renderer& renderer) override;
     bool RequestOpenLevelPath(LevelManager& levelManager,
         const std::string& path,
         bool preserveCameraTransform,
-        bool bypassUnsavedChangesConfirmation = false);
+        bool bypassUnsavedChangesConfirmation = false) override;
     void OnLevelChangeRequestCompleted(const LevelChangeRequest& request,
         bool loaded,
         Renderer& renderer,
         Scene& scene,
-        LevelManager& levelManager);
-
-    // The Ocean menu's "Preset Editor" item requests opening the F7 ocean controls
-    // window (owned by DeveloperWindow). AppController routes this after Draw.
-    bool ConsumeOpenOceanPresetEditorRequest()
+        LevelManager& levelManager) override;
+    bool ConsumeOpenOceanPresetEditorRequest() override
     {
         const bool requested = openOceanPresetEditorRequested_;
         openOceanPresetEditorRequested_ = false;
         return requested;
     }
-
-    // Window > Session Log toggles the viewer owned by DeveloperWindow. AppController routes the
-    // request after Draw so the editor does not take ownership of an app-level window.
-    bool ConsumeToggleLogWindowRequest()
+    bool ConsumeToggleLogWindowRequest() override
     {
         const bool requested = toggleLogWindowRequested_;
         toggleLogWindowRequested_ = false;
         return requested;
     }
-
-    // The play session (docs/play_mode_plan.md) is AppController's: it puts this editor away and gives it back. The Play buttons and MCP ask here, and it takes the request after Draw.
-    struct PlayRequest
-    {
-        enum class Kind { None, Play, Stop } kind = Kind::None;
-        bool fromCamera = false;
-        bool takeMouse = true;
-    };
-    PlayRequest ConsumePlayRequest()
+    PlayRequest ConsumePlayRequest() override
     {
         const PlayRequest request = playRequest_;
         playRequest_ = PlayRequest{};
         return request;
     }
-    void SetPlaying(bool playing) { playing_ = playing; }
-    // The level's Player Start as the document has it now. False = none: Play starts from the camera.
-    bool FindPlayerStart(game::PlayerStart& out) const;
-    // The race course as the document has it now (the marks' "raceGate", the boats' "raceBot"): what Play starts with.
-    void FindRaceCourse(game::RaceCourse& out) const;
-    // K in Play, UE's Keep Simulation Changes: the selection's bodies if any of them moved, else every body that moved, one undo entry. What happened, for the HUD.
-    std::string KeepSimulation(Renderer& renderer, Scene& scene, LevelManager& levelManager);
+    void SetPlaying(bool playing) override { playing_ = playing; }
+    bool FindPlayerStart(game::PlayerStart& out) const override;
+    void FindRaceCourse(game::RaceCourse& out) const override;
+    std::string KeepSimulation(Renderer& renderer, Scene& scene, LevelManager& levelManager) override;
 
 private:
     enum class LevelFileDialogMode

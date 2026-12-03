@@ -1,4 +1,5 @@
 #include "editor/assets/MaterialFileGen.h"
+#include "app/EditorPort.h" // R24: RunSeamRatioTool
 #if WITH_EDITOR
 
 #include "assets/AssetImporter.h"
@@ -545,6 +546,49 @@ namespace materialgen
         mo << m.dump(2) << '\n';
         return name;
     }
+}
+
+// "--seam-ratio=<geometry>[,<geometry>...]" (app/EditorPort.h; app/BootTools.cpp reads the switch): how OPEN each
+// submesh's surface is, measured exactly as the importer measures it, next to that slot's glTF flags, the twoSided the
+// importer would write (materialgen::DecideTwoSided) and its leaf-card verdict with the share of the surface the cutout
+// removes (materialgen::ClassifyLeafCards). Read-only: one line per submesh, nothing written. Returns the geometries
+// that could not be read. The loop was BootTools'; moved verbatim on 2026-12-03 (R24).
+int RunSeamRatioTool(const std::string& list)
+{
+    int failed = 0;
+    for (size_t i = 0; i < list.size();) {
+        size_t j = list.find(',', i);
+        if (j == std::string::npos) { j = list.size(); }
+        const std::string path = list.substr(i, j - i);
+        i = j + 1;
+        if (path.empty()) { continue; }
+        const std::vector<float> ratios = materialgen::MeasureSeamRatios(path);
+        if (ratios.empty()) {
+            LOG_ERROR(logging::LogCategory::Asset, "--seam-ratio: could not read {}", path);
+            ++failed;
+            continue;
+        }
+        // The leaf-card verdict the importer reaches for each slot, from the same call.
+        const std::vector<materialgen::LeafVerdict> leaves = materialgen::ClassifyLeafCards(path);
+        for (size_t s = 0; s < ratios.size(); ++s) {
+            const GltfMaterialDesc material =
+                MeshManager::DescribeGltfMaterial(path, static_cast<int>(s));
+            if (!material.valid) {
+                LOG_INFO(logging::LogCategory::Asset,
+                    "--seam-ratio: {} submesh {}: {:.5f}, no glTF material (slot stays auto)",
+                    path, s, ratios[s]);
+                continue;
+            }
+            const materialgen::TwoSidedDecision decision = materialgen::DecideTwoSided(
+                material.doubleSided, material.alphaMask, true, ratios[s]);
+            LOG_INFO(logging::LogCategory::Asset,
+                "--seam-ratio: {} submesh {} '{}': {:.5f}, glTF doubleSided={}{} -> {}; {}",
+                path, s, material.name, ratios[s], material.doubleSided ? 1 : 0,
+                material.alphaMask ? " MASK" : (material.alphaBlend ? " BLEND" : ""), decision.reason,
+                s < leaves.size() ? leaves[s].reason : std::string("leaf verdict missing"));
+        }
+    }
+    return failed;
 }
 
 #endif // WITH_EDITOR

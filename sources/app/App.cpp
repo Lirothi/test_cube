@@ -86,8 +86,7 @@ BootOptions& Boot()
 #include "rendering/shadows/GpuScene.h" // R23: Scene.h no longer brings the render half
 #include "rendering/shadows/LocalShadowCache.h" // R23: Scene.h no longer brings the render half
 #if WITH_EDITOR
-#include "editor/EditorController.h"
-#include "editor/intent/EditorMcpServer.h" // Claude Code's screenshots, taken at the --shot point
+#include "app/EditorMcpHost.h" // Claude Code's screenshots, taken at the --shot point (R24: the server's app side)
 #endif
 
 #pragma comment(lib, "ole32.lib")
@@ -872,7 +871,7 @@ void App::InitScene()
 #if WITH_EDITOR
         if (bootLevel.empty())
         {
-            bootLevel = EditorController::LoadLastOpenedLevelPath();
+            bootLevel = appController_.Editor().LastOpenedLevelPath();
         }
 #endif
         if (bootLevel.empty())

@@ -1379,4 +1379,10 @@ void EditorController::SyncPanelState()
     }
 }
 
+// R24: the app's one way to make the editor (app/EditorPort.h); AppController held it by value before.
+std::unique_ptr<EditorPort> MakeEditor()
+{
+    return std::make_unique<EditorController>();
+}
+
 #endif // WITH_EDITOR
