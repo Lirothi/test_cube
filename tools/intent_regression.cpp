@@ -68,6 +68,8 @@
 #include "materials/MaterialDataManager.h"      // TestAMaterialOfTheWrongTypeIsAnErrorNotACrash
 #include "editor/serialization/LevelDocumentSerializer.h"
 #include "editor/scene/EnvironmentRuntime.h"
+#include "rendering/lighting/LightManager.h" // R22.c: get_environment {runtime}
+#include "rendering/wind/WindState.h"         // R22.c: get_environment {runtime}
 #include "app/scene/TimeOfDaySettingsJson.h"
 #include "app/scene/GtaoSettingsJson.h" // R9.2 golden
 #include "app/scene/HeightFogSettingsJson.h" // R9.2 golden
@@ -1681,6 +1683,99 @@ void TestMcpDrivesTheSameRoad(const EditorActionContext& actionCtx)
         Check(oddType.is_array() && oddType.size() == ctx.document.Environment().size(),
             "a type that is not a string filters nothing, and throws nothing: " + said);
         ctx.document.Environment().pop_back();
+    }
+
+    // R22.c: get_environment {runtime: true} adds what the scene took from each object (EnvironmentRuntime::ReadBack):
+    // the wind as the scene holds it, not as the document does (the 5 typed there; the scene's state is set here as a
+    // reader would leave it -- the Inspector's road, EnvironmentRuntime::Apply, reaches the ocean through Systems,
+    // which this gate has not), a point light's AUTHORED desc (not GetDesc's, which the lamp level scales), null for a
+    // disabled light; without `runtime` no object carries one.
+    {
+        const auto objectsOf = [&](int id, json arguments, std::string& outText)
+        {
+            const std::optional<json> reply = call(id, "tools/call", { { "name", "get_environment" },
+                { "arguments", std::move(arguments) } });
+            outText = reply && (*reply).contains("result") ? text(reply) : reply ? reply->dump() : "no reply";
+            const json answer = json::parse(outText, nullptr, false);
+            return answer.is_object() && answer.contains("objects") && answer["objects"].is_array() ? answer["objects"]
+                                                                                                     : json();
+        };
+        const auto named = [](const json& objects, const std::string& name)
+        {
+            for (const json& o : objects.is_array() ? objects : json::array())
+            {
+                if (o.value("name", "") == name) { return o; }
+            }
+            return json();
+        };
+        const vfx::WindState windBefore = ctx.scene.GetWindState();
+        EditorObject wind;
+        wind.id = ctx.document.AllocateId();
+        wind.name = "R22c Wind";
+        wind.type = "wind";
+        wind.properties = { { "strength", 5.0 }, { "directionDeg", 33.0 }, { "gust", { { "seed", 7.0 } } } };
+        ctx.document.Environment().push_back(wind);
+        {
+            vfx::WindState& held = ctx.scene.GetWindState();
+            held.active = true;
+            held.strength = 0.75f;
+            held.directionDeg = 33.0f;
+            held.gustSeed = 7.0f;
+        }
+
+        LightManager& lm = ctx.scene.GetLightManager();
+        std::size_t enabledPoints = 0;
+        for (const EditorObject& e : ctx.document.Environment())
+        {
+            enabledPoints += e.type == "pointLight" && jsonfield::Value(e.properties, "enabled", true) ? 1 : 0;
+        }
+        Check(lm.PointLights().size() == enabledPoints, "the scene holds a point light per enabled object before the "
+                                                         "case adds one");
+        EditorObject lamp;
+        lamp.id = ctx.document.AllocateId();
+        lamp.name = "R22c Lamp";
+        lamp.type = "pointLight";
+        lamp.properties = { { "luminousFluxLm", 800.0 } };
+        ctx.document.Environment().push_back(lamp);
+        PointLightDesc authored;
+        authored.luminousFluxLm = 800.0f;
+        authored.radius = 3.5f;
+        lm.PointLights().push_back({});
+        lm.PointLights().back().SetDesc(authored);
+        lm.PointLights().back().SetLampLevel(0.25f); // GetDesc() now says 200 lm
+        EditorObject dark;
+        dark.id = ctx.document.AllocateId();
+        dark.name = "R22c Dark Spot";
+        dark.type = "spotLight";
+        dark.properties = { { "enabled", false } };
+        ctx.document.Environment().push_back(dark);
+
+        std::string said;
+        const json all = objectsOf(22, { { "runtime", true } }, said);
+        json w = named(all, "R22c Wind"); // not const: operator[] of a missing key is null, not an assert
+        Check(w.is_object() && w["properties"]["strength"] == 5.0 && w["runtime"].is_object() &&
+                  w["runtime"].value("strength", -1.0f) == 0.75f &&
+                  w["runtime"].value("directionDeg", -1.0f) == 33.0f && w["runtime"].value("gustSeed", -1.0f) == 7.0f &&
+                  w["runtime"].value("active", false),
+            "get_environment {runtime} answers the wind as the scene holds it (strength 0.75) beside the document's 5: " +
+                said);
+        json p = named(all, "R22c Lamp");
+        Check(p.is_object() && p["runtime"].is_object() && p["runtime"].value("luminousFluxLm", -1.0f) == 800.0f &&
+                  p["runtime"].value("radius", -1.0f) == 3.5f,
+            "...a point light's authored desc (800 lm, not the lamp level's 200): " + said);
+        json d = named(all, "R22c Dark Spot");
+        Check(d.is_object() && d.contains("runtime") && d["runtime"].is_null(),
+            "...and null for a disabled light, which has no runtime light: " + said);
+        const json plain = objectsOf(23, { { "type", "wind" } }, said);
+        bool anyRuntime = !plain.is_array() || plain.empty();
+        for (const json& o : plain.is_array() ? plain : json::array()) { anyRuntime = anyRuntime || o.contains("runtime"); }
+        Check(!anyRuntime, "without runtime no object carries one: " + said);
+
+        lm.PointLights().pop_back();
+        ctx.document.Environment().pop_back();
+        ctx.document.Environment().pop_back();
+        ctx.document.Environment().pop_back();
+        ctx.scene.GetWindState() = windBefore;
     }
 
     const std::optional<json> noTool = call(7, "tools/call", { { "name", "format_disk" } });

@@ -49,6 +49,8 @@ public:
     void SetDesc(const PointLightDesc& d);
     // The GAME's effective desc (the editor, the night lamps, MCP read it). The render half reads GetRenderDesc.
     const PointLightDesc& GetDesc() const { return desc_; }
+    // The desc as SetDesc gave it (the level's or the editor's read), before the flicker and the lamp level.
+    const PointLightDesc& GetAuthoredDesc() const { return baseDesc_; }
     // Game thread plan G3: what the render half reads -- the effective desc and its version as the hand-over took them
     // (LightManager::SyncToRender, from Scene::Sync), so a flicker, a lamp level or an editor edit on the game side
     // never lands in the middle of a frame being recorded.

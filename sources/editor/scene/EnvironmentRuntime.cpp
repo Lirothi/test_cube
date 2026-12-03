@@ -481,6 +481,68 @@ void EnvironmentRuntime::RebuildLights(EditorContext& ctx)
     }
 }
 
+nlohmann::json EnvironmentRuntime::ReadBack(EditorContext& ctx, const EditorObject& env)
+{
+    using json = nlohmann::json;
+    const auto f3 = [](const Math::float3& v) { return json::array({ v.x, v.y, v.z }); };
+    if (env.type == "wind")
+    {
+        const vfx::WindState& w = ctx.scene.GetWindState();
+        return { { "active", w.active }, { "directionDeg", w.directionDeg }, { "strength", w.strength },
+                 { "swayFrequency", w.swayFrequency }, { "foliageSwayMeters", w.foliageSwayMeters },
+                 { "gustAmplitude", w.gustAmplitude }, { "gustFrequencyHz", w.gustFrequencyHz },
+                 { "gustSeed", w.gustSeed } };
+    }
+    if (env.type == "timeOfDay" || env.type == "directionalLight")
+    {
+        // The sun the reader made (the time of day's template, or the light itself without one): every Tick places it,
+        // so its direction is the clock's, not the object's -- left out.
+        const DirectionalLight& s = ctx.scene.SunLightRef();
+        return { { "sun", {
+            { "color", f3(s.GetColor()) }, { "ambient", s.GetAmbient() },
+            { "sunIlluminanceLux", s.GetSunIlluminanceLux() }, { "skyFillIntensity", s.GetSkyFillIntensity() },
+            { "groundAlbedo", f3(s.GetGroundAlbedo()) }, { "useSunTemperature", s.GetUseSunTemperature() },
+            { "sunTemperatureK", s.GetSunTemperatureK() }, { "lightShaftsEnabled", s.GetLightShaftsEnabled() },
+            { "lightShaftBloomScale", s.GetLightShaftBloomScale() },
+            { "lightShaftBloomThreshold", s.GetLightShaftBloomThreshold() },
+            { "lightShaftBloomMaxBrightness", s.GetLightShaftBloomMaxBrightness() },
+            { "lightShaftBloomTint", f3(s.GetLightShaftBloomTint()) },
+            { "lightShaftOcclusionDepthRange", s.GetLightShaftOcclusionDepthRange() },
+            { "lightShaftSmoothing", s.GetLightShaftSmoothingSec() }, { "lightShaftLength", s.GetLightShaftLength() },
+            { "lightSourceAngle", s.GetLightSourceAngleDegrees() },
+            { "lightSourceSoftAngle", s.GetLightSourceSoftAngleDegrees() } } } };
+    }
+    if (env.type == "spotLight" || env.type == "pointLight")
+    {
+        LightManager& lm = ctx.scene.GetLightManager();
+        const int i = LightManagerIndexFor(ctx.document, env);
+        if (env.type == "spotLight")
+        {
+            if (i < 0 || i >= static_cast<int>(lm.SpotLights().size())) { return nullptr; }
+            const SpotLightDesc& d = lm.SpotLights()[i].GetDesc(); // the authored desc (the lamp level is apart)
+            return { { "position", f3(d.position) }, { "direction", f3(d.direction) }, { "range", d.range },
+                     { "innerAngle", d.innerAngle }, { "outerAngle", d.outerAngle }, { "color", f3(d.color) },
+                     { "luminousFluxLm", d.luminousFluxLm }, { "shadowNormalBias", d.shadowNormalBias },
+                     { "volumetricIntensity", d.volumetricIntensity }, { "shadowDepthBias", d.shadowDepthBias },
+                     { "nearPlane", d.nearPlane }, { "shadowsEnabled", d.shadowsEnabled },
+                     { "onAt", LampSwitchName(d.onAt) }, { "dayBrightness", d.dayBrightness },
+                     { "shadowBias", d.shadowBias }, { "shadowSlopeBias", d.shadowSlopeBias },
+                     { "shadowSharpen", d.shadowSharpen }, { "sourceRadius", d.sourceRadius } };
+        }
+        if (i < 0 || i >= static_cast<int>(lm.PointLights().size())) { return nullptr; }
+        const PointLightDesc& d = lm.PointLights()[i].GetAuthoredDesc(); // GetDesc() flickers with the lamp level
+        return { { "position", f3(d.position) }, { "radius", d.radius }, { "color", f3(d.color) },
+                 { "luminousFluxLm", d.luminousFluxLm }, { "volumetricIntensity", d.volumetricIntensity },
+                 { "shadowsEnabled", d.shadowsEnabled },
+                 { "flicker", { { "amplitude", d.flicker.amplitude }, { "frequencyHz", d.flicker.frequencyHz },
+                                { "seed", d.flicker.seed } } },
+                 { "onAt", LampSwitchName(d.onAt) }, { "dayBrightness", d.dayBrightness },
+                 { "shadowBias", d.shadowBias }, { "shadowSlopeBias", d.shadowSlopeBias },
+                 { "shadowSharpen", d.shadowSharpen }, { "sourceRadius", d.sourceRadius } };
+    }
+    return nullptr;
+}
+
 std::vector<std::string> EnvironmentRuntime::OceanPresets()
 {
     std::vector<std::string> presets;

@@ -138,7 +138,8 @@ check: extend MCP first (the owner stopped a ~1 h series of one-exe-a-frame shot
   It rewrites `imgui.ini` and `editor_state.json`: copy both before, put them back after. End it with `Stop-Process` on
   its PID, never by closing it.
 - Tools: `run_action`/`preview_action` (the local model's `{action, target, params}`), `query`,
-  `get_environment {type}` (an environment object's properties as the document holds them), `get_camera`,
+  `get_environment {type, runtime}` (an environment object's properties as the document holds them; `runtime`: what
+  the scene read from it -- the wind, the sun, a lamp), `get_camera`,
   `set_camera`, `screenshot`, `pick` (click-to-select by the object-id channel), `undo`, `open_level`, `save_level` (= Ctrl+S: ONLY when the owner asked), `set_settings`,
   `get_settings`, `reset_settings`, `get_readouts`, `get_profile`, `get_memory`, `thumbnails`, `play`/`stop`,
   `race_bots`, `developer_controls {tab}` (Developer Controls on that tab, `--dev-tab`'s road; no tab closes it),

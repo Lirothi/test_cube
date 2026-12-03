@@ -837,13 +837,17 @@ namespace editormcp
             // R22.a: what the Inspector wrote into an environment object -- a value typed past a widget's span stays
             // in the document as typed unless the widget clamps it, and the runtime's read (clamped by the section's
             // table) cannot show that.
+            // R22.c: {runtime: true} adds what the scene took from each object (EnvironmentRuntime::ReadBack) -- the
+            // read side, which a level's registry dump does not see for the wind and the lights.
             const std::string type = jsonfield::Get(arguments, "type", "");
+            const bool runtime = jsonfield::Get(arguments, "runtime", false);
             json objects = json::array();
             for (const EditorObject& object : ctx.document.Environment())
             {
                 if (!type.empty() && object.type != type) { continue; }
                 objects.push_back({ { "name", object.name }, { "type", object.type }, { "enabled", object.enabled },
                     { "properties", object.properties } });
+                if (runtime) { objects.back()["runtime"] = EnvironmentRuntime::ReadBack(ctx, object); }
             }
             ToolResult result;
             result.text = json{ { "objects", std::move(objects) } }.dump();

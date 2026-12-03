@@ -94,11 +94,17 @@ namespace editormcp
                   "The level's environment objects (time of day, sky atmosphere, clouds, post process, ocean, wind, "
                   "lights, camera) as the document holds them: each one's name, type, enabled and properties -- what "
                   "the Inspector wrote and Ctrl+S would save, before the runtime reads it through the section's "
-                  "table of keys (which clamps). Changes nothing." },
+                  "table of keys (which clamps). With runtime: true each also carries `runtime`, what the scene "
+                  "took from it: the wind's parameters, the sun of a time of day or a directional light ({sun}), a "
+                  "point or spot light's authored desc (null for a disabled light or a type the scene keeps nothing "
+                  "of here). Changes nothing." },
                 { "inputSchema", ObjectSchema({ { "type", {
                     { "type", "string" },
                     { "description", "only the objects of this environment type (timeOfDay, postProcess, "
-                                     "volumetricCloud, ...); absent = all" } } } }) },
+                                     "volumetricCloud, ...); absent = all" } } },
+                    { "runtime", {
+                    { "type", "boolean" },
+                    { "description", "add each object's `runtime`: what the scene read from it" } } } }) },
             },
             {
                 { "name", "physics_raycast" },
