@@ -8408,7 +8408,7 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
     namespace, каждая — подряд идущие инструменты своего `json::array` (уровень, вид, настройки, ассеты и Play,
     модель/файл уровня/сборка), `ToolList` склеивает их в том же порядке. `EditorController::RegisterPanels` 407 → 8:
     три метода, панели подряд в порядке реестра (он же — порядок меню Window и слотов). `EditorController::DrawMenuBar`
-    348 → 17: меню File, Edit, Create, Ocean, Window — методы, каждый объявляет те локальные Draw из `DrawFrame`, что
+    348 → 18: меню File, Edit, Create, Ocean, Window — методы, каждый объявляет те локальные Draw из `DrawFrame`, что
     читает, теми же строками (Physics — 7 строк — остался). `CommandBarPanel::DrawSettings` 304 → 127: ручки ответа
     (`DrawModelAnswerSettings`) и строки сервера (`DrawModelServerSettings(settings, changed)`). Проверка: Debug,
     Release_Editor, Release без предупреждений, `check_*.py` 0, `--check-reach` 0, обе регрессии PASS, model_reaper
@@ -8417,6 +8417,19 @@ HEAD `3d9cdbd2` (`tools/arch_metrics.py`); перед шагом открыть 
     Camera, Zone, Mesh, Light, VFX), Ocean, Physics, Window и раздел «Local model» Command Bar — 13 списков `ui items`,
     180 элементов, ни одного отличия (контроль — выброшенный элемент — найден; у текстов — два действия, переставленные
     в копии, найдены). Счёт: длиннее 750 — 4 (цель достигнута), длиннее 300 — 36.
+  - R25.e: `MeshEditorPanel::Draw` 950 → 241, тела дословно (`r25_multiset`: не пропало ни строки) — секции вкладки
+    Mesh, которые стояли в ней без отступа «so the block stays as it was», — пять методов, каждый берёт аргументы и
+    локальные Draw, что читает, под теми же именами (то, что пишет, — по ссылке):
+    `DrawMeshChunks(hoveredChunkThisFrame)`, `DrawMeshMaterialSlots(registry, openMaterial, presets, materialSource,
+    geometryIsGltf, hoveredSlotThisFrame)`, `DrawMeshLayerAndWind(hoveredSlotThisFrame)` (слой рендера, масштаб
+    появления, ветер), `DrawMeshSections(hoveredPontoonThisFrame)` (плавучесть … текстурирование),
+    `DrawMeshLodGeneration()` (274); комментарии и `ImGui::Spacing()` над частью — с ней. Проверка: Debug,
+    Release_Editor, Release без предупреждений, `check_*.py` 0, `--check-reach` 0, обе регрессии PASS (среди них вкладка
+    Collision того же окна); свой редактор с `--edit-mesh` на small_yacht и на atoll_island (чанки: часть Chunks
+    рисуется только у него), exe до R25 и новый: все элементы окна, потом каждый закрытый заголовок (Wind, Buoyancy,
+    Rest pose, Vessel, Water, Ray tracing, LOD switching, Tessy) открыт, перечислен, закрыт — 18 списков `ui items`,
+    2004 элемента, ни одного отличия (контроль — выброшенный элемент — найден). **Счёт: длиннее 750 — 3, длиннее 300 —
+    35: цели R25 достигнуты.**
 
 ### 12.3 Вопросы владельцу
 

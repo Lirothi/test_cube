@@ -775,6 +775,42 @@ void MeshEditorPanel::Draw(EditorContext& ctx, AssetRegistry& registry, bool* op
 
     // Collected while drawing the settings pane; consumed by the preview on the NEXT frame.
 
+    DrawMeshChunks(hoveredChunkThisFrame);
+
+    DrawMeshMaterialSlots(registry, openMaterial, presets, materialSource, geometryIsGltf, hoveredSlotThisFrame);
+
+    DrawMeshLayerAndWind(hoveredSlotThisFrame);
+
+    DrawMeshSections(hoveredPontoonThisFrame);
+
+    DrawMeshLodGeneration();
+
+    } // the Mesh tab
+
+    hoveredSlot_ = hoveredSlotThisFrame;
+    hoveredPontoon_ = hoveredPontoonThisFrame;
+    hoveredChunk_ = hoveredChunkThisFrame;
+
+    ImGui::Separator();
+    if (ImGui::Button("Save"))
+    {
+        Save(ctx, registry);
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("(applies live to placed instances that don't override the field)");
+    if (!status_.empty())
+    {
+        ImGui::SameLine();
+        ImGui::TextDisabled("%s", status_.c_str());
+    }
+
+    ImGui::EndChild();
+    ImGui::End();
+}
+
+// R25: Draw's Mesh tab -- the chunks (chunked meshes only), as it was there.
+void MeshEditorPanel::DrawMeshChunks(int& hoveredChunkThisFrame)
+{
     // --- Chunks (chunked meshes only) -------------------------------------------------------------
     // These submeshes are spatial TILES of one surface, not material slots, so they get their own
     // section: how many, how big, and whether the tiles are still coarse enough for the LOD chain to
@@ -864,7 +900,13 @@ void MeshEditorPanel::Draw(EditorContext& ctx, AssetRegistry& registry, bool* op
             ImGui::TreePop();
         }
     }
+}
 
+// R25: Draw's Mesh tab -- the material slots, as it was there.
+void MeshEditorPanel::DrawMeshMaterialSlots(AssetRegistry& registry, const OpenMaterialHandler& openMaterial,
+    const std::vector<std::string>& presets, const std::string& materialSource, bool geometryIsGltf,
+    int& hoveredSlotThisFrame)
+{
     // One material picker per submesh — the slot count is auto-detected from the geometry (Open()).
     ImGui::SeparatorText(slots_.size() == 1 ? "Material" : "Material slots (per submesh)");
     for (size_t i = 0; i < slots_.size(); ++i)
@@ -986,7 +1028,11 @@ void MeshEditorPanel::Draw(EditorContext& ctx, AssetRegistry& registry, bool* op
 
         ImGui::PopID();
     }
+}
 
+// R25: Draw's Mesh tab -- the render layer, the spawn scale and the wind, as it was there.
+void MeshEditorPanel::DrawMeshLayerAndWind(int& hoveredSlotThisFrame)
+{
     // Render layer (absent = Default/opaque).
     ImGui::Spacing();
     {
@@ -1080,7 +1126,11 @@ void MeshEditorPanel::Draw(EditorContext& ctx, AssetRegistry& registry, bool* op
             ImGui::PopID();
         }
     }
+}
 
+// R25: Draw's Mesh tab -- buoyancy to texturing (rest pose, vessel, water, ray tracing, LOD switching, Tessy).
+void MeshEditorPanel::DrawMeshSections(int& hoveredPontoonThisFrame)
+{
     // Buoyancy: where the mesh floats and how it moves, for every placed instance whose "Floats on
     // the ocean" is on. Closed by default like Wind; while open the preview draws the pontoons.
     ImGui::Spacing();
@@ -1218,7 +1268,11 @@ void MeshEditorPanel::Draw(EditorContext& ctx, AssetRegistry& registry, bool* op
             doc_["texOffsScale"] = { tos[0], tos[1], tos[2], tos[3] };
         }
     }
+}
 
+// R25: Draw's Mesh tab -- the LOD generation (the import dialog's knobs), as it was there.
+void MeshEditorPanel::DrawMeshLodGeneration()
+{
     // LOD generation — the same knobs the import dialog offers, editing the mesh.json keys
     // directly so the whole tune -> bake -> inspect loop lives in this one window: Save
     // re-bakes the .mesh.bin whenever the effective options differ from what it was baked
@@ -1492,28 +1546,6 @@ void MeshEditorPanel::Draw(EditorContext& ctx, AssetRegistry& registry, bool* op
         ImGui::EndDisabled(); // prune keep out of range
         ImGui::EndDisabled(); // chunked mesh
     }
-
-    } // the Mesh tab
-
-    hoveredSlot_ = hoveredSlotThisFrame;
-    hoveredPontoon_ = hoveredPontoonThisFrame;
-    hoveredChunk_ = hoveredChunkThisFrame;
-
-    ImGui::Separator();
-    if (ImGui::Button("Save"))
-    {
-        Save(ctx, registry);
-    }
-    ImGui::SameLine();
-    ImGui::TextDisabled("(applies live to placed instances that don't override the field)");
-    if (!status_.empty())
-    {
-        ImGui::SameLine();
-        ImGui::TextDisabled("%s", status_.c_str());
-    }
-
-    ImGui::EndChild();
-    ImGui::End();
 }
 
 // Paths compare equal regardless of slash direction (registry uses '/', level JSON may vary).

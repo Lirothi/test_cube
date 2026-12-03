@@ -49,6 +49,14 @@ public:
     // `ctx` gives access to the scene document so Save can live-apply to placed instances.
     void Draw(EditorContext& ctx, AssetRegistry& registry, bool* open,
         const OpenMaterialHandler& openMaterial);
+    // R25: the Mesh tab's sections, each moved verbatim out of Draw, in its order.
+    void DrawMeshChunks(int& hoveredChunkThisFrame);
+    void DrawMeshMaterialSlots(AssetRegistry& registry, const OpenMaterialHandler& openMaterial,
+        const std::vector<std::string>& presets, const std::string& materialSource, bool geometryIsGltf,
+        int& hoveredSlotThisFrame);
+    void DrawMeshLayerAndWind(int& hoveredSlotThisFrame);
+    void DrawMeshSections(int& hoveredPontoonThisFrame);
+    void DrawMeshLodGeneration();
 
     const std::string& CurrentPath() const { return path_; }
     PersistentState GetPersistentState() const { return { previewPaneRatio_, previewLight_ }; }
