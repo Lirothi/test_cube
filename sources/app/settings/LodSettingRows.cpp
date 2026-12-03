@@ -53,14 +53,14 @@ const SettingDesc kLodRows[] = {
     TC_SETTING("lod.enabled", Bool, SettingPersistent,
                [](SettingContext&, float value) { render::g_lodEnabled_game = value != 0.0f; return true; },
                [](SettingContext&, float& out) { out = AsFloat(render::g_lodEnabled_game); return true; }),
-    TC_SETTING("lod.forced", Float, SettingTransient,
-               [](SettingContext&, float value) { render::g_forcedLod_game = std::clamp((int)value, -1, 3); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(render::g_forcedLod_game); return true; }),
+    TC_SETTING_RANGE("lod.forced", Float, SettingTransient, -1, 3,
+                     [](SettingContext&, float value) { render::g_forcedLod_game = (int)value; return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(render::g_forcedLod_game); return true; }),
     // LOD selection debug view (dev "LOD" tab). 0 off, 1 tier colours, 2 apparent-triangle-size
     // colours. Exposed here so a debug capture is a command line, not a click path.
-    TC_SETTING("lod.debug", Float, SettingTransient,
-               [](SettingContext&, float value) { render::g_lodDebugMode_game = static_cast<render::LodDebugMode>(std::clamp((int)value, 0, 2)); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(render::g_lodDebugMode_game); return true; }),
+    TC_SETTING_RANGE("lod.debug", Float, SettingTransient, 0, 2,
+                     [](SettingContext&, float value) { render::g_lodDebugMode_game = static_cast<render::LodDebugMode>((int)value); return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(render::g_lodDebugMode_game); return true; }),
     TC_SETTING("lod.debugBoxes", Bool, SettingTransient,
                [](SettingContext&, float value) { render::g_lodDebugBoxes_game = value != 0.0f; return true; },
                [](SettingContext&, float& out) { out = AsFloat(render::g_lodDebugBoxes_game); return true; }),
@@ -81,9 +81,9 @@ const SettingDesc kLodRows[] = {
                [](SettingContext&, float& out) { out = AsFloat(render::g_lodDebugMaxBoxes_game); return true; }),
     // 0 = whole level, 1 = editor selection only. A headless run has no selection, so 1 there
     // reports an empty view on purpose rather than silently meaning 0.
-    TC_SETTING("lod.debugFilter", Float, SettingTransient,
-               [](SettingContext&, float value) { render::g_lodDebugFilter_game = static_cast<render::LodDebugFilter>(std::clamp((int)value, 0, 1)); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(render::g_lodDebugFilter_game); return true; }),
+    TC_SETTING_RANGE("lod.debugFilter", Float, SettingTransient, 0, 1,
+                     [](SettingContext&, float value) { render::g_lodDebugFilter_game = static_cast<render::LodDebugFilter>((int)value); return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(render::g_lodDebugFilter_game); return true; }),
 };
 TC_SETTINGS(kLodRows);
 }

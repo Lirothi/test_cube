@@ -187,9 +187,9 @@ const SettingDesc kExposureRows[] = {
     // ...and point by point, so a running editor's set_settings can shape one live:
     // `exposure.curvePoints` (0..12), `exposure.curveEv<i>` / `exposure.curveComp<i>` (i 0..11). The points must
     // stay in ascending EV, as the level's own are -- the caller's job, here as in the Inspector's rows.
-    TC_SETTING("exposure.curvePoints", Int, SettingLevelOwned,
-               [](SettingContext& c, float value) { c.scene.CameraExposureRef().exposureCurvePoints = static_cast<std::uint32_t>(std::clamp( value, 0.0f, static_cast<float>(render::CameraExposureSettings::kExposureCurveMaxPoints))); return true; },
-               [](SettingContext& c, float& out) { out = AsFloat(c.scene.CameraExposureRef().exposureCurvePoints); return true; }),
+    TC_SETTING_RANGE("exposure.curvePoints", Int, SettingLevelOwned, 0.0f, render::CameraExposureSettings::kExposureCurveMaxPoints,
+                     [](SettingContext& c, float value) { c.scene.CameraExposureRef().exposureCurvePoints = static_cast<std::uint32_t>(value); return true; },
+                     [](SettingContext& c, float& out) { out = AsFloat(c.scene.CameraExposureRef().exposureCurvePoints); return true; }),
     // P3B bilateral base: 1 = the pre-grid blur-only base (the A/B arm), UE's default 0.6.
     TC_SETTING("exposure.localBlurredBlend", Float, SettingLevelOwned,
                [](SettingContext& c, float value) { c.scene.CameraExposureRef().localBlurredBlend = value; return true; },

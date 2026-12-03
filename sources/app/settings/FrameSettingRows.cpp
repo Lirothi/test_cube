@@ -63,22 +63,22 @@ const SettingDesc kFrameRows[] = {
                      [](SettingContext&, float value) { Boot().frame.camFlyYaw = value; return true; },
                      [](SettingContext&, float& out) { out = AsFloat(Boot().frame.camFlyYaw); return true; }),
     // A boat's camera, at the helm and on a bot's boat (race.watch): 0 behind, 1 the cockpit, 2 cinema (V in Play).
-    TC_SETTING("camera.boatView", Int, SettingTransient,
-               [](SettingContext& c, float value)
-               {
-                   const auto view = static_cast<game::VesselCamera::View>(std::clamp(static_cast<int>(std::lround(value)), 0, 2));
-                   if (game::PlayWorld* play = game::ActivePlayWorld()) // R6.2a: the session's cameras
-                   {
-                       play->vesselCamera.SetView(view);
-                       play->spectatorCamera.SetView(view);
-                   }
-                   return true;
-               },
-               [](SettingContext&, float& out) {
-                   const game::PlayWorld* play = game::ActivePlayWorld();
-                   out = play ? AsFloat(play->vesselCamera.GetView()) : 0.0f;
-                   return true;
-               }),
+    TC_SETTING_RANGE("camera.boatView", Int, SettingTransient, 0, 2,
+                     [](SettingContext& c, float value)
+                     {
+                         const auto view = static_cast<game::VesselCamera::View>(static_cast<int>(std::lround(value)));
+                         if (game::PlayWorld* play = game::ActivePlayWorld()) // R6.2a: the session's cameras
+                         {
+                             play->vesselCamera.SetView(view);
+                             play->spectatorCamera.SetView(view);
+                         }
+                         return true;
+                     },
+                     [](SettingContext&, float& out) {
+                         const game::PlayWorld* play = game::ActivePlayWorld();
+                         out = play ? AsFloat(play->vesselCamera.GetView()) : 0.0f;
+                         return true;
+                     }),
     TC_SETTING("aa.fxaa", Bool, SettingPersistent | SettingScalable | SettingCostNextFrame,
                [](SettingContext& c, float value) { c.renderSettings.doFxaa = value != 0.0f; return true; },
                [](SettingContext& c, float& out) { out = (c.renderSettings.doFxaa) ? 1.0f : 0.0f; return true; }),

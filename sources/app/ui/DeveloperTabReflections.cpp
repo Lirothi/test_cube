@@ -66,13 +66,8 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
         ImGui::TextDisabled("RT requires hardware ray tracing (unavailable).");
     }
 
-    float ssrScale = renderer.GetReflectionTextureScale().x;
-    if (GRAPHICS_CONTROL(ReflectionResolution, "reflectionResolution",
-        ImGui::SliderFloat("Reflection resolution", &ssrScale,
-                           0.25f, 1.0f, "%.2f")))
-    {
-        renderer.SetReflectionTextureScale(ssrScale);
-    }
+    GRAPHICS_CONTROL(ReflectionResolution, "reflectionResolution",
+        DrawSetting("reflections.resolution", "Reflection resolution", "%.2f"));
     DevHelp("Both reflection resolutions are fractions of the RENDER resolution -- what goes into "
             "DLSS, the display with DLSS off -- so a DLSS mode changes their cost with the rest "
             "of the frame. 1.0 = one trace per rendered pixel; more could not add detail.");
@@ -82,13 +77,8 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
     // this same reflection resolution and follow the reflection source below.
     // Inspect them via Texture inspector [F4] -> "Glass Refl Normal/Depth" + "Glass Reflection".
     ImGui::TextDisabled("Glass: traced in SSR/RT, cubemap in Sky only, disabled in None.");
-    float oceanReflectionScale = renderer.GetOceanReflectionTextureScale().x;
-    if (GRAPHICS_CONTROL(OceanReflectionResolution, "oceanReflectionResolution",
-        ImGui::SliderFloat("Ocean reflection resolution",
-            &oceanReflectionScale, 0.25f, 1.0f, "%.2f")))
-    {
-        renderer.SetOceanReflectionTextureScale(oceanReflectionScale);
-    }
+    GRAPHICS_CONTROL(OceanReflectionResolution, "oceanReflectionResolution",
+        DrawSetting("reflections.oceanResolution", "Ocean reflection resolution", "%.2f"));
     ImGui::Text("Ocean reflection target: %ux%u", renderer.GetOceanReflectionTextureWidth(), renderer.GetOceanReflectionTextureHeight());
     GRAPHICS_CONTROL(WaterReflectionSurfaceNormal, "waterReflectionSurfaceNormal",
         ImGui::Checkbox("Water reflection: trace the surface normal (UE)",
@@ -100,12 +90,8 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
             "the normal it is pixel grit; with 2 it gives clean wavy reflections. Pair it with "
             "the cascades below at 2 and ocean reflection resolution 1.0 (+0.009 ms at DLSS "
             "Balanced) or 0.75 (today's cost); 0.5 shows 2x2 texels without DLSS.");
-    int waterNormalCascades = static_cast<int>(settings.waterReflectionNormalCascades);
-    if (GRAPHICS_CONTROL(WaterReflectionNormalCascades, "waterReflectionNormalCascades",
-        ImGui::SliderInt("Water reflection normal cascades", &waterNormalCascades, 1, 4)))
-    {
-        settings.waterReflectionNormalCascades = static_cast<std::uint32_t>(waterNormalCascades);
-    }
+    GRAPHICS_CONTROL(WaterReflectionNormalCascades, "waterReflectionNormalCascades",
+        DrawSetting("ssr.waterNormalCascades", "Water reflection normal cascades"));
     DevHelp("How many FFT cascades, largest first, the water's reflection normal takes -- the "
             "normal the trace above casts about (and, with it off, what the UV offset reads). "
             "The default preset's patches are 600 / 56 / 5.3 / 0.5 m; the last one is already "
@@ -113,8 +99,7 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
             "shading normal; 2 = the swell only; 1 = an almost calm mirror. The sky in the "
             "reflection and the sun glints keep the full normal either way.");
     GRAPHICS_CONTROL(WaterReflectionNormalFilter, "waterReflectionNormalFilter",
-        ImGui::SliderFloat("Water reflection normal filter (mips)", &settings.waterReflectionNormalFilter,
-                           0.0f, 4.0f, "%.2f"));
+        DrawSetting("ocean.reflectionNormalFilter", "Water reflection normal filter (mips)", "%.2f"));
     DevHelp("How many mips coarser than the shading normal the water reflection's DIRECTION is "
             "taken -- the sky's and the screen-space ray's (the surf-sim surface). A mip is the "
             "pixel's footprint, so 2 keeps every ripple wider than ~4 pixels and drops the ones a "
@@ -124,8 +109,7 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
             "reflection into coherent ripples and show the swell's sky on sun-lit water; the boil "
             "in motion stays. ~+0.008 ms above 0.");
     GRAPHICS_CONTROL(WaterReflectionPrefilter, "waterReflectionPrefilter",
-        ImGui::SliderFloat("Water reflection prefilter (px)", &settings.waterReflectionPrefilter,
-                           0.0f, 3.0f, "%.2f"));
+        DrawSetting("ocean.reflectionPrefilter", "Water reflection prefilter (px)", "%.2f"));
     DevHelp("A pixel reconstruction filter on the water's reflection (the screen-space hit, and the "
             "sky where the ray missed): a Gaussian of this many render pixels across the screen's "
             "columns, half along them, over the neighbouring water. Each water pixel casts one mirror "
@@ -149,14 +133,12 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
     ImGui::BeginDisabled(!settings.waterReflectionTemporal);
     {
         GRAPHICS_CONTROL_WIDTH(WaterReflectionTemporalBlend, "waterReflectionTemporalBlend", 98.0f,
-            ImGui::SliderFloat("Water temporal blend", &settings.waterReflectionTemporalBlend,
-                               0.02f, 1.0f, "%.3f"));
+            DrawSetting("ssr.waterTemporalBlend", "Water temporal blend", "%.3f"));
         DevHelp("Weight of the CURRENT frame in the water reflection's resolve (1 = no "
                 "accumulation). Same meaning as the deferred one's below, its own value.");
         GRAPHICS_CONTROL_WIDTH(WaterReflectionTemporalStillInertia,
             "waterReflectionTemporalStillInertia", 98.0f,
-            ImGui::SliderFloat("Water temporal still inertia",
-                               &settings.waterReflectionTemporalStillInertia, 0.0f, 2.0f, "%.2f"));
+            DrawSetting("ssr.waterTemporalInertia", "Water temporal still inertia", "%.2f"));
         DevHelp("Extra inertia for 'still' pixels -- but under water 'still' is the SURFACE's "
                 "motion, so a still camera over moving waves gets the relaxed clamp and the "
                 "long history: that is the smear. 0 (default) = the hard clamp and the plain "
@@ -177,15 +159,13 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
     ImGui::BeginDisabled(!settings.ssrTemporal);
     {
         GRAPHICS_CONTROL_WIDTH(ReflectionTemporalBlend, "reflectionTemporalBlend", 98.0f,
-            ImGui::SliderFloat("Temporal blend", &settings.ssrTemporalBlendWeight,
-                               0.02f, 1.0f, "%.3f"));
+            DrawSetting("ssr.temporalBlend", "Temporal blend", "%.3f"));
         DevHelp("Weight of the CURRENT frame. UE use 1/8 = 0.125 for their SSR TAA "
                 "config. Lower = longer history, steadier but slower to react; 1 = no "
                 "accumulation at all.");
         GRAPHICS_CONTROL_WIDTH(ReflectionTemporalStillInertia,
             "reflectionTemporalStillInertia", 98.0f,
-            ImGui::SliderFloat("Temporal still inertia",
-                               &settings.ssrTemporalClampExpand, 0.0f, 2.0f, "%.2f"));
+            DrawSetting("ssr.temporalClampExpand", "Temporal still inertia", "%.2f"));
         DevHelp("Extra inertia for STILL pixels, on top of the blend above. At zero "
                 "motion this knob both RELAXES the neighbourhood clamp (the measured "
                 "limiter of still-camera boil) and divides the frame weight by up to "
@@ -198,8 +178,7 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
     ImGui::EndDisabled();
     // S16: glossy reflections — blur radius scales with surface roughness (0 = sharp mirror).
     GRAPHICS_CONTROL(ReflectionGlossyScale, "reflectionGlossyScale",
-        ImGui::SliderFloat("Glossy blur", &settings.reflectionGlossyScale,
-                           0.0f, 24.0f, "%.1f"));
+        DrawSetting("reflections.glossyBlur", "Glossy blur", "%.1f"));
     DevHelp("SSR reflections: reflection pixels of blur added at roughness 1 (0 = sharp). RT "
             "reflections do not use it: each pixel's mirror reflection is spread over its GGX "
             "lobe as seen on the screen -- the hit distance against the surface's, the roughness, "
@@ -246,6 +225,7 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
         if (ImGui::TreeNode("UE SSR advanced"))
         {
             int steps = static_cast<int>(ue.numSteps);
+            // range-ok: ssr.ueSteps is clamped below only (>= 4); the slider keeps UE's Batch4 steps up to 64
             if (GRAPHICS_CONTROL(UeSsrSteps, "ueSsrSteps",
                                  ImGui::SliderInt("UE steps / ray", &steps, 4, 64)))
             {
@@ -257,6 +237,7 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
                     "per-step depth interval; cost is linear per ray.");
 
             int rays = static_cast<int>(ue.numRays);
+            // range-ok: ssr.ueRays is clamped below only (>= 1); 12 is UE Epic's
             if (GRAPHICS_CONTROL(UeSsrRays, "ueSsrRays",
                                  ImGui::SliderInt("UE rays / pixel", &rays, 1, 12)))
             {
@@ -281,20 +262,20 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
                     "force one value below -- useful for proving which quality branch "
                     "is active without editing a material.");
             ImGui::BeginDisabled(ue.useSurfaceRoughness);
+            // range-ok: ssr.ueRoughnessOverride takes any value (no clamp in the row); 0..1 is a roughness
             GRAPHICS_CONTROL(UeSsrRoughnessOverride, "ueSsrRoughnessOverride",
-                ImGui::SliderFloat("UE roughness override", &ue.roughnessOverride,
-                                   0.0f, 1.0f, "%.2f"));
+                DrawSettingSpan("ssr.ueRoughnessOverride", "UE roughness override", 0.0f, 1.0f, "%.2f"));
             ImGui::EndDisabled();
 
+            // range-ok: ssr.ueIntensity takes any value (no clamp in the row); UE's stock is 1
             GRAPHICS_CONTROL(UeSsrIntensity, "ueSsrIntensity",
-                ImGui::SliderFloat("UE intensity", &ue.intensity,
-                                   0.0f, 1.0f, "%.2f"));
+                DrawSettingSpan("ssr.ueIntensity", "UE intensity", 0.0f, 1.0f, "%.2f"));
             DevHelp("SSRParams.r: ScreenSpaceReflectionIntensity / 100. UE stock 1.0. "
                     "Multiplies the whole SSR output after the roughness fade.");
 
+            // range-ok: ssr.ueMaxRoughness takes any value (no clamp in the row); 0.01..1 is a roughness
             GRAPHICS_CONTROL(UeSsrMaxRoughness, "ueSsrMaxRoughness",
-                ImGui::SliderFloat("UE max roughness", &ue.maxRoughness,
-                                   0.01f, 1.0f, "%.2f"));
+                DrawSettingSpan("ssr.ueMaxRoughness", "UE max roughness", 0.01f, 1.0f, "%.2f"));
             DevHelp("ScreenSpaceReflectionMaxRoughness, UE stock 0.6: full SSR up to "
                     "half this roughness, faded to nothing at it. Below the High tier "
                     "UE double the fade slope, and so does this port.");
@@ -327,8 +308,7 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
     }
     ImGui::BeginDisabled(settings.rtAlphaMode == 0u);
     GRAPHICS_CONTROL_WIDTH(RtAlphaMissKeep, "rtAlphaMissKeep", 98.0f,
-        ImGui::SliderFloat("RT foliage fill", &settings.rtAlphaMissKeep,
-                           0.0f, 1.0f, "%.2f"));
+        DrawSetting("rt.alphaMissKeep", "RT foliage fill", "%.2f"));
     DevHelp("Stochastic coverage inflation for the RT alpha test. One sharp ray per "
             "pixel at reflection res undersamples thin fronds, so the reflected crown "
             "reads smaller than the real one. On a failed alpha test the hit is still "
@@ -346,8 +326,7 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
             "--set=rt.windBlas.");
     ImGui::BeginDisabled(!settings.rtWindBlas);
     GRAPHICS_CONTROL_WIDTH(RtWindBlasRadius, "rtWindBlasRadius", 98.0f,
-        ImGui::SliderFloat("RT wind radius", &settings.rtWindBlasRadius,
-                           0.0f, 100.0f, "%.0f m"));
+        DrawSetting("rt.windRadius", "RT wind radius", "%.0f m"));
     DevHelp("Casters inside this radius sway in RT (nearest-first, 24-slot cap); "
             "beyond it the shared rest-pose BLAS stands. Headless: "
             "--set=rt.windRadius.");
@@ -362,8 +341,7 @@ void DeveloperWindow::DrawReflectionsTab(Renderer& renderer, Scene& scene, Scene
     ImGui::SeparatorText("Sun specular");
     // Analytic sun specular boost on metals: spec lobe *= (1 + metal*coef). 0 = physical.
     GRAPHICS_CONTROL(SunMetalSpecInfluence, "sunMetalSpecInfluence",
-        ImGui::SliderFloat("Sun spec on metal", &settings.sunMetalSpecInfluence,
-                           0.0f, 16.0f, "%.1f"));
+        DrawSetting("light.sunMetalSpec", "Sun spec on metal", "%.1f"));
 
     // The sun's angular size (disc AND the specular lobe floor) is the level's sun's:
     // Inspector > Directional Light > Sun Disc, UE's LightSourceAngle.

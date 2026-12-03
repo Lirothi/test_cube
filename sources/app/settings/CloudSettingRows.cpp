@@ -47,9 +47,10 @@ const SettingDesc kCloudRows[] = {
                [](SettingContext&, float& out) { out = AsFloat(render::g_cloudBlueNoise_game); return true; }),
     // The view trace's resolutions (project-wide, graphics_settings.json "cloudTrace"), UE's
     // r.VolumetricRenderTarget.Mode numbers: 1 half-res trace (ours), 0 quarter-res (UE's default).
-    TC_SETTING("cloud.captureTexels", Float, SettingPersistent | SettingScalable | SettingCostNextFrame,
-               [](SettingContext&, float value) { render::g_cloudCaptureTexels_game = render::SanitizeCloudCaptureTexels(value); return true; },
-               [](SettingContext&, float& out) { out = static_cast<float>(render::g_cloudCaptureTexels_game); return true; }),
+    // SanitizeCloudCaptureTexels' range, named (R22.a: the Sky tab's slider draws it); it keeps a NaN's 0.
+    TC_SETTING_RANGE("cloud.captureTexels", Float, SettingPersistent | SettingScalable | SettingCostNextFrame, 0.0f, 16.0f,
+                     [](SettingContext&, float value) { render::g_cloudCaptureTexels_game = render::SanitizeCloudCaptureTexels(value); return true; },
+                     [](SettingContext&, float& out) { out = static_cast<float>(render::g_cloudCaptureTexels_game); return true; }),
     TC_SETTING("cloud.enabled", Bool, SettingLevelOwned,
                [](SettingContext& c, float value) { Clouds(c).enabled = value != 0.0f; return true; },
                [](SettingContext& c, float& out) { out = AsFloat(c.scene.VolumetricCloudRef().enabled); return true; }),
@@ -65,9 +66,9 @@ const SettingDesc kCloudRows[] = {
     TC_SETTING("cloud.shadowMap", Bool, SettingLevelOwned,
                [](SettingContext& c, float value) { Clouds(c).shadowMap = value != 0.0f; return true; },
                [](SettingContext& c, float& out) { out = AsFloat(c.scene.VolumetricCloudRef().shadowMap); return true; }),
-    TC_SETTING("cloud.msOctaves", Int, SettingLevelOwned | SettingScalable | SettingCostNextFrame,
-               [](SettingContext& c, float value) { Clouds(c).msOctaves = static_cast<std::uint32_t>(std::clamp(value, 0.0f, static_cast<float>(kCloudMaxMsOctaves))); return true; },
-               [](SettingContext& c, float& out) { out = AsFloat(c.scene.VolumetricCloudRef().msOctaves); return true; }),
+    TC_SETTING_RANGE("cloud.msOctaves", Int, SettingLevelOwned | SettingScalable | SettingCostNextFrame, 0.0f, kCloudMaxMsOctaves,
+                     [](SettingContext& c, float value) { Clouds(c).msOctaves = static_cast<std::uint32_t>(value); return true; },
+                     [](SettingContext& c, float& out) { out = AsFloat(c.scene.VolumetricCloudRef().msOctaves); return true; }),
     TC_SETTING_RANGE("cloud.viewSampleCountMax", Int, SettingLevelOwned | SettingScalable | SettingCostNextFrame, 4.0f, 768.0f,
                      [](SettingContext& c, float value) { Clouds(c).viewSampleCountMax = static_cast<std::uint32_t>(value); return true; },
                      [](SettingContext& c, float& out) { out = AsFloat(c.scene.VolumetricCloudRef().viewSampleCountMax); return true; }),

@@ -16,9 +16,9 @@ namespace settings
 namespace
 {
 const SettingDesc kVsmRows[] = {
-    TC_SETTING("vsm.clipmapDepthBias", Float, SettingPersistent,
-               [](SettingContext&, float value) { value = std::isfinite(value) ? std::clamp(value, 0.0f, 0.01f) : 0.0002f; vsm::g_clipmapDepthBias_game = value; return true; },
-               [](SettingContext&, float& out) { out = AsFloat(vsm::g_clipmapDepthBias_game); return true; }),
+    TC_SETTING_RANGE("vsm.clipmapDepthBias", Float, SettingPersistent, 0.0f, 0.01f,
+                     [](SettingContext&, float value) { value = std::isfinite(value) ? value : 0.0002f; vsm::g_clipmapDepthBias_game = value; return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(vsm::g_clipmapDepthBias_game); return true; }),
     // Per-level depth-bias shaping (bias(L) = max(base * decay^L, floorTexels), see
     // VsmClipmapShadow) -- headless mirrors of the two dev-window sliders beside the base bias.
     TC_SETTING_RANGE("vsm.clipmapDepthBiasDecay", Float, SettingPersistent, 0.01f, 1.0f,
@@ -27,9 +27,9 @@ const SettingDesc kVsmRows[] = {
     TC_SETTING("vsm.clipmapDepthBiasFloor", Float, SettingPersistent,
                [](SettingContext&, float value) { vsm::g_clipmapDepthBiasFloorTexels_game = std::max(0.0f, value); return true; },
                [](SettingContext&, float& out) { out = AsFloat(vsm::g_clipmapDepthBiasFloorTexels_game); return true; }),
-    TC_SETTING("vsm.clipmapNormalBias", Float, SettingPersistent,
-               [](SettingContext&, float value) { value = std::isfinite(value) ? std::clamp(value, 0.0f, 4.0f) : 1.0f; vsm::g_clipmapNormalBias_game = value; return true; },
-               [](SettingContext&, float& out) { out = AsFloat(vsm::g_clipmapNormalBias_game); return true; }),
+    TC_SETTING_RANGE("vsm.clipmapNormalBias", Float, SettingPersistent, 0.0f, 4.0f,
+                     [](SettingContext&, float value) { value = std::isfinite(value) ? value : 1.0f; vsm::g_clipmapNormalBias_game = value; return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(vsm::g_clipmapNormalBias_game); return true; }),
     TC_SETTING_RANGE("vsm.clipmapFirstLevel", Int, SettingPersistent, 0, 16,
                      [](SettingContext&, float value) { vsm::g_clipmapFirstLevel_game = static_cast<int>(value); return true; },
                      [](SettingContext&, float& out) { out = AsFloat(vsm::g_clipmapFirstLevel_game); return true; }),
@@ -63,18 +63,18 @@ const SettingDesc kVsmRows[] = {
                [](SettingContext&, float value) { vsm::g_clipmapZRangeScale_game = std::max(1.0f, value); return true; },
                [](SettingContext&, float& out) { out = AsFloat(vsm::g_clipmapZRangeScale_game); return true; }),
     // SMRT (docs/vsm_smrt_plan.md). rayCount 0 = the single-tap SampleCmp path -- the A/B arm.
-    TC_SETTING("vsm.smrtRayCount", Float, SettingPersistent | SettingScalable | SettingCostNextFrame,
-               [](SettingContext&, float value) { vsm::g_smrtRayCount_game = (std::uint32_t)std::clamp(value, 0.0f, (float)vsm::kSmrtMaxRays); return true; },
-               [](SettingContext&, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(vsm::g_smrtRayCount_game)); return true; }),
-    TC_SETTING("vsm.smrtSamplesPerRay", Float, SettingPersistent | SettingScalable | SettingCostNextFrame,
-               [](SettingContext&, float value) { vsm::g_smrtSamplesPerRay_game = (std::uint32_t)std::clamp(value, 1.0f, (float)vsm::kSmrtMaxSamplesPerRay); return true; },
-               [](SettingContext&, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(vsm::g_smrtSamplesPerRay_game)); return true; }),
-    TC_SETTING("vsm.localSmrtRayCount", Float, SettingPersistent | SettingScalable | SettingCostNextFrame,
-               [](SettingContext&, float value) { vsm::g_localSmrtRayCount_game = (std::uint32_t)std::clamp(value, 0.0f, (float)vsm::kSmrtMaxRays); return true; },
-               [](SettingContext&, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(vsm::g_localSmrtRayCount_game)); return true; }),
-    TC_SETTING("vsm.localSmrtSamplesPerRay", Float, SettingPersistent,
-               [](SettingContext&, float value) { vsm::g_localSmrtSamplesPerRay_game = (std::uint32_t)std::clamp(value, 0.0f, (float)vsm::kSmrtMaxSamplesPerRay); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(vsm::g_localSmrtSamplesPerRay_game); return true; }),
+    TC_SETTING_RANGE("vsm.smrtRayCount", Float, SettingPersistent | SettingScalable | SettingCostNextFrame, 0.0f, vsm::kSmrtMaxRays,
+                     [](SettingContext&, float value) { vsm::g_smrtRayCount_game = (std::uint32_t)value; return true; },
+                     [](SettingContext&, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(vsm::g_smrtRayCount_game)); return true; }),
+    TC_SETTING_RANGE("vsm.smrtSamplesPerRay", Float, SettingPersistent | SettingScalable | SettingCostNextFrame, 1.0f, vsm::kSmrtMaxSamplesPerRay,
+                     [](SettingContext&, float value) { vsm::g_smrtSamplesPerRay_game = (std::uint32_t)value; return true; },
+                     [](SettingContext&, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(vsm::g_smrtSamplesPerRay_game)); return true; }),
+    TC_SETTING_RANGE("vsm.localSmrtRayCount", Float, SettingPersistent | SettingScalable | SettingCostNextFrame, 0.0f, vsm::kSmrtMaxRays,
+                     [](SettingContext&, float value) { vsm::g_localSmrtRayCount_game = (std::uint32_t)value; return true; },
+                     [](SettingContext&, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(vsm::g_localSmrtRayCount_game)); return true; }),
+    TC_SETTING_RANGE("vsm.localSmrtSamplesPerRay", Float, SettingPersistent, 0.0f, vsm::kSmrtMaxSamplesPerRay,
+                     [](SettingContext&, float value) { vsm::g_localSmrtSamplesPerRay_game = (std::uint32_t)value; return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(vsm::g_localSmrtSamplesPerRay_game); return true; }),
     TC_SETTING_RANGE("vsm.localSmrtTexelDitherScale", Float, SettingTransient, 0.0f, 8.0f,
                      [](SettingContext&, float value) { vsm::g_localSmrtTexelDitherScale_game = value; return true; },
                      [](SettingContext&, float& out) { out = AsFloat(vsm::g_localSmrtTexelDitherScale_game); return true; }),
@@ -115,9 +115,9 @@ const SettingDesc kVsmRows[] = {
     // caster rebuild the slider does (Scene::ReconcileShadowLodBias polls it) — which is the
     // point: the round-trip perf leak is only reproducible in ONE process
     // (docs/bug_shadow_lod_bias_perf.md §6).
-    TC_SETTING("vsm.shadowLodBias", Float, SettingPersistent,
-               [](SettingContext&, float value) { value = std::isfinite(value) ? std::clamp(value, -2.0f, 3.0f) : 0.0f; render::g_shadowLodBias_game = (int)value; return true; },
-               [](SettingContext&, float& out) { out = AsFloat(render::g_shadowLodBias_game); return true; }),
+    TC_SETTING_RANGE("vsm.shadowLodBias", Float, SettingPersistent, -2.0f, 3.0f,
+                     [](SettingContext&, float value) { value = std::isfinite(value) ? value : 0.0f; render::g_shadowLodBias_game = (int)value; return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(render::g_shadowLodBias_game); return true; }),
     // Caster-vs-receiver LOD floor (LodSelect.h). Off = the old per-view-only caster LOD.
     TC_SETTING("vsm.pageCaching", Bool, SettingPersistent,
                [](SettingContext&, float value) { vsm::g_pageCaching_game = value != 0.0f; return true; },
@@ -143,9 +143,9 @@ const SettingDesc kVsmRows[] = {
     TC_SETTING("vsm.shadowLodBiasNearTier", Bool, SettingPersistent,
                [](SettingContext&, float value) { render::g_shadowLodBiasNearTier_game = value != 0.0f; return true; },
                [](SettingContext&, float& out) { out = AsFloat(render::g_shadowLodBiasNearTier_game); return true; }),
-    TC_SETTING("vsm.shadowLodTierStride", Float, SettingPersistent,
-               [](SettingContext&, float value) { render::g_shadowLodTierStride_game = std::clamp((int)value, 1, 8); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(render::g_shadowLodTierStride_game); return true; }),
+    TC_SETTING_RANGE("vsm.shadowLodTierStride", Float, SettingPersistent, 1, 8,
+                     [](SettingContext&, float value) { render::g_shadowLodTierStride_game = (int)value; return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(render::g_shadowLodTierStride_game); return true; }),
     // Plan S10b: the VSM local lights' receiver push (the Developer window's VSM section has the same three).
     TC_SETTING("vsm.localTexelBias", Bool, SettingTransient,
                [](SettingContext&, float value) { vsm::g_localTexelBias_game = value != 0.0f; return true; },
@@ -180,18 +180,18 @@ const SettingDesc kVsmRows[] = {
     TC_SETTING_RANGE("vsm.maxLightAge", Int, SettingTransient, 0.0f, 1000.0f,
                      [](SettingContext&, float value) { vsm::g_maxLightAgeFrames_game = static_cast<std::uint32_t>(value); return true; },
                      [](SettingContext&, float& out) { out = AsFloat(vsm::g_maxLightAgeFrames_game); return true; }),
-    TC_SETTING("vsm.lruFrames", Int, SettingPersistent,
-               [](SettingContext&, float value) { vsm::g_lruThreshold_game = static_cast<std::uint32_t>(std::clamp(value, 1.0f, static_cast<float>(vsm::kMaxLruFrames))); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(vsm::g_lruThreshold_game); return true; }),
+    TC_SETTING_RANGE("vsm.lruFrames", Int, SettingPersistent, 1.0f, vsm::kMaxLruFrames,
+                     [](SettingContext&, float value) { vsm::g_lruThreshold_game = static_cast<std::uint32_t>(value); return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(vsm::g_lruThreshold_game); return true; }),
     // Plan S10d: UE r.Shadow.Virtual.DistantLightMode (0 = off, 1 = on) and MaxDistantUpdatePerFrame (< 0 = all).
     // R2.n: the persisted VSM knobs without a row before (clamps as the graphics file's load had them).
-    TC_SETTING("vsm.lodRefDistance", Float, SettingPersistent,
-               [](SettingContext&, float value)
-               {
-                   vsm::g_refDist_game = std::isfinite(value) ? std::clamp(value, 1.0f, 40.0f) : vsm::kLodRefDist;
-                   return true;
-               },
-               [](SettingContext&, float& out) { out = vsm::g_refDist_game; return true; }),
+    TC_SETTING_RANGE("vsm.lodRefDistance", Float, SettingPersistent, 1.0f, 40.0f,
+                     [](SettingContext&, float value)
+                     {
+                         vsm::g_refDist_game = std::isfinite(value) ? value : vsm::kLodRefDist;
+                         return true;
+                     },
+                     [](SettingContext&, float& out) { out = vsm::g_refDist_game; return true; }),
     TC_SETTING_RANGE("vsm.requestDownscale", Int, SettingPersistent, 1.0f, 8.0f,
                      [](SettingContext&, float value) { vsm::g_requestDownscale_game = static_cast<std::uint32_t>(value); return true; },
                      [](SettingContext&, float& out) { out = AsFloat(vsm::g_requestDownscale_game); return true; }),
@@ -207,9 +207,9 @@ const SettingDesc kVsmRows[] = {
     TC_SETTING_RANGE("vsm.maxDistantUpdatePerFrame", Int, SettingTransient, -1.0f, 1000.0f,
                      [](SettingContext&, float value) { vsm::g_maxDistantUpdatesPerFrame_game = static_cast<int>(value); return true; },
                      [](SettingContext&, float& out) { out = AsFloat(vsm::g_maxDistantUpdatesPerFrame_game); return true; }),
-    TC_SETTING("vsm.redrawUnrequestedFrames", Int, SettingTransient,
-               [](SettingContext&, float value) { vsm::g_redrawUnrequestedFrames_game = static_cast<std::uint32_t>(std::clamp(value, 0.0f, static_cast<float>(vsm::kMaxLruFrames))); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(vsm::g_redrawUnrequestedFrames_game); return true; }),
+    TC_SETTING_RANGE("vsm.redrawUnrequestedFrames", Int, SettingTransient, 0.0f, vsm::kMaxLruFrames,
+                     [](SettingContext&, float value) { vsm::g_redrawUnrequestedFrames_game = static_cast<std::uint32_t>(value); return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(vsm::g_redrawUnrequestedFrames_game); return true; }),
     TC_SETTING_RANGE("vsm.resolutionLodBiasLocal", Float, SettingPersistent, -4.0f, 4.0f,
                      [](SettingContext&, float value) { vsm::g_resolutionLodBiasLocal_game = value; return true; },
                      [](SettingContext&, float& out) { out = AsFloat(vsm::g_resolutionLodBiasLocal_game); return true; }),

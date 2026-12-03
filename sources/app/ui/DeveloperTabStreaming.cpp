@@ -27,7 +27,7 @@ void DeveloperWindow::DrawStreamingTab(Renderer& renderer, Scene& scene, SceneRe
     GRAPHICS_CONTROL(StreamingPoolSizeMB, "streamingPoolSizeMB", ImGui::InputInt("Pool size MB", &streaming::g_poolSizeMB_game));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("-1 = 70%% of dedicated VRAM (UE), 0 = unlimited. Over budget the manager drops the least-kept mips first.");
-    GRAPHICS_CONTROL(StreamingMipBias, "streamingMipBias", ImGui::SliderInt("Global mip bias", &streaming::g_mipBias_game, 0, 4));
+    GRAPHICS_CONTROL(StreamingMipBias, "streamingMipBias", DrawSettingInt("streaming.mipBias", "Global mip bias"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("UE r.Streaming.MipBias. Per-texture bias ON: how many top mips the budget may take from one texture "
             "when the pool is over budget; while the pool has room nothing changes. OFF: every texture loses this many top mips now.");
@@ -46,10 +46,10 @@ void DeveloperWindow::DrawStreamingTab(Renderer& renderer, Scene& scene, SceneRe
             ImGui::SetTooltip("UE r.MaxAnisotropy: how sharp a texture stays seen at a slant (the ground ahead). Every "
                 "material sampler, live. --set=textures.anisotropy:<1..16>");
     }
-    GRAPHICS_CONTROL(StreamingBoost, "streamingBoost", ImGui::SliderFloat("Boost", &streaming::g_boost_game, 0.25f, 4.0f, "%.2f"));
+    GRAPHICS_CONTROL(StreamingBoost, "streamingBoost", DrawSetting("streaming.boost", "Boost", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Scales the screen size every texture is judged against: 2 = one mip sharper everywhere.");
-    GRAPHICS_CONTROL(StreamingHiddenScale, "streamingHiddenScale", ImGui::SliderFloat("Hidden primitive scale", &streaming::g_hiddenScale_game, 0.0f, 1.0f, "%.2f"));
+    GRAPHICS_CONTROL(StreamingHiddenScale, "streamingHiddenScale", DrawSetting("streaming.hiddenScale", "Hidden primitive scale", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Objects outside the frustum ask for this fraction of their size (UE 0.5): what stays warm for a camera turn.");
     GRAPHICS_CONTROL(StreamingMipFade, "streamingMipFade", ImGui::Checkbox("Mip fade", &streaming::g_mipFade_game));

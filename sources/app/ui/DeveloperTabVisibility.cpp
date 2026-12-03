@@ -82,8 +82,7 @@ void DeveloperWindow::DrawVisibilityTab(Renderer& renderer, Scene& scene, SceneR
                               "Shadows never consult either. --set=vis.method:0|1|2, vis.queryLatency:1..3");
         ImGui::SameLine();
         GRAPHICS_CONTROL_WIDTH(OcclusionQueryLatency, "occlusionQueryLatency", 56.0f,
-            ImGui::SliderInt("latency", &vis::g_occlusion_game.queryLatency, 1,
-                             static_cast<int>(vis::kOcclusionBufferedFrames)));
+            DrawSettingInt("vis.queryLatency", "latency"));
         // S6: ownership -- objects the GPU-driven G-buffer draws are occluded by its own
         // two-pass (S5) and leave this history; the checkbox restores the pre-S6 overlap.
         ImGui::SameLine();

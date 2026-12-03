@@ -16,10 +16,10 @@ void DeveloperWindow::DrawPhysicsTab(Scene& scene)
     if (ImGui::IsItemHovered()) { ImGui::SetTooltip("Off: no bodies, no shapes, no cost; every object back where the level has it. The A/B."); }
     bool showShapes = settings.debug != 0;
     if (ImGui::Checkbox("Show collision", &showShapes)) { settings.debug = showShapes ? 1 : 0; }
-    ImGui::DragFloat("Show radius (m)", &settings.debugRadius, 1.0f, 1.0f, 1000.0f, "%.0f");
-    ImGui::DragFloat("Gravity (m/s2)", &settings.gravity, 0.05f, -30.0f, 30.0f, "%.2f");
-    ImGui::DragFloat("Step rate (Hz)", &settings.stepHz, 1.0f, 10.0f, 480.0f, "%.0f");
-    ImGui::DragInt("Threads", &settings.threads, 0.1f, 0, 16);
+    DrawSettingSpan("physics.debugRadius", "Show radius (m)", 1.0f, 1000.0f, "%.0f"); // range-ok: physics.debugRadius: >= 1 only
+    DrawSettingSpan("physics.gravity", "Gravity (m/s2)", -30.0f, 30.0f, "%.2f"); // range-ok: physics.gravity: no clamp
+    DrawSetting("physics.stepHz", "Step rate (Hz)", "%.0f");
+    DrawSetting("physics.threads", "Threads");
     ImGui::Checkbox("Step beside the frame", &settings.async);
     if (ImGui::IsItemHovered()) { ImGui::SetTooltip("On: the step on its own thread, the poses taken at the hand-over; a step not done by then leaves the pose for a frame and the frame does not wait.\nOff: the step in Scene::Tick, on the game thread. --set=physics.async:0|1"); }
     const physics::Stats ps = scene.Physics().GetStats();
@@ -43,22 +43,23 @@ void DeveloperWindow::DrawPhysicsTab(Scene& scene)
     }
     for (const game::PlayerKey& key : game::PlayerKeys())
     {
+        // range-ok: a family key (game::PlayerKeys): its lo..hi is the range the family's --set clamps to
         ImGui::DragFloat(key.label, &(settings.player.*(key.member)), key.speed, key.lo, key.hi, key.format);
     }
     ImGui::TextDisabled("Height, crouched height and radius are read when the body is made. A level's Player Start says its own at Play, and what is set here during Play ends with it.");
 
     // A boat nobody steers stands on a hard mooring (physics::HoldMooring).
     ImGui::SeparatorText("Boats nobody steers");
-    ImGui::DragFloat("Mooring stiffness (rad/s)", &settings.mooring, 0.05f, 0.0f, 10.0f, "%.2f");
+    DrawSetting("physics.mooring", "Mooring stiffness (rad/s)", "%.2f");
     if (ImGui::IsItemHovered())
     {
         ImGui::SetTooltip("A boat with nobody at its helm and no bot, its own anchor up, holds its place along the water once it has\n"
                           "slowed down -- the waves still heave, pitch and roll it. How firmly: the hold's own frequency (2.5 = a wave's\n"
                           "push of a tenth of g moves it some 16 cm). 0 = no hold: it drifts.\n--set physics.mooring (0 .. 10)");
     }
-    ImGui::DragFloat("Mooring turn (rad/s)", &settings.mooringTurn, 0.05f, 0.0f, 10.0f, "%.2f");
+    DrawSetting("physics.mooringTurn", "Mooring turn (rad/s)", "%.2f");
     if (ImGui::IsItemHovered()) { ImGui::SetTooltip("And its heading, the same way. 0 = it swings freely.\n--set physics.mooringTurn (0 .. 10)"); }
-    ImGui::DragFloat("Moors below (m/s)", &settings.mooringSettle, 0.05f, 0.0f, 20.0f, "%.2f");
+    DrawSetting("physics.mooringSettle", "Moors below (m/s)", "%.2f");
     if (ImGui::IsItemHovered())
     {
         ImGui::SetTooltip("A boat let go (you left its helm, a bot finished) coasts on and moors where it has slowed to this.\n--set physics.mooringSettle (0 .. 20)");
@@ -75,13 +76,13 @@ void DeveloperWindow::DrawPhysicsTab(Scene& scene)
             bool on = bot.*(key.member) > 0.5f;
             if (ImGui::Checkbox(key.label, &on)) { bot.*(key.member) = on ? 1.0f : 0.0f; }
         }
-        else { ImGui::DragFloat(key.label, &(bot.*(key.member)), key.speed, key.lo, key.hi, key.format); }
+        else { ImGui::DragFloat(key.label, &(bot.*(key.member)), key.speed, key.lo, key.hi, key.format); } // range-ok: a family key (game::BotKeys)
         if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s\n--set bot.%s (%g .. %g)", key.hint, key.key, key.lo, key.hi); }
     }
     game::RaceSettings& race = game::RaceSettingsRef();
     for (const game::RaceKey& key : game::RaceKeys())
     {
-        ImGui::DragFloat(key.label, &(race.*(key.member)), key.speed, key.lo, key.hi, key.format);
+        ImGui::DragFloat(key.label, &(race.*(key.member)), key.speed, key.lo, key.hi, key.format); // range-ok: a family key (game::RaceKeys)
         if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s\n--set race.%s (%g .. %g)", key.hint, key.key, key.lo, key.hi); }
     }
     const game::PlayWorld* play = game::ActivePlayWorld(); // R6.2a: the session's race

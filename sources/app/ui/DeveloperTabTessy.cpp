@@ -104,8 +104,7 @@ void DeveloperWindow::DrawTessyTab(Scene& scene)
     ImGui::Indent();
     ImGui::SetNextItemWidth(220.0f);
     GRAPHICS_CONTROL(TessyLodPixelError, "tessyLodPixelError",
-        ImGui::SliderFloat("DAG pixel error", &tessy::g_lodPixelError_game, 0.25f, 16.0f, "%.2f px",
-                           ImGuiSliderFlags_Logarithmic));
+        DrawSetting("tessy.lodPixelError", "DAG pixel error", "%.2f px", ImGuiSliderFlags_Logarithmic));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The camera's DAG cut: how many pixels of this screen a cluster's simplification error may\n"
                           "span before its parent takes over. Larger = the DAG's clusters coarsen sooner (fewer\n"

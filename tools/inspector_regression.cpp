@@ -509,6 +509,7 @@ void TestMcpUiDrivesImGui()
     char name[64] = {};
     int rowPressed[40] = {};
     int innerSelected = 0, innerToggled = 0, delayedTooltip = 0, flavour = 0;
+    float amount = 0.0f;
     static const char* const kFlavours[] = { "Vanilla", "Chocolate", "Mint" };
     ImVec2 coveredMin(0, 0), coveredMax(0, 0);
     const auto frame = [&]
@@ -538,6 +539,7 @@ void TestMcpUiDrivesImGui()
             }
             ImGui::EndCombo();
         }
+        ImGui::SliderFloat("Amount", &amount, 0.0f, 1.0f); // a Ctrl+click types into it; ImGui clamps no typed value
         ImGui::BeginChild("##rows", ImVec2(220.0f, 100.0f), true); // forty rows, four in view
         for (int row = 0; row < 40; ++row)
         {
@@ -655,9 +657,30 @@ void TestMcpUiDrivesImGui()
         "a combo is clicked by its label and its list opens: " + combo.text.substr(0, 300));
     const editormcp::ToolResult flavourPicked = drive({ { "action", "click" }, { "label", "Mint" }, { "window", "popup" } });
     Check(!flavourPicked.isError && flavour == 2, "a click in the combo's list picks it: " + flavourPicked.text.substr(0, 160));
+
+    // R22.a: a slider takes typed text only on a Ctrl+click. The control: a plain click sets the value where the mouse is
+    // and typing then lands nowhere; with `mods` ctrl the typed 7 (past the slider's 1: ImGui clamps no typed value
+    // without ClampOnInput) is the value. Modifiers it does not know, or on an action other than a click, are refused.
+    const editormcp::ToolResult plainSlider = drive({ { "action", "click" }, { "label", "Amount" } });
+    drive({ { "action", "type" }, { "text", "7" } });
+    drive({ { "action", "key" }, { "keys", "enter" } });
+    const float plainAmount = amount;
+    Check(!plainSlider.isError && plainAmount > 0.1f && plainAmount < 0.9f,
+        "a plain click on a slider sets the value under the mouse, and typing then changes nothing (" +
+        std::to_string(plainAmount) + "): " + plainSlider.text.substr(0, 160));
+    const editormcp::ToolResult ctrlSlider = drive({ { "action", "click" }, { "label", "Amount" }, { "mods", "ctrl" } });
+    drive({ { "action", "type" }, { "text", "7" } });
+    drive({ { "action", "key" }, { "keys", "enter" } });
+    Check(!ctrlSlider.isError && json::parse(ctrlSlider.text).value("mods", std::string()) == "ctrl" && amount == 7.0f,
+        "a click with `mods` ctrl opens the slider's text input: the typed 7 is the value (" + std::to_string(amount) +
+        "): " + ctrlSlider.text.substr(0, 160));
+    const editormcp::ToolResult badMods = drive({ { "action", "click" }, { "label", "Amount" }, { "mods", "ctrl+banana" } });
+    const editormcp::ToolResult hoverMods = drive({ { "action", "hover" }, { "label", "Amount" }, { "mods", "ctrl" } });
+    Check(badMods.isError && hoverMods.isError && amount == 7.0f,
+        "an unknown modifier, or one on a hover, is refused and nothing pressed: " + badMods.text + " / " + hoverMods.text);
     std::puts("PASS: R21.3 MCP ui drives ImGui: click by label, a covered button refused and not pressed, context menu, chord, "
               "typing, a row scrolled into view, a nested tree node on its label, a hover held half a second, a combo by "
-              "its label");
+              "its label, a Ctrl+click into a slider's text input");
 }
 
 void TestOutlinerGroupToggle(EditorContext& ctx)

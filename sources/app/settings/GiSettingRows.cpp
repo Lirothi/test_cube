@@ -69,9 +69,10 @@ const SettingDesc kGiRows[] = {
     TC_SETTING_RANGE("skyVis.fallbackResolution", Int, SettingPersistent, 1.0f, 4096.0f,
                      [](SettingContext& c, float value) { c.renderSettings.skyVisFallbackResolution = SkyOcclusionMap::ClampResolution(static_cast<uint32_t>(value)); return true; },
                      [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.skyVisFallbackResolution); return true; }),
-    TC_SETTING("skyVis.fallbackTexel", Float, SettingPersistent,
-               [](SettingContext& c, float value) { c.renderSettings.skyVisFallbackTexel = SkyOcclusionMap::ClampTexel(value); return true; },
-               [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.skyVisFallbackTexel); return true; }),
+    // ClampTexel's range, named (R22.a: the Developer window's slider draws it); ClampTexel keeps a NaN's 1 m.
+    TC_SETTING_RANGE("skyVis.fallbackTexel", Float, SettingPersistent, SkyOcclusionMap::kMinTexel, SkyOcclusionMap::kMaxTexel,
+                     [](SettingContext& c, float value) { c.renderSettings.skyVisFallbackTexel = SkyOcclusionMap::ClampTexel(value); return true; },
+                     [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.skyVisFallbackTexel); return true; }),
     TC_SETTING_RANGE("skyVis.fallbackFade", Float, SettingPersistent, 0.0f, 1.0f,
                      [](SettingContext& c, float value) { c.renderSettings.skyVisFallbackFade = value; return true; },
                      [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.skyVisFallbackFade); return true; }),
@@ -106,8 +107,10 @@ const SettingDesc kGiRows[] = {
     TC_SETTING("gi.infiniteBounce", Bool, SettingPersistent,
                [](SettingContext& c, float value) { c.renderSettings.giInfiniteBounce = value != 0.0f; return true; },
                [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.giInfiniteBounce); return true; }),
+    // Whole steps of 16, up, as SceneRenderer_Gi blends them ((giRays + 15) / 16 * 16): what reads back is what is traced
+    // (R22.a: the Developer window's slider rounded on its own before; --set gi.rays:40 traced 48 and read back 40).
     TC_SETTING_RANGE("gi.rays", Int, SettingPersistent | SettingScalable | SettingCostNextFrame, 16.0f, 64.0f,
-                     [](SettingContext& c, float value) { c.renderSettings.giRays = static_cast<uint32_t>(value); return true; },
+                     [](SettingContext& c, float value) { c.renderSettings.giRays = (static_cast<uint32_t>(value) + 15u) / 16u * 16u; return true; },
                      [](SettingContext& c, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(c.renderSettings.giRays)); return true; }),
     TC_SETTING_RANGE("gi.fixedRayPeriod", Int, SettingPersistent, 1.0f, 64.0f,
                      [](SettingContext& c, float value) { c.renderSettings.giFixedRayPeriod = static_cast<uint32_t>(value); return true; },

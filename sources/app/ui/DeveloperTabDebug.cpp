@@ -231,7 +231,8 @@ void DeveloperWindow::DrawDebugTab(Renderer& renderer, Scene& scene, LevelManage
             "switches the view on; use Off below to get the scene back.");
 
     ImGui::BeginDisabled(settings.debugTexTarget != 5 && settings.debugTexTarget != 7);
-    ImGui::SliderInt("HZB mip", &settings.debugTexMip, 0, 12);
+    // range-ok: debug.texMip takes any value; 12 is the depth pyramid's deepest here
+    DrawSettingSpanInt("debug.texMip", "HZB mip", 0, 12);
     ImGui::EndDisabled();
     DevHelp("Which level of the depth pyramid to show. Mip 0 is half the render "
             "resolution, and each level halves again. Depth-like targets go through a "

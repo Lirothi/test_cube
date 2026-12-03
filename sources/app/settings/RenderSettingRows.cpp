@@ -31,9 +31,9 @@ const SettingDesc kRenderRows[] = {
                },
                [](SettingContext& c, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(static_cast<std::uint32_t>(c.renderSettings.reflectionSource))); return true; }),
     // Stochastic coverage inflation for the RT foliage alpha test (0 honest .. 1 solid cards).
-    TC_SETTING("rt.alphaMissKeep", Float, SettingPersistent,
-               [](SettingContext& c, float value) { value = std::isfinite(value) ? std::clamp(value, 0.0f, 1.0f) : 0.15f; c.renderSettings.rtAlphaMissKeep = value; return true; },
-               [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.rtAlphaMissKeep); return true; }),
+    TC_SETTING_RANGE("rt.alphaMissKeep", Float, SettingPersistent, 0.0f, 1.0f,
+                     [](SettingContext& c, float value) { value = std::isfinite(value) ? value : 0.15f; c.renderSettings.rtAlphaMissKeep = value; return true; },
+                     [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.rtAlphaMissKeep); return true; }),
     // RT foliage alpha mode: 0 off (solid cards), 1 first-hit holes, 2 full candidates.
     // rt.alphaTest stays as the legacy on/off alias.
     TC_SETTING_RANGE("rt.alphaMode", Int, SettingPersistent | SettingScalable | SettingCostNextFrame, 0.0f, 2.0f,
@@ -57,9 +57,9 @@ const SettingDesc kRenderRows[] = {
     TC_SETTING("rt.cutoutOpacity", Float, SettingTransient,
                [](SettingContext& c, float value) { c.renderSettings.rtCutoutOpacityOverride = std::min(value, 1.0f); return true; },
                [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.rtCutoutOpacityOverride); return true; }),
-    TC_SETTING("rt.windRadius", Float, SettingPersistent,
-               [](SettingContext& c, float value) { value = std::isfinite(value) ? std::clamp(value, 0.0f, 100.0f) : 40.0f; c.renderSettings.rtWindBlasRadius = value; return true; },
-               [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.rtWindBlasRadius); return true; }),
+    TC_SETTING_RANGE("rt.windRadius", Float, SettingPersistent, 0.0f, 100.0f,
+                     [](SettingContext& c, float value) { value = std::isfinite(value) ? value : 40.0f; c.renderSettings.rtWindBlasRadius = value; return true; },
+                     [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.rtWindBlasRadius); return true; }),
     TC_SETTING("render.preExposure", Bool, SettingTransient,
                [](SettingContext&, float value) { render::g_preExposureEnabled_game = value != 0.0f; return true; },
                [](SettingContext&, float& out) { out = AsFloat(render::g_preExposureEnabled_game); return true; }),

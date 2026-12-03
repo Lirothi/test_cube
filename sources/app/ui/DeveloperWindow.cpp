@@ -200,6 +200,66 @@ std::vector<std::string> DeveloperWindow::TabLabels()
     return labels;
 }
 
+bool DeveloperWindow::DrawSetting(const char* name, const char* label, const char* format, int sliderFlags)
+{
+    return drawSetting(name, label, format, sliderFlags, false, nullptr);
+}
+
+bool DeveloperWindow::DrawSettingInt(const char* name, const char* label, const char* format, int sliderFlags)
+{
+    return drawSetting(name, label, format, sliderFlags, true, nullptr);
+}
+
+bool DeveloperWindow::DrawSettingSpan(const char* name, const char* label, float lo, float hi, const char* format,
+                                      int sliderFlags)
+{
+    const float span[2] = { lo, hi };
+    return drawSetting(name, label, format, sliderFlags, false, span);
+}
+
+bool DeveloperWindow::DrawSettingSpanInt(const char* name, const char* label, int lo, int hi, const char* format,
+                                         int sliderFlags)
+{
+    const float span[2] = { static_cast<float>(lo), static_cast<float>(hi) };
+    return drawSetting(name, label, format, sliderFlags, true, span);
+}
+
+// R22.a: the row's range is the slider's (span == nullptr; an unranged row's slider spans the widget's own lo..hi); the
+// value is the row's reading and goes back through the registry, which clamps a typed value to the range before the
+// row's apply, and the apply clamps what it clamps (what the tab wrote to its field by hand before, past any clamp). An
+// Int row is a whole-number slider of its own accord.
+bool DeveloperWindow::drawSetting(const char* name, const char* label, const char* format, int sliderFlags, bool whole,
+                                  const float* span)
+{
+    const settings::SettingsRegistry& registry = settings::Registry();
+    const settings::SettingDesc* row = registry.Find(name);
+    settings::SettingContext ctx{ frame_->scene, frame_->settings };
+    float value = 0.0f;
+    const bool spanned = span != nullptr;
+    if (row == nullptr || row->Ranged() == spanned || row->read == nullptr || !row->read(ctx, value))
+    {
+        LOG_ERROR_ONCE_PER_MESSAGE(logging::LogCategory::App, "Developer Controls: '{}' ({}) is no {} setting that reads "
+                                   "back here", name, label, spanned ? "unranged" : "ranged");
+        ImGui::TextDisabled("%s: no %s setting '%s'", label, spanned ? "unranged" : "ranged", name);
+        return false;
+    }
+    const float lo = spanned ? span[0] : row->min;
+    const float hi = spanned ? span[1] : row->max;
+    bool changed = false;
+    if (whole || row->type == settings::SettingType::Int)
+    {
+        int v = static_cast<int>(std::lround(value));
+        changed = ImGui::SliderInt(label, &v, static_cast<int>(std::ceil(lo)), static_cast<int>(std::floor(hi)), format,
+                                   sliderFlags);
+        value = static_cast<float>(v);
+    }
+    else
+    {
+        changed = ImGui::SliderFloat(label, &value, lo, hi, format, sliderFlags);
+    }
+    return changed && registry.Apply(ctx, name, value);
+}
+
 // Every --set / MCP set_settings name the settings registry holds (architecture plan R2.n: "Developer Controls, an
 // ordinary widget by type"): a checkbox for a Bool, an integer for an Int, a drag for a Float, a button for an action --
 // read and written through the row, as --set does; a family's names (race.*, sg.<group>, the ocean's colours...) by its

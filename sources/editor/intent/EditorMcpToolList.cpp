@@ -188,7 +188,7 @@ namespace editormcp
                   "or popup, empty = anywhere), brings that window to the front, moves the mouse onto it, checks it is "
                   "what is under the mouse -- else it refuses, names what is there and presses nothing (a docked window never "
                   "comes in front of a floating one) -- and clicks `button` (`double` for a "
-                  "double-click); the answer names what is open after it and the labels of the open popups. `hover` holds "
+                  "double-click; `mods` held through it, \"ctrl\" to type into a slider); the answer names what is open after it and the labels of the open popups. `hover` holds "
                   "the mouse on an item `seconds` (default 0.5: ImGui opens a submenu on hover after 0.30 s of stillness, "
                   "a delayed tooltip after 0.40 s) and at least `frames` frames; `scroll` turns the wheel `wheel` notches (> 0 up, default -5) "
                   "over one, and names what its window shows then -- the way to an item scrolled out of view. `key` presses a chord as the keyboard does (\"ctrl+z\", "
@@ -204,6 +204,9 @@ namespace editormcp
                     { "index", { { "type", "integer" }, { "description", "which of several items with that label (from 0)" } } },
                     { "button", { { "type", "string" }, { "enum", { "left", "right", "middle" } } } },
                     { "double", { { "type", "boolean" } } },
+                    { "mods", { { "type", "string" },
+                        { "description", "click: modifiers held through it, ctrl / shift / alt / super joined by + (ctrl = a "
+                                         "slider's text input: `type` the value, then `key` enter)" } } },
                     { "seconds", { { "type", "number" }, { "description", "hover: how long to hold the mouse there (default 0.5)" } } },
                     { "frames", { { "type", "integer" }, { "description", "hover: and at least this many frames (default 40)" } } },
                     { "wheel", { { "type", "number" }, { "description", "scroll: wheel notches, > 0 up (default -5)" } } },

@@ -99,7 +99,8 @@ public:
     bool Add(const SettingDesc& desc);
     const SettingDesc* Find(std::string_view name) const;
     // Applies / reads by name. A ranged row's value is clamped to its range first (std::clamp: a NaN stays NaN), then
-    // the row's apply converts it (and clamps, where its clamp is not a range yet); a family's goes as given. Unknown
+    // the row's apply converts it (and clamps, where its clamp is not a range yet); a family's goes as given. A row that
+    // keeps an std::isfinite fallback after its range: an inf lands on the bound, a NaN takes the fallback. Unknown
     // names are false (the caller then asks the chain).
     bool Apply(SettingContext& ctx, std::string_view name, float value) const;
     bool Read(SettingContext& ctx, std::string_view name, float& out) const;

@@ -42,7 +42,7 @@ void DeveloperWindow::DrawGiTab(Renderer& renderer, Scene& scene, SceneRenderSet
                           "analytic ground bounce takes over everywhere. Frees ~0.2 ms of GPU.");
     ImGui::BeginDisabled(!settings.giEnabled);
     GRAPHICS_CONTROL(GiSpacing, "giSpacing",
-        ImGui::SliderFloat("Probe spacing", &settings.giSpacing, 0.25f, 2.0f, "%.2f m"));
+        DrawSetting("gi.spacing", "Probe spacing", "%.2f m", ImGuiSliderFlags_Logarithmic));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Metres between probes; the volume is 32 x 16 x 32 of them around the camera,\n"
                           "so this also sets how far the bounce reaches. Finer = smaller rooms and\n"
@@ -51,15 +51,13 @@ void DeveloperWindow::DrawGiTab(Renderer& renderer, Scene& scene, SceneRenderSet
     ImGui::TextDisabled("Covers %.0f x %.0f x %.0f m around the camera (%.0f m each side, %.0f m up and down).",
                         32.0f * settings.giSpacing, 16.0f * settings.giSpacing, 32.0f * settings.giSpacing,
                         16.0f * settings.giSpacing, 8.0f * settings.giSpacing);
-    GRAPHICS_CONTROL(GiHysteresis, "giHysteresis",
-        ImGui::SliderFloat("Hysteresis", &settings.giHysteresis, 0.8f, 0.99f, "%.3f"));
+    GRAPHICS_CONTROL(GiHysteresis, "giHysteresis", DrawSetting("gi.hysteresis", "Hysteresis", "%.3f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("How much of its old light a probe keeps per update (default 0.98). Higher =\n"
                           "calmer and slower: at 0.9 the bathroom's walls breathe in metre-sized\n"
                           "blotches. A large change (a light switched off, the clock jumped) is followed\n"
                           "fast whatever this is; the probes' distances keep a slower one of their own.");
-    GRAPHICS_CONTROL(GiIntensity, "giIntensity",
-        ImGui::SliderFloat("Intensity", &settings.giIntensity, 0.0f, 4.0f, "%.2f"));
+    GRAPHICS_CONTROL(GiIntensity, "giIntensity", DrawSetting("gi.intensity", "Intensity", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Multiplies the bounce. 1 = physical (the_bathroom_free checked against UE's\n"
                           "path tracer within ~20 %%); anything else is a look, not lighting.");
@@ -73,8 +71,7 @@ void DeveloperWindow::DrawGiTab(Renderer& renderer, Scene& scene, SceneRenderSet
                           "the analytic ground bounce). Lighting blends to it over the near volume's outer\n"
                           "2 m, and reads it only there. Costs a second trace + update and ~51 MB of VRAM.");
     ImGui::BeginDisabled(!settings.giFarCascade);
-    GRAPHICS_CONTROL(GiFarSpacing, "giFarSpacing",
-        ImGui::SliderFloat("Far spacing", &settings.giFarSpacing, 1.0f, 8.0f, "%.1f m"));
+    GRAPHICS_CONTROL(GiFarSpacing, "giFarSpacing", DrawSetting("gi.farSpacing", "Far spacing", "%.1f m"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Metres between the far probes (at least twice the near spacing). Coarser = farther\n"
                           "reach, blurrier bounce; the same cost. A change starts the far volume over.");
@@ -88,67 +85,34 @@ void DeveloperWindow::DrawGiTab(Renderer& renderer, Scene& scene, SceneRenderSet
     // owner's 18:00 view (cam 37.93 4.63 71.59) with both cascades; what each costs the picture in a
     // closed room is the bathroom by day.
     ImGui::SeparatorText("Trace cost");
-    {
-        int divisor = static_cast<int>(std::clamp(settings.giUpdateDivisor, 1u, 16u));
-        if (GRAPHICS_CONTROL(GiDivisor, "giDivisor", ImGui::SliderInt("Update divisor", &divisor, 1, 16)))
-        {
-            settings.giUpdateDivisor = static_cast<std::uint32_t>(divisor);
-        }
-    }
+    GRAPHICS_CONTROL(GiDivisor, "giDivisor", DrawSetting("gi.divisor", "Update divisor"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("1 / this many of the near probes trace and blend a frame (default 4). The cost\n"
                           "follows it: 8 halves the trace and the update; the light then follows a change\n"
                           "twice as slowly. The noise stays (the hysteresis sets it).");
-    {
-        int farDivisor = static_cast<int>(std::clamp(settings.giFarDivisor, 1u, 16u));
-        if (GRAPHICS_CONTROL(GiFarDivisor, "giFarDivisor",
-                ImGui::SliderInt("Far update divisor", &farDivisor, 1, 16)))
-        {
-            settings.giFarDivisor = static_cast<std::uint32_t>(farDivisor);
-        }
-    }
+    GRAPHICS_CONTROL(GiFarDivisor, "giFarDivisor", DrawSetting("gi.farDivisor", "Far update divisor"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The same for the far cascade (default 4).");
-    {
-        int sleep = static_cast<int>(std::clamp(settings.giSleepPeriod, 1u, 16u));
-        if (GRAPHICS_CONTROL(GiSleepPeriod, "giSleepPeriod", ImGui::SliderInt("Unseen probes sleep", &sleep, 1, 16)))
-        {
-            settings.giSleepPeriod = static_cast<std::uint32_t>(sleep);
-        }
-    }
+    GRAPHICS_CONTROL(GiSleepPeriod, "giSleepPeriod", DrawSetting("gi.sleepPeriod", "Unseen probes sleep"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("A probe no pixel has read for 32 frames (behind the camera, under the ground, in\n"
                           "the air) updates one turn in this many (default 4; 1 = every turn). On the 18:00\n"
                           "view the GI passes 0.50 -> 0.24 ms at 4, 0.20 at 8. The picture standing still is\n"
                           "the same; a region the camera turns to has followed a change of the light more\n"
                           "slowly (2 s after a turn: 1.75 %% of pixels off its settled frame against 1.0 %%).");
-    {
-        int rays = static_cast<int>(std::clamp(settings.giRays, 16u, 64u));
-        if (GRAPHICS_CONTROL(GiRays, "giRays", ImGui::SliderInt("Rays per probe", &rays, 16, 64)))
-        {
-            settings.giRays = static_cast<std::uint32_t>((rays + 8) / 16 * 16);
-        }
-    }
+    GRAPHICS_CONTROL(GiRays, "giRays", DrawSetting("gi.rays", "Rays per probe")); // the row keeps steps of 16
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The blended rays a probe traces an update (default 64; steps of 16). 32 halves the\n"
                           "trace (-0.13 ms) and cuts the update by a third; a probe's estimate is noisier and,\n"
                           "blended as E^(1/5), lower: the bathroom by day 4 levels darker. Outdoors no change.");
-    {
-        int fixedPeriod = static_cast<int>(std::clamp(settings.giFixedRayPeriod, 1u, 16u));
-        if (GRAPHICS_CONTROL(GiFixedRayPeriod, "giFixedRayPeriod",
-                ImGui::SliderInt("Classification every", &fixedPeriod, 1, 16)))
-        {
-            settings.giFixedRayPeriod = static_cast<std::uint32_t>(fixedPeriod);
-        }
-    }
+    GRAPHICS_CONTROL(GiFixedRayPeriod, "giFixedRayPeriod", DrawSetting("gi.fixedRayPeriod", "Classification every"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("A probe's 32 fixed rays (inside geometry? where to relocate?) every this many of its\n"
                           "updates (default 4; 1 = every one). Their directions never change, so their answers\n"
                           "hold while the probe stands where it stood; a probe new to its cell or moved traces\n"
                           "them at once. Moving geometry is re-classified that much later.");
     GRAPHICS_CONTROL(GiRayDistance, "giRayDistance",
-        ImGui::SliderFloat("Ray reach", &settings.giRayDistance, 10.0f, 400.0f, "%.0f m",
-                           ImGuiSliderFlags_Logarithmic));
+        DrawSetting("gi.rayDistance", "Ray reach", "%.0f m", ImGuiSliderFlags_Logarithmic));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("How far a probe ray looks for geometry (default 200 m, UE's Lumen). 30 m: -0.04 ms\n"
                           "here, and a probe more than that over the ground never sees it (a box 45 m up took\n"
@@ -191,34 +155,25 @@ void DeveloperWindow::DrawGiTab(Renderer& renderer, Scene& scene, SceneRenderSet
                           "where the sky cannot reach -- inside a room, a tunnel, under a canopy. Off = the open\n"
                           "sky everywhere (a tunnel's floor lit like the beach).");
     ImGui::BeginDisabled(!settings.skyVisEnabled);
-    {
-        int skyVisRays = static_cast<int>(std::clamp(settings.skyVisRays, 1u, 16u));
-        if (GRAPHICS_CONTROL(SkyVisRays, "skyVisRays", ImGui::SliderInt("Rays", &skyVisRays, 1, 16)))
-        {
-            settings.skyVisRays = static_cast<std::uint32_t>(skyVisRays);
-        }
-    }
+    GRAPHICS_CONTROL(SkyVisRays, "skyVisRays", DrawSetting("skyVis.rays", "Rays"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Rays per half-resolution pixel per frame (default 8). The cost is the ray count:\n"
                           "4 rays 0.14 ms, 8 rays 0.25 ms in a tunnel (0.3 / 0.63 ms on the grove). A surface\n"
                           "that sees the sky through a small opening needs more of them, or it grains.");
-    GRAPHICS_CONTROL(SkyVisHistory, "skyVisHistory",
-        ImGui::SliderFloat("History", &settings.skyVisHistory, 0.8f, 0.995f, "%.3f"));
+    GRAPHICS_CONTROL(SkyVisHistory, "skyVisHistory", DrawSetting("skyVis.history", "History", "%.3f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The weight of the reprojected past (default 0.98). Higher = calmer, but surfaces a\n"
                           "moving camera uncovers take longer to settle. A tunnel floor at 4 rays: 8.6 %% frame\n"
                           "to frame at 0.95, 5.2 %% at 0.98; with 8 rays 3.5 %%.");
     GRAPHICS_CONTROL(SkyVisMaxDistance, "skyVisMaxDistance",
-        ImGui::SliderFloat("Reach", &settings.skyVisMaxDistance, 2.0f, 60.0f, "%.0f m"));
+        DrawSetting("skyVis.maxDistance", "Reach", "%.1f m", ImGuiSliderFlags_Logarithmic));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("How far a ray looks for something in the way (default 15 m; UE's SkyLight\n"
                           "OcclusionMaxDistance is 10). An occluder farther than this does not count.");
-    GRAPHICS_CONTROL(SkyVisDiffuse, "skyVisDiffuse",
-        ImGui::SliderFloat("Diffuse", &settings.skyVisDiffuse, 0.0f, 1.0f, "%.2f"));
+    GRAPHICS_CONTROL(SkyVisDiffuse, "skyVisDiffuse", DrawSetting("skyVis.diffuse", "Diffuse", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("How much it occludes the sky's diffuse fill: 1 = UE, 0 = not at all.");
-    GRAPHICS_CONTROL(SkyVisSpecular, "skyVisSpecular",
-        ImGui::SliderFloat("Specular", &settings.skyVisSpecular, 0.0f, 1.0f, "%.2f"));
+    GRAPHICS_CONTROL(SkyVisSpecular, "skyVisSpecular", DrawSetting("skyVis.specular", "Specular", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("How much it occludes the sky's reflection: 1 = UE, 0 = not at all.");
     GRAPHICS_CONTROL(SkyVisFilter, "skyVisFilter",
@@ -227,14 +182,7 @@ void DeveloperWindow::DrawGiTab(Renderer& renderer, Scene& scene, SceneRenderSet
         ImGui::SetTooltip("UE DFAO's depth- and normal-aware filter on each frame's rays, before the history\n"
                           "(default on; 9x9 half-resolution texels, skyVis.filterRadius).\n"
                           "Off = the rays accumulated as they are, grainier.");
-    {
-        int filterRadius = static_cast<int>(std::clamp(settings.skyVisFilterRadius, 1u, 4u));
-        if (GRAPHICS_CONTROL(SkyVisFilterRadius, "skyVisFilterRadius",
-                ImGui::SliderInt("Filter radius", &filterRadius, 1, 4)))
-        {
-            settings.skyVisFilterRadius = static_cast<std::uint32_t>(filterRadius);
-        }
-    }
+    GRAPHICS_CONTROL(SkyVisFilterRadius, "skyVisFilterRadius", DrawSetting("skyVis.filterRadius", "Filter radius"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The spatial filter's reach in half-resolution texels (default 4 = 9x9). On the\n"
                           "owner's 18:00 view 3 saves ~0.025 ms, 2 ~0.05; a tunnel's visibility grain median\n"
@@ -246,13 +194,7 @@ void DeveloperWindow::DrawGiTab(Renderer& renderer, Scene& scene, SceneRenderSet
                           "the jitter) starts from its neighbours' histories (UE DFAO), 5x5 first, 9x9 if those\n"
                           "hold none (default on). Off: -0.04 ms on the 18:00 view, and the rows a camera flying\n"
                           "backwards brings in start from their own eight rays: a band of grain.");
-    {
-        int fogRays = static_cast<int>(std::min(settings.skyVisFogRays, 8u));
-        if (GRAPHICS_CONTROL(SkyVisFogRays, "skyVisFogRays", ImGui::SliderInt("Fog rays", &fogRays, 0, 8)))
-        {
-            settings.skyVisFogRays = static_cast<std::uint32_t>(fogRays);
-        }
-    }
+    GRAPHICS_CONTROL(SkyVisFogRays, "skyVisFogRays", DrawSetting("skyVis.fogRays", "Fog rays"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The volumetric fog's sky light: rays per cell sample in UE's 45-degree cone straight\n"
                           "up (default 2; the fog's history averages them). 0 = the air sees the open sky\n"
@@ -287,14 +229,12 @@ void DeveloperWindow::DrawGiTab(Renderer& renderer, Scene& scene, SceneRenderSet
                           "4x that a side (D16): 256 = 6.5 MB, 512 = 26 MB, 1024 = 104 MB. A change re-creates\n"
                           "the textures (one GPU wait). With the texel below it sets how far the map reaches.");
     GRAPHICS_CONTROL(SkyVisFallbackTexel, "skyVisFallbackTexel",
-        ImGui::SliderFloat("Map texel", &settings.skyVisFallbackTexel, SkyOcclusionMap::kMinTexel,
-                           SkyOcclusionMap::kMaxTexel, "%.3f m", ImGuiSliderFlags_Logarithmic));
+        DrawSetting("skyVis.fallbackTexel", "Map texel", "%.3f m", ImGuiSliderFlags_Logarithmic));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The world size of one texel of the occlusion map (default 1 m). Coarser reaches\n"
                           "farther and blurs a crown's edge; finer keeps it and reaches less. A change redraws\n"
                           "the map.");
-    GRAPHICS_CONTROL(SkyVisFallbackFade, "skyVisFallbackFade",
-        ImGui::SliderFloat("Edge fade", &settings.skyVisFallbackFade, 0.0f, 1.0f, "%.2f"));
+    GRAPHICS_CONTROL(SkyVisFallbackFade, "skyVisFallbackFade", DrawSetting("skyVis.fallbackFade", "Edge fade", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("How softly the occlusion gives way to the open sky toward the map's edge: the share\n"
                           "of the radius the map traces in full over which it fades, around the camera\n"

@@ -35,7 +35,11 @@ $b=[IO.File]::ReadAllBytes((Resolve-Path $f).Path);$lf=0;$cr=0;for($i=0;$i -lt $
   --help` prints the table; a row's parse function in `app/BootParse.cpp` / `BootParseDev.cpp` reads its own switch;
   a change of a parse is proven by `--boot-dump=<file>` -- every `BootOptions` field and the debug switches' globals,
   before and after), `check_shaders.py` (its own entry lists AND every permutation of the cook's record
-  `tools/dist/shader_list.txt` at 6_6: a shader that no longer compiles is a FAIL naming it) (exit code = findings).
+  `tools/dist/shader_list.txt` at 6_6: a shader that no longer compiles is a FAIL naming it), `check_ranges.py` (a
+  setting's range is its row's, `TC_SETTING_RANGE`: a Developer Controls tab draws it with `DrawSetting` /
+  `DrawSettingInt`, a row without one with `DrawSettingSpan` -- the value through the row either way; an
+  `ImGui::Slider*`/`Drag*` of its own, and a span, say `// range-ok: <why>`; one writing a row's field
+  `// range-ok: own write: <why>`) (exit code = findings).
   A layout C++ and HLSL share lives in `shaders/shared/*.h` (`shader_types.h`: HLSL's type names for C++; HLSL
   includes `"shared/x.h"`, C++ `"shaders/shared/x.h"`; the cook packs them): a cbuffer is a field-list macro both
   spell, HLSL's names; a C++ default is `TC_INIT(one argument)` (FXC has no variadic macros). Tools:

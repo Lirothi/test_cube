@@ -58,20 +58,20 @@ const SettingDesc kReflectionRows[] = {
     TC_SETTING("ssr.waterTemporalUnderDlss", Bool, SettingTransient,
                [](SettingContext& c, float value) { c.renderSettings.waterReflectionTemporalUnderDlss = value != 0.0f; return true; },
                [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.waterReflectionTemporalUnderDlss); return true; }),
-    TC_SETTING("ssr.waterTemporalBlend", Float, SettingPersistent,
-               [](SettingContext& c, float value) { value = std::isfinite(value) ? std::clamp(value, 0.02f, 1.0f) : 0.125f; c.renderSettings.waterReflectionTemporalBlend = value; return true; },
-               [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.waterReflectionTemporalBlend); return true; }),
-    TC_SETTING("ssr.waterTemporalInertia", Float, SettingPersistent,
-               [](SettingContext& c, float value) { value = std::isfinite(value) ? std::clamp(value, 0.0f, 2.0f) : 0.0f; c.renderSettings.waterReflectionTemporalStillInertia = value; return true; },
-               [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.waterReflectionTemporalStillInertia); return true; }),
+    TC_SETTING_RANGE("ssr.waterTemporalBlend", Float, SettingPersistent, 0.02f, 1.0f,
+                     [](SettingContext& c, float value) { value = std::isfinite(value) ? value : 0.125f; c.renderSettings.waterReflectionTemporalBlend = value; return true; },
+                     [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.waterReflectionTemporalBlend); return true; }),
+    TC_SETTING_RANGE("ssr.waterTemporalInertia", Float, SettingPersistent, 0.0f, 2.0f,
+                     [](SettingContext& c, float value) { value = std::isfinite(value) ? value : 0.0f; c.renderSettings.waterReflectionTemporalStillInertia = value; return true; },
+                     [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.waterReflectionTemporalStillInertia); return true; }),
     // EXPERIMENT (2026-10-12): the water traced from its own normal and read at the pixel (UE's way).
     TC_SETTING("ssr.waterSurfaceNormal", Bool, SettingPersistent,
                [](SettingContext& c, float value) { c.renderSettings.waterReflectionSurfaceNormal = value != 0.0f; return true; },
                [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.waterReflectionSurfaceNormal); return true; }),
     // FFT cascades in the water's reflection normal (4 = all, 2 = the swell only).
-    TC_SETTING("ssr.waterNormalCascades", Int, SettingPersistent | SettingScalable | SettingCostNextFrame,
-               [](SettingContext& c, float value) { c.renderSettings.waterReflectionNormalCascades = static_cast<uint32_t>(std::clamp(static_cast<int>(value + 0.5f), 1, 4)); return true; },
-               [](SettingContext& c, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(c.renderSettings.waterReflectionNormalCascades)); return true; }),
+    TC_SETTING_RANGE("ssr.waterNormalCascades", Int, SettingPersistent | SettingScalable | SettingCostNextFrame, 1, 4,
+                     [](SettingContext& c, float value) { c.renderSettings.waterReflectionNormalCascades = static_cast<uint32_t>(static_cast<int>(value + 0.5f)); return true; },
+                     [](SettingContext& c, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(c.renderSettings.waterReflectionNormalCascades)); return true; }),
     TC_SETTING_RANGE("reflections.oceanResolution", Float, SettingPersistent | SettingScalable | SettingCostTargets, 0.25f, 1.0f,
                      [](SettingContext&, float value)
                      {
@@ -96,12 +96,12 @@ const SettingDesc kReflectionRows[] = {
                    return true;
                },
                nullptr),
-    TC_SETTING("ssr.temporalBlend", Float, SettingPersistent,
-               [](SettingContext& c, float value) { value = std::isfinite(value) ? std::clamp(value, 0.02f, 1.0f) : 0.125f; c.renderSettings.ssrTemporalBlendWeight = value; return true; },
-               [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.ssrTemporalBlendWeight); return true; }),
-    TC_SETTING("ssr.temporalClampExpand", Float, SettingPersistent,
-               [](SettingContext& c, float value) { value = std::isfinite(value) ? std::clamp(value, 0.0f, 2.0f) : 0.8f; c.renderSettings.ssrTemporalClampExpand = value; return true; },
-               [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.ssrTemporalClampExpand); return true; }),
+    TC_SETTING_RANGE("ssr.temporalBlend", Float, SettingPersistent, 0.02f, 1.0f,
+                     [](SettingContext& c, float value) { value = std::isfinite(value) ? value : 0.125f; c.renderSettings.ssrTemporalBlendWeight = value; return true; },
+                     [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.ssrTemporalBlendWeight); return true; }),
+    TC_SETTING_RANGE("ssr.temporalClampExpand", Float, SettingPersistent, 0.0f, 2.0f,
+                     [](SettingContext& c, float value) { value = std::isfinite(value) ? value : 0.8f; c.renderSettings.ssrTemporalClampExpand = value; return true; },
+                     [](SettingContext& c, float& out) { out = AsFloat(c.renderSettings.ssrTemporalClampExpand); return true; }),
     TC_SETTING("ssr.ueQuality", Int, SettingPersistent | SettingScalable | SettingCostNextFrame,
                [](SettingContext& c, float value)
                {

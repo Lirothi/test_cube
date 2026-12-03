@@ -54,8 +54,7 @@ void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
     // cascades and is not read by the Legacy draw at all. A control that claims a scope it
     // does not have is worse than no control, hence the move and the renames.
     GRAPHICS_CONTROL(ShadowLodBias, "shadowLodBias",
-        ImGui::SliderInt("Shadow LOD bias (VSM only)",
-                         &render::g_shadowLodBias_game, -2, 3));
+        DrawSettingInt("vsm.shadowLodBias", "Shadow LOD bias (VSM only)"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("ADDITIVE offset on the per-view shadow LOD, VSM ONLY (clipmap levels plus\n"
                           "the local lights, which are pinned at tier 0). Each view picks a base LOD by\n"
@@ -75,8 +74,7 @@ void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "A change rebuilds the caster tables at GPU idle.\n");
 
     GRAPHICS_CONTROL(ShadowLodTierStride, "shadowLodTierStride",
-        ImGui::SliderInt("Shadow tiers per LOD (VSM only)",
-                         &render::g_shadowLodTierStride_game, 1, 8));
+        DrawSettingInt("vsm.shadowLodTierStride", "Shadow tiers per LOD (VSM only)"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("How many consecutive shadow-view tiers share one caster mesh LOD.\n"
                           "1 = the aggressive 0,1,2,3 curve; 2 = 0,0,1,1,2,2, which avoids changing caster\n"
@@ -85,38 +83,31 @@ void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "Changing it rebuilds the caster tables (a hitch).\n");
 
     GRAPHICS_CONTROL(VsmRefDistance, "vsmRefDistance",
-        ImGui::SliderFloat("LOD ref distance", &vsm::g_refDist_game,
-                           1.0f, 40.0f, "%.1f"));
+        DrawSetting("vsm.lodRefDistance", "LOD ref distance", "%.1f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Smaller = coarser pages: fewer/faster + more stable, softer near.\n"
                           "Larger = sharper near but more resident pages + higher render cost.\n"
                           "Local lights' surfaces use it only with the pixel-footprint mip off\n"
                           "(--set vsm.localMipFromPixel:0); glass and the fog always.");
 
-    int ds = static_cast<int>(vsm::g_requestDownscale_game);
-    if (GRAPHICS_CONTROL(VsmRequestDownscale, "vsmRequestDownscale",
-                         ImGui::SliderInt("Request downscale", &ds, 1, 8)))
-        vsm::g_requestDownscale_game = static_cast<std::uint32_t>(ds < 1 ? 1 : ds);
+    GRAPHICS_CONTROL(VsmRequestDownscale, "vsmRequestDownscale", DrawSetting("vsm.requestDownscale", "Request downscale"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Screen sub-sampling for page discovery.\n"
                           "1 = full res (best coverage, costliest); higher = cheaper, may miss pages.");
 
-    int lru = static_cast<int>(vsm::g_lruThreshold_game);
-    if (GRAPHICS_CONTROL(VsmLru, "vsmLru",
-                         ImGui::SliderInt("LRU eviction frames", &lru, 1, static_cast<int>(vsm::kMaxLruFrames))))
-        vsm::g_lruThreshold_game = static_cast<std::uint32_t>(lru < 1 ? 1 : lru);
+    GRAPHICS_CONTROL(VsmLru, "vsmLru", DrawSetting("vsm.lruFrames", "LRU eviction frames"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Frames a resident page survives unrequested before it is freed (UE 1000).\n"
                           "Before that it is taken back only when the pool has no empty page left,\n"
                           "least recently requested first.");
 
     GRAPHICS_CONTROL(VsmClipmapFirstLevel, "vsmClipmapFirstLevel",
-        ImGui::SliderInt("Clipmap first level", &vsm::g_clipmapFirstLevel_game, 0, 16));
+        DrawSetting("vsm.clipmapFirstLevel", "Clipmap first level"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("UE's r.Shadow.Virtual.Clipmap.FirstLevel, 6. Level L is 2^(L+3) cm across, 16384 texels: the\n"
                           "finest texel a shadow can have. What a pixel asks for is its distance, not this.");
     GRAPHICS_CONTROL(VsmResolutionLodBiasDirectional, "vsmResolutionLodBiasDirectional",
-        ImGui::SliderFloat("Resolution LOD bias (sun)", &vsm::g_resolutionLodBiasDirectional_game, -4.0f, 4.0f, "%.2f"));
+        DrawSetting("vsm.resolutionLodBiasDirectional", "Resolution LOD bias (sun)", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("UE's r.Shadow.Virtual.ResolutionLodBiasDirectional: 0 at High, -1.5 at Epic. On top of the bias\n"
                           "the render resolution asks for: -1 doubles the shadow's resolution and costs up to 4x the pages.\n"
@@ -155,29 +146,22 @@ void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "i.e. the shadow stays where it was.");
 
     // The lamps' own (vsm_smrt_local.hlsli): they do not hang on the sun's switch above.
-    int localSmrtRays = static_cast<int>(vsm::g_localSmrtRayCount_game);
-    if (GRAPHICS_CONTROL(VsmLocalSmrtRays, "vsmLocalSmrtRays",
-        ImGui::SliderInt("Lamps' SMRT rays", &localSmrtRays, 0, static_cast<int>(vsm::kSmrtMaxRays))))
-        vsm::g_localSmrtRayCount_game = static_cast<std::uint32_t>(localSmrtRays);
+    GRAPHICS_CONTROL(VsmLocalSmrtRays, "vsmLocalSmrtRays", DrawSettingInt("vsm.localSmrtRayCount", "Lamps' SMRT rays"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Rays per pixel and lamp, UE's r.Shadow.Virtual.SMRT.RayCountLocal (4 on High).\n"
                           "0 = a 3 x 3 PCF of one mip instead. Cost lands in Pass_PointLights / Pass_SpotLights.");
-    int localSmrtSteps = static_cast<int>(vsm::g_localSmrtSamplesPerRay_game);
-    if (GRAPHICS_CONTROL(VsmLocalSmrtSamples, "vsmLocalSmrtSamples",
-        ImGui::SliderInt("Lamps' SMRT samples/ray", &localSmrtSteps, 0, static_cast<int>(vsm::kSmrtMaxSamplesPerRay))))
-        vsm::g_localSmrtSamplesPerRay_game = static_cast<std::uint32_t>(localSmrtSteps);
+    GRAPHICS_CONTROL(VsmLocalSmrtSamples, "vsmLocalSmrtSamples",
+        DrawSettingInt("vsm.localSmrtSamplesPerRay", "Lamps' SMRT samples/ray"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Steps along each ray, UE's SamplesPerRayLocal (4 on High). Only a light with a Source Radius\n"
                           "takes them: without one a ray is one sample at the receiver, moved by the dither.");
 
     ImGui::BeginDisabled(!smrtOn);
-    int smrtRays = static_cast<int>(vsm::g_smrtRayCount_game);
-    if (GRAPHICS_CONTROL(VsmSmrtRays, "vsmSmrtRays",
-        ImGui::SliderInt("SMRT rays", &smrtRays, 1,
-                         static_cast<int>(vsm::kSmrtMaxRays))))
+    // The row's 0 is the checkbox's off (PCF): the count the checkbox brings back stays the last one above it.
+    if (GRAPHICS_CONTROL(VsmSmrtRays, "vsmSmrtRays", DrawSettingInt("vsm.smrtRayCount", "SMRT rays")) &&
+        vsm::g_smrtRayCount_game > 0u)
     {
-        vsm::g_smrtRayCount_game = static_cast<std::uint32_t>(smrtRays);
-        smrtLastRays = smrtRays;
+        smrtLastRays = static_cast<int>(vsm::g_smrtRayCount_game);
     }
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Rays per pixel; UE's r.Shadow.Virtual.SMRT.RayCountDirectional default is 7.\n"
@@ -185,11 +169,7 @@ void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "Until Step 3 adds the per-ray dither every ray is identical, so counts\n"
                           "above 1 buy nothing yet and only cost.");
 
-    int smrtSteps = static_cast<int>(vsm::g_smrtSamplesPerRay_game);
-    if (GRAPHICS_CONTROL(VsmSmrtSamples, "vsmSmrtSamples",
-        ImGui::SliderInt("SMRT samples/ray", &smrtSteps, 1,
-                         static_cast<int>(vsm::kSmrtMaxSamplesPerRay))))
-        vsm::g_smrtSamplesPerRay_game = static_cast<std::uint32_t>(smrtSteps);
+    GRAPHICS_CONTROL(VsmSmrtSamples, "vsmSmrtSamples", DrawSettingInt("vsm.smrtSamplesPerRay", "SMRT samples/ray"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Steps along each ray (UE default 8). Too few and a thin occluder is\n"
                           "stepped over, so its shadow disappears rather than softening.");
@@ -204,10 +184,8 @@ void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "turn it off when judging a still. Measured with DLSS on: -13.7%% noise\n"
                           "at 1 ray, -2.6%% at 7 -- it matters most where quality is worst.");
 
-    int adaptive = static_cast<int>(vsm::g_smrtAdaptiveRayCount_game);
-    if (GRAPHICS_CONTROL(VsmSmrtAdaptive, "vsmSmrtAdaptive",
-        ImGui::SliderInt("SMRT adaptive after N rays", &adaptive, 0, 8)))
-        vsm::g_smrtAdaptiveRayCount_game = static_cast<std::uint32_t>(adaptive);
+    GRAPHICS_CONTROL(VsmSmrtAdaptive, "vsmSmrtAdaptive",
+        DrawSettingInt("vsm.smrtAdaptiveRayCount", "SMRT adaptive after N rays"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("After N rays, a wave whose lanes ALL agree stops early (UE default 1).\n"
                           "Fully lit and fully umbral pixels are most of the screen and need one\n"
@@ -216,8 +194,7 @@ void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "0.23%% of pixels changed. Compute only -- glass always shoots them all.");
 
     GRAPHICS_CONTROL(VsmSmrtSunAngle, "vsmSmrtSunAngle",
-        ImGui::SliderFloat("SMRT sun angle (deg)",
-            &vsm::g_smrtSourceAngleDeg_game, 0.0f, 8.0f, "%.3f"));
+        DrawSetting("vsm.smrtSourceAngleDeg", "SMRT sun angle (deg)", "%.3f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The light angular SIZE -- what a penumbra is actually made of.\n"
                           "UE default is 0.5357 deg, the real sun disc. At 0 every ray collapses\n"
@@ -226,17 +203,17 @@ void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "distance from the contact point, which no single-tap filter can do.");
 
     GRAPHICS_CONTROL(VsmSmrtTexelDither, "vsmSmrtTexelDither",
-        ImGui::SliderFloat("SMRT texel dither",
-            &vsm::g_smrtTexelDitherScale_game, 0.0f, 4.0f, "%.2f"));
+        DrawSetting("vsm.smrtTexelDitherScale", "SMRT texel dither", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Jitters each ray start by up to this many shadow texels (UE default 2.0),\n"
                           "trading the resolution staircase for noise the temporal pass absorbs.\n"
                           "0 is a clean off switch. Each offset carries its own receiver-plane\n"
                           "bias; without that the jitter is simply acne.");
+// range-ok: vsm.smrtRayLengthScale is clamped below only (>= 0)
 
     GRAPHICS_CONTROL(VsmSmrtRayLength, "vsmSmrtRayLength",
-        ImGui::SliderFloat("SMRT ray length scale",
-            &vsm::g_smrtRayLengthScale_game, 0.0f, 4.0f, "%.2f"));
+        DrawSettingSpan("vsm.smrtRayLengthScale", "SMRT ray length scale",
+            0.0f, 4.0f, "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Ray length as a multiple of distance-to-camera (UE default 1.5). This is\n"
                           "the knob that REPLACES the depth bias as the thing to tune, and UE's own\n"
@@ -250,22 +227,21 @@ void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
     // because a slider that visibly does nothing is worse than an absent one.
     ImGui::BeginDisabled(smrtOn);
     GRAPHICS_CONTROL(VsmDepthBias, "vsmDepthBias",
-        ImGui::SliderFloat("Clipmap depth bias", &vsm::g_clipmapDepthBias_game,
-                           0.0f, 0.01f, "%.4f"));
+        DrawSetting("vsm.clipmapDepthBias", "Clipmap depth bias", "%.4f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Directional clipmap NDC depth bias at LEVEL 0 (0.0001 = 1.23 shadow texels).\n"
                           "Constant in texels across levels when decay = 1, so its world size doubles per\n"
                           "level -- raise it with decay < 1 or far thin shadows detach.");
     GRAPHICS_CONTROL(VsmDepthBiasDecay, "vsmDepthBiasDecay",
-        ImGui::SliderFloat("Depth bias decay /level",
-            &vsm::g_clipmapDepthBiasDecay_game, 0.25f, 1.0f, "%.2f"));
+        DrawSetting("vsm.clipmapDepthBiasDecay", "Depth bias decay /level", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("bias(L) = max(depthBias * decay^L, floor). 1.0 = legacy constant-in-texels;\n"
                           "0.5 = constant WORLD-size bias (the near value everywhere). Lets the near bias\n"
                           "rise against acne without peter-panning the far levels.");
+    // range-ok: vsm.clipmapDepthBiasFloor is clamped below only (>= 0)
     GRAPHICS_CONTROL(VsmDepthBiasFloor, "vsmDepthBiasFloor",
-        ImGui::SliderFloat("Depth bias floor (texels)",
-            &vsm::g_clipmapDepthBiasFloorTexels_game, 0.0f, 1.5f, "%.2f"));
+        DrawSettingSpan("vsm.clipmapDepthBiasFloor", "Depth bias floor (texels)",
+            0.0f, 1.5f, "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Lower bound of the decayed bias, in texels of the level actually sampled.\n"
                           "The D32 pool has effectively no quantization floor, so 0 is legal -- the\n"
@@ -276,8 +252,7 @@ void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
     // it -- it is already UE's formula and it is what stops the ray starting inside the
     // receiver).
     GRAPHICS_CONTROL(VsmNormalBias, "vsmNormalBias",
-        ImGui::SliderFloat("Clipmap normal bias (UE units)",
-            &vsm::g_clipmapNormalBias_game, 0.0f, 4.0f, "%.3f"));
+        DrawSetting("vsm.clipmapNormalBias", "Clipmap normal bias (UE units)", "%.3f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Receiver offset along the normal, UE's r.Shadow.Virtual.NormalBias units\n"
                           "(their default 0.5): scaled by distance-to-camera and the FOV, /1000 on the CPU.\n"
@@ -285,15 +260,13 @@ void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "(terrain shadow LOD) -- see docs/terrain_shadow_chunking_plan.md.");
 
     GRAPHICS_CONTROL(VsmLocalLateralBias, "vsmLocalLateralBias",
-        ImGui::SliderFloat("Local lateral bias (texels)",
-            &vsm::g_localLateralTexels_game, 0.0f, 4.0f, "%.2f"));
+        DrawSetting("vsm.localLateralTexels", "Local lateral bias (texels)", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Spot + point VSM: offset along the geometric normal, in texels of the mip actually\n"
                           "sampled. 1.5 = the 3x3 PCF's reach (less leaves acne at grazing light).\n"
                           "Higher = less acne but the shadow Peter-pans (lifts off the base).");
     GRAPHICS_CONTROL(VsmLocalDepthPush, "vsmLocalDepthPush",
-        ImGui::SliderFloat("Local depth push (texels)",
-            &vsm::g_localDepthPushTexels_game, 0.0f, 4.0f, "%.2f"));
+        DrawSetting("vsm.localDepthPushTexels", "Local depth push (texels)", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Spot + point VSM: along-the-light-ray depth push in shadow texels,\n"
                           "slope-scaled by 1/N.L. The main acne knob; barely Peter-pans (depth-only).");
@@ -362,8 +335,9 @@ void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "Net effect: parked camera + settled lights cache fully; motion redraws\n"
                           "exactly what it invalidates. Off = every resident page every frame.");
     {
+        // range-ok: vsm.windRange is clamped below only (>= 0)
         GRAPHICS_CONTROL_WIDTH(VsmWindRange, "vsmWindRange", 105.0f,
-            ImGui::SliderFloat("Wind range (m)", &vsm::g_windRange_game, 0.0f, 512.0f, "%.0f"));
+            DrawSettingSpan("vsm.windRange", "Wind range (m)", 0.0f, 512.0f, "%.0f"));
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Shadows within this distance of the camera sway; past it the casters draw RIGID, so the\n"
                               "page cache can keep them (a cached page and a fresh render agree exactly). Its levels:\n"
@@ -378,7 +352,8 @@ void DeveloperWindow::DrawVsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "swaying draws the same depth. OFF = every page of those levels every frame (the A/B).\n"
                           "--set=vsm.windPageMarks:0|1");
     ImGui::SetNextItemWidth(105.0f);
-    ImGui::SliderFloat("Wind pose step (texels)", &vsm::g_windSliceTexels_game, 0.0f, 4.0f, "%.2f");
+    // range-ok: vsm.windSliceTexels is clamped below only (>= 0)
+    DrawSettingSpan("vsm.windSliceTexels", "Wind pose step (texels)", 0.0f, 4.0f, "%.2f");
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("A clipmap level takes the wind's pose (and redraws its swaying pages) only once the fastest\n"
                           "swaying vertex could have moved this many of its texels since the last time -- a bound from\n"

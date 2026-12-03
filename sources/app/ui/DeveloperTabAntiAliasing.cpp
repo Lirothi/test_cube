@@ -102,13 +102,8 @@ void DeveloperWindow::DrawAntiAliasingTab(Renderer& renderer, Scene& scene, Scen
     ImGui::Separator();
     const bool dlssControlsRenderScale = renderer.IsDlssActive();
     ImGui::BeginDisabled(dlssControlsRenderScale);
-    float renderScale = renderer.GetRenderResolutionScale();
-    if (GRAPHICS_CONTROL(RenderScale, "renderScale",
-        ImGui::SliderFloat("Render scale", &renderScale,
-                           0.1f, 1.0f, "%.2f")))
-    {
-        renderer.SetRenderResolutionScale(renderScale);
-    }
+    // R22.a: the row's request (g_requestRenderScale), taken at the frame's safe point, not a resize from the game half.
+    GRAPHICS_CONTROL(RenderScale, "renderScale", DrawSetting("aa.renderScale", "Render scale", "%.2f"));
     ImGui::EndDisabled();
     if (dlssControlsRenderScale)
     {

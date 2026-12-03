@@ -369,6 +369,25 @@ namespace
         return key != ImGuiKey_None;
     }
 
+    // A click's held modifiers: "ctrl", "shift", "alt", "super" joined by + ("ctrl+shift"); "" = none.
+    bool ParseMods(const std::string& text, ImGuiKeyChord& mods)
+    {
+        mods = 0;
+        std::string rest = Lower(text);
+        while (!rest.empty())
+        {
+            const size_t plus = rest.find('+');
+            const std::string part = rest.substr(0, plus);
+            rest = plus == std::string::npos ? "" : rest.substr(plus + 1);
+            if (part == "ctrl" || part == "control") { mods |= ImGuiMod_Ctrl; }
+            else if (part == "shift") { mods |= ImGuiMod_Shift; }
+            else if (part == "alt") { mods |= ImGuiMod_Alt; }
+            else if (part == "super" || part == "win") { mods |= ImGuiMod_Super; }
+            else { return false; }
+        }
+        return true;
+    }
+
     void AddMods(ImGuiIO& io, ImGuiKeyChord mods, bool down)
     {
         for (const ImGuiKey mod : { ImGuiMod_Ctrl, ImGuiMod_Shift, ImGuiMod_Alt, ImGuiMod_Super })
@@ -418,6 +437,18 @@ namespace
             a.holdFrames = std::clamp(jsonfield::Get(arguments, "frames", 40), 1, kMaxFrames - 60);
             a.holdSeconds = std::clamp(static_cast<float>(jsonfield::Get(arguments, "seconds", 0.5)), 0.0f, 10.0f);
             a.wheel = std::clamp(static_cast<float>(jsonfield::Get(arguments, "wheel", -5.0)), -200.0f, 200.0f);
+            a.chord = jsonfield::Get(arguments, "mods", "");
+            if (!a.chord.empty() && a.action != "click")
+            {
+                Finish({ { "error", "`mods` is held through a click only (ctrl+click a slider to type into it)" } }, true);
+                return;
+            }
+            if (!ParseMods(a.chord, a.mods))
+            {
+                Finish({ { "error", "`mods` is not a set of modifiers this knows: \"" + a.chord +
+                                    "\" (ctrl, shift, alt, super, joined by +)" } }, true);
+                return;
+            }
             a.phase = Phase::Find;
         }
         else if (a.action == "key")
@@ -547,12 +578,20 @@ void BeforeNewFrame()
             g_collecting = true;
             break;
         case Phase::Press:
+            // A click's modifiers go down after the move and before the button, all in this frame (ImGui's queue holds
+            // a move behind a key change, not a button behind one): a slider reads io.KeyCtrl on the press. They come up
+            // after the last release, which the queue lets go the frame after (Settle).
             io.AddMousePosEvent(a.at.x, a.at.y);
+            AddMods(io, a.mods, true);
             io.AddMouseButtonEvent(a.button, true);
             break;
         case Phase::Release:
             io.AddMousePosEvent(a.at.x, a.at.y);
             io.AddMouseButtonEvent(a.button, false);
+            if (a.clicksLeft <= 1)
+            {
+                AddMods(io, a.mods, false);
+            }
             break;
         case Phase::Wheel: // ImGui may hold a wheel behind a move in the same frame: Settle gives it the next one
             io.AddMousePosEvent(a.at.x, a.at.y);
@@ -726,6 +765,10 @@ void BeforeRender()
         if (a.action == "click")
         {
             answer["clicked"] = a.target.label;
+            if (!a.chord.empty())
+            {
+                answer["mods"] = a.chord;
+            }
             answer["window"] = a.target.window;
             answer["at"] = { std::lround(a.at.x), std::lround(a.at.y) };
             json popupItems = json::array();

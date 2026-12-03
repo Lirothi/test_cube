@@ -50,8 +50,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
     ImGui::SeparatorText("Local lights (atlas)");
     ImGui::BeginDisabled(render::VsmActive());
     GRAPHICS_CONTROL(LocalShadowWindRange, "localShadowWindRange",
-        ImGui::SliderFloat("Lamp shadow sway range (m)", &render::g_localShadowWindRange_game,
-                           -1.0f, 200.0f, "%.0f"));
+        DrawSetting("shadow.localWindRange", "Lamp shadow sway range (m)", "%.0f", ImGuiSliderFlags_Logarithmic));
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("A spot / point light whose reach comes within this many metres of the camera\n"
                           "redraws its swaying casters (palms, ferns) every frame. Farther away its shadow is\n"
@@ -96,9 +95,10 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                                 : (render::g_csmAtlasRes_game / 2u),
                             mb);
     }
+    // range-ok: csm.maxDistance is clamped below only (>= 1 m); 20..1000 m is a working band. Through the row, which
+    // scales the hand-authored splits with it (R22.a: the slider wrote the far edge alone, and splits past it collapsed)
     GRAPHICS_CONTROL(CsmMaxDistance, "csmMaxDistance",
-        ImGui::SliderFloat("Max distance (m)", &csmCfg.maxDistance,
-                           20.0f, 1000.0f, "%.0f"));
+        DrawSettingSpan("csm.maxDistance", "Max distance (m)", 20.0f, 1000.0f, "%.0f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Far edge of cascade 3 \xE2\x80\x94 the hard shadow terminator.\n"
                           "Shrinking it is the cheapest way to buy texel density everywhere\n"
@@ -114,6 +114,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "custom distances, so the toggle is reversible and both are shown here.\n");
 
     ImGui::BeginDisabled(!csmCfg.useUeSplitDistribution);
+    // range-ok: no registry row (the graphics file's csm block, CascadeShadowConfig)
     GRAPHICS_CONTROL(CsmDistributionExponent, "csmDistributionExponent",
         ImGui::SliderFloat("Distribution exponent",
             &csmCfg.cascadeDistributionExponent, 0.1f, 10.0f, "%.2f"));
@@ -128,6 +129,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
     // Both schemes side by side. The row that is NOT driving is greyed rather than hidden,
     // so the toggle never conceals the numbers it is not using -- nor destroys them.
     ImGui::BeginDisabled(csmCfg.useUeSplitDistribution);
+    // range-ok: no registry row (the graphics file's csm block, CascadeShadowConfig)
     GRAPHICS_CONTROL(CsmSplitDistances, "csmSplitDistances",
         ImGui::DragFloat4("Split distances (m)",
             csmCfg.sliceDistances.data(), 0.25f, 0.5f, 1000.0f, "%.1f"));
@@ -148,6 +150,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
     }
 
     ImGui::SeparatorText("Fit");
+    // range-ok: no registry row (the graphics file's csm block, CascadeShadowConfig)
     GRAPHICS_CONTROL(CsmOverlap, "csmOverlap",
         ImGui::SliderFloat("Overlap (texels)", &csmCfg.overlapInTexels,
                            0.0f, 8.0f, "%.2f"));
@@ -159,11 +162,13 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "still positive but thin, and by 0.5 the ortho no longer covers the snapped\n"
                           "slice \xE2\x80\x94 the UpdateCascades assert fires in Debug, shadows clip at the\n"
                           "cascade edge in Release. Watch 'R fit/pad': the two should nearly coincide.");
+    // range-ok: no registry row (the graphics file's csm block, CascadeShadowConfig)
     GRAPHICS_CONTROL(CsmZPadding, "csmZPadding",
         ImGui::SliderFloat("Z padding (m)", &csmCfg.zPadding,
                            0.0f, 100.0f, "%.1f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Slack added past the far side of the light-space depth range.");
+    // range-ok: no registry row (the graphics file's csm block, CascadeShadowConfig)
     GRAPHICS_CONTROL(CsmCasterReach, "csmCasterReach",
         ImGui::SliderFloat("Caster reach (m)", &csmCfg.casterReachWS,
                            0.0f, 400.0f, "%.0f"));
@@ -188,8 +193,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "receivers that can lie outside the camera cone, and those read the undrawn\n"
                           "part of the tile as LIT. Check water and glass before shipping it on.");
     GRAPHICS_CONTROL(CsmScissorPad, "csmScissorPad",
-        ImGui::SliderFloat("Scissor pad (texels)", &csmCfg.scissorPadTexels,
-                           0.0f, 16.0f, "%.0f"));
+        DrawSetting("csm.scissorPad", "Scissor pad (texels)", "%.0f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("OURS -- UE pad nothing. The filter's taps (6x6 tent = 3 texels) plus the\n"
                           "receiver normal offset can reach past the cone's edge at the screen border;\n"
@@ -259,6 +263,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "\n"
                           "Turn OFF and tall casters should visibly lose their tops. If nothing changes, they are\n"
                           "being CULLED instead and pancaking is not doing anything.");
+// range-ok: no registry row (the graphics file's csm block, CascadeShadowConfig)
 
     GRAPHICS_CONTROL(CsmPancakeSlack, "csmPancakeSlack",
         ImGui::SliderFloat("Pancake slack (m)", &csmCfg.pancakeSlackWS,
@@ -276,9 +281,9 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "Watch zRange / D16 step in the readout table pay for it.");
 
     ImGui::SeparatorText("Bias \xE2\x80\x94 depth pass");
+    // range-ok: csm.depthBias is clamped below only (>= 0)
     GRAPHICS_CONTROL(CsmDepthBias, "csmDepthBias",
-        ImGui::SliderFloat("Depth bias (texels)", &csmCfg.depthBiasInTexels,
-                           0.0f, 12.0f, "%.2f"));
+        DrawSettingSpan("csm.depthBias", "Depth bias (texels)", 0.0f, 12.0f, "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("WHAT IT DOES: pushes every caster AWAY from the sun when its depth is written,\n"
                           "by this many cascade texels. Uniform - it does not care how the surface is angled.\n"
@@ -294,9 +299,9 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "1.50 because we measured this scene; they ship 10 to cover every scene.\n"
                           "SIDE EFFECT: this number also sets the penumbra WIDTH (UE derive TransitionSize from\n"
                           "the same expression), so raising it softens shadow edges as well.");
+    // range-ok: csm.slopeScale is clamped below only (>= 0)
     GRAPHICS_CONTROL(CsmSlopeScale, "csmSlopeScale",
-        ImGui::SliderFloat("Slope scale", &csmCfg.slopeScale,
-                           0.0f, 8.0f, "%.2f"));
+        DrawSettingSpan("csm.slopeScale", "Slope scale", 0.0f, 8.0f, "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("WHAT IT DOES: adds EXTRA depth push, proportional to tan(angle between the surface\n"
                           "and the sun) - so a wall raking the light gets more, a surface facing it gets none.\n"
@@ -309,9 +314,9 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "do this at all.\n"
                           "\n"
                           "0 = flat bias everywhere. [r.Shadow.CSMSlopeScaleDepthBias = 3]");
+    // range-ok: csm.maxSlope is clamped below only (>= 0)
     GRAPHICS_CONTROL(CsmMaxSlope, "csmMaxSlope",
-        ImGui::SliderFloat("Max slope", &csmCfg.maxSlope,
-                           0.0f, 4.0f, "%.2f"));
+        DrawSettingSpan("csm.maxSlope", "Max slope", 0.0f, 4.0f, "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("WHAT IT DOES: caps the tan() above. Mandatory: at exactly 90 degrees to the light the\n"
                           "required bias is infinite.\n"
@@ -327,9 +332,10 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                 csmCfg.depthBiasInTexels * (1.0f + csmCfg.slopeScale * csmCfg.maxSlope));
 
     ImGui::SeparatorText("Bias \xE2\x80\x94 sample time (not in UE)");
+    // range-ok: csm.normalBias is clamped below only (>= 0)
     GRAPHICS_CONTROL(CsmNormalBias, "csmNormalBias",
-        ImGui::SliderFloat("Normal bias (texels)",
-            &csmCfg.normalBiasInTexels, 0.0f, 4.0f, "%.2f"));
+        DrawSettingSpan("csm.normalBias", "Normal bias (texels)",
+            0.0f, 4.0f, "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("WHAT IT DOES: before looking the shadow up, slides the RECEIVER's sample point out\n"
                           "along its own normal by this many cascade texels. It moves WHERE we look, not what\n"
@@ -346,8 +352,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "stock defaults acne and peter-pan visibly. This is deliberately not a transcription.");
     ImGui::SeparatorText("Cascade transition");
     GRAPHICS_CONTROL(CsmBlendFraction, "csmBlendFraction",
-        ImGui::SliderFloat("Blend fraction", &csmCfg.blendFraction,
-                           0.0f, 0.3f, "%.3f"));
+        DrawSetting("csm.blendFraction", "Blend fraction", "%.3f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("WHAT IT DOES: over the last this-much of a cascade's OWN SLICE LENGTH, cross-fade\n"
                           "into the next cascade instead of switching at the split. Hides the jump in texel\n"
@@ -359,8 +364,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "measured off the distance, c2 (35..100 m) faded over 10 m where UE fade over 6.5.\n"
                           "[CascadeTransitionFraction = 0.1, UE clamp it to 0.3 and so does this slider]");
     GRAPHICS_CONTROL(CsmDistanceFade, "csmDistanceFade",
-        ImGui::SliderFloat("Distance fade", &csmCfg.distanceFadeFraction,
-                           0.0f, 0.3f, "%.3f"));
+        DrawSetting("csm.distanceFade", "Distance fade", "%.3f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("WHAT IT DOES: the LAST cascade has no coarser neighbour to hand over to, so instead\n"
                           "of blending it fades the shadow out to fully lit over the last this-much of its slice.\n"
@@ -382,12 +386,10 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "user_settings.json and applied to subsequently loaded levels.");
 
     ImGui::SeparatorText("Filtering");
-    int csmFilter = static_cast<int>(csmCfg.filterMode);
-    if (GRAPHICS_CONTROL(CsmFilter, "csmFilter",
-        ImGui::SliderInt("Filter kernel", &csmFilter, 0, 2,
-        csmFilter == 0 ? "3x3 box" : (csmFilter == 1 ? "4x4 tent (UE q3)" :
-                                                      "6x6 tent (UE q5, default)"))))
-        csmCfg.filterMode = static_cast<uint32_t>(csmFilter);
+    const std::uint32_t csmFilter = csmCfg.filterMode;
+    GRAPHICS_CONTROL(CsmFilter, "csmFilter",
+        DrawSettingInt("csm.filterMode", "Filter kernel",
+            csmFilter == 0 ? "3x3 box" : (csmFilter == 1 ? "4x4 tent (UE q3)" : "6x6 tent (UE q5, default)")));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("0 = the original 3x3 SampleCmp box with its per-cascade radius shrink (the A/B arm).\n"
                           "1 = soft-occlusion RAMP + 4x4 tent from 4 Gather quads -- UE's Manual3x3PCF.\n"
@@ -398,8 +400,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "absolute softness. A stock UE reads softer than a 4x4 tent for exactly that reason.\n");
 
     GRAPHICS_CONTROL(CsmSharpen, "csmSharpen",
-        ImGui::SliderFloat("Shadow filter sharpen",
-            &csmCfg.shadowFilterSharpen, 0.0f, 1.0f, "%.2f"));
+        DrawSetting("csm.sharpen", "Shadow filter sharpen", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("UE's per-light Shadow Filter Sharpen, same 0..1 artist range and same\n"
                           "default of 0 (= off). The shader receives x*7+1 and multiplies the raw\n"
@@ -409,8 +410,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "Only affects the two tent kernels -- the 3x3 box arm never had it.");
 
     GRAPHICS_CONTROL(CsmReceiverBias, "csmReceiverBias",
-        ImGui::SliderFloat("Receiver bias", &csmCfg.csmReceiverBias,
-                           0.0f, 1.0f, "%.2f"));
+        DrawSetting("csm.receiverBias", "Receiver bias", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("UE r.Shadow.CSMReceiverBias, default 0.9. Scales the soft-occlusion ramp\n"
                           "by how edge-on the receiver is to the light: at grazing angles a texel\n"
@@ -501,14 +501,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
         // How many partitions are analysed AND rendered. Fewer means bigger tiles for
         // the ones that remain (they still land on the same 2x2 grid), which is S17's
         // whole idea -- in a top-down view three of four tiles are wasted.
-        int parts = static_cast<int>(render::sdsm::g_partitions_game);
-        if (GRAPHICS_CONTROL(SdsmPartitions, "sdsmPartitions",
-            ImGui::SliderInt("Partitions", &parts, 1,
-                             static_cast<int>(render::sdsm::kMaxPartitions))))
-        {
-            render::sdsm::g_partitions_game = static_cast<std::uint32_t>(
-                std::clamp(parts, 1, static_cast<int>(render::sdsm::kMaxPartitions)));
-        }
+        GRAPHICS_CONTROL(SdsmPartitions, "sdsmPartitions", DrawSettingInt("sdsm.partitions", "Partitions"));
         DevHelp("How many partitions are analysed and drawn. Fewer means BIGGER tiles for "
                 "the ones that remain -- they still land on the same 2x2 atlas grid, so "
                 "dropping to 2 doubles the edge of each. Unused tiles are not drawn at all "
@@ -518,7 +511,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                 "the far partitions cover almost no screen.");
     }
     GRAPHICS_CONTROL(SdsmBorder, "sdsmBorder",
-        ImGui::SliderFloat("Filter border (texels)", &render::sdsm::g_borderTexels_game, 0.0f, 16.0f, "%.0f"));
+        DrawSetting("sdsm.borderTexels", "Filter border (texels)", "%.0f"));
     DevHelp("Room reserved INSIDE the partition's box for the filter kernel, measured in "
             "texels of that partition's own tile. Too low: a wide filter reaches past the "
             "fitted box and its outer taps read cleared (lit) texels, so shadows thin out "
@@ -526,7 +519,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
             "which costs resolution everywhere. This is NOT the atlas gutter -- that is a "
             "separate 4-texel ring outside the content rect and it still exists.");
     GRAPHICS_CONTROL(SdsmDilation, "sdsmDilation",
-        ImGui::SliderFloat("Dilation (fraction)", &render::sdsm::g_dilation_game, 0.0f, 0.2f, "%.3f"));
+        DrawSetting("sdsm.dilation", "Dilation (fraction)", "%.3f"));
     DevHelp("Grows the measured box by this fraction of its own extent, on every side. The "
             "reduction only ever sees VISIBLE depth samples, so a caster whose shadow lands "
             "just past the last of them would fall outside the projection and stop casting; "
@@ -534,7 +527,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
             "1% wider box and a 1% coarser texel -- so raise it only if shadows clip at the "
             "edges of what the camera can see.");
     GRAPHICS_CONTROL(SdsmMinScale, "sdsmMinScale",
-        ImGui::SliderFloat("Min box / sphere", &render::sdsm::g_minScaleOverSphere_game, 0.005f, 1.0f, "%.3f"));
+        DrawSetting("sdsm.minScaleOverSphere", "Min box / sphere", "%.3f"));
     DevHelp("A FLOOR on the box size, written as a fraction of the Legacy bounding sphere "
             "for the same depth interval -- which makes it a CEILING on how far SDSM may "
             "zoom in. Without it a partition holding a handful of pixels magnifies without "
@@ -542,7 +535,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
             "Legacy, which is the A/B control; 0.02 = at most 50x tighter. It is also the "
             "fallback box for a partition that saw no samples at all.");
     GRAPHICS_CONTROL(SdsmZMargin, "sdsmZMargin",
-        ImGui::SliderFloat("Z margin (m)", &render::sdsm::g_zMargin_game, 0.0f, 200.0f, "%.0f"));
+        DrawSetting("sdsm.zMargin", "Z margin (m)", "%.0f"));
     DevHelp("Metres added to the light-space DEPTH range beyond the measured bounds, so a "
             "caster standing between the sun and the visible geometry is still inside the "
             "partition's projection and still casts. Too low and tall casters clip out "
@@ -550,8 +543,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
             "has to cover that cap and the depth-precision margin: the near side is held "
             "by the same pancake clamp the Legacy path uses, not by this.");
     GRAPHICS_CONTROL(SdsmStability, "sdsmStability",
-        ImGui::SliderFloat("Stability (half-life, frames)",
-            &render::sdsm::g_stabilityFrames_game, 0.0f, 240.0f, "%.0f"));
+        DrawSetting("sdsm.stabilityFrames", "Stability (half-life, frames)", "%.0f"));
     DevHelp("How many FRAMES it takes for half of a wobble in the measured depth range to "
             "decay. The interior boundaries are logarithmic over [minZ, maxZ], so anything "
             "that moves either end moves ALL of them and the cascade edge walks across the "
@@ -562,14 +554,8 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
             "cost is lag: the splits chase the scene, so very long half-lives can leave a "
             "boundary in the wrong place for a moment after a hard cut or a fast turn. "
             "Counted in FRAMES, so the real time constant follows the frame rate.");
-    {
-        int cacheFrames = static_cast<int>(render::sdsm::g_cacheFrames_game);
-        if (GRAPHICS_CONTROL(SdsmCacheFrames, "sdsmCacheFrames",
-            ImGui::SliderInt("Far partitions every N frames", &cacheFrames, 1, 8)))
-        {
-            render::sdsm::g_cacheFrames_game = static_cast<std::uint32_t>(std::clamp(cacheFrames, 1, 16));
-        }
-    }
+    GRAPHICS_CONTROL(SdsmCacheFrames, "sdsmCacheFrames",
+        DrawSetting("sdsm.cacheFrames", "Far partitions every N frames"));
     DevHelp("The partition cache. Partition 0 renders every frame; partition p >= 1 every "
             "min(N, 2^p) frames, staggered so a frame re-renders at most one of them besides "
             "0 (N = 4: partition 1 every 2nd frame, 2 and 3 every 4th). In between a partition "
@@ -578,7 +564,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
             "out of turn when the sun moves, the camera cuts or turns/moves past the box's "
             "margin below, the atlas or the partition count changes. 1 = off.");
     GRAPHICS_CONTROL(SdsmCacheDilation, "sdsmCacheDilation",
-        ImGui::SliderFloat("Cached box margin", &render::sdsm::g_cacheDilation_game, 0.0f, 0.3f, "%.3f"));
+        DrawSetting("sdsm.cacheDilation", "Cached box margin", "%.3f"));
     DevHelp("How much wider (fraction of its own extent, per side) a partition that will be "
             "kept is fitted, so the camera can turn and move a little before a receiver walks "
             "off its tile (off it, the next partition shadows it, and past the last one "
@@ -596,7 +582,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
             "per-frame fit.");
     ImGui::BeginDisabled(!render::sdsm::g_texelSnap_game);
     GRAPHICS_CONTROL(SdsmSizeHysteresis, "sdsmSizeHysteresis",
-        ImGui::SliderFloat("Size hysteresis", &render::sdsm::g_sizeHysteresis_game, 0.0f, 0.3f, "%.3f"));
+        DrawSetting("sdsm.sizeHysteresis", "Size hysteresis", "%.3f"));
     ImGui::EndDisabled();
     DevHelp("How much larger than the measured box a kept texel (and a kept depth range) "
             "may be before the partition is refitted -- a fraction of the measured size. "
@@ -618,21 +604,18 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "atlas rather than a bigger one.");
     ImGui::BeginDisabled(!render::sdsm::g_evsm_game);
     GRAPHICS_CONTROL(SdsmEvsmPos, "sdsmEvsmPos",
-        ImGui::SliderFloat("Positive exponent", &render::sdsm::g_evsmPos_game,
-                           1.0f, render::sdsm::kEvsmMaxExponent, "%.1f"));
+        DrawSetting("sdsm.evsmPos", "Positive exponent", "%.1f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The steep warp: sharp contact, and what crushes light leaking.\n"
                           "42 is the fp32 ceiling, not a taste -- exp(42) SQUARED is already\n"
                           "2.9e36 against the format's 3.4e38.");
     GRAPHICS_CONTROL(SdsmEvsmNeg, "sdsmEvsmNeg",
-        ImGui::SliderFloat("Negative exponent", &render::sdsm::g_evsmNeg_game,
-                           1.0f, render::sdsm::kEvsmMaxExponent, "%.2f"));
+        DrawSetting("sdsm.evsmNeg", "Negative exponent", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("The shallow warp, which catches what the positive one lets through.\n"
                           "The sample's ratio is 8:1 against the positive one.");
     GRAPHICS_CONTROL(SdsmBlur, "sdsmBlur",
-        ImGui::SliderFloat("Edge softening (of partition)", &render::sdsm::g_evsmBlur_game,
-                           0.0f, 0.05f, "%.4f"));
+        DrawSetting("sdsm.blur", "Edge softening (of partition)", "%.4f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Separable box over the moments, its width a FRACTION OF THE PARTITION --\n"
                           "so it is a world size that grows with distance, like a real penumbra,\n"
@@ -640,8 +623,7 @@ void DeveloperWindow::DrawCsmTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "0 skips both blur passes. The sample's 0.02 is 3 m on our far partition\n"
                           "and washes the field flat: our scene is measured in metres, theirs is not.");
     GRAPHICS_CONTROL(SdsmBlurMax, "sdsmBlurMax",
-        ImGui::SliderFloat("Softening cap (texels)", &render::sdsm::g_evsmBlurMaxTexels_game,
-                           1.0f, 64.0f, "%.0f"));
+        DrawSetting("sdsm.blurMaxTexels", "Softening cap (texels)", "%.0f"));
     ImGui::EndDisabled();
 
     const SdsmShadows& sdsm = scene.Sdsm();

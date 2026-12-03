@@ -85,21 +85,17 @@ void DeveloperWindow::DrawContactTab(Renderer& renderer, Scene& scene, SceneRend
                           "doing anything there.");
 
     const float lenMax = render::contact::g_lengthInWorldSpace_game ? 2.0f : 0.3f;
+    // range-ok: contact.length is clamped below only (>= 0); the top follows the reading (metres or x view depth)
     GRAPHICS_CONTROL(ContactLength, "contactLength",
-        ImGui::SliderFloat(
+        DrawSettingSpan("contact.length",
             render::contact::g_lengthInWorldSpace_game ? "Length (m)" : "Length (x view depth)",
-            &render::contact::g_length_game, 0.0f, lenMax, "%.4f"));
+            0.0f, lenMax, "%.4f"));
 
-    GRAPHICS_CONTROL(ContactIntensity, "contactIntensity",
-        ImGui::SliderFloat("Intensity", &render::contact::g_intensity_game,
-                           0.0f, 1.0f, "%.2f"));
+    GRAPHICS_CONTROL(ContactIntensity, "contactIntensity", DrawSetting("contact.intensity", "Intensity", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("How dark a hit makes the pixel (UE ContactShadowCastingIntensity).");
 
-    int csSteps = static_cast<int>(render::contact::g_steps_game);
-    if (GRAPHICS_CONTROL(ContactSteps, "contactSteps",
-                         ImGui::SliderInt("Steps", &csSteps, 1, 16)))
-        render::contact::g_steps_game = static_cast<std::uint32_t>(csSteps);
+    GRAPHICS_CONTROL(ContactSteps, "contactSteps", DrawSettingInt("contact.steps", "Steps"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Depth samples along the ray. UE hardcode 8, and that is not laziness: their\n"
                           "compare tolerance is |rayDepthSpan| * (1/steps) * 2, so THE STEP COUNT IS\n"
@@ -107,14 +103,15 @@ void DeveloperWindow::DrawContactTab(Renderer& renderer, Scene& scene, SceneRend
                           "Raising it narrows the window per sample while adding samples along a ray\n"
                           "that hugs the surface, so each pixel gets more sensitive to the dither\n"
                           "phase -- MORE speckle, not less. Measured added speckle: 4 -> +3.49pp,\n"
-                          "8 -> +4.00, 16 -> +4.05, 32 -> +5.77. Capped at 16 for that reason.");
+                          "8 -> +4.00, 16 -> +4.05, 32 -> +5.77. Past 16 only to measure that.");
 
     ImGui::Separator();
     ImGui::TextDisabled("OURS -- Epic ship no denoiser and no distance fade");
 
+    // range-ok: contact.thickness is clamped below only (>= 0); 3 x the ray is a working band
     GRAPHICS_CONTROL(ContactThickness, "contactThickness",
-        ImGui::SliderFloat("Max thickness (x ray length)",
-            &render::contact::g_maxThicknessFrac_game, 0.0f, 3.0f, "%.2f"));
+        DrawSettingSpan("contact.thickness", "Max thickness (x ray length)",
+            0.0f, 3.0f, "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("THE knob for far-field speckle. A hit whose occluder sits further BEHIND\n"
                           "the ray point than this fraction of the ray length is rejected -- it is not\n"
@@ -126,8 +123,7 @@ void DeveloperWindow::DrawContactTab(Renderer& renderer, Scene& scene, SceneRend
                           "0 = no test, which is UE behaviour and is only safe at close range.");
 
     GRAPHICS_CONTROL(ContactNormalOffset, "contactNormalOffset",
-        ImGui::SliderFloat("Normal offset (x ray length)",
-            &render::contact::g_normalOffsetFrac_game, 0.0f, 0.5f, "%.3f"));
+        DrawSetting("contact.normalOffset", "Normal offset (x ray length)", "%.3f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Starts the ray this far off the surface along the normal. A ray that begins\n"
                           "ON the surface is ambiguous at its very first step. UE do not do this --\n"
@@ -138,31 +134,33 @@ void DeveloperWindow::DrawContactTab(Renderer& renderer, Scene& scene, SceneRend
                           "where it would quietly stop doing anything.");
 
     GRAPHICS_CONTROL(ContactGrazingFade, "contactGrazingFade",
-        ImGui::SliderFloat("Grazing fade (NdotL)",
-            &render::contact::g_grazingFadeNdotL_game, 0.0f, 0.5f, "%.3f"));
+        DrawSetting("contact.grazingFade", "Grazing fade (NdotL)", "%.3f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Fades the term out below this NdotL. As the sun grazes a surface the ray\n"
                           "runs nearly PARALLEL to it and the march measures depth-buffer quantisation\n"
                           "rather than geometry -- that is the speckle field on flat distant ground.\n"
                           "0 = no guard (UE behaviour).");
 
+    // range-ok: contact.minDistance is clamped below only (>= 0); 2 km is a working band
     GRAPHICS_CONTROL(ContactMinDistance, "contactMinDistance",
-        ImGui::SliderFloat("Min distance (m)",
-            &render::contact::g_minDistanceM_game, 0.0f, 2000.0f, "%.0f"));
+        DrawSettingSpan("contact.minDistance", "Min distance (m)",
+            0.0f, 2000.0f, "%.0f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Nearer than this the term is off, fading IN over the band below. Push it out\n"
                           "to spend contacts only where the cascades are too coarse to resolve contact\n"
                           "detail -- the near field already has the shadow map for that.");
+    // range-ok: contact.maxDistance is clamped below only (>= 0, 0 = no far limit); 2 km is a working band
     GRAPHICS_CONTROL(ContactMaxDistance, "contactMaxDistance",
-        ImGui::SliderFloat("Max distance (m)",
-            &render::contact::g_maxDistanceM_game, 0.0f, 2000.0f, "%.0f"));
+        DrawSettingSpan("contact.maxDistance", "Max distance (m)",
+            0.0f, 2000.0f, "%.0f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Metres from the camera. 0 max = no far limit. Outside the window the term\n"
                           "is off entirely -- which is the blunt way to kill artifacts in the far field\n"
                           "where contacts buy the least anyway.");
+    // range-ok: contact.fadeBand is clamped below only (>= 0.1 m); 200 m is a working band
     GRAPHICS_CONTROL(ContactFadeBand, "contactFadeBand",
-        ImGui::SliderFloat("Fade band (m)",
-            &render::contact::g_fadeBandM_game, 0.1f, 200.0f, "%.1f"));
+        DrawSettingSpan("contact.fadeBand", "Fade band (m)",
+            0.1f, 200.0f, "%.1f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Applies to BOTH edges of the window: N metres after Min to fade in, N metres\n"
                           "before Max to fade out. Without it either boundary reads as a line across\n"

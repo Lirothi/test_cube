@@ -94,12 +94,8 @@ void DeveloperWindow::DrawFrameTab(Renderer& renderer, Scene& scene, const Input
             "for that remainder instead of rendering frames nobody sees -- uncapped, it "
             "never idles, and video playing on another monitor stutters. Independent "
             "of VSync, as in UE: with both on, the lower rate wins.");
-    float mouseSmoothing = g_cameraMouseSmoothingMs;
-    if (GRAPHICS_CONTROL(MouseSmoothing, "mouseSmoothing",
-            ImGui::SliderFloat("Mouse smoothing (ms)", &mouseSmoothing, 0.0f, 200.0f, "%.0f")))
-    {
-        g_cameraMouseSmoothingMs = std::clamp(mouseSmoothing, 0.0f, kCameraMouseSmoothingMaxMs);
-    }
+    GRAPHICS_CONTROL(MouseSmoothing, "mouseSmoothing",
+        DrawSetting("camera.mouseSmoothing", "Mouse smoothing (ms)", "%.0f"));
     DevHelp("The free camera's look follows the mouse this many milliseconds behind (an exponential "
             "ease, the same at any frame rate) instead of taking each frame's mouse counts at once, "
             "which at a few hundred fps arrive unevenly and make a turn stutter. 0 = off. For "
@@ -119,6 +115,7 @@ void DeveloperWindow::DrawFrameTab(Renderer& renderer, Scene& scene, const Input
     DevHelp("The mouse pushed away looks DOWN (flight style) -- the free camera, the player and the boat "
             "cameras alike. The person's setting, saved in user_settings.json (controls.invertY) and the "
             "same as the game menu's Controls > Invert vertical look; --set controls.invertY:1 for a run.");
+    // range-ok: the person's controls (user_settings.json), saved when let go; ApplyControlsSettings clamps to them
     if (ImGui::SliderFloat("Mouse sensitivity", &controls.sensitivity, settings::kSensitivityMin,
                            settings::kSensitivityMax, "x%.2f", ImGuiSliderFlags_Logarithmic))
     {

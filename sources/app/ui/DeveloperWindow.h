@@ -145,6 +145,21 @@ private:
     Frame* frame_ = nullptr;
     template <class DrawFn>
     bool graphicsControl(GraphicsControl control, const char* id, float explicitWidth, const DrawFn& draw);
+    // R22.a: a ranged setting (TC_SETTING_RANGE) as a slider over its row's own range, read through the row and written
+    // through the registry, which clamps -- a value typed past an end (Ctrl+click) lands on it, as a --set does. The
+    // tabs' one road to a ranged knob (tools/check_ranges.py). DrawSettingInt: whole numbers, for a row kept as a Float.
+    // A name that is no ranged row reading back here draws a line saying so (an Error, once). True = applied.
+    bool DrawSetting(const char* name, const char* label, const char* format = nullptr, int sliderFlags = 0);
+    bool DrawSettingInt(const char* name, const char* label, const char* format = nullptr, int sliderFlags = 0);
+    // A setting whose row has no two-sided range (TC_SETTING: clamped on one side, or not at all): the slider spans the
+    // widget's own lo..hi, the value goes through the row all the same -- its clamp, its side effects -- so a value typed
+    // past the row's floor lands on it. Its span says why it is its own (// range-ok:, tools/check_ranges.py).
+    bool DrawSettingSpan(const char* name, const char* label, float lo, float hi, const char* format = nullptr,
+                         int sliderFlags = 0);
+    bool DrawSettingSpanInt(const char* name, const char* label, int lo, int hi, const char* format = nullptr,
+                            int sliderFlags = 0);
+    bool drawSetting(const char* name, const char* label, const char* format, int sliderFlags, bool whole,
+                     const float* span);
     // S15: THE shadow-mode combo, drawn from the CSM and the VSM tabs.
     void DrawShadowModeCombo(const char* id);
     static bool IsGraphicsToggle(GraphicsControl control);

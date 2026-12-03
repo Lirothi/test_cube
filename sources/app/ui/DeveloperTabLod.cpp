@@ -56,8 +56,7 @@ void DeveloperWindow::DrawLodTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "screen) or authored in mesh.json \"lodScreenSize\". Off = the global\n"
                           "distance/radius ratios below.");
     ImGui::BeginDisabled(!render::g_lodUeScreenSize_game);
-    GRAPHICS_CONTROL(LodPixelError, "lodPixelError",
-        ImGui::SliderFloat("Pixel error", &render::g_lodPixelError_game, 0.25f, 32.0f, "%.2f px"));
+    GRAPHICS_CONTROL(LodPixelError, "lodPixelError", DrawSetting("lod.pixelError", "Pixel error", "%.2f px"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("UE's PixelError (default 8): how many pixels of a 1920x1080, 90-degree screen\n"
                           "a LOD's measured deviation may span where it switches in -- a visible pop by\n"
@@ -65,7 +64,7 @@ void DeveloperWindow::DrawLodTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "(UE's groups: SmallProp / LargeProp / Deco 10, LevelArchitecture 12,\n"
                           "HighDetail 6) or \"lodPixelError\" (the bathroom's 1: seen at arm's length).");
     GRAPHICS_CONTROL(LodDistanceScale, "lodDistanceScale",
-        ImGui::SliderFloat("LOD distance scale", &render::g_lodDistanceScale_game, 0.1f, 8.0f, "%.2f"));
+        DrawSetting("lod.distanceScale", "LOD distance scale", "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("UE r.StaticMeshLODDistanceScale (default 1): multiplies every LOD's screen\n"
                           "size, so ABOVE 1 SWITCHES EARLIER (2 = half the distance) -- the opposite\n"
@@ -75,25 +74,23 @@ void DeveloperWindow::DrawLodTab(Renderer& renderer, Scene& scene, SceneRenderSe
 
     ImGui::SeparatorText("Regular meshes (distance / radius)");
     ImGui::BeginDisabled(render::g_lodUeScreenSize_game);
+    // range-ok: lod.bound0..2 are clamped below only (>= 0.5); each slider's band is a working one
     GRAPHICS_CONTROL(LodBound0, "lodBound0",
-        ImGui::SliderFloat("LOD1 at ratio", &render::g_lodBound0_game,
-                           2.0f, 60.0f, "%.0f"));
+        DrawSettingSpan("lod.bound0", "LOD1 at ratio", 2.0f, 60.0f, "%.0f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("distance / instance radius where LOD0 steps to LOD1. A 2 m-radius palm\n"
                           "at ratio 8 switches at 16 m. UE screen size = 1.778 / ratio at 90 deg hfov\n"
                           "16:9 (8 = 0.22). Each boundary is forced at least 5%% past the previous one;\n"
                           "with the LOD dither time > 0 a switch is a temporal dissolve, else +/-15%%\n"
                           "hysteresis. Foliage takes these in UE mode too (no automatic estimate).");
+    // range-ok: lod.bound1 is clamped below only (>= 0.5)
     GRAPHICS_CONTROL(LodBound1, "lodBound1",
-        ImGui::SliderFloat("LOD2 at ratio", &render::g_lodBound1_game,
-                           4.0f, 120.0f, "%.0f"));
+        DrawSettingSpan("lod.bound1", "LOD2 at ratio", 4.0f, 120.0f, "%.0f"));
+    // range-ok: lod.bound2 is clamped below only (>= 0.5)
     GRAPHICS_CONTROL(LodBound2, "lodBound2",
-        ImGui::SliderFloat("LOD3 at ratio", &render::g_lodBound2_game,
-                           8.0f, 240.0f, "%.0f"));
+        DrawSettingSpan("lod.bound2", "LOD3 at ratio", 8.0f, 240.0f, "%.0f"));
     ImGui::EndDisabled();
-    GRAPHICS_CONTROL(LodTemporalLag, "lodTemporalLag",
-        ImGui::SliderFloat("LOD dither time", &render::g_lodTemporalLag_game,
-                           0.0f, 2.0f, "%.2f s"));
+    GRAPHICS_CONTROL(LodTemporalLag, "lodTemporalLag", DrawSetting("lod.temporalLag", "LOD dither time", "%.2f s"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("UE's temporal LOD (lod.TemporalLag, default 0.5 s): the LOD is selected from\n"
                           "two camera positions this far apart in time, and when they disagree BOTH\n"
@@ -102,9 +99,9 @@ void DeveloperWindow::DrawLodTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "A standing camera dithers nothing. 0 = hard switches with +/-15%% hysteresis.");
 
     ImGui::SeparatorText("Chunked terrain (metres, per chunk)");
+    // range-ok: lod.chunkDist0 is clamped below only (>= 1 m)
     GRAPHICS_CONTROL(ChunkLodDistance, "chunkLodDistance",
-        ImGui::SliderFloat("Chunk LOD distance (m)",
-                           &render::g_chunkLodDist0_game,
+        DrawSettingSpan("lod.chunkDist0", "Chunk LOD distance (m)",
                            24.0f, 400.0f, "%.0f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("A terrain chunk closer than this (closest point of its box) draws AND\n"
@@ -112,9 +109,9 @@ void DeveloperWindow::DrawLodTab(Renderer& renderer, Scene& scene, SceneRenderSe
                           "matches the drawn LOD per chunk, so no setting here can cause the terrain\n"
                           "self-shadow banding/phantom family -- this knob trades triangles for pop-in\n"
                           "distance only.");
+    // range-ok: lod.chunkFactor is clamped below only (>= 1.01)
     GRAPHICS_CONTROL(ChunkLodFactor, "chunkLodFactor",
-        ImGui::SliderFloat("Chunk LOD factor", &render::g_chunkLodDistFactor_game,
-                           1.2f, 4.0f, "%.2f"));
+        DrawSettingSpan("lod.chunkFactor", "Chunk LOD factor", 1.2f, 4.0f, "%.2f"));
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Distance multiplier between LOD steps: LOD2 starts at distance*factor,\n"
                           "LOD3 at distance*factor^2. +/-15%% hysteresis keeps a boundary chunk from\n"
@@ -172,8 +169,9 @@ void DeveloperWindow::DrawLodTab(Renderer& renderer, Scene& scene, SceneRenderSe
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("Palms and props select on distance/RADIUS (the ratio sliders above),\n"
                           "not on metres. Off by default so the two curves stay separable.");
-    ImGui::SliderFloat("Debug range (m)", &render::g_lodDebugRange_game, 40.0f, 800.0f, "%.0f");
-    ImGui::SliderInt("Max boxes", &render::g_lodDebugMaxBoxes_game, 0, 800);
+    // range-ok: lod.debugRange is clamped below only (>= 10 m), a debug view's band
+    DrawSettingSpan("lod.debugRange", "Debug range (m)", 40.0f, 800.0f, "%.0f");
+    DrawSettingSpanInt("lod.debugMaxBoxes", "Max boxes", 0, 800); // range-ok: lod.debugMaxBoxes: >= 0 only
     if (ImGui::IsItemHovered())
         ImGui::SetTooltip("A populated level has hundreds of meshes and every box is 12 lines,\n"
                           "which buries the terrain the view is usually there to judge. Chunks\n"

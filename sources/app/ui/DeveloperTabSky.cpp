@@ -31,7 +31,9 @@ void DeveloperWindow::DrawSkyTab(Scene& scene, SceneRenderSettings& settings)
     constexpr float degrees = 180.0f / 3.14159265358979323846f;
     float elevation = std::asin(std::clamp(d.y, -1.0f, 1.0f)) * degrees;
     float azimuth = std::atan2(d.x, d.z) * degrees;
+    // range-ok: no registry row: the sun's direction (Scene::SetSunToward), an angle's full turn
     bool sunChanged = ImGui::SliderFloat("Sun elevation", &elevation, -90.0f, 90.0f, "%.1f deg");
+    // range-ok: no registry row: the sun's direction, as above
     sunChanged |= ImGui::SliderFloat("Sun azimuth", &azimuth, -180.0f, 180.0f, "%.1f deg");
     if (sunChanged)
     {
@@ -42,15 +44,18 @@ void DeveloperWindow::DrawSkyTab(Scene& scene, SceneRenderSettings& settings)
     }
     ImGui::SeparatorText("Sun elevation animation");
     ImGui::BeginDisabled(sunElevationPlaying_);
+    // range-ok: the window's own animation (no setting), an angle
     bool animationChanged = ImGui::DragFloat("Min elevation", &sunElevationMin_, 0.1f,
         -90.0f, 90.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp);
     if (animationChanged) sunElevationMax_ = std::max(sunElevationMax_, sunElevationMin_);
+    // range-ok: the window's own animation (no setting), above the min
     if (ImGui::DragFloat("Max elevation", &sunElevationMax_, 0.1f,
         sunElevationMin_, 90.0f, "%.1f deg", ImGuiSliderFlags_AlwaysClamp))
     {
         sunElevationMax_ = std::clamp(sunElevationMax_, sunElevationMin_, 90.0f);
         animationChanged = true;
     }
+    // range-ok: the window's own animation (no setting)
     animationChanged |= ImGui::DragFloat("Lerp time (seconds)", &sunElevationSeconds_, 0.1f,
         0.01f, 86400.0f, "%.2f s", ImGuiSliderFlags_AlwaysClamp);
     if (animationChanged) sunElevationProgress_ = 0.0;
@@ -134,12 +139,8 @@ void DeveloperWindow::DrawSkyTab(Scene& scene, SceneRenderSettings& settings)
             "the rebuild, half the detail per axis. Recreates the cloud targets. "
             "--set=cloudTrace.mode:1|0");
     {
-        float captureTexels = render::g_cloudCaptureTexels_game;
-        if (GRAPHICS_CONTROL_WIDTH(CloudCaptureTexels, "cloudCaptureTexels", 105.0f,
-                ImGui::SliderFloat("Cloud capture step (texels)", &captureTexels, 0.0f, 4.0f, "%.2f")))
-        {
-            render::g_cloudCaptureTexels_game = render::SanitizeCloudCaptureTexels(captureTexels);
-        }
+        GRAPHICS_CONTROL_WIDTH(CloudCaptureTexels, "cloudCaptureTexels", 105.0f,
+            DrawSetting("cloud.captureTexels", "Cloud capture step (texels)", "%.2f"));
     }
     DevHelp("How far the clouds may drift, in texels of the sky's 128-texel cube where they move fastest "
             "(straight overhead at the layer's bottom), before the cube re-captures them -- the sky, the "

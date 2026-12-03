@@ -31,12 +31,12 @@ const SettingDesc kVisibilityRows[] = {
     // Occlusion plan S3a: hardware occlusion queries with history. method 0 off / 1 queries /
     // 2 hzb (S3b); latency in frames (1 = UE desktop, a fence wait per frame); the UEngine
     // config values the plan documents as unverified.
-    TC_SETTING("vis.method", Float, SettingPersistent,
-               [](SettingContext&, float value) { vis::g_occlusion_game.method = std::clamp((int)value, 0, 2); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(vis::g_occlusion_game.method); return true; }),
-    TC_SETTING("vis.queryLatency", Float, SettingPersistent,
-               [](SettingContext&, float value) { vis::g_occlusion_game.queryLatency = std::clamp((int)value, 1, (int)vis::kOcclusionBufferedFrames); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(vis::g_occlusion_game.queryLatency); return true; }),
+    TC_SETTING_RANGE("vis.method", Float, SettingPersistent, 0, 2,
+                     [](SettingContext&, float value) { vis::g_occlusion_game.method = (int)value; return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(vis::g_occlusion_game.method); return true; }),
+    TC_SETTING_RANGE("vis.queryLatency", Float, SettingPersistent, 1, vis::kOcclusionBufferedFrames,
+                     [](SettingContext&, float value) { vis::g_occlusion_game.queryLatency = (int)value; return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(vis::g_occlusion_game.queryLatency); return true; }),
     TC_SETTING("vis.probablyVisibleTime", Float, SettingTransient,
                [](SettingContext&, float value) { vis::g_occlusion_game.probablyVisibleTime = std::max(0.0f, value); return true; },
                [](SettingContext&, float& out) { out = AsFloat(vis::g_occlusion_game.probablyVisibleTime); return true; }),

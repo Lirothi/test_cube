@@ -181,9 +181,9 @@ const SettingDesc kOceanRows[] = {
                },
                nullptr),
     // A boat's wake (ocean/OceanWake): the preset's knobs, and the debug view (the height, opaque).
-    TC_SETTING("ocean.wakeDebug", Int, SettingTransient,
-               [](SettingContext&, float value) { ocean::g_wakeDebugView_game = std::clamp(static_cast<int>(std::lround(value)), 0, 2); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(ocean::g_wakeDebugView_game); return true; }),
+    TC_SETTING_RANGE("ocean.wakeDebug", Int, SettingTransient, 0, 2,
+                     [](SettingContext&, float value) { ocean::g_wakeDebugView_game = static_cast<int>(std::lround(value)); return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(ocean::g_wakeDebugView_game); return true; }),
     TC_SETTING("ocean.wakeShore", Float, SettingTransient,
                [](SettingContext&, float value) { ocean::g_wakeShore_game = value != 0.0f ? 1 : 0; return true; },
                [](SettingContext&, float& out) { out = AsFloat(ocean::g_wakeShore_game); return true; }),

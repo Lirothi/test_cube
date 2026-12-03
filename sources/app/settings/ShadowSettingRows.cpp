@@ -59,9 +59,9 @@ const SettingDesc kShadowRows[] = {
                      [](SettingContext&, float value) { render::contact::g_steps_game = (std::uint32_t)value; return true; },
                      [](SettingContext&, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(render::contact::g_steps_game)); return true; }),
     // S8 A/B lever: 1 = soft ramp + Gather tent (default), 0 = the legacy 3x3 SampleCmp box.
-    TC_SETTING("csm.filterMode", Float, SettingPersistent | SettingScalable | SettingCostNextFrame,
-               [](SettingContext& c, float value) { c.scene.CascadeConfig().filterMode = (uint32_t)std::clamp((int)value, 0, 2); return true; },
-               [](SettingContext& c, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(c.scene.CascadeConfig().filterMode)); return true; }),
+    TC_SETTING_RANGE("csm.filterMode", Float, SettingPersistent | SettingScalable | SettingCostNextFrame, 0, 2,
+                     [](SettingContext& c, float value) { c.scene.CascadeConfig().filterMode = (uint32_t)(int)value; return true; },
+                     [](SettingContext& c, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(c.scene.CascadeConfig().filterMode)); return true; }),
     // The three filter knobs beside the kernel selector, so a softness A/B is a command line.
     // Artist units here, exactly as the sliders show them: the *7+1 mapping to shader units
     // happens once, on the CPU, where UE do it too.
@@ -127,23 +127,23 @@ const SettingDesc kShadowRows[] = {
     // The atlas edge, shared by Legacy and SDSM. A process global (it outlives a level switch
     // and is a RESOURCE size, not per-scene tuning); applied at GPU idle by
     // Scene::ReconcileShadowMode, so setting it here is safe at any time.
-    TC_SETTING("csm.atlasRes", Float, SettingPersistent | SettingScalable | SettingCostIdleGpu,
-               [](SettingContext&, float value)
-               {
-                   // Powers of two only: the 2x2 tile split and the gutter arithmetic assume an even edge (the graphics
-                   // file's load did this before R2.n; the row is the one place now).
-                   const float r = std::clamp(value, static_cast<float>(render::kCsmAtlasResMin), static_cast<float>(render::kCsmAtlasResMax));
-                   unsigned p = render::kCsmAtlasResMin;
-                   while (static_cast<float>(p * 2u) <= r) { p *= 2u; }
-                   render::g_csmAtlasRes_game = p;
-                   return true;
-               },
-               [](SettingContext&, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(render::g_csmAtlasRes_game)); return true; }),
+    TC_SETTING_RANGE("csm.atlasRes", Float, SettingPersistent | SettingScalable | SettingCostIdleGpu, render::kCsmAtlasResMin, render::kCsmAtlasResMax,
+                     [](SettingContext&, float value)
+                     {
+                         // Powers of two only: the 2x2 tile split and the gutter arithmetic assume an even edge (the graphics
+                         // file's load did this before R2.n; the row is the one place now).
+                         const float r = value;
+                         unsigned p = render::kCsmAtlasResMin;
+                         while (static_cast<float>(p * 2u) <= r) { p *= 2u; }
+                         render::g_csmAtlasRes_game = p;
+                         return true;
+                     },
+                     [](SettingContext&, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(render::g_csmAtlasRes_game)); return true; }),
     // S15 (SDSM). Process globals, so no `scene` -- they must survive a level switch and be
     // settable before any Scene exists, exactly like the mode switch itself.
-    TC_SETTING("sdsm.partitions", Float, SettingPersistent | SettingScalable | SettingCostNextFrame,
-               [](SettingContext&, float value) { render::sdsm::g_partitions_game = (std::uint32_t)std::clamp(value, 1.0f, (float)render::sdsm::kMaxPartitions); return true; },
-               [](SettingContext&, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(render::sdsm::g_partitions_game)); return true; }),
+    TC_SETTING_RANGE("sdsm.partitions", Float, SettingPersistent | SettingScalable | SettingCostNextFrame, 1.0f, render::sdsm::kMaxPartitions,
+                     [](SettingContext&, float value) { render::sdsm::g_partitions_game = (std::uint32_t)value; return true; },
+                     [](SettingContext&, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(render::sdsm::g_partitions_game)); return true; }),
     TC_SETTING_RANGE("sdsm.borderTexels", Float, SettingPersistent, 0.0f, 32.0f,
                      [](SettingContext&, float value) { render::sdsm::g_borderTexels_game = value; return true; },
                      [](SettingContext&, float& out) { out = AsFloat(render::sdsm::g_borderTexels_game); return true; }),
@@ -244,9 +244,9 @@ const SettingDesc kShadowRows[] = {
                [](SettingContext&, float value) { render::g_localShadowCacheWind_game = value != 0.0f; return true; },
                [](SettingContext&, float& out) { out = AsFloat(render::g_localShadowCacheWind_game); return true; }),
     // The lamps' shadows sway only within this many metres of the camera (< 0 = everywhere).
-    TC_SETTING("shadow.localWindRange", Float, SettingPersistent | SettingScalable | SettingCostNextFrame,
-               [](SettingContext&, float value) { value = std::isfinite(value) ? std::clamp(value, -1.0f, 2000.0f) : 30.0f; render::g_localShadowWindRange_game = std::min(value, 100000.0f); return true; },
-               [](SettingContext&, float& out) { out = static_cast<float>(render::g_localShadowWindRange_game); return true; }),
+    TC_SETTING_RANGE("shadow.localWindRange", Float, SettingPersistent | SettingScalable | SettingCostNextFrame, -1.0f, 2000.0f,
+                     [](SettingContext&, float value) { value = std::isfinite(value) ? value : 30.0f; render::g_localShadowWindRange_game = std::min(value, 100000.0f); return true; },
+                     [](SettingContext&, float& out) { out = static_cast<float>(render::g_localShadowWindRange_game); return true; }),
     // S7
     TC_SETTING("shadow.localDirectRead", Bool, SettingTransient,
                [](SettingContext&, float value) { render::g_localShadowDirectRead_game = value != 0.0f; return true; },
@@ -268,17 +268,17 @@ const SettingDesc kShadowRows[] = {
     TC_SETTING_RANGE("shadow.localViewsPerList", Float, SettingTransient, 1.0f, 128.0f,
                      [](SettingContext&, float value) { render::g_localShadowViewsPerList_game = static_cast<unsigned>(value); return true; },
                      [](SettingContext&, float& out) { out = AsFloat(render::g_localShadowViewsPerList_game); return true; }),
-    TC_SETTING("shadow.localCacheMaxPages", Float, SettingTransient,
-               [](SettingContext&, float value) { render::g_localShadowCacheMaxPages_game = static_cast<unsigned>(std::clamp(value, 1.0f, static_cast<float>(render::kLocalShadowCacheMaxPagesLimit))); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(render::g_localShadowCacheMaxPages_game); return true; }),
+    TC_SETTING_RANGE("shadow.localCacheMaxPages", Float, SettingTransient, 1.0f, render::kLocalShadowCacheMaxPagesLimit,
+                     [](SettingContext&, float value) { render::g_localShadowCacheMaxPages_game = static_cast<unsigned>(value); return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(render::g_localShadowCacheMaxPages_game); return true; }),
     // Plan S4: UE r.Shadow.MaxResolution for the spot / point atlases (Scene::ReconcileShadowMode reallocates).
-    TC_SETTING("shadow.localMaxRes", Float, SettingPersistent | SettingScalable | SettingCostIdleGpu,
-               [](SettingContext&, float value) { render::g_localShadowMaxRes_game = static_cast<unsigned>(std::clamp(value, static_cast<float>(render::kLocalShadowMaxResMin), static_cast<float>(render::kLocalShadowMaxResMax))); return true; },
-               [](SettingContext&, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(render::g_localShadowMaxRes_game)); return true; }),
+    TC_SETTING_RANGE("shadow.localMaxRes", Float, SettingPersistent | SettingScalable | SettingCostIdleGpu, render::kLocalShadowMaxResMin, render::kLocalShadowMaxResMax,
+                     [](SettingContext&, float value) { render::g_localShadowMaxRes_game = static_cast<unsigned>(value); return true; },
+                     [](SettingContext&, float& out) { out = static_cast<float>(static_cast<std::uint64_t>(render::g_localShadowMaxRes_game)); return true; }),
     // Plan S9: the most atlas pages each local-shadow pool may grow to (ReconcileShadowMode).
-    TC_SETTING("shadow.localMaxPages", Float, SettingTransient,
-               [](SettingContext&, float value) { render::g_localShadowMaxPages_game = static_cast<unsigned>(std::clamp(value, 1.0f, static_cast<float>(render::kLocalShadowMaxPagesLimit))); return true; },
-               [](SettingContext&, float& out) { out = AsFloat(render::g_localShadowMaxPages_game); return true; }),
+    TC_SETTING_RANGE("shadow.localMaxPages", Float, SettingTransient, 1.0f, render::kLocalShadowMaxPagesLimit,
+                     [](SettingContext&, float value) { render::g_localShadowMaxPages_game = static_cast<unsigned>(value); return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(render::g_localShadowMaxPages_game); return true; }),
     // The Ctrl-G toggle, headless: GI casters folded into the indirect cull. OFF is what lets the
     // one-shot GPU-vs-CPU cull validator run (its CPU reference covers static casters only), so
     // a headless gate can read its PASS/MISMATCH verdict from the session log.
