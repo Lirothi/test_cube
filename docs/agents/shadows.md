@@ -116,6 +116,15 @@ those on a separate `bCastContactShadow`).
   fallback is gone: it bound every mesh group of every pool page, 2.07 M ExecuteIndirect a frame on wind_test, and the
   device was removed at frame 1. `--mega-selftest` refuses every mega allocation as a failed one is refused: that road
   (SDSM, the atlas without compaction, no Tessy) runs on any level.
+- **The mode asked for is never written by a fallback** (second review of wave 4, 2026-12-04). `render::g_shadowMode`
+  is what was ASKED (`--set shadow.mode`, the Settings menu, the graphics levels, Ctrl+V); what stands in its way is
+  the render half's `g_vsmUnavailable` / `g_sdsmUnavailable` (`ShadowSettings.h`), set only by
+  `RenderScene::ReconcileShadowMode`, and the mode that RUNS is `render::ActiveShadowMode()` -- what `VsmActive()`,
+  `SdsmActive()`, the HUD and the log line `directional shadow mode: SDSM; asked for VSM` say. The fallbacks used to
+  write the knob: the knob exchange carried it to the game's copy, so one level without a mega buffer left the rest of
+  the session in SDSM, took `--set`'s pin away, and "Save" wrote SDSM into `user_settings.json`. A level's obstacle
+  goes with the level (`VSM: the shadow casters have their mega buffer again`); a mode asked for anew is judged anew.
+  `--mega-selftest=<n>` refuses only the first n loads' buffers -- the arm that shows the mode coming back.
 
 ## SDSM Partition Cache -- a Kept Tile Is Handed Only What It Was Rendered For
 

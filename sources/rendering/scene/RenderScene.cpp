@@ -1245,7 +1245,7 @@ void RenderScene::ApplyShadowCapacity(Renderer* renderer, unsigned spots, unsign
         {
             LOG_ERROR(logging::LogCategory::RenderShadow, "SDSM resources unavailable after the shadow capacity changed; "
                       "falling back to Legacy CSM");
-            render::g_shadowMode = render::ShadowMode::Legacy;
+            render::g_sdsmUnavailable = true; // the mode asked for stays in the knob (ShadowSettings.h)
         }
     }
     LOG_INFO(logging::LogCategory::RenderShadow,
@@ -1261,19 +1261,44 @@ void RenderScene::ReconcileShadowMode(Renderer* renderer, GpuIdlePoint& idle)
     // and free/allocate — the same idle-then-realloc pattern the level-load path uses. So only ONE
     // mode's shadow resources are ever resident (memory-optimal). Legacy atlas freeing is Step 24c.
     if (!renderer) { return; }
+    // The mode asked for (render::g_shadowMode) is never written here: what stands in its way is kept beside it, and
+    // the mode that runs is render::ActiveShadowMode() (ShadowSettings.h; second review of wave 4, finding 1). A mode
+    // asked for anew is judged anew -- as re-selecting a mode retried it while the fallbacks still wrote the knob.
+    {
+        static render::ShadowMode s_asked = render::g_shadowMode;
+        if (s_asked != render::g_shadowMode)
+        {
+            s_asked = render::g_shadowMode;
+            render::g_vsmUnavailable = false;
+            render::g_sdsmUnavailable = false;
+        }
+    }
     // VSM draws its pages from the casters' mega buffer only (review of wave 4, item 4). Without it the page loop bound
     // every mesh group of every pool page: wind_test 2048 pages x 253 groups x 4 LODs = 2.07 M ExecuteIndirect a frame,
     // the device removed on the first one (--mega-selftest). A level whose buffer cannot exist -- caster meshes of mixed
-    // vertex layouts, or its allocation failed -- runs SDSM, as SDSM without its resources runs Legacy (below).
-    if (render::VsmActive() && gpuScene_.MeshGroupCount() > 0u)
+    // vertex layouts, or its allocation failed -- runs SDSM while that lasts, as SDSM without its resources runs Legacy
+    // (below). It is the LEVEL's: the next level's casters are judged again, and VSM runs again once they have a buffer.
+    if (render::g_shadowMode == render::ShadowMode::VSM && gpuScene_.MeshGroupCount() > 0u)
     {
         const int megaOff = gpuScene_.Mega().MegaOffCode();
-        if (megaOff == 1 || megaOff == 2)
+        if (megaOff != 3) // 3 = not built yet (a caster set changed mid-session): no news, the last verdict stands
         {
-            LOG_ERROR(logging::LogCategory::RenderShadow, "VSM: the shadow casters' mega buffer is unavailable ({}) and VSM "
-                      "draws its pages only from it; falling back to SDSM",
-                      megaOff == 1 ? "the caster meshes are not of one vertex layout" : "its allocation failed");
-            render::g_shadowMode = render::ShadowMode::Sdsm;
+            const bool unavailable = megaOff != 0;
+            if (unavailable != render::g_vsmUnavailable)
+            {
+                render::g_vsmUnavailable = unavailable;
+                if (unavailable)
+                {
+                    LOG_ERROR(logging::LogCategory::RenderShadow, "VSM: the shadow casters' mega buffer is unavailable ({}) "
+                              "and VSM draws its pages only from it; running SDSM on this level (VSM stays the mode asked for)",
+                              megaOff == 1 ? "the caster meshes are not of one vertex layout" : "its allocation failed");
+                }
+                else
+                {
+                    LOG_INFO(logging::LogCategory::RenderShadow, "VSM: the shadow casters have their mega buffer again; "
+                             "the mode asked for runs");
+                }
+            }
         }
     }
     // The mode that is ACTUALLY active, every time it changes. Without this line a run's shadow
@@ -1282,12 +1307,15 @@ void RenderScene::ReconcileShadowMode(Renderer* renderer, GpuIdlePoint& idle)
     // session compared SDSM against VSM believing it was Legacy (2026-09-14, see ShadowSettings.h).
     {
         static render::ShadowMode s_logged = static_cast<render::ShadowMode>(0xFFFFFFFFu);
-        if (s_logged != render::g_shadowMode)
+        const render::ShadowMode active = render::ActiveShadowMode();
+        if (s_logged != active)
         {
-            s_logged = render::g_shadowMode;
-            LOG_INFO(logging::LogCategory::RenderShadow, "directional shadow mode: {}{}",
-                     render::ShadowModeLabel(render::g_shadowMode),
-                     render::g_shadowModeFromCli ? " (--shadow-mode)" : "");
+            s_logged = active;
+            LOG_INFO(logging::LogCategory::RenderShadow, "directional shadow mode: {}{}{}{}",
+                     render::ShadowModeLabel(active),
+                     render::g_shadowModeFromCli ? " (--shadow-mode)" : "",
+                     active != render::g_shadowMode ? "; asked for " : "",
+                     active != render::g_shadowMode ? render::ShadowModeLabel(render::g_shadowMode) : "");
         }
         static bool s_warnedCli = false;
         if (render::g_shadowModeCliUnknown && !s_warnedCli)
@@ -1296,7 +1324,7 @@ void RenderScene::ReconcileShadowMode(Renderer* renderer, GpuIdlePoint& idle)
             LOG_WARNING(logging::LogCategory::RenderShadow,
                      "--shadow-mode= had an unrecognised value and was IGNORED; running {} from "
                      "settings. Valid: legacy (or csm), sdsm, vsm",
-                     render::ShadowModeLabel(render::g_shadowMode));
+                     render::ShadowModeLabel(active));
         }
     }
     // Plan S9e: the shadow view capacity first -- what it re-creates, the residency below then settles as usual.
@@ -1411,7 +1439,7 @@ void RenderScene::ReconcileShadowMode(Renderer* renderer, GpuIdlePoint& idle)
                 // mode selected whose passes are all absent -- that reads as "shadows vanished".
                 LOG_ERROR(logging::LogCategory::RenderShadow,
                           "SDSM resources unavailable; falling back to Legacy CSM");
-                render::g_shadowMode = render::ShadowMode::Legacy;
+                render::g_sdsmUnavailable = true; // the mode asked for stays in the knob (ShadowSettings.h)
             }
         }
         else

@@ -718,7 +718,14 @@ void DeveloperWindow::DrawShadowModeCombo(const char* id)
     {
         render::g_shadowMode_game = static_cast<render::ShadowMode>(std::clamp(modeIdx, 0, 2));
     }
-    if (ImGui::IsItemHovered())
+    const bool comboHovered = ImGui::IsItemHovered();
+    // The combo is the mode ASKED for; when another one runs, say which and why (second review of wave 4, finding 1).
+    if (const char* obstacle = render::ShadowModeObstacle(render::g_shadowMode_game))
+    {
+        ImGui::TextColored(ImVec4(1.0f, 0.75f, 0.3f, 1.0f), "Running %s: %s",
+                           render::ShadowModeLabel(render::ActiveShadowModeFor(render::g_shadowMode_game)), obstacle);
+    }
+    if (comboHovered)
         ImGui::SetTooltip("Which machinery produces the SUN's shadow.\n"
                           "Legacy CSM: four cascades fitted on the CPU to frustum-slice spheres.\n"
                           "VSM: the virtual clipmap (directional and locals).\n"

@@ -658,7 +658,7 @@ void AppController::BuildHud(Renderer& renderer, const Scene& scene)
         L"Cam: %0.2f %0.2f %0.2f, rot: %0.4f %0.4f %0.4f %0.4f, speed: %0.2f, DLSS: %i, SSR: %i, Shadows: %hs",
         camPos.x, camPos.y, camPos.z, camRotF.x, camRotF.y, camRotF.z, camRotF.w, scene.CameraControllerRef().GetMoveSpeedMult(),
         renderer.IsDlssActive() ? (int)renderer.GetDlssMode() : -1, (int)settings_.ssrTechnique,
-        render::ShadowModeLabel(render::g_shadowMode_game));
+        render::ShadowModeLabel(render::ActiveShadowModeFor(render::g_shadowMode_game))); // the mode that RUNS (ShadowSettings.h)
     // The level's clock, so a screenshot also carries its hour (`--time=HH:MM` reproduces it).
     if (hudTimeOfDayHours_ >= 0.0f)
     {

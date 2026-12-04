@@ -77,14 +77,39 @@ inline const bool g_gbufferHzbCullEnabled_knob = ::knob::Register(g_gbufferHzbCu
 // glass sampling the atlas), and all of that is true in Sdsm too. Sites that must tell Sdsm from
 // Legacy ask SdsmActive() explicitly.
 enum class ShadowMode : std::uint32_t { Legacy = 0, VSM = 1, Sdsm = 2 };
+// g_shadowMode is the mode ASKED for: --set shadow.mode, the Settings menu, the graphics levels, Ctrl+V. Nothing in
+// rendering/ writes it. What stands in its way is the render half's own (written only by
+// RenderScene::ReconcileShadowMode, at its GPU-idle point): the level's casters have no mega buffer for VSM's pages,
+// SDSM's resources could not be made. The mode that RUNS is the asked one stepped down past those -- ActiveShadowMode,
+// which VsmActive / SdsmActive / AtlasDirectional read.
+// Second review of wave 4, finding 1: the fallbacks used to WRITE the knob, the knob exchange (core/threading/Knob.h)
+// carried the render copy back to the game's, and the asked mode was gone -- one level without a mega buffer left the
+// rest of the session in SDSM (the next level too), took --set's pin away, and "Save" wrote SDSM to user_settings.json.
 inline ShadowMode g_shadowMode = ShadowMode::VSM;
 inline ShadowMode g_shadowMode_game = ShadowMode::VSM;
 inline const bool g_shadowMode_knob = ::knob::Register(g_shadowMode_game, g_shadowMode, "render::g_shadowMode");
-inline bool VsmActive() { return g_shadowMode == ShadowMode::VSM; }
-inline bool SdsmActive() { return g_shadowMode == ShadowMode::Sdsm; }
+inline bool g_vsmUnavailable = false;  // VSM is asked for, and this level's casters have no mega buffer
+inline bool g_sdsmUnavailable = false; // SDSM's resources could not be made (it then runs Legacy)
+inline ShadowMode ActiveShadowModeFor(ShadowMode asked)
+{
+    ShadowMode mode = asked;
+    if (mode == ShadowMode::VSM && g_vsmUnavailable) { mode = ShadowMode::Sdsm; }
+    if (mode == ShadowMode::Sdsm && g_sdsmUnavailable) { mode = ShadowMode::Legacy; }
+    return mode;
+}
+inline ShadowMode ActiveShadowMode() { return ActiveShadowModeFor(g_shadowMode); }
+// Why the asked mode does not run, for a HUD or a control that shows both; nullptr when it does.
+inline const char* ShadowModeObstacle(ShadowMode asked)
+{
+    if (asked == ShadowMode::VSM && g_vsmUnavailable) { return "this level's shadow casters have no mega buffer"; }
+    if (ActiveShadowModeFor(asked) != asked) { return "SDSM's resources could not be made"; }
+    return nullptr;
+}
+inline bool VsmActive() { return ActiveShadowMode() == ShadowMode::VSM; }
+inline bool SdsmActive() { return ActiveShadowMode() == ShadowMode::Sdsm; }
 // The directional sun comes from the CSM ATLAS (Legacy fit or SDSM partitions) rather than from
 // the clipmap. The atlas, its gutter, the 2x2 tile grid and the indirect draw path are shared.
-inline bool AtlasDirectional() { return g_shadowMode != ShadowMode::VSM; }
+inline bool AtlasDirectional() { return ActiveShadowMode() != ShadowMode::VSM; }
 // `--shadow-mode=` on the command line is a BOOT OVERRIDE: it wins over graphics_settings.json
 // for the session and is never written back into it. Before 2026-09-04 the settings file was
 // applied after the flag and silently replaced it, so a headless `--shadow-mode=vsm` run
@@ -108,7 +133,10 @@ inline const bool g_shadowModeCliUnknown_knob = ::knob::Register(g_shadowModeCli
 // every mega buffer allocation is refused where a failed one is, so the casters' road without it -- VSM falling back
 // to SDSM, the atlas without compaction, Tessy off -- runs and can be checked (review of wave 4, item 4: only a failed
 // allocation or a caster of another vertex layout opened it, and neither came; its first run removed the device).
+// "--mega-selftest=<n>": only the first n loads' buffers are refused (0 = every load's) -- the level after them has its
+// buffer again, and the mode asked for must run again (second review of wave 4, finding 1).
 inline bool g_megaBufferSelfTest = false;
+inline int g_megaBufferSelfTestLoads = 0;
 inline const char* ShadowModeLabel(ShadowMode m)
 {
     return (m == ShadowMode::Legacy) ? "Legacy CSM" : (m == ShadowMode::Sdsm) ? "SDSM" : "VSM";

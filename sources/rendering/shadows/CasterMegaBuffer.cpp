@@ -175,6 +175,11 @@ bool CasterMegaBuffer::EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsComman
 {
     if (!renderer || !renderer->GetDevice() || !cl || megaBuilt_ || !megaWanted_) { return false; }
     megaBuilt_ = true; // one-shot: never re-attempt (a failed alloc: VSM runs SDSM, the atlas binds per group)
+    // --mega-selftest[=<n>]: this load's buffers are refused -- every load's, or only the first n (the load after them
+    // has its buffer again). Counted per load, not per buffer: both of a load's are refused or neither.
+    static int s_selfTestLoads = 0;
+    const bool refuseForSelfTest = render::g_megaBufferSelfTest &&
+        (render::g_megaBufferSelfTestLoads == 0 || ++s_selfTestLoads <= render::g_megaBufferSelfTestLoads);
 
     auto makeBuf = [&](UINT bytes, GpuResource& out, const wchar_t* name) -> bool
     {
@@ -183,7 +188,7 @@ bool CasterMegaBuffer::EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsComman
         // EnsureMegaBuffer runs GPU-idle (a load, or after UpdateForFrame's wait); the old buffer goes to the service
         // anyway (R16.9), so a caller without that wait cannot free it under a frame in flight.
         render::deferred::Retire(std::move(out), "shadow mega buffer");
-        if (render::g_megaBufferSelfTest)
+        if (refuseForSelfTest)
         {
             return false; // --mega-selftest: refused where a failed allocation is
         }
@@ -215,7 +220,7 @@ bool CasterMegaBuffer::EnsureMegaBuffer(Renderer* renderer, ID3D12GraphicsComman
                     "shadow mega buffer: {:.1f} + {:.1f} MB not allocated{} -- the casters draw by mesh group: VSM falls "
                     "back to SDSM, the atlas without compaction, no Tessy",
                     static_cast<double>(megaVBBytes_) / (1024.0 * 1024.0), static_cast<double>(megaIBBytes_) / (1024.0 * 1024.0),
-                    render::g_megaBufferSelfTest ? " (--mega-selftest)" : "");
+                    refuseForSelfTest ? " (--mega-selftest)" : "");
         return false; // MegaOffCode 2: VSM falls back to SDSM, the atlas binds per group
     }
 

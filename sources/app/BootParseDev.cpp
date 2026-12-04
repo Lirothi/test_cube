@@ -500,7 +500,16 @@ void MegaSelftest(const char* lpCmdLine)
 {
         if (lpCmdLine && std::strstr(lpCmdLine, "--mega-selftest")) {
             render::g_megaBufferSelfTest = true;
-            LOG_INFO(logging::LogCategory::RenderShadow, "mega self-test: every shadow mega buffer allocation is refused (--mega-selftest)");
+            // "=<n>": only the first n loads' buffers (the level after them has its buffer again); none or 0 = every load's.
+            if (const char* value = std::strstr(lpCmdLine, "--mega-selftest=")) {
+                render::g_megaBufferSelfTestLoads = (std::max)(0, std::atoi(value + std::strlen("--mega-selftest=")));
+            }
+            if (render::g_megaBufferSelfTestLoads > 0) {
+                LOG_INFO(logging::LogCategory::RenderShadow, "mega self-test: the shadow mega buffer of the first {} load(s) is refused (--mega-selftest={})",
+                         render::g_megaBufferSelfTestLoads, render::g_megaBufferSelfTestLoads);
+            } else {
+                LOG_INFO(logging::LogCategory::RenderShadow, "mega self-test: every shadow mega buffer allocation is refused (--mega-selftest)");
+            }
         }
 }
 

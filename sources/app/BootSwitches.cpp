@@ -93,7 +93,7 @@ constexpr Switch kSwitches[] = {
     { "--crash-selftest", "=<arm>", "a crash of that kind, its minidump (and in Shipping the message box)", true },
     { "--texstream-selftest", "=layout|size", "the first texture stream-in is built wrong on purpose; the check must catch it", false, &parse::TexstreamSelftest },
     { "--water-mask-selftest", "=throw[:<path part>]", "the first water mask asked for throws; the frame must survive it", false, &parse::WaterMaskSelftest },
-    { "--mega-selftest", "", "the shadow casters' mega buffer refused as a failed allocation is: their road without it", false, &parse::MegaSelftest },
+    { "--mega-selftest", "[=<n>]", "the shadow casters' mega buffer refused as a failed allocation is (every load's, or the first n): their road without it", false, &parse::MegaSelftest },
     { "--upload-ring-check", "[=selftest]", "every frame's upload ring sealed and compared at its fence", false, &parse::UploadRingCheck },
     { "--hzb-cull-selftest", "", "the box -> HZB visibility self-test instead of the app", false },
     { "--tasksystem-stress", "", "the task system's stress harness instead of the app", false },
