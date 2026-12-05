@@ -76,10 +76,12 @@ namespace
 // Local-light plan S10b: VSM's view list, by the layout's slot for each light (vsm::SpotView / PointFaceView /
 // ClipmapView = the cull slot minus the cascades) -- the request and the render pass must agree, so both build it here.
 // Every slot of the prefix (spots, faces, clipmap) is written, valid or not; past it, up to the last shadowed light's
-// view. Returns the count: the request shader, the scatter and the setup walk exactly these. Plan S9e: `views` holds
+// view. Returns the count: the request shader and the setup walk exactly these. Plan S9e: `views` holds
 // the VSM's ViewCount (the capacity it was made for); a light past it -- the capacity grew this frame, VSM is re-created
-// at the next ReconcileShadowMode -- has no view yet.
-std::uint32_t BuildVsmViews(const SceneFrameData& frame, std::vector<vsm::ViewProjEntry>& views)
+// at the next ReconcileShadowMode -- has no view yet. `active` (when given): the views in use, the two runs of them
+// (vsm::ActiveViews) -- what the scatter, the page bounds and the debug sample walk.
+std::uint32_t BuildVsmViews(const SceneFrameData& frame, std::vector<vsm::ViewProjEntry>& views,
+                            vsm::ActiveViews* active = nullptr)
 {
     std::uint32_t count = vsm::kClipmapFirstView + vsm::kNumClipmapLevels;
     views.assign(frame.vsm ? frame.vsm->ViewCount() : 0u, vsm::ViewProjEntry{});
@@ -123,6 +125,14 @@ std::uint32_t BuildVsmViews(const SceneFrameData& frame, std::vector<vsm::ViewPr
             ++level;
         }
     }
+    if (active)
+    {
+        // shadow.slotGap 0 (the A/B): one run up to the last view in use, the scatter's targets in order.
+        const render::ActiveShadowSlots slots =
+            render::ActiveShadowSlotsFor(static_cast<unsigned>(spotCount), static_cast<unsigned>(pointFaces));
+        *active = vsm::ActiveViewsOf((render::g_shadowSlotGap ? slots : render::ActiveShadowSlots::UpTo(slots.End()))
+                                         .ClampedTo(viewSlots + vsm::kNumCascades));
+    }
     return count;
 }
 } // namespace
@@ -144,10 +154,12 @@ void SceneRenderer::Pass_ShadowCull(Renderer* renderer, RenderGraphPassContext c
 
 DirectX::XMFLOAT4 SceneRenderer::VsmWaterPlane(const SceneFrameData& frame)
 {
-    const bool water = frame.ocean && frame.mainView && !frame.mainView->transparentWater.empty() &&
-                       ocean::g_sunShadow;
-    return water ? DirectX::XMFLOAT4(1.0f, frame.ocean->GetRenderWaterLevel(), 0.0f, 0.0f)
-                 : DirectX::XMFLOAT4(0.0f, 0.0f, 0.0f, 0.0f);
+    const bool water = frame.ocean && frame.mainView && !frame.mainView->transparentWater.empty();
+    const bool sun = water && ocean::g_sunShadow;
+    // L7: the lamps' shadows on the water read their VSM pages there too (ocean_lamps.hlsli).
+    const bool lamps = water && ocean::g_lamps && ocean::g_lampShadows;
+    return (sun || lamps) ? DirectX::XMFLOAT4(sun ? 1.0f : 0.0f, frame.ocean->GetRenderWaterLevel(), lamps ? 1.0f : 0.0f, 0.0f)
+                          : DirectX::XMFLOAT4(0.0f, 0.0f, 0.0f, 0.0f);
 }
 
 void SceneRenderer::Pass_VsmPageRequest(Renderer* renderer, RenderGraphPassContext ctx,
@@ -190,7 +202,8 @@ void SceneRenderer::Pass_VsmPageRequest(Renderer* renderer, RenderGraphPassConte
     // The page-table view indexing (plan S10b: vsm::SpotView / PointFaceView / ClipmapView, the cull layout minus its
     // cascades). Cascades are intentionally excluded (Step 19b local scope).
     std::vector<vsm::ViewProjEntry> views;
-    cb.numViews = BuildVsmViews(*frame_, views);
+    vsm::ActiveViews active;
+    cb.numViews = BuildVsmViews(*frame_, views, &active);
     // Plan S9e: the request walks the shadowed lights (BuildVsmViews made their views valid), as many as have a view.
     cb.spotLights = static_cast<std::uint32_t>(std::min(frame_->lightManager->GetShadowedSpotCount(),
                                                         frame_->spotShadowViews->size()));
@@ -209,7 +222,9 @@ void SceneRenderer::Pass_VsmPageRequest(Renderer* renderer, RenderGraphPassConte
         frame_->vsm->RecordPageRequest(renderer, t.cl, cb, views.data(), cb.numViews, pts, D.depthSRV, D.gbSRV[1], D.gbAuxSRV, rw, rh, frame_->gpuScene);
         // Step 20: allocate physical pages for the just-marked requests (same CL — request buffer
         // stays UAV between them). Add-dormant: nothing samples/renders the pages yet.
-        frame_->vsm->RecordPageAllocate(renderer, t.cl, pts, frame_->clipmapSquares);
+        // The page bounds and the debug sample over the views in use (shadow.slotGap 0, the A/B: every view, as before).
+        frame_->vsm->RecordPageAllocate(renderer, t.cl, pts, frame_->clipmapSquares,
+                                        render::g_shadowSlotGap ? active : vsm::ActiveViews{});
     }
     ctx.EndCL(t);
 }
@@ -243,14 +258,15 @@ void SceneRenderer::Pass_VsmPageRender(Renderer* renderer, RenderGraphPassContex
     // gViewProj[view]; every view renders its casters via its Rung-0 cull slot (rung0View = view + kNumCascades).
     // Plan S10b: the same list the request pass built (BuildVsmViews).
     std::vector<vsm::ViewProjEntry> views;
-    const std::uint32_t slot = BuildVsmViews(*frame_, views);
+    vsm::ActiveViews active;
+    const std::uint32_t slot = BuildVsmViews(*frame_, views, &active);
 
     auto t = ctx.BeginCL();
     SetCommandListName(t.cl, ctx.pass);
     {
         GPU_SCOPE(t.cl, ProfilerScopes::kPassVsmPageRender);
         frame_->vsm->RecordPageRender(renderer, t.cl, frame_->gpuScene, views.data(), slot,
-            frame_->wind, dec);
+            frame_->wind, dec, active);
     }
     ctx.EndCL(t);
 }
@@ -1671,11 +1687,11 @@ void SceneRenderer::DecideShadows(Renderer* renderer, const SceneFrameData& fram
         const std::uint32_t lightVersion = frame.dirLight ? frame.dirLight->GetTransformVersion() : 0u;
         const DirectX::XMFLOAT4 waterPlane = VsmWaterPlane(frame); // the water's pages are requested by its plane
         vsm::g_clipmapFrameBias = vsm::ClipmapLodBias(frame.mainView->invProj.m, static_cast<float>(renderer->GetRenderWidth()));
-        const std::array<float, 15> requestKey = {
+        const std::array<float, 16> requestKey = {
             vsm::g_localMipFromPixel ? 1.0f : 0.0f, vsm::LocalMipBias(), vsm::LocalRefDist(),
             static_cast<float>(vsm::g_requestDownscale), static_cast<float>(renderer->GetRenderWidth()),
             static_cast<float>(renderer->GetRenderHeight()), vsm::g_requestLightCull ? 1.0f : 0.0f,
-            waterPlane.x, waterPlane.y, static_cast<float>(vsm::g_waterCasterMask),
+            waterPlane.x, waterPlane.y, waterPlane.z, static_cast<float>(vsm::g_waterCasterMask),
             vsm::g_clipmapFrameBias, static_cast<float>(vsm::g_clipmapFirstLevel), vsm::g_pageDilation,
             vsm::g_cullBackfacingPixels ? 1.0f : 0.0f, static_cast<float>(vsm::g_markCoarsePages) + (vsm::g_coarseCacheDynamic ? 4.0f : 0.0f) };
         const bool viewStill = vsmHasRendered_ && lightVersion == vsmLastLightVersion_ &&

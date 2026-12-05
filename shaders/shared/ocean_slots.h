@@ -44,7 +44,18 @@
 #define OCEAN_T_WATER_MASK_COLUMNS 28
 #define OCEAN_T_WAKE_FOAM_DETAIL 29
 #define OCEAN_T_WATER_MASK_CROSSINGS 30
-#define OCEAN_SURF_SIM_SRV_COUNT 31
+// L7 (docs/light_grid_plan.md): the lamps on the water -- LightManager's two buffers and the light grid that walks them
+// (the frame's, or the one-cell grid; glass t4 / t5 / t15 / t16). The surf-sim surface only (ocean_lamps.hlsli).
+#define OCEAN_T_POINT_LIGHTS 31
+#define OCEAN_T_SPOT_LIGHTS 32
+#define OCEAN_T_LIGHT_GRID_HEADERS 33
+#define OCEAN_T_LIGHT_GRID_LIST 34
+// ...and their shadows (L7, the second half; glass t2 / t8 / t14): the spot atlas, the point atlas, the local shadow
+// cache's pool (local_light_shadow.hlsli). In VSM the lamps' pages come from t23 / t24, the sun's.
+#define OCEAN_T_SPOT_SHADOW 35
+#define OCEAN_T_POINT_SHADOW 36
+#define OCEAN_T_LOCAL_SHADOW_POOL 37
+#define OCEAN_SURF_SIM_SRV_COUNT 38
 
 // u: the shore wetness stamp map.
 #define OCEAN_U_WETNESS_STAMP 0

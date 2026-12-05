@@ -62,6 +62,17 @@ inline const bool g_sunShadowRays_knob = ::knob::Register(g_sunShadowRays_game, 
 inline float g_sunShadowBody = 0.5f;
 inline float g_sunShadowBody_game = 0.5f;
 inline const bool g_sunShadowBody_knob = ::knob::Register(g_sunShadowBody_game, g_sunShadowBody, "ocean::g_sunShadowBody");
+// `ocean.lamps` (transient): the lamps light the water -- their glint, their light into the body and on the foam, walked by
+// the light grid (shaders/ocean_lamps.hlsli; docs/light_grid_plan.md L7). 0 = the water before L7, the A/B. The surf-sim
+// surface only.
+inline bool g_lamps = true;
+inline bool g_lamps_game = true;
+inline const bool g_lamps_knob = ::knob::Register(g_lamps_game, g_lamps, "ocean::g_lamps");
+// `ocean.lampShadows` (transient): a lamp with a shadow slot shades the water by it (glass's read,
+// shaders/local_light_shadow.hlsli; in VSM its pages are marked on the water's plane too). 0 = unshadowed, the A/B.
+inline bool g_lampShadows = true;
+inline bool g_lampShadows_game = true;
+inline const bool g_lampShadows_knob = ::knob::Register(g_lampShadows_game, g_lampShadows, "ocean::g_lampShadows");
 
 // "--ocean-foam-debug": compile the contact-foam diagnostic views into the ocean surface shader.
 // Boot-only and a VARIANT for the same reason as above — the views need per-pixel intermediates
@@ -457,6 +468,11 @@ private:
     Math::mat4 cloudShadowViewProj_{};  // plan C3
     Math::float4 cloudShadowParams_{};  // x = 0: no map (default)
     D3D12_CPU_DESCRIPTOR_HANDLE cloudShadowSrv_{};
+    // L7: this draw bound the lamps' buffers and the light grid (t31-t34) and ocean.lamps is on -- RecordGraphics decides it
+    // before the binder writes lampParams.x from it.
+    bool lampsBound_ = false;
+    // ...and their shadows (t35-t37) with ocean.lampShadows on -- lampParams.y.
+    bool lampShadowsBound_ = false;
     float elapsedTime_ = 0.0f;
     float renderElapsedTime_ = 0.0f; // G4d: elapsedTime_ at the hand-over
     Math::float2 viewerXZ_ = Math::float2(0.0f, 0.0f);

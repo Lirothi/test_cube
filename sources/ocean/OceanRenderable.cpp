@@ -318,6 +318,7 @@ public:
             wakeParams4Handle_ = material->ComputeCBFieldHandle(0, "wakeParams4");
             wakeParams5Handle_ = material->ComputeCBFieldHandle(0, "wakeParams5");
             bodyShadowParamsHandle_ = material->ComputeCBFieldHandle(0, "bodyShadowParams");
+            lampParamsHandle_ = material->ComputeCBFieldHandle(0, "lampParams"); // L7; the surf-sim surface's only
             fogParams0Handle_ = material->ComputeCBFieldHandle(0, "fogParams0");
             fogParams1Handle_ = material->ComputeCBFieldHandle(0, "fogParams1");
             fogParams2Handle_ = material->ComputeCBFieldHandle(0, "fogParams2");
@@ -401,6 +402,7 @@ public:
             wakeParams4Handle_ = {};
             wakeParams5Handle_ = {};
             bodyShadowParamsHandle_ = {};
+            lampParamsHandle_ = {};
             fogParams0Handle_ = {};
             fogParams1Handle_ = {};
             fogParams2Handle_ = {};
@@ -499,6 +501,10 @@ public:
                                    std::clamp(owner_.GetRenderConfig().wakeFoamTileVary, 0.0f, 0.4f), 0.0f, 0.0f), cbData);
         UpdateUniform(owner, bodyShadowParamsHandle_, material,
                       Math::float4(std::clamp(ocean::g_sunShadowBody, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f), cbData);
+        // L7: RecordGraphics decided both with the table, just before this.
+        UpdateUniform(owner, lampParamsHandle_, material,
+                      Math::float4(owner_.lampsBound_ ? 1.0f : 0.0f, owner_.lampShadowsBound_ ? 1.0f : 0.0f, 0.0f, 0.0f),
+                      cbData);
         UpdateUniform(owner, fogParams0Handle_, material, owner_.GetFogParams0(), cbData);
         UpdateUniform(owner, fogParams1Handle_, material, owner_.GetFogParams1(), cbData);
         UpdateUniform(owner, fogParams2Handle_, material, owner_.GetFogParams2(), cbData);
@@ -602,6 +608,7 @@ private:
     Material::CBFieldHandle wakeParams4Handle_{};
     Material::CBFieldHandle wakeParams5Handle_{};
     Material::CBFieldHandle bodyShadowParamsHandle_{};
+    Material::CBFieldHandle lampParamsHandle_{};
     Material::CBFieldHandle skyParamsHandle_{};
     Material::CBFieldHandle deepScatterColorHandle_{};
     Material::CBFieldHandle sssColorHandle_{};
@@ -1131,6 +1138,25 @@ bool OceanRenderable::RecordGraphics(Renderer* renderer, ID3D12GraphicsCommandLi
     // t30: the lids' two nearest crossings a pixel (Main_WaterMask, left pixel-readable there and declared so by
     // Main_Transparent); read only under WaterMaskCB's w bit 1, which is set only on a frame that drew them.
     setSrv(OCEAN_T_WATER_MASK_CROSSINGS, (waterMaskLidFlags_ & 2u) != 0u && waterMaskCrossingsSrv_.ptr != 0 ? waterMaskCrossingsSrv_ : fallbackSrv);
+    // t31-t34 (L7): the lamps' buffers and the light grid that walks them, as Pass_Transparent published them (the frame's
+    // grid, or the one-cell grid). All four or none: lampParams.x says whether the surface walks them, and the slots keep the
+    // inert dummy BUFFER otherwise. The lamps' buffers live in an upload heap; the grid's read is Main_Transparent's.
+    lampsBound_ = ocean::g_lamps && direct.pointLights.ptr != 0 && direct.spotLights.ptr != 0 &&
+                  direct.lightGridHeaders.ptr != 0 && direct.lightGridList.ptr != 0;
+    setSrv(OCEAN_T_POINT_LIGHTS, lampsBound_ ? direct.pointLights : renderer->VsmDummyBufferSrv());
+    setSrv(OCEAN_T_SPOT_LIGHTS, lampsBound_ ? direct.spotLights : renderer->VsmDummyBufferSrv());
+    setSrv(OCEAN_T_LIGHT_GRID_HEADERS, lampsBound_ ? direct.lightGridHeaders : renderer->VsmDummyBufferSrv());
+    setSrv(OCEAN_T_LIGHT_GRID_LIST, lampsBound_ ? direct.lightGridList : renderer->VsmDummyBufferSrv());
+    // t35-t37 (L7, the second half): the lamps' shadows, glass's three (GlassPassSrvs) -- the spot and point atlases, left
+    // shader-readable by the light passes, and the cache pool at its rest (Main_Transparent declares it), the spot atlas
+    // standing in without a pool. Without an atlas the water's lamps go unshadowed this frame (lampParams.y 0) and the
+    // slots keep the displacement map, an array readable in this pass as these are.
+    lampShadowsBound_ = lampsBound_ && ocean::g_lampShadows && deferred.spotShadowSRV.ptr != 0 && deferred.pointShadowSRV.ptr != 0;
+    setSrv(OCEAN_T_SPOT_SHADOW, lampShadowsBound_ ? deferred.spotShadowSRV : displacementSrv);
+    setSrv(OCEAN_T_POINT_SHADOW, lampShadowsBound_ ? deferred.pointShadowSRV : displacementSrv);
+    setSrv(OCEAN_T_LOCAL_SHADOW_POOL,
+           !lampShadowsBound_ ? displacementSrv
+                              : (direct.localShadowPool.ptr != 0 ? direct.localShadowPool : deferred.spotShadowSRV));
 
     assert(std::all_of(srvs.begin(), srvs.end(), [](const D3D12_CPU_DESCRIPTOR_HANDLE& h) { return h.ptr != 0; }));
     auto tbl = renderer->StageSrvUavTable(srvs, srvs.size());

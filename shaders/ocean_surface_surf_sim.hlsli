@@ -12,7 +12,8 @@
 // ContactFoamTex stays at t10 (today's slot 10 carries the same ContactFoam.dds, loaded linear
 // rather than sRGB). The C++ table stages the same 26 entries for both surfaces; t22-t25, s4 and the
 // transparent pass's GlassView CB (b1) are the sun's shadow (ocean_surface_common.hlsli OceanSunShadow).
-#define OCEAN_SURFACE_RS "RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT), CBV(b0), CBV(b1), CBV(b2), DescriptorTable(SRV(t0, numDescriptors=31, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), DescriptorTable(UAV(u0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), DescriptorTable(Sampler(s0, numDescriptors=5, flags=DESCRIPTORS_VOLATILE))"
+// t31-t34 and GlassView's light grid fields are the lamps, t35-t37 their shadows (ocean_lamps.hlsli, L7).
+#define OCEAN_SURFACE_RS "RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT), CBV(b0), CBV(b1), CBV(b2), DescriptorTable(SRV(t0, numDescriptors=38, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), DescriptorTable(UAV(u0, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), DescriptorTable(Sampler(s0, numDescriptors=5, flags=DESCRIPTORS_VOLATILE))"
 #pragma pack_matrix(row_major)
 
 #include "utils.hlsli" // renamed since June; the only include fix
@@ -118,6 +119,10 @@ cbuffer OceanCB : TC_REGISTER(b, OCEAN_B_OCEAN)
     float4 wakeParams4;                // the wake foam's look (OceanWakeKnobs.h): x the streaks' stretch, y the lace's edge softness, z the boil's speed (m/s), w the aeration's strength
     // x how much of the geometric sun shadow the water's BODY takes (ocean.sunShadowBody, 1 = all, as the glint), yzw reserved.
     float4 bodyShadowParams;
+    // L7, the lamps on the water (ocean_lamps.hlsli): x 1 = they light it (ocean.lamps, and this frame bound their buffers
+    // and grid at t31-t34), 0 = the water before L7; y 1 = a lamp with a shadow slot shades the water by it
+    // (ocean.lampShadows; t35-t37, or VSM's pages); zw reserved.
+    float4 lampParams;
 };
 
 Texture2DArray<float4> DisplacementDerivatives : TC_REGISTER(t, OCEAN_T_DISPLACEMENT);
@@ -312,6 +317,11 @@ struct LightingInput
     float slopeFactor;
     LightData mainLight;
     float ambient;
+    // L7, the lamps (ocean_lamps.hlsli): the point in the lamps' space -- worldPos through the model matrix, as the sun's
+    // shadow takes it -- and the pixel and its device depth the light grid finds the cell by.
+    float3 lampPos;
+    uint2 pixel;
+    float deviceZ;
 };
 
 struct BrunetonInputs
@@ -390,6 +400,7 @@ struct Gradient
     bool type;
 };
 #include "ocean_surface_common.hlsli" // the functions both surfaces share (and the cloud shadow read)
+#include "ocean_lamps.hlsli" // L7: the lamps on the water, by the light grid
 
 
 float SampleSceneDepth(float2 uv)
@@ -456,7 +467,7 @@ DerivativesSet SampleDerivatives(float2 worldXZ, float4 weights, uint cascadesCo
     return derivatives;
 }
 
-#if OCEAN_SURF_SIM_SRV_COUNT != 31 || OCEAN_SAMPLER_COUNT != 5
+#if OCEAN_SURF_SIM_SRV_COUNT != 38 || OCEAN_SAMPLER_COUNT != 5
 #error "OCEAN_SURFACE_RS (ocean_surface_surf_sim.hlsli): the SRV / sampler table sizes no longer match shared/ocean_slots.h"
 #endif
 [RootSignature(OCEAN_SURFACE_RS)]
@@ -1011,7 +1022,9 @@ float3 SkyFillRadiance(float3 normal)
     return (skyParams.y > 0.0f || lum > 1e-5f) ? sky : kLegacyFoamSkyColor;
 }
 
-float3 LitFoamColor(const LightingInput li, const FoamData foamData)
+// `lampFoam`: the lamps' illuminance on the foam through the same wrap (OceanLampLight::foam, L7), Lambert's 1/pi as the
+// sun's.
+float3 LitFoamColor(const LightingInput li, const FoamData foamData, float3 lampFoam)
 {
     const float bodyShadow = lerp(1.0f, li.mainLight.shadowAttenuation, saturate(cloudShadowParams.z))
                            * li.mainLight.geometryShadow;
@@ -1033,7 +1046,7 @@ float3 LitFoamColor(const LightingInput li, const FoamData foamData)
     // feeding `lighting_cs.hlsl:385`). Foam is near-white, so 1.65 stops of extra gain put it at
     // the tone curve's white point and it started reading as a specular highlight rather than as
     // wet white cloth. The wrap term (0.2 + 0.8*NdotL) stays: it is a shape, not a strength.
-    return foamData.albedo * foamTint.rgb * (ndotl * li.mainLight.color * kInvPi + skyAmbient);
+    return foamData.albedo * foamTint.rgb * (ndotl * li.mainLight.color * kInvPi + lampFoam * kInvPi + skyAmbient);
 }
 
 // Bruneton's slope variance the normal does not resolve at `dist` (per wind axis), scaled by the preset's roughness.
@@ -1134,7 +1147,7 @@ float3 RefractionCoords(float refractionStrength, float4 positionNDC, float view
     return float3(refractedUV, depthSample);
 }
 
-float3 Refraction(const LightingInput li, const FoamData foamData, float2 sss, float3 foamColor)
+float3 Refraction(const LightingInput li, const FoamData foamData, float2 sss, float3 foamColor, const OceanLampLight lamps)
 {
     float depthScale = 0.0f;
     // P16.5 -- THESE TWO ARE SCATTERED LIGHT, NOT EMISSION. They were added as ABSOLUTE radiance,
@@ -1181,7 +1194,10 @@ float3 Refraction(const LightingInput li, const FoamData foamData, float2 sss, f
     float ndotl = saturate(dot(li.normal, -li.mainLight.direction));
     // The directional part keeps its 0.8 weight; the 0.2 sun-tinted floor is the sky term above.
     color += (ndotl * 0.8f * bodyShadow * sunEntry * li.mainLight.color + skyFill) * DiffuseColor(depthScale);
-    
+    // L7: the lamps' light into the body, through the sun's two lines (no subsurface lobe: that one is the sun's, seen
+    // through a crest).
+    color += DeepScatterColor(depthScale) * lamps.body + 0.8f * lamps.bodyDiffuse * DiffuseColor(depthScale);
+
     //return color;
 
     float3 refractionCoords = RefractionCoords(refractionParams.x, li.positionNDC, li.viewDepth, li.normal);
@@ -1229,10 +1245,12 @@ float3 GetOceanColor(const LightingInput li, const FoamData foamData, out OceanG
     // law's variance does not make up -- taken from the filtered normal the sun-lit lagoon turned bluer.
     const BrunetonInputs reflectionBi = BuildReflectionBrunetonInputs(li, bi);
     float2 sss = SubsurfaceScatteringFactor(li);
-    float3 foamLitColor = LitFoamColor(li, foamData);
+    // L7: the lamps of this pixel's cell, once -- their glint, their light into the body and on the foam.
+    const OceanLampLight lamps = OceanLamps(li, OceanGlintRoughness(bi), foamData.normal);
+    float3 foamLitColor = LitFoamColor(li, foamData, lamps.foam);
 
     float fresnel = EffectiveFresnel(li, bi);
-    float3 specular = OceanSunSpecular(li, bi) * Pow5(1.0f - saturate(foamData.coverage.x));
+    float3 specular = (OceanSunSpecular(li, bi) + lamps.glint * specularParams.x) * Pow5(1.0f - saturate(foamData.coverage.x));
     // Bruneton slope variance -> an RMS slope -> a GGX-ish roughness for the shared environment.
     // Clamped low: open water is a near-mirror and the variance can spike on wave crests.
     const float oceanRoughness = clamp(sqrt(max(bi.slopeVarianceSquared.x, 0.0f)), 0.02f, 0.6f);
@@ -1241,7 +1259,7 @@ float3 GetOceanColor(const LightingInput li, const FoamData foamData, out OceanG
     const float skyRoughness = clamp(sqrt(max(reflectionBi.slopeVarianceSquared.x, 0.0f)), 0.02f, 0.6f);
     float3 reflected = Reflection(li, skyRoughness);
     //return reflected;
-    float3 refracted = Refraction(li, foamData, sss, foamLitColor);
+    float3 refracted = Refraction(li, foamData, sss, foamLitColor, lamps);
     //return refracted;
     float4 horizon = HorizonBlend(li);
     //return horizon.aaa;
@@ -1386,11 +1404,13 @@ PSOut PSMain(VSOutput input)
     float roughnessMap = SampleDistantRoughness(input.baseXZ, viewDist);
     //return float4(roughnessMap.xxx, 1);
     
+    // The point after the model matrix (worldPos is pre-model): the sun's shadow and the lamps (L7) take it.
+    const float3 shadedPos = mul(float4(input.worldPos, 1.0f), model).xyz;
     LightData light;
     light.direction = lightDir;
     light.color = sunColorExposure.xyz * sunColorExposure.w;
     light.shadowAttenuation = CloudSunVisibility(input.worldPos); // plan C3: the cloud shadow (was a constant 1)
-    light.geometryShadow = OceanSunShadow(mul(float4(input.worldPos, 1.0f), model).xyz); // worldPos is pre-model
+    light.geometryShadow = OceanSunShadow(shadedPos);
 
     LightingInput li;
     li.normal = normal;
@@ -1409,6 +1429,9 @@ PSOut PSMain(VSOutput input)
     li.slopeFactor = slopeFactor;
     li.mainLight = light;
     li.ambient = sunDirAmbient.w;
+    li.lampPos = shadedPos;
+    li.pixel = (uint2)input.position.xy;
+    li.deviceZ = input.position.z;
 
     OceanGBuffer gb;
     float3 color = GetOceanColor(li, foamData, gb);

@@ -144,10 +144,11 @@ public:
     // needs-render list (Step 22 input). Persists the page table + free-list/LRU state across
     // frames. Nothing samples/renders the pages yet (add-dormant). Also records the debug readback.
     // `squares` feeds the clipmap LOD fallback chain (pass 4); null or count 0 skips it, which is
-    // the correct behaviour when the level has no sun.
+    // the correct behaviour when the level has no sun. `active`: the views in use this frame (BuildVsmViews) -- the
+    // page bounds and the debug sample walk only them.
     void RecordPageAllocate(Renderer* renderer, ID3D12GraphicsCommandList* cl,
                             const PageRequestPoints& pts,
-                            const vsm::ClipmapSquares* squares);
+                            const vsm::ClipmapSquares* squares, const vsm::ActiveViews& active);
 
     // Step 22: render shadow casters into the resident physical pages. A setup compute builds a
     // per-page off-center projection + per-page indirect args (copied from Rung 0's per-view cull),
@@ -158,9 +159,10 @@ public:
     // frame (Step 23 will gate to changed pages only).
     // W5: `wind` (may be null) is copied into every page's PerView slot so the shadow VS sways
     // foliage casters exactly like the gbuffer does.
+    // `active`: the views in use this frame (BuildVsmViews) -- the scatter's local targets.
     void RecordPageRender(Renderer* renderer, ID3D12GraphicsCommandList* cl, GpuScene* gpuScene,
                           const vsm::ViewProjEntry* views, std::uint32_t viewCount,
-                          const vfx::WindState* wind, const PageRenderDecisions& dec);
+                          const vfx::WindState* wind, const PageRenderDecisions& dec, const vsm::ActiveViews& active);
 
     // Step 19/20 (temporary): a few frames in, read back the request bitfield + allocation
     // counters and log the requested-page mip histogram + resident/newly-allocated/failed counts,
@@ -380,6 +382,7 @@ private:
         bool scatterActive;
         bool scatterLocals;
         std::uint32_t argBaseElems;
+        vsm::ActiveViews active; // the views in use (the scatter's local targets)
     };
     D3D12_CPU_DESCRIPTOR_HANDLE WriteRenderSlots(GpuScene* gpuScene, const vsm::ViewProjEntry* views,
                                                  std::uint32_t viewCount, const PageRenderDecisions& dec, UINT f);

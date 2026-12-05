@@ -114,6 +114,7 @@ void ShadowCullValidator::Poll(std::uint64_t frameNumber, std::size_t argsRegion
     std::string mismatchList;
     for (std::uint32_t v = 0; v < valViews_; ++v)
     {
+        if (!valActive_.Walks(v)) { continue; } // a slot the cull did not walk this frame: its row is stale
         const render::ShadowViewFrustum& vf = valFrustums_[v];
         const bool localView = render::IsLocalShadowView(v);
         std::uint32_t cpu = 0;
@@ -195,20 +196,20 @@ void ShadowCullValidator::Poll(std::uint64_t frameNumber, std::size_t argsRegion
         {
             std::snprintf(buf, sizeof(buf),
                 "[ShadowGpuData] cull validation PASS: %u views + camera match CPU (%u casters, %u groups; camera %u + %u deferred).\n",
-                valViews_, valCasters_, valGroups_, gpuCam, gpuCamDeferred);
+                valActive_.Count(), valCasters_, valGroups_, gpuCam, gpuCamDeferred);
         }
         else
         {
             std::snprintf(buf, sizeof(buf),
                 "[ShadowGpuData] cull validation PASS: %u views match CPU (%u casters, %u groups).\n",
-                valViews_, valCasters_, valGroups_);
+                valActive_.Count(), valCasters_, valGroups_);
         }
     }
     else
     {
         std::snprintf(buf, sizeof(buf),
             "[ShadowGpuData] cull validation MISMATCH: %u/%u views differ (first view %u: cpu=%u gpu=%u).%s%s cam cpu=%u/gpu=%u+%u deferred\n",
-            mismatchViews, valViews_, firstView, firstCpu, firstGpu, mismatchList.c_str(),
+            mismatchViews, valActive_.Count(), firstView, firstCpu, firstGpu, mismatchList.c_str(),
             camMismatch ? " CAMERA row differs:" : "", cpuCam, gpuCam, gpuCamDeferred);
         mismatchViews = std::max(mismatchViews, camMismatch ? 1u : 0u);
     }
@@ -266,6 +267,7 @@ void ShadowCullValidator::Arm(const Inputs& in)
     valCamGroups_ = in.camGroups;
     valCasters_ = in.casters;
     valViews_ = in.views;
+    valActive_ = in.active;
     valGroups_ = in.groups;
     valFrame_ = in.frame;
     valState_ = 1;

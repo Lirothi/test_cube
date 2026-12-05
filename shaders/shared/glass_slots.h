@@ -1,6 +1,6 @@
 // The glass pass's registers (glass.hlsl), named once for the shader and for the C++ that fills its tables -- the
-// per-pass t0..t14 (rendering/renderables/GlassPassSrvs.cpp, published once a pass), the draw's normal map in it, and
-// the glass material slot's own t15..t19 (GBufferRenderable::RenderTranslucent). Architecture plan R5.3, as
+// per-pass t0..t16 (rendering/renderables/GlassPassSrvs.cpp, published once a pass), the draw's normal map in it, and
+// the glass material slot's own t17..t21 (GBufferRenderable::RenderTranslucent). Architecture plan R5.3, as
 // lighting_slots.h; the root signatures' table sizes are checked against the counts (glass.hlsl, beside GLASS_RS).
 #ifndef TC_SHADERS_SHARED_GLASS_SLOTS_H
 #define TC_SHADERS_SHARED_GLASS_SLOTS_H
@@ -25,15 +25,17 @@
 #define GLASS_T_FOG_VOLUME 12        // plan A5: the integrated froxel volume
 #define GLASS_T_SDSM_PARTITIONS 13   // S15
 #define GLASS_T_LOCAL_SHADOW_POOL 14 // plan S7
-#define GLASS_PASS_SRV_COUNT 15
+#define GLASS_T_LIGHT_GRID_HEADERS 15 // L2 (docs/light_grid_plan.md): the light grid's cells, uint2 each
+#define GLASS_T_LIGHT_GRID_LIST 16    // ...and its list (or the one-cell grid that walks every lamp)
+#define GLASS_PASS_SRV_COUNT 17
 
 // ...and a glass material slot's own after them (GLASS_MATERIAL).
-#define GLASS_T_MAT_ALBEDO 15
-#define GLASS_T_MAT_MR 16
-#define GLASS_T_MAT_TRANSMISSION 17
-#define GLASS_T_OPAQUE_DEPTH 18      // the opaque depth copy (the refraction's landing)
-#define GLASS_T_SKY_VIS 19           // plan S: the RT sky visibility
-#define GLASS_MATERIAL_SRV_COUNT 20
+#define GLASS_T_MAT_ALBEDO 17
+#define GLASS_T_MAT_MR 18
+#define GLASS_T_MAT_TRANSMISSION 19
+#define GLASS_T_OPAQUE_DEPTH 20      // the opaque depth copy (the refraction's landing)
+#define GLASS_T_SKY_VIS 21           // plan S: the RT sky visibility
+#define GLASS_MATERIAL_SRV_COUNT 22
 
 // s: the sampler table, in its order (the material slot's MatSampler only in GLASS_MATERIAL).
 #define GLASS_S_LINEAR 0

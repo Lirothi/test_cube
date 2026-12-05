@@ -16,6 +16,8 @@
 #pragma pack_matrix(row_major)
 #include "utils.hlsli"
 #include "rt_geometry.hlsli"
+#include "rt_lights.hlsli"              // the world light grid reader's verify walk names the lamps' structs
+#include "shared/world_light_grid.h"    // WORLD_LIGHT_GRID_FIELDS (docs/light_grid_plan.md, L8)
 
 cbuffer Probe : register(b0)
 {
@@ -30,7 +32,11 @@ cbuffer Probe : register(b0)
     uint outWidth;
     uint outHeight;
     uint _pad;
+    uint3 _padGrid; // the grid's fields start a row
+    // lights.worldGridDebug (wlgIndex.w): 1 the cells of the pixel's own point, 2 of its reflection ray's hit.
+    WORLD_LIGHT_GRID_FIELDS
 }
+#include "world_light_grid.hlsli"
 
 SamplerState gSmp      : register(s0); // linear clamp
 SamplerState gSmpPoint : register(s1); // point clamp
@@ -102,10 +108,18 @@ void CSMain(uint3 dtid : SV_DispatchThreadID)
             float3 nWorld = normalize(mul((float3x3)o2w, nObj));
 
             result = float4(nWorld * 0.5f + 0.5f, 1.0f) * g.baseColor; // hit normal as color
+            if (wlgIndex.w == 2u)
+            {
+                result = float4(WorldLightGridHeat(ray.Origin + R * q.CommittedRayT()), 1.0f);
+            }
         }
         else
         {
             result = float4(0.10f, 0.20f, 0.60f, 1.0f); // miss = reflects sky
+        }
+        if (wlgIndex.w == 1u)
+        {
+            result = float4(WorldLightGridHeat(P), 1.0f);
         }
     }
 

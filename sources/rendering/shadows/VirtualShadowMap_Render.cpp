@@ -244,7 +244,7 @@ void VirtualShadowMap::PollHzbStats(Renderer* renderer)
 
 void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsCommandList* cl,
     GpuScene* gpuScene, const vsm::ViewProjEntry* views, std::uint32_t viewCount,
-    const vfx::WindState* wind, const PageRenderDecisions& dec)
+    const vfx::WindState* wind, const PageRenderDecisions& dec, const vsm::ActiveViews& active)
 {
     if (!renderer || !cl || !IsAllocated() || !gpuScene || !views) { return; }
     // Creation happens in EnsureFrameResources, before the graph runs (barrier plan step 4).
@@ -336,7 +336,7 @@ void VirtualShadowMap::RecordPageRender(Renderer* renderer, ID3D12GraphicsComman
     // R20.3d: the stages read the frame's arguments and what the lines above decided from one record.
     const PageRenderFrame fr{ renderer, cl, gpuScene, wind, dec, indirectMat, sig, f, groups, boundsSrv, casterGroupSrv,
                              casterMetaSrv, activeCasters, viewCount, viewsSrv, caching, forceAll, useMega, pageMat,
-                             singleDraw, compactArgs, perGroupSrv, scatterActive, scatterLocals, argBaseElems };
+                             singleDraw, compactArgs, perGroupSrv, scatterActive, scatterLocals, argBaseElems, active };
     RecordPageBase(fr);          // the base point, the compacted-args counter's and Tessy's clears
     RecordPageScatter(fr);       // the spatial scatter cull (the directional clipmap, the local views)
     RecordPageSetup(fr);         // per page: its projection, its casters, its draw args; Tessy's cull
@@ -459,14 +459,14 @@ void VirtualShadowMap::RecordPageScatter(const PageRenderFrame& fr)
     const auto& dec = fr.dec; const auto& f = fr.f; const auto& groups = fr.groups;
     const auto& boundsSrv = fr.boundsSrv; const auto& casterGroupSrv = fr.casterGroupSrv;
     const auto& casterMetaSrv = fr.casterMetaSrv; const auto& activeCasters = fr.activeCasters;
-    const auto& viewCount = fr.viewCount; const auto& viewsSrv = fr.viewsSrv; const auto& singleDraw = fr.singleDraw;
+    const auto& viewsSrv = fr.viewsSrv; const auto& singleDraw = fr.singleDraw;
     const auto& perGroupSrv = fr.perGroupSrv; const auto& scatterActive = fr.scatterActive;
     const auto& scatterLocals = fr.scatterLocals;
-    // Plan S10b: the local views this frame's view list reaches -- the prefix before the clipmap and, past it, up to the
-    // last active one (the scatter's local targets are LocalView(0..this)).
-    const std::uint32_t clipEndView = vsm::kClipmapFirstView + vsm::kNumClipmapLevels;
-    const std::uint32_t scatterLocalViews = (viewCount <= vsm::kClipmapFirstView) ? viewCount
-        : ((viewCount > clipEndView) ? viewCount - vsm::kNumClipmapLevels : vsm::kClipmapFirstView);
+    // Plan S10b: the local views in use -- the prefix before the clipmap and, past it, the extra views in use. The light
+    // grid plan's «Попутная правка»: not up to the last active one -- a fifth shadowed point's faces lie past every
+    // extra spot view the capacity holds, and the scatter walked them all (+0.2 ms at the spots' ceiling): target i is
+    // LocalView(i), and from LocalGapAt() on that plus the views no light uses (gLocalGapAt / gLocalGap).
+    const std::uint32_t scatterLocalViews = fr.active.LocalCount();
     if (scatterActive)
     {
         GPU_SCOPE(cl, ProfilerScopes::kVsmPageScatter);
@@ -523,6 +523,8 @@ void VirtualShadowMap::RecordPageScatter(const PageRenderFrame& fr)
                 // both write the same list and the VS decodes it with one rule.
                 c.gPageIdShift = singleDraw ? vsm::kPageIdShift : 0u;
                 c.gNumLocalViews = scatterLocals ? scatterLocalViews : 0u;
+                c.gLocalGapAt = fr.active.LocalGapAt();
+                c.gLocalGap = fr.active.Gap();
                 c.gPerInstanceLod = vsm::g_perInstanceCasterLod ? 1u : 0u;
                 c.gHzbParams = { dec.hzb ? 1u : 0u, dec.hzbPrevValid ? 1u : 0u, hzb_.DeferredCap(), 0u };
                 c.gCoarseBase = vsm::g_coarseCacheDynamic ? CoarseRequestBase() : 0u;

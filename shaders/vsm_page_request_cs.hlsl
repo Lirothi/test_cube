@@ -3,7 +3,7 @@
 // the one page of the clipmap level its distance picks (MarkClipmap) and, for each local light that reaches it, the one
 // page of the mip its footprint picks (MarkLocalView); each with its neighbours across a page edge within
 // PageDilationBorderSize, by one diagonal dithered over the group. A pixel turned away from the light marks nothing
-// (r.Shadow.Virtual.CullBackfacingPixels). Thread (0, 0) also marks the coarse pages (MarkCoarsePages).
+// (r.Shadow.Virtual.CullBackfacingPixels). The first threads also mark the coarse pages, one view each (MarkCoarsePagesFor).
 #pragma pack_matrix(row_major)
 #include "utils.hlsli"
 #include "vsm_addressing.hlsli" // plan S10b: the view layout (VsmLocalView, VSM_CLIPMAP_FIRST / END)
@@ -144,17 +144,18 @@ void MarkClipmap(float3 P, uint count, bool water, float2 ditherSign)
     MarkDilated(cv, 0u, VSM_CLIPMAP_AXIS, pageAddress, clipLod.z * ditherSign);
 }
 
-// UE's MarkCoarsePages. The coarse levels' pages round the camera, whatever the frame's pixels ask for, so anything that
-// reads the sun's shadow off the receivers -- the fog's air -- has data; and each local view's last mip.
-void MarkCoarsePages(uint count)
+// UE's MarkCoarsePages (VirtualShadowMapPageMarking.usf:799-873), a thread per shadow map: work item `t` marks clipmap
+// level t's four pages round the camera -- whatever the frame's pixels ask for, so anything that reads the sun's shadow
+// off the receivers, the fog's air, has data -- and the last mip of spot t and of point face t. One thread walking every
+// view cost ~1 us a view, serially: 2.7 ms of the pass at 500 shadowed points, 3000 faces (docs/light_grid_plan.md, L3).
+void MarkCoarsePagesFor(uint t, uint count)
 {
-    if ((markFlags.y & 1u) != 0u)
+    if ((markFlags.y & 1u) != 0u && t < VSM_NUM_CLIPMAP_LEVELS &&
+        ((t >= markFlags.z && t <= markFlags.w) || t + 1u == VSM_NUM_CLIPMAP_LEVELS))
     {
-        for (uint index = 0u; index < VSM_NUM_CLIPMAP_LEVELS; ++index)
+        const uint cv = VSM_CLIPMAP_FIRST + t;
+        if (cv < count && Views[cv].params.x >= 0.5f)
         {
-            if (!((index >= markFlags.z && index <= markFlags.w) || index + 1u == VSM_NUM_CLIPMAP_LEVELS)) { continue; }
-            const uint cv = VSM_CLIPMAP_FIRST + index;
-            if (cv >= count || Views[cv].params.x < 0.5f) { continue; }
             const float2 ndc = mul(float4(camPosWS.xyz, 1.0f), Views[cv].viewProj).xy;
             const float2 pageAddress = float2(0.5f * ndc.x + 0.5f, 0.5f - 0.5f * ndc.y) * (float)VSM_CLIPMAP_AXIS;
             // Page addresses round down, so the four round the point.
@@ -168,91 +169,40 @@ void MarkCoarsePages(uint count)
     }
     if ((markFlags.y & 2u) != 0u)
     {
-        [loop] for (uint s = 0u; s < VSM_VIEW_CEILING; ++s)
+        if (t < gSpotLights && t < VSM_VIEW_CEILING)
         {
-            if (s >= gSpotLights) { break; }
-            const uint v = (s < VSM_PREFIX_SPOTS) ? s : VSM_CLIPMAP_END + (s - VSM_PREFIX_SPOTS);
+            const uint v = (t < VSM_PREFIX_SPOTS) ? t : VSM_CLIPMAP_END + (t - VSM_PREFIX_SPOTS);
             if (v < count && Views[v].params.x >= 0.5f) { MarkCoarsePage(VsmPageId(v, VSM_MAX_LEVEL, 0u, 0u)); }
         }
-        const uint prefix = (VSM_CLIPMAP_FIRST - VSM_PREFIX_SPOTS) / 6u;
-        [loop] for (uint q = 0u; q < VSM_VIEW_CEILING / 6u; ++q)
+        const uint q = t / 6u;
+        if (q < gPointLights && q < VSM_VIEW_CEILING / 6u)
         {
-            if (q >= gPointLights) { break; }
+            const uint prefix = (VSM_CLIPMAP_FIRST - VSM_PREFIX_SPOTS) / 6u;
             const uint first = (q < prefix) ? VSM_PREFIX_SPOTS + 6u * q : gPointExtraView + 6u * (q - prefix);
-            for (uint face = 0u; face < 6u; ++face)
-            {
-                const uint v = first + face;
-                if (v < count && Views[v].params.x >= 0.5f) { MarkCoarsePage(VsmPageId(v, VSM_MAX_LEVEL, 0u, 0u)); }
-            }
+            const uint v = first + (t - 6u * q);
+            if (v < count && Views[v].params.x >= 0.5f) { MarkCoarsePage(VsmPageId(v, VSM_MAX_LEVEL, 0u, 0u)); }
         }
     }
 }
 
-[numthreads(8, 8, 1)]
-[RootSignature(VSM_PAGE_REQUEST_RS)]
-void CSMain(uint3 dtid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
+// --- Local lights at a receiver P: per view, a projection + a mip chain. Plan S9e: walked per LIGHT (a point's six faces
+// share its sphere: one distance test, then only the face P's direction falls in -- VsmCubeFace, the sampler's rule),
+// bounded by the literal ceiling and stopped by the CB's counts. localMip.w = 0 (vsm.requestLightCull) tests nothing and
+// projects into every face. A pixel turned away from a light reads nothing from it (UE IsBackfaceToDirectionalLight /
+// IsBackfaceToLocalLight, with a source radius of 0 for a lamp): `backfaceCull` with N. The opaque pixel's and, since L7
+// of docs/light_grid_plan.md, the water's point on its plane (ocean_lamps.hlsli reads the lamps' shadows there). ---
+void MarkLocalLights(float3 P, float3 N, bool backfaceCull, float2 ditherSign)
 {
-    const uint count = min(numViews, VSM_VIEW_CEILING);
-    if (all(dtid.xy == 0u)) { MarkCoarsePages(count); }
-
-    // UE: one diagonal is enough, as long as some pixel near the edge dithers across it.
-    const float2 ditherSign = float2((gi & 1u) != 0u ? 1.0f : -1.0f, (gi & 2u) != 0u ? 1.0f : -1.0f);
-    const uint w = (uint)screen.x;
-    const uint h = (uint)screen.y;
-    const uint ds = max((uint)lodParams.z, 1u);
-
-    // Reduced-res: dtid indexes down-sampled blocks; sample the block-center full-res pixel.
-    const uint2 px = dtid.xy * ds + (ds >> 1u);
-    if (px.x >= w || px.y >= h) { return; }
-
-    const float2 uv = (float2(px) + 0.5f) * screen.zw;
-    const float z = DepthT.Load(int3(int2(px), 0)).r;
-    const bool geometry = z > kEpsilon; // reverse-Z: 0 = far/cleared, the background
-
-    // The water's surface (ocean_surface_common.hlsli OceanSunShadow samples the clipmap there): where this pixel's
-    // view ray meets the ocean's plane before the opaque surface -- or the background -- its sun pages are marked too.
-    // The plane, not the displaced wave: a crest moves the sample within a page or into its neighbour, which the
-    // sampler's walk to a coarser resident level covers. Local lights are not the water's.
-    if (waterPlane.x != 0.0f)
-    {
-        const float3 ray = ReconstructPosWS(uv, 1.0f, invProj, invView) - camPosWS.xyz; // reverse-Z: 1 = the near plane
-        const float t = (abs(ray.y) > 1e-7f) ? (waterPlane.y - camPosWS.y) / ray.y : -1.0f;
-        if (t > 0.0f)
-        {
-            const float3 Pw = camPosWS.xyz + ray * t;
-            const float3 toW = Pw - camPosWS.xyz;
-            bool inFront = !geometry;
-            if (geometry)
-            {
-                const float3 toP = ReconstructPosWS(uv, z, invProj, invView) - camPosWS.xyz;
-                inFront = dot(toW, toW) < dot(toP, toP);
-            }
-            if (inFront) { MarkClipmap(Pw, count, true, ditherSign); }
-        }
-    }
-    if (!geometry) { return; }
-
-    const float3 P = ReconstructPosWS(uv, z, invProj, invView);
-
     // Camera-distance mip: farther receivers need coarser shadow texels (screen-pixel world
     // footprint grows with distance). Distance heuristic first; ddx/ddy refinement is future.
     const float refDist  = max(lodParams.x, 1e-3f);
     const uint  maxLevel = min((uint)lodParams.y, VSM_MAX_LEVEL);
     const float distCam  = length(P - camPosWS.xyz);
     const uint  levelByDistance = min(VsmSelectMarkLevel(distCam, refDist), maxLevel);
-
-    // --- Local lights: per view, a projection + a mip chain. Plan S9e: walked per LIGHT (a point's six faces share its
-    // sphere: one distance test, then only the face P's direction falls in -- VsmCubeFace, the sampler's rule), bounded
-    // by the literal ceiling and stopped by the CB's counts. localMip.w = 0 (vsm.requestLightCull) tests nothing and
-    // projects into every face. ---
     // Plan S10e: the camera pixel's radius at this receiver (UE VirtualShadowMapCalcPixelFootprintLocal).
     const bool pixelMip = localMip.x != 0.0f;
     const float pixelRadiusWorld = dot(P - camPosWS.xyz, invView[2].xyz) * localMip.z;
     const bool lightCull = localMip.w != 0.0f;
-    // A pixel turned away from a light reads nothing from it (UE IsBackfaceToDirectionalLight / IsBackfaceToLocalLight, with
-    // a source radius of 0 for a lamp); a surface that passes light through it (foliage) reads from both sides.
-    const float3 N = GB1.Load(int3(int2(px), 0)).xyz * 2.0f - 1.0f;
-    const bool backfaceCull = markFlags.x != 0u && DecodeShadingModel(GBAux.Load(int3(int2(px), 0)).b) != kShadingModelTwoSidedFoliage;
     [loop] for (uint s = 0; s < VSM_VIEW_CEILING; ++s)
     {
         if (s >= gSpotLights) { break; }
@@ -279,6 +229,69 @@ void CSMain(uint3 dtid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
             MarkLocalView(first + face, P, pixelMip, pixelRadiusWorld, levelByDistance, maxLevel, ditherSign);
         }
     }
+}
+
+[numthreads(8, 8, 1)]
+[RootSignature(VSM_PAGE_REQUEST_RS)]
+void CSMain(uint3 dtid : SV_DispatchThreadID, uint gi : SV_GroupIndex)
+{
+    const uint count = min(numViews, VSM_VIEW_CEILING);
+    const uint w = (uint)screen.x;
+    const uint h = (uint)screen.y;
+    const uint ds = max((uint)lodParams.z, 1u);
+
+    // The coarse pages, a work item a thread (MarkCoarsePagesFor) before any thread leaves: the dispatch is the
+    // down-sampled screen in 8 x 8 groups (VsmPageRequests::Record), far more threads than views; a smaller one strides.
+    const uint threadsX = (((w + ds - 1u) / ds + 7u) / 8u) * 8u;
+    const uint threadsY = (((h + ds - 1u) / ds + 7u) / 8u) * 8u;
+    const uint coarseItems = max(VSM_NUM_CLIPMAP_LEVELS, max(gSpotLights, 6u * gPointLights));
+    [loop] for (uint t = dtid.y * threadsX + dtid.x; t < coarseItems; t += threadsX * threadsY)
+    {
+        MarkCoarsePagesFor(t, count);
+    }
+
+    // UE: one diagonal is enough, as long as some pixel near the edge dithers across it.
+    const float2 ditherSign = float2((gi & 1u) != 0u ? 1.0f : -1.0f, (gi & 2u) != 0u ? 1.0f : -1.0f);
+
+    // Reduced-res: dtid indexes down-sampled blocks; sample the block-center full-res pixel.
+    const uint2 px = dtid.xy * ds + (ds >> 1u);
+    if (px.x >= w || px.y >= h) { return; }
+
+    const float2 uv = (float2(px) + 0.5f) * screen.zw;
+    const float z = DepthT.Load(int3(int2(px), 0)).r;
+    const bool geometry = z > kEpsilon; // reverse-Z: 0 = far/cleared, the background
+
+    // The water's surface (ocean_surface_common.hlsli OceanSunShadow samples the clipmap there, ocean_lamps.hlsli the
+    // lamps' views): where this pixel's view ray meets the ocean's plane before the opaque surface -- or the background --
+    // its pages are marked too, the sun's under waterPlane.x, the lamps' under .z. The plane, not the displaced wave: a
+    // crest moves the sample within a page or into its neighbour, which the sampler's walk to a coarser resident level
+    // covers. The plane faces up: a lamp under it lights none of the water's top (OceanAddLamp).
+    if (waterPlane.x != 0.0f || waterPlane.z != 0.0f)
+    {
+        const float3 ray = ReconstructPosWS(uv, 1.0f, invProj, invView) - camPosWS.xyz; // reverse-Z: 1 = the near plane
+        const float t = (abs(ray.y) > 1e-7f) ? (waterPlane.y - camPosWS.y) / ray.y : -1.0f;
+        if (t > 0.0f)
+        {
+            const float3 Pw = camPosWS.xyz + ray * t;
+            const float3 toW = Pw - camPosWS.xyz;
+            bool inFront = !geometry;
+            if (geometry)
+            {
+                const float3 toP = ReconstructPosWS(uv, z, invProj, invView) - camPosWS.xyz;
+                inFront = dot(toW, toW) < dot(toP, toP);
+            }
+            if (inFront && waterPlane.x != 0.0f) { MarkClipmap(Pw, count, true, ditherSign); }
+            if (inFront && waterPlane.z != 0.0f) { MarkLocalLights(Pw, float3(0.0f, 1.0f, 0.0f), true, ditherSign); }
+        }
+    }
+    if (!geometry) { return; }
+
+    const float3 P = ReconstructPosWS(uv, z, invProj, invView);
+
+    // A surface that passes light through it (foliage) reads from both sides.
+    const float3 N = GB1.Load(int3(int2(px), 0)).xyz * 2.0f - 1.0f;
+    const bool backfaceCull = markFlags.x != 0u && DecodeShadingModel(GBAux.Load(int3(int2(px), 0)).b) != kShadingModelTwoSidedFoliage;
+    MarkLocalLights(P, N, backfaceCull, ditherSign);
 
     const bool sunBackface = backfaceCull && dot(N, lightToward.xyz) < -max(abs(lightToward.w), 0.1f);
     if (!sunBackface) { MarkClipmap(P, count, false, ditherSign); }

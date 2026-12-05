@@ -32,6 +32,8 @@ public:
     // the first frame — kept OFF by default (opt in with --scene-stress-gbv) so
     // it doesn't hide the device-hang race DRED is meant to catch.
     static void EnableDredForStress(bool enable);
+    // DRED is armed at device creation: always in Debug, else by EnableDredForStress (--dred, --scene-stress).
+    static bool DredArmed();
     static void EnableGbvForStress(bool enable);
     // --no-d3d-debug: a Debug run without the D3D12 debug layer (before device creation; GBV keeps it).
     static void DisableDebugLayer(bool disable);

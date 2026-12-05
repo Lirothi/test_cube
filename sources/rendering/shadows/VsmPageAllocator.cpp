@@ -9,6 +9,8 @@
 #include <cstring>
 #include "core/logging/Log.h"
 #include "core/memory/MemTags.h"
+#include "core/profiling/Profiler.h"
+#include "core/profiling/ProfilerScopes.h" // the request's parts: Alloc, Bounds, Propagate
 #include "rhi/GpuAlloc.h"
 #include "rendering/core/Renderer.h"
 #include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
@@ -184,6 +186,22 @@ bool VsmPageAllocator::Record(Renderer* renderer, ID3D12GraphicsCommandList* cl,
     // from the compiled alloc point, emitted wholesale.
     renderer->EmitPoint(cl, in.pointAlloc);
 
+    // vsm_page_alloc_common.hlsli VsmAllocCB; the last three: the views in use (in.active, all 0 = every view).
+    struct AllocCB { std::uint32_t numEntries, numPages, curFrame, lruThreshold, redrawUnrequestedFrames, coarseBase, coarseCache, summaryBase, numViews,
+                     viewsLowEnd, viewsHighBegin, viewsHighEnd; };
+    // The last render's per-page verdict (the free list frees what was redrawn for nobody); without it, that rule is off.
+    const bool dirtyKnown = in.perPageDirty && in.perPageDirtyUav.ptr != 0;
+    auto writeCB = [&](std::uint8_t* dst)
+    {
+        AllocCB c{ numEntries, numPages, curFrame, vsm::g_lruThreshold, dirtyKnown ? vsm::g_redrawUnrequestedFrames : 0u, in.coarseRequestBase, vsm::g_coarseCacheDynamic ? 1u : 0u,
+                   in.summaryRequestBase, in.views, in.active.lowEnd, in.active.highBegin, in.active.highEnd };
+        std::memcpy(dst, &c, sizeof(c));
+    };
+    const UINT cbSize = static_cast<UINT>(sizeof(AllocCB));
+    const D3D12_GPU_DESCRIPTOR_HANDLE noSampler{};
+
+    {
+    GPU_SCOPE(cl, ProfilerScopes::kVsmRequestAlloc); // remap, touch, free list, map
     // Plan S10c: lights that changed view take their pages along (PlanViewRemap), before the touch pass reads the table:
     // pass 0 clears the moving entries and frees what an arrival would collide with, pass 1 re-owns and re-enters.
     // Plan S9e: the remap rides this frame's request slot (bits.w of every view, RecordPageRequest wrote it); the clipmap's
@@ -208,18 +226,6 @@ bool VsmPageAllocator::Record(Renderer* renderer, ID3D12GraphicsCommandList* cl,
             renderer->UAVBarrier(cl, in.physOwnerPrev);
         }
     }
-
-    struct AllocCB { std::uint32_t numEntries, numPages, curFrame, lruThreshold, redrawUnrequestedFrames, coarseBase, coarseCache, summaryBase, numViews, pad0, pad1, pad2; };
-    // The last render's per-page verdict (the free list frees what was redrawn for nobody); without it, that rule is off.
-    const bool dirtyKnown = in.perPageDirty && in.perPageDirtyUav.ptr != 0;
-    auto writeCB = [&](std::uint8_t* dst)
-    {
-        AllocCB c{ numEntries, numPages, curFrame, vsm::g_lruThreshold, dirtyKnown ? vsm::g_redrawUnrequestedFrames : 0u, in.coarseRequestBase, vsm::g_coarseCacheDynamic ? 1u : 0u,
-                   in.summaryRequestBase, in.views, 0u, 0u, 0u };
-        std::memcpy(dst, &c, sizeof(c));
-    };
-    const UINT cbSize = static_cast<UINT>(sizeof(AllocCB));
-    const D3D12_GPU_DESCRIPTOR_HANDLE noSampler{};
 
     // Pass 0 (one-shot): clear the page table + mark all physical pages free. Persists across
     // frames + level switches (the pool IS the cache), so this runs exactly once.
@@ -277,10 +283,12 @@ bool VsmPageAllocator::Record(Renderer* renderer, ID3D12GraphicsCommandList* cl,
         wordThreads, 1,
         needsRender_.Get());
     renderer->UAVBarrier(cl, physOwner_.Get());
+    } // VsmPageRequest.Alloc
 
     // The rect each (view, mip) has pages in, after this frame's mappings: the propagate below and the scatter walk inside it.
     if (allocBoundsMat_)
     {
+        GPU_SCOPE(cl, ProfilerScopes::kVsmRequestBounds);
         RecordComputeDispatch(renderer, cl, allocBoundsMat_.get(), cbSize, writeCB,
             {},
             { physOwnerUav_, levelBoundsUav_, in.requestUav, pageDetailUav_ },
@@ -301,6 +309,7 @@ bool VsmPageAllocator::Record(Renderer* renderer, ID3D12GraphicsCommandList* cl,
     const vsm::ClipmapSquares* squares = in.squares;
     if (vsm::g_smrtRayCount > 0u && allocPropagateMat_ && allocBoundsMat_ && squares && squares->count > 0)
     {
+        GPU_SCOPE(cl, ProfilerScopes::kVsmRequestPropagate);
         renderer->UAVBarrier(cl, in.pageTable);
 
         struct PropagateCB

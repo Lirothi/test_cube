@@ -5,6 +5,8 @@
 #ifndef TC_SHADERS_SHARED_DDGI_CONSTANTS_H
 #define TC_SHADERS_SHARED_DDGI_CONSTANTS_H
 
+#include "world_light_grid.h" // WORLD_LIGHT_GRID_FIELDS, the tail (docs/light_grid_plan.md, L8)
+
 #define DDGI_CONSTANTS_FIELDS \
     float4x4 rayRotation; /* this update's random rotation of the Fibonacci directions */                             \
     int4 volumeBase; /* xyz the volume's first world cell, w its generation */                                        \
@@ -28,6 +30,8 @@
     uint frameStamp; /* this frame's stamp, as ddgi_usage_cs wrote it */                                              \
     uint sleepPeriod TC_INIT(1); /* an idle probe updates one turn in this many (gi.sleepPeriod; 1 = every turn) */   \
     uint _ddgiPad1;                                                                                                   \
-    uint _ddgiPad2;
+    uint _ddgiPad2;                                                                                                   \
+    /* L8: the world light grid a probe ray's hit walks its lamps by (the trace's; the update reads none of it). */   \
+    WORLD_LIGHT_GRID_FIELDS
 
 #endif

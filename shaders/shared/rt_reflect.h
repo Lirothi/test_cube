@@ -6,6 +6,8 @@
 #ifndef TC_SHADERS_SHARED_RT_REFLECT_H
 #define TC_SHADERS_SHARED_RT_REFLECT_H
 
+#include "world_light_grid.h" // WORLD_LIGHT_GRID_FIELDS, the tail of Probe (docs/light_grid_plan.md, L8)
+
 #define RT_REFLECT_FIELDS \
     float4x4 view;                                                                                                    \
     float4x4 proj;                                                                                                    \
@@ -55,6 +57,9 @@
     uint payloadRadianceIndex; uint payloadUvIndex; uint payloadSkyIndex; uint skyVisIndex;                           \
     /* rayGeometricNormal: the mirror ray is kept above, and clears, the reflector's GEOMETRIC plane rebuilt from */  \
     /* the depth (RtSetupReflectionRay); 0 = the shading normal alone, the A/B. */                                    \
-    float skyVisStrength TC_INIT(1.0f); uint rayGeometricNormal; uint _rtPad6; uint _rtPad7;
+    float skyVisStrength TC_INIT(1.0f); uint rayGeometricNormal; uint _rtPad6; uint _rtPad7;                       \
+    /* L8: the world light grid an off-screen hit walks its lamps by (shaders/world_light_grid.hlsli); the */         \
+    /* resolve reads none of it. */                                                                                   \
+    WORLD_LIGHT_GRID_FIELDS
 
 #endif

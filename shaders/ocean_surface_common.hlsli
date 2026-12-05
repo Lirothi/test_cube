@@ -482,12 +482,17 @@ float SampleDistantRoughness(float2 worldUV, float viewDist)
 // ("черезчур погасил"), so the preset's lowSunBodyLight (cloudShadowParams.w) is its floor: what the
 // body keeps with the sun on the horizon. Only the light INTO the water: the glints and the reflected
 // sun are the surface's and keep the full sun.
+// BodyEntry is the physical ramp alone, 1 from 12 degrees up -- the lamps' (ocean_lamps.hlsli, L7: a lamp has no preset
+// floor), at the sine of the lamp's elevation over the point.
+float BodyEntry(float sinElevation)
+{
+    const float entry = sinElevation * (1.0f - pow(1.0f - sinElevation, 5.0f));
+    return saturate(entry * (1.0f / 0.1430860f)); // sin(12) * (1 - (1 - sin(12))^5)
+}
+
 float SunBodyEntry(float3 lightDirection)
 {
-    const float sinElevation = saturate(-lightDirection.y);
-    const float entry = sinElevation * (1.0f - pow(1.0f - sinElevation, 5.0f));
-    const float fade = saturate(entry * (1.0f / 0.1430860f)); // sin(12) * (1 - (1 - sin(12))^5)
-    return lerp(saturate(cloudShadowParams.w), 1.0f, fade);
+    return lerp(saturate(cloudShadowParams.w), 1.0f, BodyEntry(saturate(-lightDirection.y)));
 }
 
 float2 SubsurfaceScatteringFactor(const LightingInput li)
@@ -548,15 +553,21 @@ float EffectiveFresnel(const LightingInput li, const BrunetonInputs bi)
 // distance, scaled by specularParams.y). The mean squared slope is the two axes' sum, and that is a
 // Beckmann alpha^2, which GGX takes as it stands (Walter et al. 2007, alpha_b ~ alpha_g).
 // specularParams.x is a plain multiplier on it: 1 = physical.
+// The glint's GGX roughness (EvalBRDF squares it back to the alpha, and floors it at kMinAlpha) -- the sun's and the
+// lamps' (ocean_lamps.hlsli, L7). windParams1.w (OceanRenderConfig::sunGlintSmear): 0 = the glitter path alone -- each
+// resolved facet mirrors the disc; 1 = smeared by the unresolved slope variance through GGX's long tails into a broad
+// patch (before 2026-11-03).
+float OceanGlintRoughness(const BrunetonInputs bi)
+{
+    return sqrt(sqrt(max(bi.slopeVarianceSquared.x + bi.slopeVarianceSquared.y, 0.0f)) * saturate(windParams1.w));
+}
+
 float3 OceanSunSpecular(const LightingInput li, const BrunetonInputs bi)
 {
-    // windParams1.w (OceanRenderConfig::sunGlintSmear): 0 = the glitter path alone -- each resolved facet mirrors the
-    // disc; 1 = smeared by the unresolved slope variance through GGX's long tails into a broad patch (before 2026-11-03).
-    const float alpha = sqrt(max(bi.slopeVarianceSquared.x + bi.slopeVarianceSquared.y, 0.0f)) * saturate(windParams1.w);
     BRDFInput brdf;
     brdf.albedo = 0.02f.xxx; // water's F0 (n 1.33), through the metal path: F0 = albedo, no diffuse
     brdf.metal = 1.0f;
-    brdf.rough = sqrt(alpha); // EvalBRDF squares it back (and floors it at kMinAlpha)
+    brdf.rough = OceanGlintRoughness(bi);
     brdf.N = li.normal;
     brdf.V = li.viewDir;
     brdf.L = -li.mainLight.direction;

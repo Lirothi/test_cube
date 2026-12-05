@@ -30,6 +30,7 @@
 #include "core/Helpers.h" // GetTimeSeconds (P2 adaptation delta)
 #include "core/diagnostics/DiagPaths.h" // P8C-2o kernel survey verdict
 #include "rendering/core/ComputeDispatch.h"
+#include "rendering/core/DirectPassInputs.h" // L2: the light grid published for the direct draws
 #include "rendering/core/Renderer.h"
 #include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/core/RenderGraph.h"
@@ -65,6 +66,11 @@
 #include "rendering/visibility/OcclusionHistory.h" // occlusion plan S3a: the query plan the pass draws
 #include "rendering/visibility/HzbOcclusionTester.h" // occlusion plan S3b: the tester Main_VisTest runs
 #include "rendering/core/GpuIdlePoint.h" // R8.2: the features' Reconcile
+#include "rendering/core/ExposureMetering.h"
+#include "rendering/lighting/LightGrid.h"
+#include "rendering/lighting/LightGridSettings.h"
+#include "rendering/lighting/LightManager.h"
+#include "rendering/lighting/WorldLightGrid.h" // L8: the world grid for the ray hits
 #include "core/logging/Log.h"
 #include <optional>
 using namespace scene_internal;
@@ -2069,4 +2075,521 @@ void SceneRenderer::DecideLightShafts(Renderer* renderer, const SceneFrameData& 
             lightShaftsLogged_ = state;
         }
     }
+}
+
+// ---- The light grid (docs/light_grid_plan.md, L1) ----
+//
+// The light grid's place in the frame (docs/light_grid_plan.md, step L1): the feature `lighting`'s hooks and its three
+// steps (kFrameSteps, SceneRenderer_Graph.cpp). The grid itself -- buffers, pipelines, counters, the record of the frame
+// it was built for -- is rendering/lighting/LightGrid.h; this section decides what it is built from and registers its passes:
+//
+//   lighting.grid       Main_LightGrid          after the prologue clear: the cells' lists, from the lamps' buffers
+//   lighting.counters   Main_LightGridVerify    after the glass reflections (lights.gridVerify): every pixel's lamps
+//                       Main_LightGridCounters  ...the counters copied to their frame slot's readback and zeroed
+//   lighting.gridDebug  Main_LightGridDebug     after the selection outline: the heat map (lights.gridDebug)
+//
+// The slices are UE's light grid's (GetLightGridZParams, LightGridInjection.cpp): S = 4.05, the last of `slices` at the
+// furthest lamp's reach along the view axis + 10 cm -- every lamp with a reach counted, lit or not (a superset: the
+// last slice past it holds nothing). Glass walks its lamps by it (L2: Main_Translucent, the readers' section below);
+// with lights.grid 0 no pass exists and the readers get the one-cell grid that walks every lamp.
+
+SceneRenderer::SceneRenderer()
+    : lightGrid_(std::make_unique<LightGrid>()), worldLightGrid_(std::make_unique<WorldLightGrid>())
+{
+}
+SceneRenderer::~SceneRenderer() = default;
+
+namespace
+{
+// The lamps' buffers as this frame's passes bind them (filled in EnsureFrameResources): the count the build walks and
+// its SRV, or 0 and a dummy while there is no buffer.
+struct LampBuffers
+{
+    std::uint32_t points = 0u, spots = 0u;
+    D3D12_CPU_DESCRIPTOR_HANDLE pointSrv{}, spotSrv{};
+};
+
+LampBuffers LampBuffersFor(Renderer* renderer, const LightManager* lm)
+{
+    LampBuffers b;
+    b.pointSrv = renderer->VsmDummyBufferSrv();
+    b.spotSrv = b.pointSrv;
+    if (!lm) { return b; }
+    const UINT frameIdx = renderer->GetCurrentFrameIndex();
+    const size_t points = lm->PointLights().size();
+    const size_t spots = lm->GetSpotLightCount();
+    if (points > 0u && lm->HasPointLightBuffer(points) && lm->GetPointLightSrv(frameIdx).ptr != 0)
+    {
+        b.points = static_cast<std::uint32_t>(points);
+        b.pointSrv = lm->GetPointLightSrv(frameIdx);
+    }
+    if (spots > 0u && lm->HasSpotLightBuffer(spots) && lm->GetSpotLightSrv(frameIdx).ptr != 0)
+    {
+        b.spots = static_cast<std::uint32_t>(spots);
+        b.spotSrv = lm->GetSpotLightSrv(frameIdx);
+    }
+    return b;
+}
+
+// A world point's depth along the view axis (LH, row vectors: the view matrix's third column).
+float ViewDepth(const Math::mat4& view, const Math::float3& p)
+{
+    return p.x * view.m._13 + p.y * view.m._23 + p.z * view.m._33 + view.m._43;
+}
+
+// What the grid needs of the renderer (LightGrid reaches no Renderer.h: its passes are recorded here).
+LightGrid::Host LightGridHost(Renderer* renderer)
+{
+    LightGrid::Host h;
+    h.device = renderer->GetDevice();
+    h.materials = renderer->GetMaterialManager();
+    h.renderer = renderer;
+    h.declarations = renderer->Declarations();
+    return h;
+}
+} // namespace
+
+// ------------------------------------------------------------------------------------------------ hooks
+void SceneRenderer::ReconcileLightGrid(Renderer* renderer, GpuIdlePoint& /*idle*/, const SceneFrameData& /*frame*/)
+{
+    // The old buffers go through render::deferred (frames in flight still read them): no GPU idle wanted.
+    const LightGrid::Shape shape = LightGrid::ShapeFor(renderer->GetRenderWidth(), renderer->GetRenderHeight(),
+                                                       lightgrid::g_pixels, lightgrid::g_slices, lightgrid::g_budget);
+    lightGrid_->Reconcile(LightGridHost(renderer), lightgrid::g_enabled, shape);
+}
+
+void SceneRenderer::DecideLightGrid(Renderer* renderer, const SceneFrameData& frame)
+{
+    DecideWorldLightGrid(renderer); // L8, apart from the screen grid
+    LightGrid& grid = *lightGrid_;
+    // The finished frames' counters (and a dump), before this frame takes a slot.
+    grid.Poll([renderer](std::uint64_t f) { return renderer->IsFrameNumberComplete(f); });
+    if (!lightgrid::g_enabled || !frame.camera) { return; }
+    const LightGrid::Shape shape = LightGrid::ShapeFor(renderer->GetRenderWidth(), renderer->GetRenderHeight(),
+                                                       lightgrid::g_pixels, lightgrid::g_slices, lightgrid::g_budget);
+    if (!grid.Ready() || grid.GetShape() != shape) { return; } // its buffers failed, or a size the reconcile did not see
+
+    const Camera& camera = *frame.camera;
+    const LampBuffers lamps = LampBuffersFor(renderer, frame.lightManager);
+    LightGrid::FrameParams p;
+    p.view = camera.GetViewMatrix();
+    p.invView = camera.GetInvViewMatrix();
+    const Math::mat4& proj = camera.GetProjMatrix(); // jittered: the pixels the readers stand on
+    p.proj = Math::float4(proj.m._11, proj.m._22, proj.m._31, proj.m._32);
+    p.projZ = Math::float4(proj.m._33, proj.m._43, proj.m._34, proj.m._44);
+
+    // The furthest reach along the view axis: every lamp with one (lit or not, occluded or not -- a superset).
+    float furthest = 0.0f;
+    if (const LightManager* lm = frame.lightManager)
+    {
+        const auto& points = lm->PointLights();
+        for (std::uint32_t i = 0u; i < lamps.points; ++i)
+        {
+            const PointLightDesc& d = points[i].GetRenderDesc();
+            if (d.radius > 0.0f) { furthest = std::max(furthest, ViewDepth(p.view, d.position) + d.radius); }
+        }
+        const auto& spots = lm->SpotLights();
+        for (std::uint32_t j = 0u; j < lamps.spots; ++j)
+        {
+            const SpotLightDesc& d = spots[j].GetRenderDesc();
+            if (d.range > 0.0f) { furthest = std::max(furthest, ViewDepth(p.view, d.position) + d.range); }
+        }
+    }
+    p.farDepth = furthest + LightGrid::kFarPad;
+    p.zParams = scene_internal::FogGridZParams(camera.GetZNear(), p.farDepth, LightGrid::kDepthDistributionScale,
+                                               shape.slices - 1u);
+    p.shape = shape;
+    p.points = lamps.points;
+    p.spots = lamps.spots;
+    p.selfTestArm = lightgrid::g_selfTestArm;
+    p.selfTestLamp = lightgrid::g_selfTestLamp;
+    p.frame = renderer->GetTotalFrameNumber();
+    grid.SetFrame(p);
+
+    decisions_.lightGrid = true;
+    decisions_.lightGridVerify = lightgrid::g_verify;
+    const auto& D = renderer->GetDeferredForFrame();
+    decisions_.lightGridDebug = (D.sceneUAV.ptr != 0 && D.depthSRV.ptr != 0) ? std::min(lightgrid::g_debugView, 2u) : 0u;
+    grid.NoteCounters(renderer->GetCurrentFrameIndex(), p.frame, decisions_.lightGridVerify);
+
+    // A dump asked for (the self-test): the lamps as this frame's build reads them, from the ring EnsureFrameResources
+    // filled (write-combined memory -- read once, for a dump only).
+    if (lightgrid::g_dumpRequest != 0u && lightgrid::g_dumpRequest != lightGridDumpSeen_)
+    {
+        lightGridDumpSeen_ = lightgrid::g_dumpRequest;
+        std::vector<Math::float4> points, spots;
+        if (const LightManager* lm = frame.lightManager)
+        {
+            const UINT frameIdx = renderer->GetCurrentFrameIndex();
+            if (const auto* gpu = lamps.points ? lm->GetPointLightBufferCPU(frameIdx) : nullptr)
+            {
+                points.reserve(lamps.points);
+                for (std::uint32_t i = 0u; i < lamps.points; ++i) { points.emplace_back(gpu[i].position, gpu[i].radius); }
+            }
+            if (const auto* gpu = lamps.spots ? lm->GetSpotLightBufferCPU(frameIdx) : nullptr)
+            {
+                spots.reserve(lamps.spots);
+                for (std::uint32_t j = 0u; j < lamps.spots; ++j) { spots.push_back(gpu[j].positionRange); }
+            }
+        }
+        decisions_.lightGridDump = grid.NoteDump(renderer->GetDevice(), lightgrid::g_dumpRequest, p.frame, std::move(points),
+                                                 std::move(spots), decisions_.lightGridVerify);
+    }
+}
+
+// ------------------------------------------------------------------------------------------------ readers (L2)
+// The direct draws' grid: this frame's when DecideLightGrid registered its build, else the one-cell grid, whose walk
+// covers every lamp the LightManager holds -- the counts the glass's old loops walked (GlassView's lightCounts). With it
+// the lamps' buffers for the water (L7): the counts GlassView's walk takes (WriteLightGridReader) are the manager's, so a
+// buffer short of them is no buffer -- null, and the water leaves its lamps out. Glass gathers its own (GatherGlassPassSrvs).
+void SceneRenderer::PublishLightGridInputs(Renderer* r)
+{
+    render::DirectPassInputs& in = r->DirectInputs();
+    in.lightGridHeaders = lightGrid_->ReaderHeadersSrv(decisions_.lightGrid);
+    in.lightGridList = lightGrid_->ReaderListSrv(decisions_.lightGrid);
+    in.pointLights = {};
+    in.spotLights = {};
+    if (const LightManager* lm = frame_ ? frame_->lightManager : nullptr)
+    {
+        const UINT frameIdx = r->GetCurrentFrameIndex();
+        const size_t points = lm->PointLights().size();
+        const size_t spots = lm->GetSpotLightCount();
+        if (lm->HasPointLightBuffer(std::max<size_t>(points, 1u)) && lm->HasSpotLightBuffer(std::max<size_t>(spots, 1u)))
+        {
+            in.pointLights = lm->GetPointLightSrv(frameIdx);
+            in.spotLights = lm->GetSpotLightSrv(frameIdx);
+        }
+    }
+}
+
+void SceneRenderer::WriteLightGridReader(std::uint8_t* dest) const
+{
+    static_assert(scene_internal::kGlassViewLightGridBytes == LightGrid::kReaderConstantsBytes,
+                  "GlassView's tail is LIGHT_GRID_FIELDS");
+    const LightManager* lm = frame_ ? frame_->lightManager : nullptr;
+    const std::uint32_t points = lm ? static_cast<std::uint32_t>(lm->PointLights().size()) : 0u;
+    const std::uint32_t spots = lm ? static_cast<std::uint32_t>(lm->GetSpotLightCount()) : 0u;
+    lightGrid_->WriteReaderConstants(dest, decisions_.lightGrid, points, spots);
+}
+
+void SceneRenderer::DeclareLightGridRead(RenderGraphPassContext& p) const
+{
+    if (!decisions_.lightGrid) { return; }
+    p.Use(lightGrid_->Headers(), LightGrid::kListRest);
+    p.Use(lightGrid_->List(), LightGrid::kListRest);
+}
+
+void SceneRenderer::DeclareLocalShadowAtlasRead(RenderGraphPassContext& p) const
+{
+    const auto& D = p.renderer->GetDeferredForFrame();
+    if (D.spotShadow) { p.Use(D.spotShadow, kSrvAll); }
+    if (D.pointShadow) { p.Use(D.pointShadow, kSrvAll); }
+}
+
+// ------------------------------------------------------------------------------------------------ the world grid (L8)
+// The ray hits' grid (rendering/lighting/WorldLightGrid.h): built on the CPU in EnsureFrameResources beside the lamps'
+// buffers, bound into the RT bindless table's scene slots once a frame here, read by the RT reflection trace and the
+// glass reflections (rt_reflect_common.hlsli), the GI probe trace (ddgi_trace_cs.hlsl) and the RT debug view through
+// the tail of their cbuffers (WORLD_LIGHT_GRID_FIELDS). No pass of its own: nothing waits between the queues for it.
+namespace
+{
+// Its scene slots (BindlessTable::kScenePerFrame): the headers and the list, shared by every consumer of the frame;
+// a verifying consumer's counters.
+constexpr UINT kWorldGridSlotHeaders = 56;
+constexpr UINT kWorldGridSlotList = 57;
+constexpr UINT kWorldGridSlotCounters[WorldLightGrid::kConsumerCount] = { 58, 59, 60 };
+static_assert(rt::BindlessTable::kScenePerFrame > 60, "the world grid's scene slots 56-60");
+
+WorldLightGrid::Host WorldGridHost(Renderer* renderer)
+{
+    WorldLightGrid::Host h;
+    h.device = renderer->GetDevice();
+    h.declarations = renderer->Declarations();
+    return h;
+}
+} // namespace
+
+void SceneRenderer::UpdateWorldLightGrid(Renderer* renderer)
+{
+    const bool wanted = lightgrid::g_worldEnabled;
+    if (!wanted)
+    {
+        worldLightGrid_->Update(WorldGridHost(renderer), false, 0u, worldGridPoints_, worldGridSpots_, {});
+        return;
+    }
+    CPU_SCOPE(ProfilerScopes::kLightGridWorld); // the key, a rebuild when it moved, the slot's region when it lags
+    if (!frame_->lightManager)
+    {
+        worldGridPoints_.clear();
+        worldGridSpots_.clear();
+    }
+    const WorldLightGrid::Params params = WorldLightGrid::ParamsFor(lightgrid::g_worldMinCell, lightgrid::g_worldRes,
+                                                                    lightgrid::g_worldMaxEntries, lightgrid::g_worldDropLamp);
+    worldLightGrid_->Update(WorldGridHost(renderer), true, renderer->GetCurrentFrameIndex(), worldGridPoints_,
+                            worldGridSpots_, params);
+}
+
+void SceneRenderer::DecideWorldLightGrid(Renderer* renderer)
+{
+    WorldLightGrid& wg = *worldLightGrid_;
+    // The finished frames' verify counters, before this frame takes a slot.
+    wg.Poll([renderer](std::uint64_t f) { return renderer->IsFrameNumberComplete(f); });
+    // The table exists only while something traces (DecideRayTracing ran before, kFeatures' order).
+    if (!wg.Ready() || !decisions_.rtBuildAS || !rtAs_.Bindless().Ready()) { return; }
+    const UINT frameIndex = renderer->GetCurrentFrameIndex();
+    rt::BindlessTable& bindless = rtAs_.Bindless();
+    bindless.WriteSceneDescriptor(frameIndex, kWorldGridSlotHeaders, wg.HeadersSrv(frameIndex));
+    bindless.WriteSceneDescriptor(frameIndex, kWorldGridSlotList, wg.ListSrv(frameIndex));
+    decisions_.worldGrid = true;
+    decisions_.worldGridDebug = decisions_.rtDebugView ? std::min(lightgrid::g_worldDebug, 2u) : 0u;
+    if (!lightgrid::g_verify || !wg.EnsureCounters(WorldGridHost(renderer))) { return; }
+    // The consumers this frame runs (their passes register from the same decisions): each adds into its own counters,
+    // Main_LightGridCounters copies them after the last of them.
+    std::uint32_t verified = 0u;
+    if (decisions_.rtReflect) { verified |= 1u << WorldLightGrid::kConsumerRt; }
+    if (decisions_.rtReflect && decisions_.glassRefl) { verified |= 1u << WorldLightGrid::kConsumerGlass; }
+    if (decisions_.gi) { verified |= 1u << WorldLightGrid::kConsumerGi; }
+    for (std::uint32_t c = 0u; c < WorldLightGrid::kConsumerCount; ++c)
+    {
+        if ((verified & (1u << c)) != 0u)
+        {
+            bindless.WriteSceneDescriptor(frameIndex, kWorldGridSlotCounters[c],
+                                          wg.CountersUav(static_cast<WorldLightGrid::Consumer>(c)));
+        }
+    }
+    decisions_.worldGridVerified = verified;
+    if (verified != 0u) { wg.NoteCounters(frameIndex, renderer->GetTotalFrameNumber(), verified); }
+}
+
+bool SceneRenderer::WriteWorldLightGrid(std::uint8_t* dest, std::uint32_t consumer, std::uint32_t frameIndex,
+                                        std::uint32_t points, std::uint32_t spots, std::uint32_t debugMode) const
+{
+    WorldLightGrid::Binding b;
+    b.grid = decisions_.worldGrid;
+    if (b.grid)
+    {
+        const rt::BindlessTable& t = rtAs_.Bindless();
+        b.headersIndex = t.SceneIndex(frameIndex, kWorldGridSlotHeaders);
+        b.listIndex = t.SceneIndex(frameIndex, kWorldGridSlotList);
+        if (consumer < WorldLightGrid::kConsumerCount && (decisions_.worldGridVerified & (1u << consumer)) != 0u)
+        {
+            b.countersIndex = t.SceneIndex(frameIndex, kWorldGridSlotCounters[consumer]);
+        }
+    }
+    b.debugMode = debugMode;
+    worldLightGrid_->WriteConstants(dest, b, points, spots);
+    // WriteConstants' own choice: the grid, not every lamp (wlgGrid.z 0).
+    return b.grid && worldLightGrid_->ServesCounts(points, spots);
+}
+
+void SceneRenderer::DeclareWorldLightGridCounters(RenderGraphPassContext& p, std::uint32_t consumer) const
+{
+    if (consumer >= WorldLightGrid::kConsumerCount || (decisions_.worldGridVerified & (1u << consumer)) == 0u) { return; }
+    p.Use(worldLightGrid_->Counters(static_cast<WorldLightGrid::Consumer>(consumer)), WorldLightGrid::kCountersRest);
+}
+
+// ------------------------------------------------------------------------------------------------ steps
+// lighting.grid: the cells' lists, one thread a cell, from the lamps' buffers.
+void SceneRenderer::BuildLightGrid(Renderer* renderer, GraphBuild& gb)
+{
+    if (!decisions_.lightGrid) { return; }
+    gb.pLightGrid = gb.rg.AddPass2(RenderPass::Main_LightGrid, { gb.pClear },
+        [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            const LightGrid& grid = *lightGrid_;
+            const LampBuffers lamps = LampBuffersFor(renderer, frame_->lightManager);
+            const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+            ctx.Use(grid.Headers(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            ctx.Use(grid.List(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+            ctx.Use(grid.Counters(), LightGrid::kCountersRest);
+            ctx.NextPoint();
+            const std::uint32_t pointRest = ctx.usePoint ? *ctx.usePoint : 0u;
+            ctx.Use(grid.Headers(), LightGrid::kListRest);
+            ctx.Use(grid.List(), LightGrid::kListRest);
+            const D3D12_CPU_DESCRIPTOR_HANDLE pointSrv = lamps.pointSrv;
+            const D3D12_CPU_DESCRIPTOR_HANDLE spotSrv = lamps.spotSrv;
+            return [this, renderer, point, pointRest, pointSrv, spotSrv](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassLightGrid);
+                auto t = c.BeginCL();
+                SetCommandListName(t.cl, c.pass);
+                {
+                    GPU_SCOPE(t.cl, ProfilerScopes::kPassLightGrid);
+                    renderer->EmitPoint(t.cl, point);
+                    renderer->BindDescriptorHeaps(t.cl);
+                    const LightGrid& g = *lightGrid_;
+                    const LightGrid::Shape& s = g.Frame().shape;
+                    RecordComputeDispatch(renderer, t.cl, g.BuildMaterial(), LightGrid::kConstantsBytes,
+                                          [&g](std::uint8_t* dest) { g.WriteConstants(dest, 0u, 1.0f); },
+                                          { pointSrv, spotSrv }, { g.HeadersUav(), g.ListUav(), g.CountersUav() }, {},
+                                          s.CellsX() * s.CellsY(), s.slices);
+                    renderer->EmitPoint(t.cl, pointRest);
+                }
+                c.EndCL(t);
+            };
+        });
+}
+
+// lighting.counters: the verify pass (lights.gridVerify), then the counters' copy -- after every pass that adds into
+// them this frame: the screen grid's build and verify pass; the world grid's consumers (L8) -- the glass reflections,
+// the GI trace, and the RT trace through Main_RTResolve, which already waits for it (the trace runs on the async queue;
+// no new wait between the queues).
+void SceneRenderer::BuildLightGridCounters(Renderer* renderer, GraphBuild& gb)
+{
+    const bool screen = decisions_.lightGrid && gb.pLightGrid != GraphBuild::kNone;
+    const bool world = decisions_.worldGridVerified != 0u;
+    if (!screen && !world) { return; }
+    auto& rg = gb.rg;
+    const auto& D = gb.D;
+    size_t pLast = screen ? gb.pLightGrid : GraphBuild::kNone;
+    if (screen && decisions_.lightGridVerify && D.depthSRV.ptr != 0)
+    {
+        RenderGraph<kMainRenderGraphPassCount>::DependencyList deps;
+        RenderGraph<kMainRenderGraphPassCount>::PushDependency(deps, gb.pLightGrid);
+        if (gb.pGlassReflect != GraphBuild::kNone) { RenderGraph<kMainRenderGraphPassCount>::PushDependency(deps, gb.pGlassReflect); }
+        pLast = rg.AddPass2(RenderPass::Main_LightGridVerify, deps, /*mtDeps=*/{}, {},
+            [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+                const LightGrid& grid = *lightGrid_;
+                const auto& DS = renderer->GetDeferredForFrame();
+                const LampBuffers lamps = LampBuffersFor(renderer, frame_->lightManager);
+                const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+                ctx.Use(DS.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                ctx.Use(grid.Headers(), LightGrid::kListRest);
+                ctx.Use(grid.List(), LightGrid::kListRest);
+                ctx.Use(grid.Counters(), LightGrid::kCountersRest);
+                const D3D12_CPU_DESCRIPTOR_HANDLE depthSrv = DS.depthSRV;
+                const D3D12_CPU_DESCRIPTOR_HANDLE pointSrv = lamps.pointSrv;
+                const D3D12_CPU_DESCRIPTOR_HANDLE spotSrv = lamps.spotSrv;
+                return [this, renderer, point, depthSrv, pointSrv, spotSrv](RenderGraphPassContext c) {
+                    CPU_SCOPE(ProfilerScopes::kPassLightGridVerify);
+                    auto t = c.BeginCL();
+                    SetCommandListName(t.cl, c.pass);
+                    {
+                        GPU_SCOPE(t.cl, ProfilerScopes::kPassLightGridVerify);
+                        renderer->EmitPoint(t.cl, point);
+                        renderer->BindDescriptorHeaps(t.cl);
+                        const LightGrid& g = *lightGrid_;
+                        const LightGrid::Shape& s = g.Frame().shape;
+                        RecordComputeDispatch(renderer, t.cl, g.VerifyMaterial(), LightGrid::kConstantsBytes,
+                                              [&g](std::uint8_t* dest) { g.WriteConstants(dest, 0u, 1.0f); },
+                                              { depthSrv, pointSrv, spotSrv, g.HeadersSrv(), g.ListSrv() },
+                                              { g.CountersUav() }, {}, s.width, s.height);
+                    }
+                    c.EndCL(t);
+                };
+            });
+    }
+
+    RenderGraph<kMainRenderGraphPassCount>::DependencyList deps;
+    const auto after = [&deps](size_t p) {
+        if (p != GraphBuild::kNone) { RenderGraph<kMainRenderGraphPassCount>::PushDependency(deps, p); }
+    };
+    after(pLast);
+    after(gb.pGlassReflect);
+    if (world)
+    {
+        after(gb.pGiTrace);
+        after(gb.pRtResolve);
+    }
+    const bool dump = screen && decisions_.lightGridDump;
+    rg.AddPass2(RenderPass::Main_LightGridCounters, deps, /*mtDeps=*/{}, {},
+        [this, renderer, dump, screen, world](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            const LightGrid& grid = *lightGrid_;
+            const WorldLightGrid& wg = *worldLightGrid_;
+            const auto useWorld = [&](D3D12_RESOURCE_STATES state) {
+                if (!world) { return; }
+                for (std::uint32_t k = 0u; k < WorldLightGrid::kConsumerCount; ++k)
+                {
+                    ctx.Use(wg.Counters(static_cast<WorldLightGrid::Consumer>(k)), state);
+                }
+            };
+            const std::uint32_t pointCopy = ctx.usePoint ? *ctx.usePoint : 0u;
+            if (screen) { ctx.Use(grid.Counters(), D3D12_RESOURCE_STATE_COPY_SOURCE); }
+            useWorld(D3D12_RESOURCE_STATE_COPY_SOURCE);
+            if (dump)
+            {
+                ctx.Use(grid.Headers(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+                ctx.Use(grid.List(), D3D12_RESOURCE_STATE_COPY_SOURCE);
+            }
+            ctx.NextPoint();
+            const std::uint32_t pointZero = ctx.usePoint ? *ctx.usePoint : 0u;
+            if (screen) { ctx.Use(grid.Counters(), D3D12_RESOURCE_STATE_COPY_DEST); }
+            useWorld(D3D12_RESOURCE_STATE_COPY_DEST);
+            if (dump)
+            {
+                ctx.Use(grid.Headers(), LightGrid::kListRest);
+                ctx.Use(grid.List(), LightGrid::kListRest);
+            }
+            ctx.NextPoint();
+            const std::uint32_t pointRest = ctx.usePoint ? *ctx.usePoint : 0u;
+            if (screen) { ctx.Use(grid.Counters(), LightGrid::kCountersRest); }
+            useWorld(WorldLightGrid::kCountersRest);
+            const std::uint32_t slot = renderer->GetCurrentFrameIndex();
+            return [this, renderer, dump, screen, world, slot, pointCopy, pointZero, pointRest](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassLightGridCounters);
+                auto t = c.BeginCL();
+                SetCommandListName(t.cl, c.pass);
+                {
+                    GPU_SCOPE(t.cl, ProfilerScopes::kPassLightGridCounters);
+                    renderer->EmitPoint(t.cl, pointCopy); // the counters (and the dump's cells and list) -> COPY_SOURCE
+                    if (screen) { lightGrid_->RecordCountersCopy(t.cl, slot, dump); }
+                    if (world) { worldLightGrid_->RecordCountersCopy(t.cl, slot); }
+                    renderer->EmitPoint(t.cl, pointZero); // the counters -> COPY_DEST (the cells and the list at rest)
+                    if (screen) { lightGrid_->RecordCountersZero(t.cl); }
+                    if (world) { worldLightGrid_->RecordCountersZero(t.cl); }
+                    renderer->EmitPoint(t.cl, pointRest); // the counters back at rest for the next frame's adds
+                }
+                c.EndCL(t);
+            };
+        });
+}
+
+// lighting.gridDebug: the heat map over the lit frame (UE r.Forward.LightGridDebug), before the metering and DLSS.
+void SceneRenderer::BuildLightGridDebug(Renderer* renderer, GraphBuild& gb)
+{
+    if (!decisions_.lightGrid || decisions_.lightGridDebug == 0u || gb.pLightGrid == GraphBuild::kNone) { return; }
+    const auto& D = gb.D;
+    const std::uint32_t mode = decisions_.lightGridDebug;
+    // Display-referred, written before the tone curve: scaled by what the tonemap still applies (the selection
+    // outline's rule, Pass_SelectionOutline) -- 1 when pre-exposed, 1 / the exposure multiplier when not.
+    float colourScale = 1.0f;
+    if (!render::g_preExposureEnabled && frame_->cameraExposure.enabled)
+    {
+        const ExposureMetering& metering = renderer->Exposure();
+        if (metering.IsReady())
+        {
+            const float ev = metering.LatestReadback().adaptedEv100;
+            const float m = std::isfinite(ev) ? render::ExposureMultiplierFromEv100(ev) : 0.0f;
+            if (std::isfinite(m) && m > 0.0f) { colourScale = 1.0f / std::max(m, 1.0e-8f); }
+        }
+    }
+    gb.pSelectionOutline = gb.rg.AddPass2(RenderPass::Main_LightGridDebug, { gb.pSelectionOutline, gb.pLightGrid },
+        /*mtDeps=*/{},
+        { { D.depth.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
+          { D.scene.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS } },
+        [this, renderer, mode, colourScale](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
+            const LightGrid& grid = *lightGrid_;
+            const auto& DS = renderer->GetDeferredForFrame();
+            ctx.UseDeclared();
+            ctx.Use(grid.Headers(), LightGrid::kListRest);
+            const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
+            const D3D12_CPU_DESCRIPTOR_HANDLE depthSrv = DS.depthSRV;
+            const D3D12_CPU_DESCRIPTOR_HANDLE sceneUav = DS.sceneUAV;
+            ID3D12Resource* scene = DS.scene.Get();
+            return [this, renderer, point, mode, colourScale, depthSrv, sceneUav, scene](RenderGraphPassContext c) {
+                CPU_SCOPE(ProfilerScopes::kPassLightGridDebug);
+                auto t = c.BeginCL();
+                SetCommandListName(t.cl, c.pass);
+                {
+                    GPU_SCOPE(t.cl, ProfilerScopes::kPassLightGridDebug);
+                    renderer->EmitPoint(t.cl, point);
+                    renderer->BindDescriptorHeaps(t.cl);
+                    const LightGrid& g = *lightGrid_;
+                    const LightGrid::Shape& s = g.Frame().shape;
+                    // `scene`: the UAV barrier after it (the selection outline's).
+                    RecordComputeDispatch(renderer, t.cl, g.HeatMaterial(), LightGrid::kConstantsBytes,
+                                          [&g, mode, colourScale](std::uint8_t* dest) { g.WriteConstants(dest, mode, colourScale); },
+                                          { depthSrv, g.HeadersSrv() }, { sceneUav }, {}, s.width, s.height, scene);
+                }
+                c.EndCL(t);
+            };
+        });
 }

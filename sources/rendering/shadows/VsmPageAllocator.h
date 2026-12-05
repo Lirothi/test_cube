@@ -49,6 +49,7 @@ public:
         std::uint32_t countersRestore = 0;
         const vsm::ClipmapSquares* squares = nullptr; // the propagate's levels (null / 0: skipped)
         std::uint32_t views = 0;           // VirtualShadowMap::ViewCount
+        vsm::ActiveViews active{};         // the views in use this frame (BuildVsmViews): the page bounds walk only them
         std::uint32_t pageTableEntries = 0;
         std::uint32_t coarseRequestBase = 0;
         std::uint32_t summaryRequestBase = 0;

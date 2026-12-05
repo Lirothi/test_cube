@@ -201,6 +201,14 @@ inline float LocalShadowPushTexels(float shadowSlopeBias)
 inline bool g_localShadowCompact = true;
 inline bool g_localShadowCompact_game = true;
 inline const bool g_localShadowCompact_knob = ::knob::Register(g_localShadowCompact_game, g_localShadowCompact, "render::g_localShadowCompact");
+// The light grid plan's «Попутная правка»: VSM's walks go over the shadow views in use (render::ActiveShadowSlots) --
+// the cull's rows and the scatter's local targets [the prefix .. the last shadowed spot] and [the extra point faces in
+// use], the page bounds and the debug sample the same -- where a fifth shadowed point sent them across every extra spot
+// view the capacity holds (+0.45 ms at its ceiling). false = the walk before it (the A/B): the cull and the scatter up to
+// the last view in use, the bounds and the sample over every view: `--set shadow.slotGap:0|1`.
+inline bool g_shadowSlotGap = true;
+inline bool g_shadowSlotGap_game = true;
+inline const bool g_shadowSlotGap_knob = ::knob::Register(g_shadowSlotGap_game, g_shadowSlotGap, "render::g_shadowSlotGap");
 // Local-light plan S7: UE's whole-scene shadow cache for the atlas lights (render::LocalShadowCache) -- the static
 // casters' depth kept per light in a pool and copied in every frame, only the movable ones drawn on top. Needs S6a's
 // compaction (the static rows are drawn the same way). `--set shadow.localCache:0|1`; the pool grows to what the lights

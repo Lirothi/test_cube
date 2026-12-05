@@ -80,7 +80,18 @@ private:
         // resource erases its whole map entry.
         std::array<D3D12_SHADER_RESOURCE_VIEW_DESC, render::kFrameCount> writtenSrv{};
         std::array<bool, render::kFrameCount> srvWritten{};
+        // The entry OWNS a reference (2026-12-05): the map is keyed by the address, and an entry outliving its
+        // object let the next object created at that address -- a deferred target recreated with the same view --
+        // inherit descriptors still pointing at the freed one's memory (the skip above saw nothing changed); the
+        // texture inspector's preview then hung the GPU in the overlay's draw. Held, the address cannot be reused
+        // while the entry lives; an entry not shown for kForgetAfterHandOvers hand-overs goes (GcPreviewDescriptors).
+        Microsoft::WRL::ComPtr<ID3D12Resource> resource;
+        std::uint64_t lastShown = 0; // handOvers_ when last asked for
     };
+    // More than the frames in flight: by then no frame still draws with an entry's descriptors.
+    static constexpr std::uint64_t kForgetAfterHandOvers = render::kFrameCount + 2u;
+    std::uint64_t handOvers_ = 0;
+    void GcPreviewDescriptors(); // at the hand-over: the entries not shown lately, and their references, go
 
     void ApplyPendingRightClickFocusClear();
     void ReleasePreviewDescriptors();

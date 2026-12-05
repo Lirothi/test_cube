@@ -6,12 +6,13 @@
     "DescriptorTable(SRV(t0, numDescriptors=1, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), " \
     "DescriptorTable(UAV(u0, numDescriptors=3, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE))"
 
+// The cull's own constants (ShadowCull.cpp writes ShadowCullCB for every clear): the first three fields, and the main
+// rows' gap -- row v seeds slot v + (v >= gRowGapAt ? gRowGap : 0), both 0 for the other row sets (row = slot).
+#include "shared/shader_types.h"
+#include "shared/shadow_cull.h"
 cbuffer CullParams : register(b0)
 {
-    uint gNumCasters;
-    uint gNumViews;
-    uint gNumGroups;
-    uint gPad;
+    SHADOW_CULL_FIELDS((TC_SHADOW_VIEW_CEILING + 127) / 128)
 };
 
 // x = base offset (this group's slice within a view's visible-list region), y = index count,
@@ -39,8 +40,9 @@ void CSMain(uint3 dtid : SV_DispatchThreadID)
     // and at the local shadows' capacity ceiling (4117 views) that is 520801 thread groups -- past D3D12's 65535, a
     // Dispatch the runtime refuses (debug layer id=1296), so the cull's args went uncleared.
     uint g = dtid.x;
-    uint v = dtid.y;
-    if (g >= gNumGroups || v >= gNumViews) { return; }
+    const uint row = dtid.y;
+    if (g >= gNumGroups || row >= gNumViews) { return; }
+    const uint v = row + (row >= gRowGapAt ? gRowGap : 0u); // the row's slot (the light grid plan's «Попутная правка»)
     uint idx = v * gNumGroups + g;
     // S3.6: the bound buffer is now perGroupVg_ -- per VIRTUAL group (group * kMaxShadowLods +
     // receiver LOD), which is VIEW-INDEPENDENT, so indexing by the group alone is correct here.
@@ -58,5 +60,5 @@ void CSMain(uint3 dtid : SV_DispatchThreadID)
     Args.Store(base + 16u, v * gNumCasters + pg.x);      // StartInstanceLocation -> visible-list slice
 
     if (g == 0u) { Counts[v] = gNumGroups; }
-    if (g == 0u && v < kDeferredCounters) { DeferredCount[v] = 0u; }
+    if (g == 0u && row < kDeferredCounters) { DeferredCount[row] = 0u; }
 }

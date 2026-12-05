@@ -255,8 +255,10 @@ uint ScatterSetup(uint3 dtid, uint gi)
 
     const bool isLocal = (target >= gNumLevels);
     // A clipmap LEVEL is its own view; local target i is the i-th local view (plan S10b: locals sit on both sides of
-    // the clipmap in the VSM view list).
-    const uint view = isLocal ? VsmLocalView(target - gNumLevels) : (VSM_CLIPMAP_FIRST + target);
+    // the clipmap in the VSM view list), and from gLocalGapAt on the gLocalGap views no light uses are stepped over.
+    const uint local = target - gNumLevels;
+    const uint view = isLocal ? VsmLocalView(local + (local >= gLocalGapAt ? gLocalGap : 0u))
+                              : (VSM_CLIPMAP_FIRST + target);
     // A clipmap view is one page grid (the level IS the LOD). A local view is a mip pyramid, and a
     // receiver pixel marks whichever level matches its density, so every level can be resident.
     const uint mipCount = isLocal ? kScatterMips : 1u;

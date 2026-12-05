@@ -11,6 +11,7 @@
 // either way (forward_sun_shadow.hlsli reads it so).
 #include "shared/shader_types.h"
 #include "shared/glass_slots.h" // GLASS_B_VIEW
+#include "shared/light_grid.h" // LIGHT_GRID_FIELDS: GlassView's tail (docs/light_grid_plan.md, L2)
 #include "shared/glass_view.h" // the fields, once for HLSL and C++ (architecture plan R5.3)
 
 #ifndef GLASS_VIEW_CB_STRUCT

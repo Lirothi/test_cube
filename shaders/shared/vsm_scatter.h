@@ -17,7 +17,11 @@
     /* 1 = bucket FLOOR casters by their receiver LOD; 0 = old per-view (A/B); C++: A/B lever; mirrors */             \
     /* gPerInstanceLod */                                                                                             \
     uint gPerInstanceLod;                                                                                             \
-    uint2 _pad0;                                                                                                      \
+    /* The light grid plan's «Попутная правка»: local target i scatters view LocalView(i), and from gLocalGapAt on */ \
+    /* LocalView(i) + gLocalGap -- the views no light uses between the spots and the 5th point's faces. 0, 0 = */     \
+    /* every local view in order (vsm::ActiveViews::LocalGapAt / Gap). */                                             \
+    uint gLocalGapAt;                                                                                                 \
+    uint gLocalGap;                                                                                                   \
     /* S5b.2: x = the HZB test is on, y = last frame's pyramid + PrevPageTable are valid (a render */                 \
     /* with a build happened last frame, same level), z = DeferredPairs capacity, w unused. */                        \
     uint4 gHzbParams;                                                                                                 \

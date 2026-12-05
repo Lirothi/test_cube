@@ -1205,14 +1205,16 @@ private:
     // and is not compared; after it a tag may still settle in one step (tex.stream +2.00 MB on new1
     // from its third visit to its twelfth, -0.75 MB on demo1) -- a step, which a "differs from the
     // second visit" rule called a drift. Tags sized by the render or display resolution are left
-    // out: the churn's resize, DLSS and scale ops move them by hundreds of MB between visits.
+    // out: the churn's resize, DLSS and scale ops move them by hundreds of MB between visits. The
+    // light grid's cells are 64 render pixels: its tag followed the render size, 0.15-3.82 MB, and
+    // read as "lights +3.81 MB on new1" while it shared the LightManager's tag (2026-12-04).
     static bool ResolutionSized_(std::uint32_t t)
     {
         const MemTag tag = static_cast<MemTag>(t);
         const MemTag parent = MemTagParent(tag);
         return tag == MemTag::Frame || parent == MemTag::Frame || tag == MemTag::Reflect || tag == MemTag::Ao ||
                tag == MemTag::Bloom || tag == MemTag::Fog || tag == MemTag::Shafts || tag == MemTag::Cloud ||
-               tag == MemTag::Exposure || tag == MemTag::Dlss || tag == MemTag::Vis;
+               tag == MemTag::Exposure || tag == MemTag::Dlss || tag == MemTag::Vis || tag == MemTag::LightsGrid;
     }
 
     void TrackVisit_(int iter, bool levelOp)

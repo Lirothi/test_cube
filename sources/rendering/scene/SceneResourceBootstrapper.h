@@ -1172,9 +1172,14 @@ public:
     // RW: rt_wind_deform_cs PSO (null on non-RT HW / before Finalize).
     std::shared_ptr<Material> GetRtWindDeformMaterial() const { return matRtWindDeform_; }
     std::shared_ptr<Material> GetRtDebugMaterial() const { return matRtDebug_; } // S6, null on non-RT HW
-    std::shared_ptr<Material> GetRtReflectMaterial() const { return matRtReflect_; } // S7, null on non-RT HW
-    // Gather-then-shade split of the opaque RT reflection (async prep); null on non-RT HW.
-    std::shared_ptr<Material> GetRtTraceMaterial() const { return matRtTrace_; }
+    // S7, null on non-RT HW. `worldGrid`: the permutation that walks the world light grid (L8, RT_REFLECT_WORLD_GRID=1);
+    // the other walks every lamp alone -- the grid's branch, compiled in but not taken, cost the RT trace 0.02 ms.
+    std::shared_ptr<Material> GetRtReflectMaterial(bool worldGrid = false) const
+    {
+        return worldGrid ? matRtReflectGrid_ : matRtReflect_;
+    }
+    // Gather-then-shade split of the opaque RT reflection (async prep); null on non-RT HW. `worldGrid` as above.
+    std::shared_ptr<Material> GetRtTraceMaterial(bool worldGrid = false) const { return worldGrid ? matRtTraceGrid_ : matRtTrace_; }
     std::shared_ptr<Material> GetSkyVisMaterial() const { return matSkyVis_; } // plan S
     std::shared_ptr<Material> GetSkyVisAccumulateMaterial() const { return matSkyVisAccumulate_; }
     std::shared_ptr<Material> GetSkyVisFilterHistoryMaterial() const { return matSkyVisFilterHistory_; }
@@ -1276,6 +1281,8 @@ private:
     std::shared_ptr<Material> matRtDebug_;   // S6 RT debug viz (RayQuery cs_6_5); only on RT HW
     std::shared_ptr<Material> matRtReflect_;
     std::shared_ptr<Material> matRtTrace_;   // gather phase of the opaque RT reflection split
+    std::shared_ptr<Material> matRtReflectGrid_; // the two above walking the world light grid (L8)
+    std::shared_ptr<Material> matRtTraceGrid_;
     std::shared_ptr<Material> matReflectionPyramid_; // reflection_pyramid_cs.hlsl
     std::shared_ptr<Material> matReflectionGlossy_;  // reflection_glossy_cs.hlsl
     std::shared_ptr<Material> matSkyVis_;    // plan S: rt_sky_visibility_cs.hlsl

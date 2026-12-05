@@ -436,10 +436,14 @@ void SceneRenderer::PublishShadowInputs(Renderer* renderer)
 void SceneRenderer::Pass_Transparent(Renderer* renderer, RenderGraphPassContext ctx,
     const Camera& camera, const SceneView& mainView, const TransparentPoints& pts)
 {
-    // Shared per-view/per-frame CB (b1) for every transparent object in this pass.
-    const D3D12_GPU_VIRTUAL_ADDRESS viewCB = BuildGlassViewCB(renderer, camera, *frame_, decisions_.fogVolumeParams, decisions_.fogVolumeZParams, decisions_.glassRefl, SkyVisShaderParams());
+    // Shared per-view/per-frame CB (b1) for every transparent object in this pass. Its light grid fields are the glass
+    // pass's (L2), and the water walks its lamps by them (L7).
+    std::uint8_t lightGridFields[kGlassViewLightGridBytes];
+    WriteLightGridReader(lightGridFields);
+    const D3D12_GPU_VIRTUAL_ADDRESS viewCB = BuildGlassViewCB(renderer, camera, *frame_, decisions_.fogVolumeParams, decisions_.fogVolumeZParams, decisions_.glassRefl, SkyVisShaderParams(), lightGridFields);
 
     PublishShadowInputs(renderer); // R4.4: the VSM, SDSM and local-pool transports for the glass and water draws
+    PublishLightGridInputs(renderer); // L7: the grid and the lamps' buffers the water walks (its t31-t34)
 
     RenderGraph<kTransparentRenderGraphPassCount> rgTr(ctx.batchIndex);
 
@@ -513,9 +517,12 @@ void SceneRenderer::Pass_Translucent(Renderer* renderer, RenderGraphPassContext 
     const Camera& camera, const SceneView& mainView, std::uint32_t rebindPoint,
     std::uint32_t copyWaterPoint, bool copyWater)
 {
-    const D3D12_GPU_VIRTUAL_ADDRESS viewCB = BuildGlassViewCB(renderer, camera, *frame_, decisions_.fogVolumeParams, decisions_.fogVolumeZParams, decisions_.glassRefl, SkyVisShaderParams());
+    std::uint8_t lightGridFields[kGlassViewLightGridBytes];
+    WriteLightGridReader(lightGridFields);
+    const D3D12_GPU_VIRTUAL_ADDRESS viewCB = BuildGlassViewCB(renderer, camera, *frame_, decisions_.fogVolumeParams, decisions_.fogVolumeZParams, decisions_.glassRefl, SkyVisShaderParams(), lightGridFields);
 
     PublishShadowInputs(renderer); // R4.4: the same transports -- see Pass_Transparent
+    PublishLightGridInputs(renderer); // L2: the grid glass walks its lamps by (t15 / t16)
     // glass.hlsl's per-pass table, gathered ONCE for every glass draw of the pass (the panes and the
     // glass material slots alike) -- after the transports above, which it reads.
     {
@@ -1182,6 +1189,8 @@ void SceneRenderer::BuildForward(Renderer* renderer, GraphBuild& gb)
     if (decisions_.glassRefl) { transpDeps.push_back(gb.pGlassReflect); }
     transpDeps.push_back(gb.pObjectCompute);
     transpDeps.push_back(gb.pWaterMask);
+    // L7: the water walks its lamps by the light grid this frame built (DeclareLightGridRead below).
+    if (gb.pLightGrid != GraphBuild::kNone) { transpDeps.push_back(gb.pLightGrid); }
     auto pTransp = rg.AddPass2(RenderPass::Main_Transparent, transpDeps, /*mtDeps=*/{}, /*declares=*/{},
         [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
         RenderGraphPassContext& p = ctx;
@@ -1209,10 +1218,13 @@ void SceneRenderer::BuildForward(Renderer* renderer, GraphBuild& gb)
         if (frame_->skybox) frame_->skybox->DeclareEnvironment(p, kSrvAll);
         // Plan S7, the direct read: glass binds the shadow cache pool (t14), at its rest.
         if (ID3D12Resource* pool = LocalShadowPoolResource()) { p.Use(pool, render::LocalShadowCache::kRestState); }
+        DeclareLocalShadowAtlasRead(p); // L7: the lamps' shadows on the water (t35 / t36)
         p.Use(DT.sceneOpaque.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         p.Use(DT.depthCopy.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         // The water masks' crossings (Main_WaterMask left them there; the surface reads them at t30).
         if (frame_->ocean) { frame_->ocean->DeclareWaterMaskRead(p); }
+        // L7: the light grid the water walks its lamps by (t33 / t34), when this frame built it.
+        DeclareLightGridRead(p);
         // Volumetric fog (plan A5): the ocean, glass and particles bind the integrated volume EVERY
         // frame (their tables must stay populated; the shaders gate on fogVolumeParams.x), so it is
         // declared PS-readable every frame too -- a descriptor over a NON_PIXEL resource is what GBV
@@ -1419,7 +1431,14 @@ void SceneRenderer::BuildForward(Renderer* renderer, GraphBuild& gb)
             };
         });
 
-    gb.pTranslucent = rg.AddPass2(RenderPass::Main_Translucent, { pFog },
+    // L2: glass walks the light grid's cells, so the pass opens after the grid's build (a frame without it: the one cell).
+    RenderGraph<kMainRenderGraphPassCount>::DependencyList translucentDeps;
+    RenderGraph<kMainRenderGraphPassCount>::PushDependency(translucentDeps, pFog);
+    if (gb.pLightGrid != GraphBuild::kNone)
+    {
+        RenderGraph<kMainRenderGraphPassCount>::PushDependency(translucentDeps, gb.pLightGrid);
+    }
+    gb.pTranslucent = rg.AddPass2(RenderPass::Main_Translucent, translucentDeps, /*mtDeps=*/{}, /*declares=*/{},
         [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
         RenderGraphPassContext& p = ctx;
         const auto& DT = p.renderer->GetDeferredForFrame();
@@ -1443,6 +1462,7 @@ void SceneRenderer::BuildForward(Renderer* renderer, GraphBuild& gb)
         if (frame_->skybox) { frame_->skybox->DeclareEnvironment(p, kSrvAll); }
         // Plan S7, the direct read: glass binds the shadow cache pool (t14), at its rest.
         if (ID3D12Resource* pool = LocalShadowPoolResource()) { p.Use(pool, render::LocalShadowCache::kRestState); }
+        DeclareLocalShadowAtlasRead(p); // glass's local shadows (Legacy, SDSM)
         p.Use(DT.sceneOpaque.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         p.Use(DT.depthCopy.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         if (DT.fogIntegrated.Get())
@@ -1450,8 +1470,9 @@ void SceneRenderer::BuildForward(Renderer* renderer, GraphBuild& gb)
             p.Use(DT.fogIntegrated.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
         }
         p.Use(DT.glassReflection.Get(), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-        // Plan S on glass slots (t19): bound every frame, read when glassSkyVis.x says it was traced.
+        // Plan S on glass slots (t21): bound every frame, read when glassSkyVis.x says it was traced.
         if (DT.skyVis.Get()) { p.Use(DT.skyVis.Get(), kSrvAll); }
+        DeclareLightGridRead(p); // L2: glass's t15 / t16, when this frame built the grid
         p.Use(DT.scene.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);
         p.Use(DT.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE);
         p.Use(DT.gbVelocity.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET);

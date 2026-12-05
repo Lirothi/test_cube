@@ -179,7 +179,8 @@ void AppController::Tick(InputManager& input, Renderer& renderer, Scene& scene, 
             default:                        settings_.reflectionSource = ReflectionSource::None; break;
             }
         }
-        if (input.WasActionPressed(actions::kToggleRTDebugView))
+        // ImGui's F6 too, as F4 above: MCP's `ui key F6` reaches ImGui only, never the input manager.
+        if (input.WasActionPressed(actions::kToggleRTDebugView) || ImGui::IsKeyPressed(ImGuiKey_F6, false))
         {
             settings_.rtDebugView = !settings_.rtDebugView; // F6: S6 RT hit/visibility debug viz -> Reflection target
         }

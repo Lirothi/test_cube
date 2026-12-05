@@ -137,6 +137,9 @@ shaders/hzb_build_cs.hlsl|CSMain|cs|
 shaders/lens_flare.hlsl|MSMain|ms|
 shaders/lens_flare.hlsl|PSMain|ps|
 shaders/lens_flare.hlsl|VSMain|vs|
+shaders/light_grid_cs.hlsl|CSBuild|cs|
+shaders/light_grid_verify_cs.hlsl|CSHeatMap|cs|LIGHT_GRID_READ_PASS=1
+shaders/light_grid_verify_cs.hlsl|CSVerify|cs|LIGHT_GRID_READ_PASS=0
 shaders/light_shafts_cs.hlsl|CSApply|cs|
 shaders/light_shafts_cs.hlsl|CSBlur|cs|
 shaders/light_shafts_cs.hlsl|CSDownsample|cs|
@@ -175,11 +178,13 @@ shaders/reflection_glossy_cs.hlsl|CSMain|cs|
 shaders/reflection_pyramid_cs.hlsl|CSMain|cs|
 shaders/rt_debug_cs.hlsl|CSMain|cs|
 shaders/rt_reflections_cs.hlsl|CSMain|cs|
+shaders/rt_reflections_cs.hlsl|CSMain|cs|RT_REFLECT_WORLD_GRID=1
 shaders/rt_resolve_cs.hlsl|CSMain|cs|
 shaders/rt_sky_visibility_cs.hlsl|CSAccumulate|cs|
 shaders/rt_sky_visibility_cs.hlsl|CSFilterHistory|cs|
 shaders/rt_sky_visibility_cs.hlsl|CSTrace|cs|
 shaders/rt_trace_cs.hlsl|CSMain|cs|
+shaders/rt_trace_cs.hlsl|CSMain|cs|RT_REFLECT_WORLD_GRID=1
 shaders/rt_wind_deform_cs.hlsl|CSMain|cs|
 shaders/sdsm_analyze_cs.hlsl|CarryFrustums|cs|
 shaders/sdsm_analyze_cs.hlsl|ClearBounds|cs|

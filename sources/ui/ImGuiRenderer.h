@@ -38,6 +38,9 @@ public:
     void BeginRenderFrame() { pendingTextureResources_.clear(); }
 
     ImTextureID CreateTextureId(ID3D12Resource* resource, const D3D12_SHADER_RESOURCE_VIEW_DESC& srvDesc);
+    // At the hand-over, before HandOver: this frame's requests of `resource` draw nothing (a target destroyed between
+    // the UI and the hand-over -- Renderer::HandOverImGui, the texture inspector's preview).
+    void DropTextureRequests(ID3D12Resource* resource) { layer_.DropTextureRequests(resource); }
 #if WITH_EDITOR
     // Drop the cached ImGui preview descriptors for a resource (editor thumbnail
     // cache eviction). The caller idles the GPU before freeing the resource.

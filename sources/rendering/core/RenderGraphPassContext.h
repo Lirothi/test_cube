@@ -76,12 +76,25 @@ inline constexpr std::size_t kObservedTransitionsPerPass = 256;
 // Also where `--gbv-passes` gives the list its GBV patch mode: this is the one call that every
 // list a pass records into goes through -- BeginCL's, a body's own BeginThreadCommandList, and each
 // fan-out worker's -- so naming the list and choosing what validates it cannot disagree.
+namespace render {
+// DRED is armed (rhi::Device::DredArmed, set by Renderer::Init): every pass also leaves a marker with its name in
+// its list, which DRED 1.2 reports as the breadcrumb context of the ops after it -- the pass a hang stopped in,
+// inside a list a group of passes shares (whose name is only its last member's). Renderer::DumpDredBreadcrumbs.
+inline bool g_passMarkers = false;
+} // namespace render
+
 inline void SetCommandListName(ID3D12GraphicsCommandList* cl, RenderPass pass)
 {
     const auto nameW = RenderPassToWString(pass);
     if (!nameW.empty() && cl)
     {
         cl->SetName(nameW.data());
+        if (render::g_passMarkers)
+        {
+            // Metadata 0 = a UTF-16 string (PIX's WINPIX_EVENT_UNICODE_VERSION); the names are literals, so the
+            // view ends at a terminator.
+            cl->SetMarker(0u, nameW.data(), static_cast<UINT>((nameW.size() + 1u) * sizeof(wchar_t)));
+        }
     }
     render::gbv::ApplyPassPatchMode(cl, pass);
 }

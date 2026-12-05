@@ -11,7 +11,7 @@
 
 void VirtualShadowMap::RecordPageAllocate(Renderer* renderer, ID3D12GraphicsCommandList* cl,
                                           const PageRequestPoints& pts,
-                                          const vsm::ClipmapSquares* squares)
+                                          const vsm::ClipmapSquares* squares, const vsm::ActiveViews& active)
 {
     if (!renderer || !cl || !IsAllocated()) { return; }
     // R20.2b: the allocation is VsmPageAllocator's; what it binds of ours comes in here. Plan S9e: the remap rides
@@ -25,6 +25,7 @@ void VirtualShadowMap::RecordPageAllocate(Renderer* renderer, ID3D12GraphicsComm
     in.countersRestore = pts.countersRestore;
     in.squares = squares;
     in.views = views_;
+    in.active = active;
     in.pageTableEntries = PageTableEntries();
     in.coarseRequestBase = CoarseRequestBase();
     in.summaryRequestBase = SummaryRequestBase();
@@ -41,7 +42,7 @@ void VirtualShadowMap::RecordPageAllocate(Renderer* renderer, ID3D12GraphicsComm
 
     // Step 20 debug: sample the request bitfield + alloc counters a few frames later.
     requests_.RecordDebugReadback(renderer, cl, { pts.readback, pts.readbackCopy, pts.readbackRestore }, RequestLayout(),
-                                  allocator_.Counters(), allocator_.PhysOwner()); // R20.1
+                                  allocator_.Counters(), allocator_.PhysOwner(), active); // R20.1
 }
 
 // R20.2a: the remap pass can run -- the pool, its kernel, last frame's owners (the pan and the views' remap both need

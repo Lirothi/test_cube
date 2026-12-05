@@ -42,6 +42,8 @@ namespace
         bool visible = false;    // inside its window's clip rect
         bool popup = false;      // drawn in a popup, a menu or a tooltip
         bool openable = false;   // a tree node or a header: its arrow toggles it
+        bool checkable = false;  // a checkbox, a check-marked menu item, a selectable: `checked` says its state
+        bool checked = false;
         bool vertical = true;    // laid out in a column (not a menu bar)
         float labelX = 0.0f;     // past the arrow an openable row starts with at its indent: where its label is
         ImGuiID seed = 0;        // the ID stack's top when it was added: what its label was hashed under (FindTargets)
@@ -141,6 +143,8 @@ namespace
             {
                 it->label = label;
                 it->openable = (flags & ImGuiItemStatusFlags_Openable) != 0;
+                it->checkable = (flags & ImGuiItemStatusFlags_Checkable) != 0;
+                it->checked = (flags & ImGuiItemStatusFlags_Checked) != 0;
                 return;
             }
         }
@@ -219,6 +223,10 @@ namespace
         if (!item.visible)
         {
             j["visible"] = false;
+        }
+        if (item.checkable)
+        {
+            j["checked"] = item.checked; // a checkbox's state as drawn this frame (the RT debug view's, a menu's tick)
         }
         return j;
     }

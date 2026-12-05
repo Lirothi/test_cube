@@ -508,7 +508,8 @@ void TestMcpUiDrivesImGui()
     int pressedA = 0, pressedCovered = 0, coverPressed = 0, menuPicked = 0, ctrlZ = 0, bareZ = 0;
     char name[64] = {};
     int rowPressed[40] = {};
-    int innerSelected = 0, innerToggled = 0, delayedTooltip = 0, flavour = 0;
+    int innerSelected = 0, innerToggled = 0, delayedTooltip = 0, flavour = 0, f6 = 0;
+    bool lightsOn = false; // a checkbox: `items` says its state (2026-12-05, the RT debug view's [F6])
     float amount = 0.0f;
     static const char* const kFlavours[] = { "Vanilla", "Chocolate", "Mint" };
     ImVec2 coveredMin(0, 0), coveredMax(0, 0);
@@ -595,7 +596,9 @@ void TestMcpUiDrivesImGui()
             ImGui::TreePop();
         }
         ImGui::EndChild();
+        ImGui::Checkbox("Lights On", &lightsOn);
         if (ImGui::IsKeyPressed(ImGuiKey_Z, false)) { ++(ImGui::GetIO().KeyCtrl ? ctrlZ : bareZ); }
+        if (ImGui::IsKeyPressed(ImGuiKey_F6, false)) { ++f6; }
         ImGui::End();
         ImGui::SetNextWindowPos(ImVec2(coveredMin.x - 20, coveredMin.y - 10), ImGuiCond_Always);
         ImGui::SetNextWindowSize(ImVec2(coveredMax.x - coveredMin.x + 200, coveredMax.y - coveredMin.y + 20), ImGuiCond_Always);
@@ -643,6 +646,30 @@ void TestMcpUiDrivesImGui()
     drive({ { "action", "key" }, { "keys", "ctrl+z" } });
     drive({ { "action", "key" }, { "keys", "z" } });
     Check(ctrlZ == 1 && bareZ == 1, "ctrl+z reaches ImGui with Ctrl down, a bare z without");
+    drive({ { "action", "key" }, { "keys", "f6" } });
+    Check(f6 == 1, "f6 reaches ImGui once (the developer keys read ImGui's F6: the RT debug view)");
+
+    // A checkbox's state in `items`: what the frame drew, before and after a click toggles it.
+    const auto lightsChecked = [&]() -> int
+    {
+        const json items = json::parse(drive({ { "action", "items" }, { "window", "UI Driver Regression" } }).text);
+        for (const json& item : items.value("items", json::array()))
+        {
+            if (item.value("label", "") == "Lights On")
+            {
+                return item.contains("checked") ? (item["checked"].get<bool>() ? 1 : 0) : -1;
+            }
+        }
+        return -2;
+    };
+    const int checkedBefore = lightsChecked();
+    drive({ { "action", "click" }, { "label", "Lights On" } });
+    const int checkedAfter = lightsChecked();
+    Check(checkedBefore == 0 && lightsOn && checkedAfter == 1,
+        "items says a checkbox's state: off (" + std::to_string(checkedBefore) + "), a click, on (" +
+        std::to_string(checkedAfter) + ") -- -1 = no `checked`, -2 = not listed");
+    drive({ { "action", "click" }, { "label", "Lights On" } });
+    Check(!lightsOn && lightsChecked() == 0, "and off again");
     const editormcp::ToolResult badKey = drive({ { "action", "key" }, { "keys", "ctrl+banana" } });
     Check(badKey.isError, "an unknown key is refused: " + badKey.text);
 

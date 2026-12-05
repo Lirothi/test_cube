@@ -36,16 +36,8 @@ cbuffer FogCB : register(reg) \
     float4 fogDepthParams;      /* the samples' depth constraint, in slices: x the offset in front of the depth (UE GridCenterOffsetFromDepthBuffer), y how far behind it a sample is still moved (UE OffsetThresholdToAcceptDepthBufferOffset), z rt.meshOpacity: 0 solid cards, 1 = the RT rays take a cutout at its mesh's opacity (two any-hit queries), 2 (one nearest-hit query), w 0 */ \
 };
 
-// UE ComputeZSliceFromDepth / ComputeDepthFromZSlice.
-float FogSliceFromDepth(float3 zParams, float viewDepth)
-{
-    return log2(viewDepth * zParams.x + zParams.y) * zParams.z;
-}
-
-float FogDepthFromSlice(float3 zParams, float slice)
-{
-    return (exp2(slice / zParams.z) - zParams.y) / zParams.x;
-}
+// FogSliceFromDepth / FogDepthFromSlice: froxel_common.hlsli (the light grid's slices are the same functions).
+#include "froxel_common.hlsli"
 
 // [0, 1] along the volume's W axis for a scene point, clamped as UE clamp their UV to the grid.
 float FogNormalizedSlice(float3 zParams, uint gridZ, float viewDepth)

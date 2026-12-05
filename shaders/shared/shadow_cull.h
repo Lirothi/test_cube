@@ -20,6 +20,10 @@
     float4 gLocalCam; /* S9e: xyz the camera, w (RadiusThreshold x LODDistanceFactor)^2, 0 = off */                   \
     /* render::g_localShadowWindRange: one bit per view slot -- a local view whose light is past the range, whose */  \
     /* wind-only casters are static (ShadowGpuData::ViewMask). Zero on a frame without the split. */                  \
-    uint4 gWindRigid[WIND_RIGID_ROWS];
+    uint4 gWindRigid[WIND_RIGID_ROWS];                                                                                \
+    /* The light grid plan's «Попутная правка»: the main rows skip the extra spot slots no light uses -- row r is */  \
+    /* slot r + (r >= gRowGapAt ? gRowGap : 0) (render::ActiveShadowSlots). Both 0: row = slot (the other row sets). */ \
+    uint gRowGapAt;                                                                                                   \
+    uint gRowGap;
 
 #endif

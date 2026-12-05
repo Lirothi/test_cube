@@ -45,6 +45,7 @@ void Sweep(const char* cmd);
 void SettingsDump(const char* cmd);
 void GraphicsResetAtDump(const char* cmd);
 void SettingsSelftest(const char* cmd);
+void LightGridSelftest(const char* cmd);
 void BootDump(const char* cmd);
 void ScalabilityCheck(const char* cmd);
 void Intent(const char* cmd);

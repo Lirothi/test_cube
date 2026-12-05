@@ -251,6 +251,7 @@ MEM_TAG(ShadowVsm,    "shadow.vsm",    Shadow)
 | `cloud` | текстуры `VolumetricCloud`, CloudTrace(+Depth), CloudResolved(+Depth) | — |
 | `ocean` | `OceanSimulation`, `OceanSurfSim`, `OceanWetness`, `OceanReadback` | h0 и данные волн |
 | `lights` | буферы `LightManager` | — |
+| `lights.grid` | экранная сетка ламп `LightGrid` (заголовки и список по размеру рендера; стресс сравнивает её как тег разрешения) | — |
 | `exposure` | `ExposureMetering` | — |
 | `dlss` | `DlssHandler` (внутренности Streamline/NGX — в `gpu.untracked`) | — |
 | `vis` | `OcclusionQueries`, `HzbOcclusionTester`, `HzbCullSelfTest` | — |

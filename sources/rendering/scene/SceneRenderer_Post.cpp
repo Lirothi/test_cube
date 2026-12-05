@@ -70,7 +70,8 @@
 using namespace scene_internal;
 
 // ---- Pass_DebugPreview ----
-void SceneRenderer::Pass_DebugPreview(Renderer* renderer, RenderGraphPassContext ctx, uint32_t point)
+void SceneRenderer::Pass_DebugPreview(Renderer* renderer, RenderGraphPassContext ctx, uint32_t point,
+                                      bool sourceInGraph)
 {
     const auto& D = renderer->GetDeferredForFrame();
     const Renderer::DebugPreviewRequest& req = renderer->DebugPreviewRequestRef();
@@ -79,13 +80,15 @@ void SceneRenderer::Pass_DebugPreview(Renderer* renderer, RenderGraphPassContext
     SetCommandListName(t.cl, ctx.pass);
     {
         GPU_SCOPE(t.cl, ProfilerScopes::kPassDebug);
-        renderer->EmitPoint(t.cl, point);
+        renderer->EmitPoint(t.cl, point); // the preview -> UAV; a source the graph models -> readable
 
-        // Borrow the source: canonical -> readable, and put it back below. Explicit because the
-        // source is user-chosen and the graph does not model it.
+        // A source the graph does not model is borrowed: canonical -> readable, and put back below.
         const D3D12_RESOURCE_STATES srcCanonical = renderer->GetCanonicalState(req.resource);
-        Renderer::TransitionExplicit(t.cl, req.resource, srcCanonical,
-            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        if (!sourceInGraph)
+        {
+            Renderer::TransitionExplicit(t.cl, req.resource, srcCanonical,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+        }
 
         // A one-off SRV for exactly the view the inspector asked for (mip + channel swizzle).
         const D3D12_CPU_DESCRIPTOR_HANDLE srcSrv =
@@ -107,10 +110,13 @@ void SceneRenderer::Pass_DebugPreview(Renderer* renderer, RenderGraphPassContext
             kDebugPreviewSize, kDebugPreviewSize,
             D.debugPreview.Get());
 
-        Renderer::TransitionExplicit(t.cl, req.resource,
-            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, srcCanonical);
+        if (!sourceInGraph)
+        {
+            Renderer::TransitionExplicit(t.cl, req.resource,
+                D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, srcCanonical);
+        }
 
-        // ...and the preview itself back to shader-readable for ImGui.
+        // ...and the preview itself back to shader-readable for ImGui (a modelled source to its canonical).
         renderer->EmitPoint(t.cl, point + 1u);
     }
     ctx.EndCL(t);
@@ -1028,7 +1034,7 @@ void SceneRenderer::BuildTonemap(Renderer* renderer, GraphBuild& gb)
     });
 
     // The inspector's preview. Must complete before the overlay draws ImGui, which is what will
-    // sample it. The request was left during UI building, which happens before Scene::Render.
+    // sample it. The request was stated during UI building and handed over before Scene::Render.
     const size_t pDebugPreview = rg.AddPass2(RenderPass::Main_DebugPreview, { pTone },
         [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
             const auto& DD = renderer->GetDeferredForFrame();
@@ -1038,19 +1044,26 @@ void SceneRenderer::BuildTonemap(Renderer* renderer, GraphBuild& gb)
             {
                 return {};
             }
+            renderer->NoteDebugPreviewRecorded(renderer->GetTotalFrameNumber()); // MCP get_readouts inspectorPreview
             ctx.NextPoint();
             const uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
-            // The SOURCE is whatever the user picked and is deliberately NOT declared: it can be
-            // any target, in any of several resting states, and the graph would have to model all
-            // of them. It is transitioned explicitly from its canonical and back, the same way the
-            // overlay borrows a texture for display.
+            // The SOURCE is whatever the user picked. One the graph models is declared like any other
+            // read: shader-readable at the entry point, back to its canonical at the exit point, the
+            // barriers from where the graph HAS it here. It used to be borrowed from its canonical
+            // instead, which is where a target rests at the frame's end, not necessarily here: the RT
+            // debug view's frame without a TLAS left Reflection in UAV, and the preview read it as an
+            // SRV (GBV id=1358, a hung GPU in a Release editor; 2026-12-05). A source the graph does
+            // not model (unmanaged, never declared) is still borrowed explicitly in the body.
+            const bool sourceInGraph = renderer->IsResourceCompileManaged(req.resource);
+            if (sourceInGraph) { ctx.Use(req.resource, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE); }
             ctx.Use(DD.debugPreview.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             ctx.NextPoint();
+            if (sourceInGraph) { ctx.Use(req.resource, renderer->GetCanonicalState(req.resource)); }
             ctx.Use(DD.debugPreview.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE |
                                            D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
-            return [this, renderer, point](RenderGraphPassContext c) {
+            return [this, renderer, point, sourceInGraph](RenderGraphPassContext c) {
                 CPU_SCOPE(ProfilerScopes::kPassDebug);
-                Pass_DebugPreview(renderer, c, point);
+                Pass_DebugPreview(renderer, c, point, sourceInGraph);
             };
         });
     (void)pDebugPreview;

@@ -143,6 +143,7 @@ void VsmPageRequests::Record(Renderer* renderer, ID3D12GraphicsCommandList* cl, 
 
     // Clear last frame's marks by their summary, and the water's mask behind the bitfield; the buffer's first frame, all of it, in rows.
     {
+        GPU_SCOPE(cl, ProfilerScopes::kVsmRequestClear);
         struct ClearCB { std::uint32_t fullWords, summaryBase, summaryWords, coarseBase, waterBase, waterWords, pad0, pad1; };
         const std::uint32_t bufferWords = layout.bufferWords;
         const ClearCB clear{ requestCleared_ ? 0u : bufferWords, layout.summaryBase, layout.summaryWords, layout.coarseBase, layout.requestWords, vsm::kWaterMaskWords, 0u, 0u };
@@ -204,6 +205,7 @@ void VsmPageRequests::Record(Renderer* renderer, ID3D12GraphicsCommandList* cl, 
     if (ds < 1u) { ds = 1u; }
     const UINT reqW = (screenW + ds - 1u) / ds;
     const UINT reqH = (screenH + ds - 1u) / ds;
+    GPU_SCOPE(cl, ProfilerScopes::kVsmRequestMark);
     RecordComputeDispatch(renderer, cl, pageRequestMat_.get(), static_cast<UINT>(sizeof(vsm::PageRequestConstants)),
         [&cb](std::uint8_t* dst) { std::memcpy(dst, &cb, sizeof(cb)); },
         { depthSrv, viewsSrv, gb1Srv, gbAuxSrv },
@@ -216,7 +218,8 @@ void VsmPageRequests::Record(Renderer* renderer, ID3D12GraphicsCommandList* cl, 
 }
 
 void VsmPageRequests::RecordDebugReadback(Renderer* renderer, ID3D12GraphicsCommandList* cl, const ReadbackPoints& pts,
-                                          const Layout& layout, ID3D12Resource* allocCounters, ID3D12Resource* physOwner)
+                                          const Layout& layout, ID3D12Resource* allocCounters, ID3D12Resource* physOwner,
+                                          const vsm::ActiveViews& active)
 {
     // pass-flow S3c: the decision was taken once, in PrepareRequestPass, and travels here as a
     // capture — evaluating WillRecordDebugReadback again is the drift this replaces.
@@ -240,11 +243,34 @@ void VsmPageRequests::RecordDebugReadback(Renderer* renderer, ID3D12GraphicsComm
             D3D12_RESOURCE_STATE_COPY_DEST, nullptr, MemTag::ShadowVsm, L"VSM.DebugReadback", IID_PPV_ARGS(debugReadback_.GetAddressOf()));
     }
     if (!debugReadback_) { return; }
+    GPU_SCOPE(cl, ProfilerScopes::kVsmRequestReadback);
 
     // pass-flow S3c: one marker moves all three sources to COPY_SOURCE before the first copy
     // (the first named Transition used to emit the whole point anyway — this makes it explicit).
     renderer->EmitPoint(cl, pts.readbackCopy);
-    cl->CopyBufferRegion(debugReadback_.Get(), 0, requestBuffer_.Get(), 0, reqBytes);
+    // The light grid plan's «Попутная правка»: the request words of the views in use, at the same offsets -- the whole
+    // bitfield at the spots' ceiling (1024 + 6 x 512 views) is 11 MB a sample, 0.17 ms every 30 frames where the views in
+    // use took 0.02. The marks lie only there (the request walks the lights, the clipmap within [0, lowEnd)).
+    std::uint32_t lowWords = layout.requestWords, highFirst = 0u, highLast = 0u;
+    if (active.lowEnd != 0u)
+    {
+        lowWords = std::min(layout.requestWords, (vsm::ViewBase(active.lowEnd) + 31u) / 32u);
+        if (active.highEnd > active.highBegin)
+        {
+            highFirst = std::max(lowWords, vsm::ViewBase(active.highBegin) / 32u);
+            highLast = std::min(layout.requestWords, (vsm::ViewBase(active.highEnd) + 31u) / 32u);
+            if (highFirst >= highLast) { highFirst = highLast = 0u; }
+        }
+    }
+    readbackLowWords_ = lowWords;
+    readbackHighFirst_ = highFirst;
+    readbackHighLast_ = highLast;
+    cl->CopyBufferRegion(debugReadback_.Get(), 0, requestBuffer_.Get(), 0, static_cast<UINT64>(lowWords) * sizeof(std::uint32_t));
+    if (highLast > highFirst)
+    {
+        const UINT64 at = static_cast<UINT64>(highFirst) * sizeof(std::uint32_t);
+        cl->CopyBufferRegion(debugReadback_.Get(), at, requestBuffer_.Get(), at, static_cast<UINT64>(highLast - highFirst) * sizeof(std::uint32_t));
+    }
     cl->CopyBufferRegion(debugReadback_.Get(), reqBytes, allocCounters, 0, cntBytes);
     if (physOwner)
     {
@@ -305,6 +331,7 @@ bool VsmPageRequests::Poll(Renderer* renderer, const Layout& layout, std::uint32
         for (std::uint32_t summaryBits = summary[s]; summaryBits != 0u; summaryBits &= summaryBits - 1u)
         {
             const std::uint32_t word = s * 32u + static_cast<std::uint32_t>(std::countr_zero(summaryBits));
+            if (word >= readbackLowWords_ && (word < readbackHighFirst_ || word >= readbackHighLast_)) { continue; } // not copied
             for (std::uint32_t bits = words[word]; bits != 0u; bits &= bits - 1u)
             {
                 const std::uint32_t page = word * 32u + static_cast<std::uint32_t>(std::countr_zero(bits));

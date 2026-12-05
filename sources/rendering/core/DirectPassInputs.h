@@ -24,6 +24,14 @@ struct DirectPassInputs
     D3D12_CPU_DESCRIPTOR_HANDLE sdsmMoments{};
     // Plan S7, the direct read: the local shadow cache pool (glass t14); null = none, the draw binds its spot atlas.
     D3D12_CPU_DESCRIPTOR_HANDLE localShadowPool{};
+    // The light grid's cells and list (glass t15 / t16; docs/light_grid_plan.md, L2): this frame's grid, or the one-cell
+    // grid that walks every lamp (lights.grid 0). Null = neither exists; the glass draws skip.
+    D3D12_CPU_DESCRIPTOR_HANDLE lightGridHeaders{};
+    D3D12_CPU_DESCRIPTOR_HANDLE lightGridList{};
+    // ...and the lamps' buffers it indexes (LightManager's, this frame's slot; L7: the water's t31 / t32). Null = no
+    // buffer this frame; the water then leaves its lamps out (OceanRenderable::RecordGraphics).
+    D3D12_CPU_DESCRIPTOR_HANDLE pointLights{};
+    D3D12_CPU_DESCRIPTOR_HANDLE spotLights{};
 
     // glass.hlsl's per-pass table (rendering/renderables/GlassPassSrvs.h), gathered once by Pass_Translucent after the
     // transports above; Glass() null = not this frame (a shadow map was missing), the glass draws skip.

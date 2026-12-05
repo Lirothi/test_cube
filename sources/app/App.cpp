@@ -42,9 +42,12 @@
 #include "rendering/wind/WindState.h" // --shot-count phase series steps the frozen wind clock (g_windStep)
 #include "core/JsonField.h" // R9.6: jsonfield::Value -- value()'s conversions, no throw outside the loader
 #include "rhi/RhiQueue.h" // R23.3: no longer through Renderer.h
+#include "rhi/SubmitTopology.h" // get_readouts' queues block: the async lists and the cross-queue waits
 #include "rendering/core/Renderer.h" // R23.3: Systems.h no longer brings it
 #include "rendering/debug/DebugDraw.h" // R25.g: get_readouts `debugDraw`
 #include "rendering/streaming/TextureStreaming.h" // get_readouts' streaming block
+#include "rendering/lighting/LightGrid.h" // get_readouts' lightGrid block (L1)
+#include "rendering/lighting/WorldLightGrid.h" // get_readouts' lightGrid.world block (L8)
 
 std::atomic<bool> g_modelBusy{ false };
 std::atomic<bool> g_modelBusyBackground{ false };
@@ -62,7 +65,7 @@ BootOptions& Boot()
 #include "rendering/shadows/TessySettings.h" // get_readouts: the Tessy state
 #include "rendering/core/Screenshot.h"
 #include "app/harness/CaptureHarnesses.h" // R3.3: --shot, --sweep, --profdump, --trace
-#include "app/harness/GateHarnesses.h" // R3.3: --mem-readout, --scalability-check, --rt-audit
+#include "app/harness/GateHarnesses.h" // R3.3: --mem-readout, --scalability-check, --rt-audit, --light-grid-selftest
 #include "app/harness/IntentHarness.h" // R3.3: --intent's end
 #include "app/harness/SettingsDumpHarness.h" // R2.0: --settings-dump
 #include "app/harness/SettingsSelfTestHarness.h" // R22.a: --settings-selftest
@@ -1339,6 +1342,105 @@ namespace
                               static_cast<double>(hs.windReach), hs.windMarks ? "true" : "false", hs.viewsDirty);
                 out += histItem;
             }
+            // The light grid (docs/light_grid_plan.md §3, L1): the counters of the newest finished frame that built it
+            // (LightGrid::Poll; `sampleFrame` its number, `valid` false until one arrived). `verifyMisses` a consumer at
+            // a time -- null where nothing counted (the screen's without lights.gridVerify; rt, glass, gi: the world
+            // grid's consumers in a frame that told them to verify, L8); `world` the world grid's numbers (L8), null
+            // until it exists: the CPU build's (`on` = this frame's grid stands) and `verify`, a consumer at a time, the
+            // newest finished frame's points, hits, misses with their totals. `totals`: every frame read back since the
+            // grid was first made, none skipped -- a series judges every frame by two reads' difference.
+            {
+                const LightGrid* lg = scene_.GetLightGrid();
+                const LightGrid::Stats st = lg ? lg->GetStats() : LightGrid::Stats{};
+                const LightGrid::Shape shape = lg ? lg->GetShape() : LightGrid::Shape{};
+                const WorldLightGrid* wlg = scene_.GetWorldLightGrid();
+                char screenMiss[16] = "null";
+                if (st.valid && st.verifyRan) { std::snprintf(screenMiss, sizeof(screenMiss), "%u", st.verifyMisses); }
+                char worldMiss[WorldLightGrid::kConsumerCount][16] = { "null", "null", "null" };
+                if (wlg && wlg->GetVerifyStats().valid)
+                {
+                    for (std::uint32_t c = 0; c < WorldLightGrid::kConsumerCount; ++c)
+                    {
+                        const auto& pc = wlg->GetVerifyStats().consumer[c];
+                        if (pc.ran) { std::snprintf(worldMiss[c], sizeof(worldMiss[c]), "%u", pc.misses); }
+                    }
+                }
+                char gridItem[768];
+                std::snprintf(gridItem, sizeof(gridItem),
+                              ",\"lightGrid\":{\"on\":%s,\"valid\":%s,\"sampleFrame\":%llu,\"cells\":%u,\"pixels\":%u,\"slices\":%u,"
+                              "\"budget\":%u,\"capacity\":%u,\"points\":%u,\"spots\":%u,\"entries\":%u,\"overflowCells\":%u,"
+                              "\"maxInCell\":%u,\"far\":%.3f,\"verifyPoints\":%u,\"verifyHits\":%u,"
+                              "\"verifyMisses\":{\"screen\":%s,\"rt\":%s,\"glass\":%s,\"gi\":%s},"
+                              "\"totals\":{\"frames\":%llu,\"overflowFrames\":%llu,\"verifyFrames\":%llu,\"verifyMissFrames\":%llu,"
+                              "\"verifyMisses\":%llu},\"world\":",
+                              (lg && lg->Ready()) ? "true" : "false", st.valid ? "true" : "false",
+                              static_cast<unsigned long long>(st.sampleFrame), st.cells, shape.pixels, shape.slices,
+                              shape.budget, st.capacity, st.points, st.spots, st.entries, st.overflowCells, st.maxInCell,
+                              static_cast<double>(st.farDepth), st.verifyPoints, st.verifyHits, screenMiss,
+                              worldMiss[WorldLightGrid::kConsumerRt], worldMiss[WorldLightGrid::kConsumerGlass],
+                              worldMiss[WorldLightGrid::kConsumerGi],
+                              static_cast<unsigned long long>(st.framesRead),
+                              static_cast<unsigned long long>(st.overflowFrames),
+                              static_cast<unsigned long long>(st.verifyFrames),
+                              static_cast<unsigned long long>(st.verifyMissFrames),
+                              static_cast<unsigned long long>(st.verifyMissesTotal));
+                out += gridItem;
+                if (!wlg)
+                {
+                    out += "null}";
+                }
+                else
+                {
+                    const WorldLightGrid::Stats& ws = wlg->GetStats();
+                    const WorldLightGrid::VerifyStats& wv = wlg->GetVerifyStats();
+                    char worldItem[512];
+                    std::snprintf(worldItem, sizeof(worldItem),
+                                  "{\"on\":%s,\"built\":%s,\"cellsX\":%u,\"cellsZ\":%u,\"cellSize\":%.4f,"
+                                  "\"min\":[%.3f,%.3f,%.3f],\"max\":[%.3f,%.3f,%.3f],\"entries\":%u,\"capacity\":%u,"
+                                  "\"maxInCell\":%u,\"doublings\":%u,\"points\":%u,\"spots\":%u,\"rebuilds\":%llu,"
+                                  "\"lastBuildMs\":%.4f,\"verify\":{\"valid\":%s,\"sampleFrame\":%llu,\"framesRead\":%llu",
+                                  wlg->Ready() ? "true" : "false", ws.built ? "true" : "false", ws.cellsX, ws.cellsZ,
+                                  static_cast<double>(ws.cell), static_cast<double>(ws.boxMin.x),
+                                  static_cast<double>(ws.boxMin.y), static_cast<double>(ws.boxMin.z),
+                                  static_cast<double>(ws.boxMax.x), static_cast<double>(ws.boxMax.y),
+                                  static_cast<double>(ws.boxMax.z), ws.entries, ws.capacity, ws.maxInCell, ws.doublings,
+                                  ws.points, ws.spots, static_cast<unsigned long long>(ws.rebuilds), ws.lastBuildMs,
+                                  wv.valid ? "true" : "false", static_cast<unsigned long long>(wv.sampleFrame),
+                                  static_cast<unsigned long long>(wv.framesRead));
+                    out += worldItem;
+                    for (std::uint32_t c = 0; c < WorldLightGrid::kConsumerCount; ++c)
+                    {
+                        const auto& pc = wv.consumer[c];
+                        char consumerItem[320];
+                        std::snprintf(consumerItem, sizeof(consumerItem),
+                                      ",\"%s\":{\"ran\":%s,\"points\":%u,\"hits\":%u,\"misses\":%u,\"frames\":%llu,"
+                                      "\"missFrames\":%llu,\"missesTotal\":%llu,\"pointsTotal\":%llu}",
+                                      WorldLightGrid::kConsumerNames[c], pc.ran ? "true" : "false", pc.points, pc.hits,
+                                      pc.misses, static_cast<unsigned long long>(pc.frames),
+                                      static_cast<unsigned long long>(pc.missFrames),
+                                      static_cast<unsigned long long>(pc.missesTotal),
+                                      static_cast<unsigned long long>(pc.pointsTotal));
+                        out += consumerItem;
+                    }
+                    out += "}}}";
+                }
+            }
+            // The queues of the last submitted frame (rhi/SubmitTopology.h; Developer Controls > Frame prints them): the
+            // async compute queue's lists and the waits between the queues -- a pass that adds a wait shows here.
+            {
+                char queueItem[128];
+                std::snprintf(queueItem, sizeof(queueItem), ",\"queues\":{\"asyncComputeLists\":%u,\"crossQueueWaits\":%u}",
+                              render::g_asyncComputeLists, render::g_crossQueueWaits);
+                out += queueItem;
+            }
+            // The texture inspector's (F4) preview: the newest frame whose preview pass was recorded, 0 = never. Near
+            // `frame` = the inspector shows a live picture -- what a screenshot (not clean) then holds.
+            {
+                char previewItem[64];
+                std::snprintf(previewItem, sizeof(previewItem), ",\"inspectorPreview\":{\"frame\":%llu}",
+                              static_cast<unsigned long long>(renderer_.DebugPreviewRecordedFrame()));
+                out += previewItem;
+            }
             // Tessy N0/N3: the VSM page render's (page, caster) pairs and their clusters, frame N - 3; the master switch,
             // the cluster view's verdict and the meshlet records of the cluster rows (atlases, S7's static, the view).
             {
@@ -1935,6 +2037,8 @@ void App::Run(HINSTANCE hInstance, int nCmdShow) {
                 g.DescribeFile(ctx.renderer, ctx.scene, ctx.settings, reset ? "graphicsReset:" : "graphics:", lines);
             });
         harness::SettingsSelfTestHarness settingsSelfTestHarness;
+        harness::LightGridSelfTestHarness lightGridSelfTestHarness;
+        harness::WorldLightGridSelfTestHarness worldLightGridSelfTestHarness;
         std::unique_ptr<harness::Harness> sceneStressHarness = harness::MakeSceneStressHarness(hWnd_, renderer, scene, levelManager);
         // R3.4: the run's harnesses, one list for each of afterFrame's three places, in the order they always ran there;
         // each asked whether its switch is on. Before the renderer's requests: a scalability step's dlss.mode is taken
@@ -1942,7 +2046,9 @@ void App::Run(HINSTANCE hInstance, int nCmdShow) {
         // that judge it.
         harness::Harness* const harnessesBeforeRequests[] = { &scalabilityCheckHarness };
         harness::Harness* const harnessesAfterPresent[] = { &shotHarness, &intentHarness, &profDumpHarness, &settingsDumpHarness,
-                                                            &settingsSelfTestHarness, &traceHarness, sceneStressHarness.get() };
+                                                            &settingsSelfTestHarness, &lightGridSelfTestHarness,
+                                                            &worldLightGridSelfTestHarness, &traceHarness,
+                                                            sceneStressHarness.get() };
         harness::Harness* const harnessesAfterFrameEnd[] = { &memGateHarness, &rtAuditHarness };
         const auto runHarnesses = [](harness::Harness* const* list, std::size_t count, harness::FrameContext& ctx)
         {

@@ -45,6 +45,11 @@ bool GatherGlassPassSrvs(Renderer* renderer, LightManager& lights, Skybox* sky, 
     {
         return false;
     }
+    // t15/t16 = the light grid (L2), set by Pass_Translucent: the frame's or the one-cell grid; neither = no glass.
+    if (direct.lightGridHeaders.ptr == 0 || direct.lightGridList.ptr == 0)
+    {
+        return false;
+    }
     // P5 (t11): the GGX-prefiltered sky. Falls back to the display cube so the table is never
     // half-populated; the shader gates on camDirWS.w (the mip count), which is 0 without it.
     const D3D12_CPU_DESCRIPTOR_HANDLE skyDisplaySrv =
@@ -79,6 +84,8 @@ bool GatherGlassPassSrvs(Renderer* renderer, LightManager& lights, Skybox* sky, 
     // the same kind, stands in while there is no pool.
     out[GLASS_T_LOCAL_SHADOW_POOL] =
         direct.localShadowPool.ptr != 0 ? direct.localShadowPool : deferred.spotShadowSRV;
+    out[GLASS_T_LIGHT_GRID_HEADERS] = direct.lightGridHeaders;
+    out[GLASS_T_LIGHT_GRID_LIST] = direct.lightGridList;
     return true;
 }
 } // namespace render

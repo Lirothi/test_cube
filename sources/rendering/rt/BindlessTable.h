@@ -73,12 +73,14 @@ inline constexpr uint32_t kGeomFlagTwoSided = 2u;
 class BindlessTable
 {
 public:
-    static constexpr UINT kScenePerFrame = 56; // per-frame scene descriptors, partitioned
+    static constexpr UINT kScenePerFrame = 61; // per-frame scene descriptors, partitioned
                                                // across the RT passes (reflections 0-12,
                                                // debug 13-16, glass refl 17-25, sky
                                                // visibility 26-31 + 40-41 + 50-53, GI probe
                                                // trace 32-39 + 42-45 + 54-55, the reflections'
-                                               // sky payload / sky visibility 46-49)
+                                               // sky payload / sky visibility 46-49, the world
+                                               // light grid 56-60: its cells and list, shared,
+                                               // and the RT / glass / GI verify counters, L8)
                                                // so passes in the same frame never alias slots
     static constexpr UINT kDescPerGeom = 4;    // VB raw, IB raw, albedo texture, MR texture
     static constexpr UINT kSceneBase = render::kFrameCount;

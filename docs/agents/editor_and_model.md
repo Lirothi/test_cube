@@ -143,6 +143,23 @@ hovered check off the covered click lands on the window over it; without the whe
 the middle, the nested tree node is toggled, not selected; with `seconds` 0 at 250 fps the delayed tooltip never
 shows; without the label's id a combo is "no item labelled"). It is the owner's editor: Save, Ctrl+S, Create, Delete -- the same rules as every other road.
 
+**The texture inspector and the RT debug view, through MCP** (2026-12-05, light grid plan L8: its heat map draws into
+the Reflection target, which only the texture inspector shows). `ui key f4` opens the inspector, its target is the combo
+`##TextureDebugRenderTarget` in `Texture Inspector###TextureDebugViewer/TextureDebugControls_B1BA0704` (its popup's
+item by label, e.g. "Reflection"); `ui key f6` toggles the RT debug view (F1, F2, F4, F6, F7 and F12 read ImGui's key, so
+MCP's `key` reaches them; the input manager never sees an MCP key). A screenshot that is not `clean` holds the preview.
+`get_readouts` `inspectorPreview.frame` = the newest frame whose preview pass was recorded (0 = never; near `frame` = a
+live picture). `ui items` gives `checked` for a checkbox, a ticked menu item or a selectable, as that frame drew it.
+Three bugs stood behind "the preview is empty / the GPU hangs": (1) `Renderer::BeginFrame` cleared the preview request,
+which the game half states BEFORE it with `frame.renderThread` 1 -- the request is a game copy handed over in
+`HandOverImGui`, dropped with the targets' generation when a recreate came between; (2) the preview borrowed its source
+from its canonical state, and `Main_RTDebug` on a frame without a TLAS left Reflection in UAV (GBV `id=1358`) -- the
+preview declares a modelled source to the graph, the RT debug view returns Reflection every frame; (3) THE HANG:
+`ImGuiLayer`'s descriptor cache was keyed by the `ID3D12Resource*` address and skipped a view it had written -- a target
+recreated at a freed one's address inherited a descriptor into freed memory, and the overlay's draw of it hung the GPU
+(DRED: `Overlay`, a draw among ImGui's last). A cache entry holds a reference now (the address cannot be reused while it
+lives) and goes after `kFrameCount + 2` hand-overs unshown. ANY cache keyed by a resource's address has this hole.
+
 **The Mesh Editor's preview keeps one picture per frame slot, and they must agree** (2026-11-11, owner: "the real sky
 flickers in the Mesh Editor", after ~10 s with the window open). Under the level's sky three pictures took turns frame by
 frame (a burst of the owner's editor: three distinct images, period 3): each slot had been drawn at another cloud capture,

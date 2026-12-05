@@ -185,3 +185,25 @@ pixel of every local light marks its page's whole coarser mip chain, and the coa
 atomic from nearly every thread on the same address. `Pass_VsmPageRequest` 0.42 -> 0.10 ms in the bathroom at night,
 0.28-0.33 -> 0.10-0.12 on the grove (day and night), the frame -0.2 to -0.4 ms; VSM now matches SDSM in the bathroom at
 night (the grove's remaining +0.5 ms is the lamps' page RENDER). Any new bit-packed request / mark buffer: the same rule.
+
+The coarse pages (`MarkCoarsePagesFor`) are a work item a thread, as UE's own pass (`VirtualShadowMapPageMarking.usf:799`,
+a thread per shadow map): thread (0, 0) used to walk every view itself, ~1 us a view in one serial chain -- 2.7 ms of
+`Pass_VsmPageRequest` at 500 shadowed points (3000 faces), 0.1 ms on wind_test at night (2026-12-04,
+`docs/light_grid_plan.md` L3). A loop over views or lights inside one thread of a screen pass: a thread per item instead.
+
+A walk over shadow views goes over the views IN USE, never the capacity or "up to the last one in use" (2026-12-04,
+`docs/light_grid_plan.md`, «Попутная правка»). The capacity only grows within a level (32 / 16 -> 1024 / 512), and the
+layout puts a fifth shadowed point's faces past every extra spot view it holds, so a walk up to the last view in use
+crossed ~1000 empty views: `VsmPageRequest.Bounds` 0.008 -> 0.15 ms (one 1024-thread group clearing 9 entries a view of
+the whole table), `VsmPageRender.Scatter` 0.07 -> 0.27, `ShadowCull.Clear` / `Casters` 0.02 -> 0.07 / 0.06, the debug
+sample's copy 0.02 -> 0.17 (every 30 frames), `Pass_RTTrace` beside them on the async queue 0.18 -> 0.38; the frame
++0.41-0.45 ms with the same five points in view. The set is `render::ActiveShadowSlots` (`RenderConstants.h`: [0,
+lowEnd) the prefix, the clipmap and the extra spots in use; [highBegin, highEnd) the extra point faces in use) and VSM's
+`vsm::ActiveViews` (`VsmLayout.h`, the same minus the cascades); a row r is the slot `r + (r >= gap at ? gap : 0)` --
+`ShadowCullCB gRowGapAt / gRowGap`, `ScatterCB gLocalGapAt / gLocalGap`, `VsmAllocCB gViewsLowEnd / HighBegin / HighEnd`
+(all 0 = every view). `shadow.slotGap:0` is the walk before it (the A/B): at the ceiling +0.33 ms, the same frame
+(0.81-0.90 % against the floor's 0.76-0.88 % with 20 points' faces past the gap); `cull validation PASS` at 59, 951 and
+2451 views in VSM, 1075 and 1675 in the atlas modes. The ATLAS modes (SDSM, Legacy) still walk [0, the last slot in use): their local rows -- the compaction, the
+static rows, Tessy's atlas cull, the draws -- index by row; after a growth to the ceiling SDSM pays +0.13 ms
+(`ShadowCull.Clear` 0.03 -> 0.13, `Pass_SdsmAnalyze` 0.08 -> 0.16, `Pass_LocalShadowCache` 0.05 -> 0.11). A new walk
+over views takes the set; one that indexes by row maps the row first.

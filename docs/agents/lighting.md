@@ -680,3 +680,48 @@ DDGI within ~20 % of the reference), while Lumen gives about half that bounce in
 UE 5.8 puts a spot's lumens into its cone (`SpotLightComponent.cpp:97`, 1e4 / (2pi (1 - cos outer))), ours spreads
 them over the sphere (`CandelaFromLumens`, UE4's old rule) -- with a 30-degree outer half-angle the same lumens
 are ~15x brighter in UE. Not changed (every spot in the levels would brighten); decide before porting a UE spot.
+
+## Lamps on the Water -- a Local Sun, by the Light Grid
+
+Since 2026-12-04 (`docs/light_grid_plan.md`, L7) the surf-sim water surface takes the point and spot lamps
+(`shaders/ocean_lamps.hlsli`; the run-up surface takes none). To the water a lamp is a local sun: its glint is the
+sun's GGX (F0 0.02, `OceanGlintRoughness`, x `specularParams.x`), its light into the body goes through `Refraction`'s
+deep scatter and diffuse lines with `BodyEntry(L.y)` -- no preset floor, a lamp is not a low sun -- and the foam
+takes it through `LitFoamColor`'s wrap. A lamp's light at the point is `RtEvalPointLight` / `RtEvalSpotLight`
+(`rt_lights.hlsli`: the deferred passes' range, cone and falloff), so the water is to sand under a lamp what it
+is under a high sun. Punctual; a lamp under the surface (`L.y <= 0`) is skipped. The lamps' buffers and the light grid
+are t31-t34 of the surf-sim table (`shared/ocean_slots.h`), published by `SceneRenderer::PublishLightGridInputs` into
+`DirectPassInputs`; without any of them, or with `ocean.lamps:0` (transient), `OceanCB.lampParams.x` is 0 and the
+water is the water before L7 (exact zeros added). The walk is glass's: the pixel's cell, or every lamp in a uniform
+loop when the grid is one cell -- with `lights.grid:0` the water pays for EVERY lamp per pixel (105 lamps, the water
+full-screen at 1440p: +1.9 ms against +0.14 ms by the grid).
+
+A lamp with a shadow slot shades the water as it shades glass: `shaders/local_light_shadow.hlsli` is glass's read
+(VSM pages when `vsmParams.x`, else the spot / point atlases or the local pool; the cube PCF of 8 taps, the spot's
+3x3), shared by both through the `LLS_*` macros -- glass's bytecode did not change. The water is a receiver only: one
+factor on the lamp's E, so glint, body and foam darken together; the bias is along the water's normal. The atlases and
+the pool are t35-t37 of the surf-sim table (a pixel shader's read: `Main_Transparent` and glass's `Main_Translucent`
+declare the atlases `kSrvAll`, `SceneRenderer::DeclareLocalShadowAtlasRead` -- the light passes leave the spot one
+NON_PIXEL); `OceanCB.lampParams.y` is 1 when they are bound and `ocean.lampShadows`
+(transient, default 1) is on. Under VSM the page request marks the lamps' pages on the water plane as it marks the
+sun's (`VsmWaterPlane().z`, `MarkLocalLights` in `vsm_page_request_cs.hlsl`): over deep water nothing opaque under the
+surface asks for them, and without the marks the shadow there is read from coarser pages (a buoy's cage smeared). Cost:
+8 shadowed lamps round two boats, the water most of a 1440p frame, +0.47 ms on `Ocean.Surface` (VSM and Legacy alike);
+the page request itself did not move.
+
+## The World Light Grid -- the Ray Hits' Lamps
+
+Since 2026-12-05 (`docs/light_grid_plan.md`, L8) the ray hits -- the RT reflection trace and the glass reflections
+(`rt_reflect_common.hlsli`) and the GI probe trace (`ddgi_trace_cs.hlsl`) -- can walk a world grid instead of every lamp:
+`lights.worldGrid` (0 by default until the owner says), UE's ray tracing light grid with one XZ grid over the 3D box of
+every lamp's reach (`rendering/lighting/WorldLightGrid.h`, `shaders/world_light_grid.hlsli`, the fields
+`shaders/shared/world_light_grid.h`). The CPU builds it in `SceneRenderer::EnsureFrameResources` from the authored
+reaches, and only when a key moves (the counts, a hash of positions and reaches, the knobs); the lists are sized
+exactly, and past `lights.worldGridMaxEntries` the cell doubles with a Warning -- no cell ever "walks all". A consumer
+gets the grid only when it was built from ITS lamp counts; otherwise, and at 0, the uniform `wlgGrid.z = 1` walks every
+lamp. The RT trace and the glass reflections have a permutation `RT_REFLECT_WORLD_GRID` (0 = the loops before L8):
+the untaken grid branch alone cost the trace +0.02 ms. Proof of the lists: `lights.gridVerify:1` (each hit checks every
+lamp against its cell; `get_readouts` `lightGrid.world.verify.{rt,glass,gi}` totals) and `--light-grid-selftest=world`
+(control arm `world-drop`). At 1011 dark lamps the grid holds `Pass_RTTrace` at 0.08 ms against 1.08 and
+`Pass_GiTrace` at 0.10 against 0.72; without it the RT trace on the async queue also stretches `Pass_VsmPageRender`
+beside it (0.15 -> 1.12 ms). A moving lamp rebuilds every frame: 0.2-0.3 ms of CPU at ~1000 real-reach lamps.

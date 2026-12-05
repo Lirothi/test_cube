@@ -14,6 +14,7 @@
 
 #include "core/math/Math.h"                      // Math::float3
 #include "rendering/renderables/InstanceTypes.h" // render::CasterBounds, render::ShadowViewFrustum
+#include "rendering/core/RenderConstants.h"      // render::ActiveShadowSlots
 
 class ShadowCullValidator
 {
@@ -40,7 +41,8 @@ public:
         const std::vector<float>& fade;
         std::uint32_t camGroups;
         std::uint32_t casters;
-        std::uint32_t views; // S9: the views this frame's cull walked
+        std::uint32_t views; // S9: one past the last view this frame's cull walked
+        render::ActiveShadowSlots active; // ... and which of [0, views) it walked (the rest of the rows are stale)
         std::uint32_t groups;
         std::uint64_t frame;
     };
@@ -76,6 +78,7 @@ private:
     std::vector<render::CasterBounds>      valBounds_;
     std::vector<render::ShadowViewFrustum> valFrustums_;
     std::uint32_t valCasters_ = 0, valViews_ = 0, valGroups_ = 0;
+    render::ActiveShadowSlots valActive_{};
     Math::float3 valLocalCamPos_ = Math::float3(0.0f, 0.0f, 0.0f); // S9e: the readback frame's threshold inputs
     float valLocalRadiusSq_ = 0.0f;
     std::uint32_t valGiFirst_ = 0;

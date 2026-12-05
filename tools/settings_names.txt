@@ -408,6 +408,17 @@ lightShafts.enabled r
 lightShafts.length r
 lightShafts.occlusionDepthRange r
 lightShafts.smoothing r
+lights.grid r
+lights.gridBudget r
+lights.gridDebug r
+lights.gridPixels r
+lights.gridVerify r
+lights.gridZ r
+lights.worldGrid r
+lights.worldGridDebug r
+lights.worldGridMaxEntries r
+lights.worldGridMinCell r
+lights.worldGridRes r
 lod.bound0 r
 lod.bound1 r
 lod.bound2 r
@@ -446,6 +457,8 @@ ocean.deepScatterR r
 ocean.diffuseB r
 ocean.diffuseG r
 ocean.diffuseR r
+ocean.lampShadows r
+ocean.lamps r
 ocean.lowSunBodyLight
 ocean.readbackCascades
 ocean.reflectionNormalFilter r
@@ -647,6 +660,7 @@ shadow.localWindRange r
 shadow.mode r
 shadow.pointLinearDepth r
 shadow.pointNearUe r
+shadow.slotGap r
 shadow.spotLinearDepth r
 sky.aerialDebugView r
 sky.aerialPerspective r

@@ -132,6 +132,10 @@ COMPUTE_ENTRIES = [
     # S16: the EVSM4 converter (depth tile -> moments).
     ("sdsm_evsm_cs.hlsl", "CSMain"),
     ("sdsm_evsm_blur_cs.hlsl", "CSMain"),
+    # The light grid (docs/light_grid_plan.md L1): its build, its verify pass (the heat map is the define's other side,
+    # GRAPHICS_ENTRIES).
+    ("light_grid_cs.hlsl", "CSBuild"),
+    ("light_grid_verify_cs.hlsl", "CSVerify"),
 ]
 
 # Shaders needing a target above the 6_0 default. Kept separate rather than widening every entry to
@@ -157,6 +161,8 @@ GRAPHICS_ENTRIES = [
     # listed here because this is the list that carries defines).
     ("cloud_noise_cs.hlsl", "cs_6_0", "CSWeather", ["CLOUD_NOISE_2D=1"], "weather"),
     ("cloud_noise_cs.hlsl", "cs_6_0", "CSProfile", ["CLOUD_NOISE_2D=1"], "profile"),
+    # The light grid's heat map (lights.gridDebug): the verify file's second entry point.
+    ("light_grid_verify_cs.hlsl", "cs_6_0", "CSHeatMap", ["LIGHT_GRID_READ_PASS=1"], "heat map"),
     ("skybox.hlsl", "vs_6_0", "VSMain", [], ""),
     ("skybox.hlsl", "ps_6_0", "PSMain", [], ""),
     ("ocean_surface.hlsl", "vs_6_0", "VSMain", [], "runup"),

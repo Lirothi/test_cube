@@ -172,6 +172,13 @@ struct BootOptions
         bool settingsSelftest = false;
         bool settingsSelftestControl = false;
         int settingsSelftestExit = 0; // its failures (2 until its verdict, or when nothing was judged): main's exit code
+        // "--light-grid-selftest[=drop|extra|world|world-drop]" (docs/light_grid_plan.md, L1, L8): the screen light grid
+        // against the CPU, cell by cell, on a set of lamps it places (app/harness/GateHarnesses.h); the arms leave one lamp
+        // out of every cell (1) or put it into every cell (2) and must FAIL. world (3): the world light grid (L8) against
+        // the CPU at points and the consumers' GPU verify; world-drop (4) leaves a lamp out of it and must FAIL.
+        bool lightGridSelftest = false;
+        int lightGridSelftestArm = 0;  // 0 none, 1 drop, 2 extra (LIGHT_GRID_ARM_*); 3 world, 4 world-drop (kLightGridArmWorld*)
+        int lightGridSelftestExit = 0; // 0 PASS, 1 FAIL, 2 until its verdict or nothing judged: main's exit code
         // "--boot-dump=<file>" (architecture plan R3.2b): every field here as the command line set it, then out before the
         // App starts (app/BootOptionsDump.cpp) -- the gate of moving a switch's parsing.
         std::string bootDumpPath;

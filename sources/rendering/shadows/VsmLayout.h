@@ -141,6 +141,23 @@ namespace vsm
     static_assert(ClipmapView(0u) + kNumCascades == render::ShadowViewClipmapSlot(0u) &&
                   LocalView(kClipmapFirstView) == ClipmapView(kNumClipmapLevels),
                   "VSM view = cull slot - cascades: [prefix spots | prefix faces | clipmap | more spots | more faces]");
+    // The views a frame's walks visit (render::ActiveShadowSlots minus the cascades): [0, lowEnd) -- the prefix, the
+    // clipmap, the extra spots in use -- and [highBegin, highEnd) -- the extra point faces in use. The scatter's local
+    // targets, the page bounds and the debug sample go by it; the extra spot views between hold no light this frame.
+    // All zero = not given (the shaders then walk every view the page table holds).
+    struct ActiveViews
+    {
+        std::uint32_t lowEnd = 0, highBegin = 0, highEnd = 0;
+        std::uint32_t Count() const { return lowEnd + (highEnd - highBegin); }
+        std::uint32_t Gap() const { return highBegin - lowEnd; }
+        // The scatter's local targets: the local views of [0, lowEnd) (LocalView order), then the faces.
+        std::uint32_t LocalCount() const { return Count() > kNumClipmapLevels ? Count() - kNumClipmapLevels : 0u; }
+        std::uint32_t LocalGapAt() const { return lowEnd > kClipmapFirstView + kNumClipmapLevels ? lowEnd - kNumClipmapLevels : kClipmapFirstView; }
+    };
+    inline ActiveViews ActiveViewsOf(const render::ActiveShadowSlots& s)
+    {
+        return { s.lowEnd - kNumCascades, s.highBegin - kNumCascades, s.highEnd - kNumCascades };
+    }
     // The page table: [prefix local views | clipmap levels | the other local views], so a view's first entry is arithmetic.
     // vsm_addressing.hlsli VsmViewBase / VsmViewOfPage mirror these.
     constexpr std::uint32_t ViewBase(std::uint32_t view)
@@ -277,8 +294,9 @@ namespace vsm
         std::uint32_t       pointLights = 0;
         std::uint32_t       pointExtraView = 0;
         // The ocean's surface, which the forward water samples the clipmap on but the camera depth (opaque only) never
-        // saw: x = 1 when the water draws this frame, y = its height (m). Its pages are marked where the view ray
-        // meets that plane before the opaque surface.
+        // saw: x = 1 when the water draws this frame and takes the sun's shadow, y = its height (m), z = 1 when it takes
+        // its lamps' shadows (L7). Its pages -- the clipmap's under x, the lamps' views under z -- are marked where the
+        // view ray meets that plane before the opaque surface.
         DirectX::XMFLOAT4   waterPlane{ 0.0f, 0.0f, 0.0f, 0.0f };
         // x = the caster mask's first word in the request buffer, y = g_waterCasterMask as this frame takes it.
         DirectX::XMUINT4    waterMask{ 0u, 0u, 0u, 0u };

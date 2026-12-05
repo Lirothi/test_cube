@@ -35,6 +35,7 @@
 #include "rendering/core/PhotographicSettings.h" // P16.1 pre-exposure
 #include "rendering/core/UploadBatch.h" // the ghost sprite sheet is uploaded once, lazily
 #include "rendering/shadows/ShadowSettings.h"
+#include "rendering/lighting/LightGridSettings.h" // L8: lights.worldGrid gathers the world grid's lamps
 #include "ocean/OceanRenderable.h" // caustics: flipbook SRV + water level + shared clock
 #include "rendering/wind/WindState.h" // W3: fold WindState into the gbuffer per-view CB
 #include "core/task/TaskSystem.h"
@@ -164,6 +165,11 @@ void SceneRenderer::EnsureFrameResources(Renderer* renderer, GpuIdlePoint& idle)
         // assigned in Scene's update (SelectShadowedSpots/Points). This frame slot's fence was
         // waited at BeginFrame, so writing the persistently-mapped ring is safe.
         const UINT frameIdx = renderer->GetCurrentFrameIndex();
+        // L8: the lamps the world light grid is built from, gathered beside their buffers -- the reaches as authored,
+        // before the occlusion below zeroes some (UpdateWorldLightGrid; a superset whose key does not move with the camera).
+        const bool worldGrid = lightgrid::g_worldEnabled;
+        worldGridSpots_.assign(worldGrid ? spots : 0u, Math::float4(0.0f, 0.0f, 0.0f, 0.0f));
+        worldGridPoints_.assign(worldGrid ? points : 0u, Math::float4(0.0f, 0.0f, 0.0f, 0.0f));
         if (auto* spotCPU = lm.GetSpotLightBufferCPU(frameIdx); spotCPU && spots > 0)
         {
             const auto& spotLights = lm.SpotLights();
@@ -172,6 +178,7 @@ void SceneRenderer::EnsureFrameResources(Renderer* renderer, GpuIdlePoint& idle)
                 const auto& light = spotLights[i];
                 const auto& desc = light.GetRenderDesc();
                 spotCPU[i].positionRange = Math::float4(desc.position, desc.range);
+                if (worldGrid) { worldGridSpots_[i] = spotCPU[i].positionRange; }
                 spotCPU[i].directionCosOuter = Math::float4(light.GetDirection(), light.GetCosOuter());
                 spotCPU[i].colorIntensity =
                     Math::float4(desc.color, render::CandelaFromLumens(light.EffectiveFluxLm())); // P16.5; plan L's level
@@ -245,6 +252,7 @@ void SceneRenderer::EnsureFrameResources(Renderer* renderer, GpuIdlePoint& idle)
                 const auto& desc = pointLights[i].GetRenderDesc();
                 pointCPU[i].position = desc.position;
                 pointCPU[i].radius = desc.radius;
+                if (worldGrid) { worldGridPoints_[i] = Math::float4(desc.position, desc.radius); }
                 pointCPU[i].color = desc.color;
                 pointCPU[i].intensity = render::CandelaFromLumens(desc.luminousFluxLm); // P16.5
                 // Per-light cube-shadow params = (slot/-1, bias, near, far=radius); near MUST match Scene.cpp's
@@ -314,6 +322,7 @@ void SceneRenderer::EnsureFrameResources(Renderer* renderer, GpuIdlePoint& idle)
             }
         }
     }
+    UpdateWorldLightGrid(renderer); // L8: SceneRenderer_Lighting.cpp
 }
 
 void SceneRenderer::Render(Renderer* renderer, const SceneFrameData& frame, GpuIdlePoint& idle)

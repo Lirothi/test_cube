@@ -23,12 +23,16 @@ RWStructuredBuffer<uint> PageDetail  : register(u3); // [gNumPages]
 void CSMain(uint3 gtid : SV_GroupThreadID)
 {
     const uint t = gtid.x;
-    // Every rect empty first: min past max, the counts 0.
-    const uint entries = gNumViews * VSM_BOUNDS_ENTRIES_PER_VIEW;
+    // Every rect of the views in use empty first: min past max, the counts 0. The light grid plan's «Попутная правка»: not
+    // every view the page table holds -- at the spots' ceiling (1024 + 6 x 512) that is 4100 views x 9 entries for one
+    // group, 0.15 ms where the views in use took 0.008; a view out of use keeps last frame's rects, and nothing reads them
+    // (the scatter walks the views in use, the propagate the clipmap).
+    const uint entries = min(VsmActiveViewCount(), gNumViews) * VSM_BOUNDS_ENTRIES_PER_VIEW;
     const uint perThread = (entries + 1023u) / 1024u;
     const uint entryEnd = min((t + 1u) * perThread, entries);
-    for (uint e = t * perThread; e < entryEnd; ++e)
+    for (uint r = t * perThread; r < entryEnd; ++r)
     {
+        const uint e = VsmActiveView(r / VSM_BOUNDS_ENTRIES_PER_VIEW) * VSM_BOUNDS_ENTRIES_PER_VIEW + r % VSM_BOUNDS_ENTRIES_PER_VIEW;
         LevelBounds[e * 4u] = 0xFFFFFFFFu;
         LevelBounds[e * 4u + 1u] = 0xFFFFFFFFu;
         LevelBounds[e * 4u + 2u] = 0u;
@@ -48,7 +52,7 @@ void CSMain(uint3 gtid : SV_GroupThreadID)
         PageDetail[p] = now | (now != was ? 2u : 0u);
         uint view, level, x, y;
         VsmDecodePage(owner, view, level, x, y);
-        if (view >= gNumViews) { continue; }
+        if (view >= gNumViews || !VsmViewActive(view)) { continue; }
         const uint bounds = VsmBoundsIndex(view, level);
         // Read first, as the request's marks do: most pages lie inside the rect already, and a read that races another thread's atomic costs one more atomic.
         uint previous;

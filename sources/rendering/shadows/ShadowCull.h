@@ -191,12 +191,13 @@ public:
     // beside its 6 planes (render::kLocalView*Slot); a local slot without one is uploaded without them.
     void UpdateViewFrustums(Renderer* renderer, const Frustum* const* frustums, size_t count,
                             const render::LocalViewCull* const* local = nullptr);
-    // Local-light shadow plan S9: how many cull views this frame actually uses -- VSM's whole prefix
-    // (render::kVsmShadowViews) and, past it, up to the last occupied extra spot / point-face slot. The
-    // clear and the cull walk only these (each view costs its row of args plus one frustum test per
-    // caster); a slot past it is never drawn from. Clamped to [kVsmShadowViews, the rows the last Rebuild made].
-    // Plan S9e: BuiltViewCount() -- render::MaxShadowViews() at that Rebuild; a capacity growth rebuilds.
-    void SetActiveViewCount(std::uint32_t views, std::uint32_t builtViews);
+    // Local-light shadow plan S9: which cull views this frame actually uses -- VSM's whole prefix
+    // (render::kVsmShadowViews) and, past it, the occupied extra spot / point-face slots (render::ActiveShadowSlots:
+    // by VSM the two runs of them, the atlas modes every slot up to the last). The clear and the cull walk only these
+    // (each view costs its row of args plus one frustum test per caster); a slot outside them is never drawn from.
+    // Clamped to [kVsmShadowViews, the rows the last Rebuild made]. Plan S9e: BuiltViewCount() --
+    // render::MaxShadowViews() at that Rebuild; a capacity growth rebuilds.
+    void SetActiveSlots(const render::ActiveShadowSlots& slots, std::uint32_t builtViews);
     void Reset();
     void SetLastCameraPos(const DirectX::XMFLOAT3& pos) { lastCameraPos_ = pos; } // RefreshCasterLods, every frame
     bool GiScatterReady() const;
@@ -255,7 +256,6 @@ public:
     // pool, an uncached view draws them itself; a hit copies them in). The atlas cluster cull skips the rest's static
     // rows -- on a still frame nearly every view hits, and those rows held three quarters of its records.
     void SetLocalStaticDrawn(const ViewMask& mask) { localStaticDrawn_ = mask; }
-    std::uint32_t ActiveViewCount() const { return activeViews_; }
     // Decided by PrepareCullPass; the S5b passes' builders read it (builders run serially, in
     // schedule order, so the cull's decision is final by the time they ask).
     bool CascadeHzbCullThisFrame() const { return hzbCullThisFrame_; }
@@ -331,7 +331,7 @@ private:
     std::shared_ptr<Material> cullMat_;          // shadow_cull_cs.hlsl
     std::shared_ptr<Material> giScatterMat_;     // shadow_gi_scatter_cs.hlsl (Step 4)
     std::uint32_t viewFrustumCount_ = 0; // fixed shadow-view slot count
-    std::uint32_t activeViews_ = render::kVsmShadowViews; // S9: the views the clear / cull walk this frame
+    render::ActiveShadowSlots activeSlots_{}; // S9: the views the clear / cull walk this frame (SetActiveSlots)
     DirectX::XMFLOAT3 lastCameraPos_{};        // see LastCameraPos
     std::vector<render::ShadowViewFrustum> cpuViewFrustums_; // CPU mirror (validation)
     std::vector<DirectX::XMFLOAT4> cpuViewDag_;              // Tessy N7e: viewDag_'s, built here and copied once

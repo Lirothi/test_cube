@@ -269,10 +269,12 @@ void CullView(uint v, uint caster, float3 c, float3 e, float r, uint g, uint bas
 void CSMain(uint3 dtid : SV_DispatchThreadID)
 {
     const uint caster = dtid.x;
-    const uint v = dtid.y;
+    const uint row = dtid.y;
+    // The row's view slot: the rows skip the extra spot slots no light uses (gRowGapAt / gRowGap, shared/shadow_cull.h).
+    const uint v = row + (row >= gRowGapAt ? gRowGap : 0u);
     if (caster >= gNumCasters) { return; }
-    const bool camThread = v == 0u && gCamView != kNoCamView;
-    if (v >= gNumViews && !camThread) { return; }
+    const bool camThread = row == 0u && gCamView != kNoCamView;
+    if (row >= gNumViews && !camThread) { return; }
 
     CasterBounds b = Bounds[caster];
     float3 c = b.center.xyz;
@@ -294,7 +296,7 @@ void CSMain(uint3 dtid : SV_DispatchThreadID)
     const bool castsShadow = b.halfExtents.w == 0.0f;
 
     // The view count grows at run time (render::MaxShadowViews, plan S9e); this thread's view is one of them.
-    if (castsShadow && v < gNumViews && v < (uint)TC_SHADOW_VIEW_CEILING)
+    if (castsShadow && row < gNumViews && v < (uint)TC_SHADOW_VIEW_CEILING)
     {
         CullView(v, caster, c, e, b.center.w, g, base, splitStatic, tiny);
     }

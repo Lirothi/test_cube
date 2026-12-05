@@ -312,6 +312,7 @@
     <ClCompile Include="sources/app/settings/LodSettingRows.cpp" />
     <ClCompile Include="sources/app/settings/TessySettingRows.cpp" />
     <ClCompile Include="sources/app/settings/VsmSettingRows.cpp" />
+    <ClCompile Include="sources/app/settings/LightSettingRows.cpp" />
     <ClCompile Include="sources/app/settings/UserSettings.cpp" />
     <ClCompile Include="sources/app/settings/DisplayMode.cpp" />
     <ClCompile Include="sources/app/ui/GameSettingsMenu.cpp" />
@@ -620,6 +621,8 @@
     <ClCompile Include="sources/rendering/lighting/SkyAtmosphere.cpp" />
     <ClCompile Include="sources/rendering/lighting/VolumetricCloud.cpp" />
     <ClCompile Include="sources/rendering/lighting/DdgiVolume.cpp" />
+    <ClCompile Include="sources/rendering/lighting/LightGrid.cpp" />
+    <ClCompile Include="sources/rendering/lighting/WorldLightGrid.cpp" />
     <ClCompile Include="sources/rendering/renderables/GpuInstancedModels.cpp" />
     <ClCompile Include="sources/rendering/meshes/InstanceBuffer.cpp" />
     <ClCompile Include="sources/rendering/meshes/Mesh.cpp" />
@@ -1055,6 +1058,9 @@
     <ClInclude Include="sources/rendering/lighting/SsrSettings.h" />
     <ClInclude Include="sources/rendering/lighting/VolumetricCloud.h" />
     <ClInclude Include="sources/rendering/lighting/DdgiVolume.h" />
+    <ClInclude Include="sources/rendering/lighting/LightGrid.h" />
+    <ClInclude Include="sources/rendering/lighting/LightGridSettings.h" />
+    <ClInclude Include="sources/rendering/lighting/WorldLightGrid.h" />
     <ClInclude Include="sources/rendering/lighting/VolumetricCloudSettings.h" />
     <ClInclude Include="sources/rendering/lighting/TimeOfDaySettings.h" />
     <ClInclude Include="sources/rendering/lighting/NightLamps.h" />
@@ -1164,6 +1170,8 @@
     <None Include="shaders\shared\cascade_hzb.h" />
     <None Include="shaders\shared\compose_slots.h" />
     <None Include="shaders\shared\ddgi_constants.h" />
+    <None Include="shaders\shared\light_grid.h" />
+    <None Include="shaders\shared\world_light_grid.h" />
     <None Include="shaders\shared\ddgi_usage.h" />
     <None Include="shaders\shared\glass_params.h" />
     <None Include="shaders\shared\glass_slots.h" />
@@ -1325,6 +1333,13 @@
     <None Include="shaders\vsm_water_mask_cs.hlsl" />
     <None Include="shaders\vsm_page_bounds_cs.hlsl" />
     <None Include="shaders\fog_common.hlsli" />
+    <None Include="shaders\froxel_common.hlsli" />
+    <None Include="shaders\light_grid.hlsli" />
+    <None Include="shaders\world_light_grid.hlsli" />
+    <None Include="shaders\light_grid_cs.hlsl" />
+    <None Include="shaders\light_grid_verify_cs.hlsl" />
+    <None Include="shaders\ocean_lamps.hlsli" />
+    <None Include="shaders\local_light_shadow.hlsli" />
     <None Include="shaders\glass_view_cb.hlsli" />
     <None Include="shaders\forward_sun_shadow.hlsli" />
     <None Include="shaders\fog_integrate_cs.hlsl" />

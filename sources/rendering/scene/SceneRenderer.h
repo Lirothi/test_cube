@@ -37,10 +37,17 @@ struct SceneView;
 // (objects, lights, camera, views) stays in Scene; per-frame inputs arrive
 // through SceneFrameData.
 class GpuIdlePoint; // rendering/core/GpuIdlePoint.h (R8.1)
+class LightGrid;    // rendering/lighting/LightGrid.h (docs/light_grid_plan.md, L1)
+class WorldLightGrid; // rendering/lighting/WorldLightGrid.h (docs/light_grid_plan.md, L8)
 
 class SceneRenderer
 {
 public:
+    SceneRenderer();  // SceneRenderer_Lighting.cpp: the light grid is held by pointer, the header names only its class
+    ~SceneRenderer();
+    SceneRenderer(const SceneRenderer&) = delete;
+    SceneRenderer& operator=(const SceneRenderer&) = delete;
+
     static constexpr size_t kMainRenderGraphPassCount = static_cast<size_t>(RenderPass::Main_Count);
     static constexpr size_t kEpilogueRenderGraphPassCount = static_cast<size_t>(RenderPass::Epilogue_Count)
         - static_cast<size_t>(RenderPass::Epilogue_Overlay);
@@ -82,6 +89,11 @@ public:
     // by the transparent pass / glass renderable. {0} when no TLAS is built.
     bool IsRtReflectActive() const { return decisions_.rtReflect; }
     D3D12_CPU_DESCRIPTOR_HANDLE GetTlasSrvCpu(UINT frameIndex) const { return rtAs_.TlasSrvCpu(frameIndex); }
+    // The light grid (L1): its counters of the newest finished frame and the last dump -- read by the game half only with
+    // the render half parked or waited (get_readouts at the hand-over, the self-test after WaitRenderForGame).
+    const LightGrid* GetLightGrid() const { return lightGrid_.get(); }
+    // The world light grid (L8): its CPU grid, numbers and verify counters -- read the same way.
+    const WorldLightGrid* GetWorldLightGrid() const { return worldLightGrid_.get(); }
 
     // Renders one frame (main graph, overlay epilogue, EndFrame).
     // `frame` must stay valid for the duration of the call.
@@ -193,6 +205,19 @@ private:
         float lightShaftBlend = 1.0f;
         float lightShaftFade = 1.0f; // time-of-day N3: by the sun's height, 1 with the disc up, 0 by -6 degrees
         bool lightShaftFromMoon = false;   // N4: the shafts radiate from the moon (its own bloom, SkyMoonFrame)
+        // The light grid (docs/light_grid_plan.md, L1; SceneRenderer_Lighting.cpp): built this frame (lights.grid, its
+        // buffers at this frame's size), its verify pass (lights.gridVerify), the counters' copy (whenever it is built),
+        // a whole copy back (the self-test's dump), the heat map's mode (lights.gridDebug, 0 = none).
+        bool lightGrid = false;
+        bool lightGridVerify = false;
+        bool lightGridDump = false;
+        std::uint32_t lightGridDebug = 0u;
+        // The world light grid (L8): bound into the RT table this frame (lights.worldGrid, built for this frame's lamps),
+        // the consumers that verify their walk (a bit a WorldLightGrid::Consumer: lights.gridVerify), the RT debug view's
+        // mode (lights.worldGridDebug while the view is up).
+        bool worldGrid = false;
+        std::uint32_t worldGridVerified = 0u;
+        std::uint32_t worldGridDebug = 0u;
     };
     void DecideFrame(Renderer* renderer, const SceneFrameData& frame);
     FrameDecisions decisions_{};
@@ -261,6 +286,8 @@ private:
         size_t pCloudShadow = kNone; // plan C3: cloud shadow map -> lighting, fog
         size_t pCloud = kNone;       // plan C2: half-res trace + resolve -> compose
         size_t pRtTrace = kNone;   // gbuffer/AS -> RT resolve (gather phase of the RT split)
+        size_t pRtResolve = kNone; // reflections.toCompose -> lighting.counters (the trace's world-grid counters, L8)
+        size_t pGiTrace = kNone;   // gi.probes -> lighting.counters (its world-grid counters, L8)
         size_t pSkyVis = kNone;    // plan S: gbuffer/AS -> lighting, compose (the RT sky visibility)
         size_t pGiUpdate = kNone;  // plan D: AS -> GI trace -> GI update -> lighting
         size_t pSky = kNone;       // lighting -> reflection source
@@ -271,6 +298,7 @@ private:
         SkyEnvironmentOverlay cloudOverlay{}; // clouds.environment -> sky.environment (the capture composites them)
         RenderGraph<kMainRenderGraphPassCount>::DependencyList environmentDeps; // sky.environment -> the prologue clear
         size_t pClear = kNone;      // prologue -> the async passes anchored to it (AS build, cloud shadow)
+        size_t pLightGrid = kNone;  // lighting.grid -> its verify pass and counters (L1), its readers (L2, L7)
         size_t pGiCompute = kNone;  // prologue -> ocean surface, sky occlusion map
         SkyViewFrameData skyView{}; // sky.view -> sky.skybox
         size_t pAerial = kNone;     // sky.view -> clouds.trace, sky.skybox
@@ -332,6 +360,9 @@ private:
     void BuildDlss(Renderer* renderer, GraphBuild& gb);
     void BuildTonemap(Renderer* renderer, GraphBuild& gb);
     void BuildSkyDebug(Renderer* renderer, GraphBuild& gb);
+    void BuildLightGrid(Renderer* renderer, GraphBuild& gb);         // SceneRenderer_Lighting.cpp
+    void BuildLightGridCounters(Renderer* renderer, GraphBuild& gb); // ...its verify pass and its counters' copy
+    void BuildLightGridDebug(Renderer* renderer, GraphBuild& gb);    // ...its heat map
 
     // R8.2: a feature's hooks besides its steps -- Reconcile at the frame's GPU-idle point, Decide in DecideFrame.
     using ReconcileHook = void (SceneRenderer::*)(Renderer* renderer, GpuIdlePoint& idle, const SceneFrameData& frame);
@@ -354,6 +385,8 @@ private:
     void DecideLightShafts(Renderer* renderer, const SceneFrameData& frame);
     void DecideDlss(Renderer* renderer, const SceneFrameData& frame);
     void DecideCameraOcclusion(Renderer* renderer, const SceneFrameData& frame);
+    void DecideLightGrid(Renderer* renderer, const SceneFrameData& frame);
+    void ReconcileLightGrid(Renderer* renderer, GpuIdlePoint& idle, const SceneFrameData& frame);
     void ReconcileGi(Renderer* renderer, GpuIdlePoint& idle, const SceneFrameData& frame);
     void ReconcileBloom(Renderer* renderer, GpuIdlePoint& idle, const SceneFrameData& frame);
     void ReconcileClouds(Renderer* renderer, GpuIdlePoint& idle, const SceneFrameData& frame);
@@ -553,7 +586,8 @@ private:
     void FillSsrReprojectionConstants(const Camera& camera, SsrPassConstants& c) const;
 
     // The texture inspector's preview, resampled through our own shader so it can be brightened.
-    void Pass_DebugPreview(Renderer* r, RenderGraphPassContext ctx, uint32_t point);
+    // `sourceInGraph`: the builder declared the source's barriers (IsResourceCompileManaged); else borrowed here.
+    void Pass_DebugPreview(Renderer* r, RenderGraphPassContext ctx, uint32_t point, bool sourceInGraph);
 
     // P6B: screen-space ambient occlusion, half res, between the G-buffer and lighting.
     void Pass_Gtao(Renderer* r, RenderGraphPassContext ctx, const Camera& camera,
@@ -732,8 +766,9 @@ private:
         bool water = false;
     };
     bool WaterDrawsThisFrame() const;
-    // The ocean's plane for the VSM page request (vsm::PageRequestConstants::waterPlane): (1, its height) on a frame
-    // the water draws and takes the sun's shadow (ocean::g_sunShadow), else zeros.
+    // The ocean's plane for the VSM page request (vsm::PageRequestConstants::waterPlane) on a frame the water draws: x 1 =
+    // it takes the sun's shadow (ocean::g_sunShadow), y its height, z 1 = its lamps' shadows (ocean::g_lamps and
+    // g_lampShadows, L7); zeros when neither.
     static DirectX::XMFLOAT4 VsmWaterPlane(const SceneFrameData& frame);
     // Ocean G-buffer plan S3/S4: Main_WaterReflection's points and the decisions they were declared
     // from. `entry` is emitted on every path (it returns the water's G-buffer layer to rest).
@@ -752,6 +787,31 @@ private:
     // pool, the SDSM partitions and moments, the local shadow pool -- as Pass_Transparent and Pass_Translucent publish
     // them before their draws.
     void PublishShadowInputs(Renderer* r);
+    // L2 (docs/light_grid_plan.md): the light grid the direct draws walk their lamps by -- this frame's when its build
+    // was registered, else the one-cell grid over every lamp: its two views into Renderer::DirectInputs, and its
+    // LIGHT_GRID_FIELDS (LightGrid::kReaderConstantsBytes) for the tail of GlassView. SceneRenderer_Lighting.cpp.
+    void PublishLightGridInputs(Renderer* r);
+    void WriteLightGridReader(std::uint8_t* dest) const;
+    // ...and a reading pass's declaration of the cells and the list at their rest (none for the one-cell grid: an
+    // upload buffer, never transitioned).
+    void DeclareLightGridRead(RenderGraphPassContext& p) const;
+    // L8: the world light grid of a ray-hit consumer (WorldLightGrid::Consumer, or kWorldGridNoConsumer for the RT debug
+    // view) -- its WORLD_LIGHT_GRID_FIELDS at `dest` (WorldLightGrid::kConstantsBytes, the tail of its cbuffer) for the
+    // lamp counts it walks; and, while it verifies, its counters declared at their rest (the builder's). True when the
+    // grid stands for those lamps -- the RT trace and the glass then take their grid permutation
+    // (SceneResourceBootstrapper GetRtTraceMaterial / GetRtReflectMaterial), else the one that walks every lamp.
+    static constexpr std::uint32_t kWorldGridNoConsumer = ~0u;
+    bool WriteWorldLightGrid(std::uint8_t* dest, std::uint32_t consumer, std::uint32_t frameIndex, std::uint32_t points,
+                             std::uint32_t spots, std::uint32_t debugMode) const;
+    void DeclareWorldLightGridCounters(RenderGraphPassContext& p, std::uint32_t consumer) const;
+    // EnsureFrameResources' part (SceneRenderer_Lighting.cpp): the grid rebuilt when the lamps moved, this slot's region.
+    void UpdateWorldLightGrid(Renderer* renderer);
+    // DecideLightGrid's part: the grid's views (and the verifying consumers' counters) into the RT table.
+    void DecideWorldLightGrid(Renderer* renderer);
+    // L7: a pixel shader's read of the Legacy local atlases (the water's t35 / t36, glass's): both PIXEL- and
+    // NON_PIXEL-readable. The light passes leave the spot atlas NON_PIXEL, and a frame whose light pass returned early
+    // leaves it as the shadow pass did.
+    void DeclareLocalShadowAtlasRead(RenderGraphPassContext& p) const;
     void Pass_Transparent(Renderer* r, RenderGraphPassContext ctx,
         const Camera& camera, const SceneView& mainView, const TransparentPoints& pts);
     // `copyWaterPoint`: the depth (with the water) -> COPY_SOURCE, depthWater -> COPY_DEST; `copyWater` = copy it there.
@@ -831,6 +891,17 @@ private:
     // their rebuild incremental, together with the build body that was Pass_BuildAS. The RT passes
     // reach them through rtAs_.Manager() / rtAs_.Bindless().
     RtSceneAs rtAs_;
+    // The light grid (L1): its buffers, pipelines, counters' readback and the record of the frame it was built for.
+    // Survives level switches (nothing in it is the level's); its knobs free it.
+    std::unique_ptr<LightGrid> lightGrid_;
+    // The last lightgrid::g_dumpRequest DecideLightGrid answered (a new value asks for a dump).
+    std::uint32_t lightGridDumpSeen_ = 0u;
+    // The world light grid (L8): the CPU grid, its upload ring, the consumers' verify counters. Survives level switches
+    // (its key moves with the lamps); lights.worldGrid 0 frees it.
+    std::unique_ptr<WorldLightGrid> worldLightGrid_;
+    // The lamps the world grid is built from this frame (xyz position, w the authored reach), filled beside the lamps'
+    // buffers in EnsureFrameResources -- members, so a frame allocates nothing.
+    std::vector<Math::float4> worldGridPoints_, worldGridSpots_;
     // The frame's render graphs, owned rather than built as locals in Render(): the main one is
     // ~16 KB (MaxPasses x Pass, each holding a std::function), which on the stack left Render at
     // C6262's 16 KB threshold with no headroom. Reset() per frame gives the same freshly-empty
@@ -936,7 +1007,7 @@ private:
     // Local-light plan S10e: what the page request depends on besides the view -- the mip select (mode, biases, refDist,
     // the render resolution the pixel footprint is taken at). A change is not "still": the pages would stay the old
     // select's while the samplers read with the new one.
-    std::array<float, 15> vsmLastRequestKey_{};
+    std::array<float, 16> vsmLastRequestKey_{};
     bool vsmHasRendered_ = false;
     std::uint32_t vsmStillFrames_ = 0;
     // FrameDecisions::sunShadowsOff last frame (the change is logged once), and whether the VSM update

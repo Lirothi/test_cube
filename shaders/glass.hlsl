@@ -11,9 +11,9 @@
 #define GLASS_MATERIAL 0
 #endif
 #if GLASS_MATERIAL
-#define GLASS_RS "RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT), CBV(b0), CBV(b1), DescriptorTable(SRV(t0, numDescriptors=20, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), DescriptorTable(Sampler(s0, numDescriptors=4, flags=DESCRIPTORS_VOLATILE))"
+#define GLASS_RS "RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT), CBV(b0), CBV(b1), DescriptorTable(SRV(t0, numDescriptors=22, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), DescriptorTable(Sampler(s0, numDescriptors=4, flags=DESCRIPTORS_VOLATILE))"
 #else
-#define GLASS_RS "RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT), CBV(b0), CBV(b1), DescriptorTable(SRV(t0, numDescriptors=15, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), DescriptorTable(Sampler(s0, numDescriptors=3, flags=DESCRIPTORS_VOLATILE))"
+#define GLASS_RS "RootFlags(ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT), CBV(b0), CBV(b1), DescriptorTable(SRV(t0, numDescriptors=17, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), DescriptorTable(Sampler(s0, numDescriptors=3, flags=DESCRIPTORS_VOLATILE))"
 #endif
 #pragma pack_matrix(row_major)
 #include "shared/shader_types.h" // TC_REGISTER
@@ -88,6 +88,11 @@ StructuredBuffer<SdsmPartition> SdsmPartitions : TC_REGISTER(t, GLASS_T_SDSM_PAR
 // Plan S7, the direct read: the local shadow cache's pool -- a light whose atlas page is negative is read there (page
 // -page - 1, the atlas layout). The spot atlas stands in while there is no pool.
 Texture2DArray LocalShadowPool : TC_REGISTER(t, GLASS_T_LOCAL_SHADOW_POOL);
+// L2 (docs/light_grid_plan.md): the light grid -- a cell's header (uint2) and the list of lamp indices -- this frame's, or
+// the one-cell grid marked LIGHT_GRID_WALK_ALL (lights.grid 0). Its constants are GlassView's tail (LIGHT_GRID_FIELDS).
+StructuredBuffer<uint2> LightGridHeaders : TC_REGISTER(t, GLASS_T_LIGHT_GRID_HEADERS);
+StructuredBuffer<uint> LightGridList : TC_REGISTER(t, GLASS_T_LIGHT_GRID_LIST);
+#include "light_grid.hlsli" // the cell of a pixel at a depth, its lamps
 #if GLASS_MATERIAL
 Texture2D MatAlbedo : TC_REGISTER(t, GLASS_T_MAT_ALBEDO);       // sRGB view
 Texture2D MatMR : TC_REGISTER(t, GLASS_T_MAT_MR);           // R = metal, G = rough (B/G when MR_LAYOUT_GLTF)
@@ -103,89 +108,14 @@ SamplerState EnvSampler : TC_REGISTER(s, GLASS_S_ENV);
 SamplerState MatSampler : TC_REGISTER(s, GLASS_S_MATERIAL);    // the G-buffer's own (anisotropic, wrap): material UVs tile
 #endif
 
-// Omnidirectional (cube) point shadow, depth-cube approach (B3). Mirrors PointShadowFactor
-// in pointlight_cs.hlsl: normal-offset receiver, WORLD-space depth bias subtracted from the
-// compare distance before projecting to the standard-projection depth (render is
-// PerspectiveFovLH(90,1,near,far), LESS_EQUAL, clear 1.0 = far), then SampleCmpLevelZero on
-// the light's face (PointShadowCubeUV, plan S4). 1 = lit, 0 = shadowed. The bias is local_shadow_bias.hlsli's.
-static const float kPointPcfRadius  = 0.015f; // PCF disk radius as a fraction of the light distance
-static const float3 kPointPcfOffsets[8] = {
-    float3( 1,  1,  1), float3( 1, -1,  1), float3(-1, -1,  1), float3(-1,  1,  1),
-    float3( 1,  1, -1), float3( 1, -1, -1), float3(-1, -1, -1), float3(-1,  1, -1)
-};
-// `Ng` = the vertex normal (no normal map) -- the texel bias's push, as the light passes' geometric normal.
-float PointShadowFactorMap(PointLightData Ld, float3 P, float3 N, float3 Ng)
-{
-    if (Ld.shadowParams.x < 0.0f) { return 1.0f; }
-    float3 Poff = P + N * ((Ld.shadowFade.w > 0.0f) ? 0.0f : PointShadowNormalOffset(Ld.shadowParams)); // the old bias only
-    // Rung 2 / Step 21: sample the VSM page pool (matches pointlight_cs.hlsl's VSM branch).
-    if (vsmParams.x != 0.0f)
-    {
-        // The push toward the light the atlas path compares at (local_shadow_bias.hlsli), as metres here.
-        float3 toLight = Ld.position - Poff;
-        const float dist = length(toLight);
-        Poff += (toLight / max(dist, 1e-4f)) * (dist - PointShadowCompareDistance(dist, Ld.shadowParams, Ld.volumetric.y, 1.0f));
-        return VsmPointShadow((uint)Ld.shadowParams4.z, Poff, Ld.position, Ld.shadowParams.z, // S9e: its first VSM view
-                              Ld.shadowParams.w, camPosSky.xyz, vsmParams.y, 0.0f,
-                              VsmPageTable, VsmPool, ShadowSampler);
-    }
-    // The TEXEL bias, as pointlight_cs.hlsl's (local_shadow_bias.hlsli): the receiver moves, the compare carries none.
-    if (Ld.shadowFade.w > 0.0f)
-    {
-        const float3 d0 = P - Ld.position;
-        const float texelWorld = 2.0f * max(abs(d0.x), max(abs(d0.y), abs(d0.z))) * Ld.shadowFade.z;
-        Poff = LocalShadowTexelOffset(P, Ng, normalize(Ld.position - P), texelWorld, Ld.shadowFade.w, Ld.volumetric.y);
-    }
-    float3 d = Poff - Ld.position;
-    float m = max(abs(d.x), max(abs(d.y), abs(d.z)));
-    float nearP = Ld.shadowParams.z;
-    float farP = max(Ld.shadowParams.w, nearP + 1e-3f);
-    const float NoL = dot(N, normalize(Ld.position - P));
-    // Plan S9: the light's 3f x 2f block of an atlas page (as pointlight_cs.hlsl's); a page texel = one face / res.
-    const float4 block = Ld.shadowAtlas;
-    const bool fromPool = Ld.shadowFade.y < 0.0f; // plan S7: its block in the cache pool (LocalShadowPool)
-    const float page = fromPool ? -Ld.shadowFade.y - 1.0f : Ld.shadowFade.y;
-    const float2 texel = block.zw * Ld.shadowFade.z;
-    // Plan S8 (unblocked by S4, which put the light's resolution in its own data): pointlight_cs's filter, UE's 29-tap
-    // disc, sharpened and squared -- glass no longer shades a point shadow its own way.
-    if (Ld.volumetric.w != 0.0f && (Ld.shadowParams.y < 0.0f || Ld.shadowFade.w > 0.0f))
-    {
-        float s;
-        [branch]
-        if (fromPool)
-        {
-            s = PointShadowDisc29(LocalShadowPool, ShadowSampler, d, m, Ld.shadowParams, Ld.volumetric.y, NoL, Ld.shadowFade.z,
-                                  block, page, texel, Ld.shadowParams4.y);
-        }
-        else
-        {
-            s = PointShadowDisc29(PointShadowAtlas, ShadowSampler, d, m, Ld.shadowParams, Ld.volumetric.y, NoL, Ld.shadowFade.z,
-                                  block, page, texel, Ld.shadowParams4.y);
-        }
-        return LocalShadowFinish(s, Ld.volumetric.z);
-    }
-    float mBiased = PointShadowCompareDistance(m, Ld.shadowParams, Ld.volumetric.y, NoL);
-    float zc = PointShadowCompareDepth(mBiased, nearP, farP, Ld.shadowParams4.y); // plan S4
-    // PCF: 8 cube taps, offset scaled by m for a ~constant world-space footprint (the old filter,
-    // shadow.localFilterUe:0).
-    float radius = m * kPointPcfRadius;
-    float shadow = 0.0f;
-    [unroll]
-    for (int i = 0; i < 8; ++i)
-    {
-        float3 sd = d + kPointPcfOffsets[i] * radius;
-        const float3 tap = PointShadowCubeUV(sd, block, page, texel);
-        shadow += fromPool ? LocalShadowPool.SampleCmpLevelZero(ShadowSampler, tap, zc)
-                           : PointShadowAtlas.SampleCmpLevelZero(ShadowSampler, tap, zc);
-    }
-    return shadow * 0.125f;
-}
-
-// Plan S3: UE's shadow fade, as pointlight_cs.hlsl's.
-float PointShadowFactor(PointLightData Ld, float3 P, float3 N, float3 Ng)
-{
-    return lerp(1.0f, PointShadowFactorMap(Ld, P, N, Ng), Ld.shadowFade.x);
-}
+// A lamp's shadow -- the point's cube, the spot's map; VSM, the atlases or the cache pool -- the light passes' biases and
+// filters (local_light_shadow.hlsli, shared with the water since L7 of docs/light_grid_plan.md).
+#define LLS_SHADOW_SAMPLER ShadowSampler
+#define LLS_LINEAR_SAMPLER LinearSampler
+#define LLS_VSM_PARAMS vsmParams
+#define LLS_CAM_POS camPosSky.xyz
+#define LLS_SPOT_SHADOW_INFO spotShadowInfo
+#include "local_light_shadow.hlsli"
 
 struct VSIn
 {
@@ -208,10 +138,10 @@ struct VSOut
 };
 
 #if GLASS_MATERIAL
-#if GLASS_MATERIAL_SRV_COUNT != 20 || GLASS_MATERIAL_SAMPLER_COUNT != 4
+#if GLASS_MATERIAL_SRV_COUNT != 22 || GLASS_MATERIAL_SAMPLER_COUNT != 4
 #error "GLASS_RS (GLASS_MATERIAL): the SRV / sampler table sizes no longer match shared/glass_slots.h"
 #endif
-#elif GLASS_PASS_SRV_COUNT != 15 || GLASS_SAMPLER_COUNT != 3
+#elif GLASS_PASS_SRV_COUNT != 17 || GLASS_SAMPLER_COUNT != 3
 #error "GLASS_RS: the SRV / sampler table sizes no longer match shared/glass_slots.h"
 #endif
 [RootSignature(GLASS_RS)]
@@ -248,99 +178,6 @@ float SampleShadowCSM(float3 Pws, float3 Nws, float NdotL)
 {
     return ForwardSunShadow(Pws, Nws, NdotL, 0xFFFFFFFFu, ShadowAtlas, VsmPageTable, VsmPool, SdsmPartitions,
                             ShadowSampler, LinearSampler);
-}
-
-float ShadowPCF3x3Array(Texture2DArray atlas, float3 uvw, float depth, float2 texel)
-{
-    float s = 0.0f;
-    [unroll]
-    for (int y = -1; y <= 1; ++y)
-    {
-        [unroll]
-        for (int x = -1; x <= 1; ++x)
-        {
-            float2 offset = float2(x, y) * texel;
-            s += atlas.SampleCmpLevelZero(ShadowSampler, float3(uvw.xy + offset, uvw.z), depth);
-        }
-    }
-    return s / 9.0f;
-}
-
-float SampleSpotShadowMap(const SpotLightData light, float3 P, float3 N, float3 Ng, float NdotL)
-{
-    // shadowParams.y < 0 => this spot has no shadow slot this frame (unshadowed).
-    if (light.shadowParams.y < 0.0f)
-    {
-        return 1.0f;
-    }
-
-    // The TEXEL bias as spotlight_cs.hlsl's (shadowParams2.w > 0: .w = normal texels, .x = push texels).
-    const bool texelBias = light.shadowParams2.w > 0.0f;
-    float normalBias = texelBias ? 0.0f : light.shadowParams2.x;
-    float depthBias = light.shadowParams.w;
-    float3 Poff = P + N * normalBias;
-
-    // Rung 2 / Step 21: sample the VSM page pool (matches spotlight_cs.hlsl's VSM branch).
-    if (vsmParams.x != 0.0f)
-    {
-        const uint view = (uint)light.shadowParams4.z; // plan S9e: the light's VSM view
-        return VsmSpotShadow(view, light.viewProj, Poff, camPosSky.xyz, vsmParams.y, depthBias,
-                             VsmPageTable, VsmPool, ShadowSampler);
-    }
-
-    float texelWorld = 0.0f;
-    if (texelBias)
-    {
-        const float cosOuter = max(light.directionCosOuter.w, 1e-3f);
-        const float tanOuter = sqrt(saturate(1.0f - cosOuter * cosOuter)) / cosOuter;
-        const float res = max(light.shadowAtlas.z / max(spotShadowInfo.z, 1e-9f), 1.0f);
-        texelWorld = 2.0f * max(mul(float4(P, 1.0f), light.viewProj).w, 0.0f) * tanOuter / res;
-        Poff = LocalShadowTexelOffset(P, Ng, normalize(light.positionRange.xyz - P), texelWorld,
-                                      light.shadowParams2.w, light.shadowParams2.x);
-    }
-
-    float4 clip = mul(float4(Poff, 1.0f), light.viewProj);
-    float3 ndc = clip.xyz / max(clip.w, 1e-6f);
-    float2 uv = ndc.xy * float2(0.5f, -0.5f) + float2(0.5f, 0.5f);
-    const float linearInvRange = light.shadowParams4.y; // plan S4: the atlas's encoding, as spotlight_cs.hlsl's
-    float depth = SpotReceiverDepth(clip, light.shadowParams3.x, linearInvRange);
-    if (any(uv < 0.0f) || any(uv > 1.0f) || depth <= 0.0f || depth >= 1.0f)
-    {
-        return 1.0f;
-    }
-
-    float2 texel = spotShadowInfo.zw;
-    uv = LocalShadowAtlasUV(uv, light.shadowAtlas.xy, light.shadowAtlas.zz, texel, 3.0f); // plan S9: its square of a page
-    const bool fromPool = light.shadowAtlas.w < 0.0f; // plan S7: its picture in the cache pool (LocalShadowPool)
-    const float page = fromPool ? -light.shadowAtlas.w - 1.0f : light.shadowAtlas.w;
-    float3 uvw = float3(uv, page);
-    if (light.shadowParams3.w != 0.0f) // plan S2: the spot pass's own filter (local_shadow_filter.hlsli)
-    {
-        const float n = light.shadowParams3.x;
-        const float f = max(light.positionRange.w, n + 0.1f);
-        const float ts = (texelBias ? 1.0f / max(kSpotRampTexels * texelWorld, 1e-4f) : light.shadowParams3.y)
-                       * lerp(0.5f, 1.0f, saturate(dot(N, normalize(light.positionRange.xyz - P))));
-        float s;
-        [branch]
-        if (fromPool)
-        {
-            s = SpotShadowTent6x6(LocalShadowPool, LinearSampler, uv, page, clip.w, ts, n, f, 1.0f / texel, texel, linearInvRange);
-        }
-        else
-        {
-            s = SpotShadowTent6x6(SpotShadowAtlas, LinearSampler, uv, page, clip.w, ts, n, f, 1.0f / texel, texel, linearInvRange);
-        }
-        return LocalShadowFinish(s, light.shadowParams3.z);
-    }
-    [branch]
-    if (fromPool) { return ShadowPCF3x3Array(LocalShadowPool, uvw, depth - depthBias, texel); }
-    return ShadowPCF3x3Array(SpotShadowAtlas, uvw, depth - depthBias, texel);
-}
-
-// Plan S3: UE's shadow fade, as spotlight_cs.hlsl's.
-float SampleSpotShadow(const SpotLightData light, float3 P, float3 N, float3 Ng, float NdotL)
-{
-    return lerp(1.0f, SampleSpotShadowMap(light, P, N, Ng, NdotL), light.shadowParams2.z);
 }
 
 #if GLASS_MATERIAL
@@ -531,6 +368,89 @@ float2 GlassRefractedUv(float3 P, float3 Ngeo, float3 V, float ior, float wall, 
 }
 #endif
 
+// L2: one lamp's light on a glass fragment at P, added to the accumulators -- the body of both of PSMain's walks (every
+// lamp in the one-cell grid, the lamps of the fragment's cell otherwise). `index` is into LightManager's buffer.
+void GlassAddPointLight(uint index, float3 P, float3 N, float3 geomN, float3 V, float3 tint, float rough, float metal,
+                        inout float3 diffuseAccum, inout float3 specAccum)
+{
+    PointLightData light = PointLights[index];
+    float3 Lvec = light.position - P;
+    float dist = length(Lvec);
+    if (dist > light.radius || light.radius <= kEpsilon)
+    {
+        return;
+    }
+    float3 L = Lvec / max(dist, kEpsilon);
+    const float atten = LightDistanceAttenuation(dist, light.radius); // P16.5
+
+    BRDFInput bi;
+    bi.albedo = tint;
+    bi.rough = rough;
+    bi.metal = metal;
+    bi.N = N;
+    bi.V = V;
+    bi.L = L;
+
+    BRDFResult br = EvalBRDF(bi);
+    if (br.NdotL <= 0.0f)
+    {
+        return;
+    }
+
+    float shadow = PointShadowFactor(light, P, N, geomN);
+    if (shadow <= 0.0f)
+    {
+        return;
+    }
+
+    float3 radiance = light.color * light.intensity * atten;
+    diffuseAccum += br.diffBRDF * br.NdotL * radiance * shadow;
+    specAccum += br.specBRDF * br.NdotL * radiance * shadow;
+}
+
+void GlassAddSpotLight(uint index, float3 P, float3 N, float3 geomN, float3 V, float3 tint, float rough, float metal,
+                       inout float3 diffuseAccum, inout float3 specAccum)
+{
+    SpotLightData light = SpotLights[index];
+    float3 Lvec = light.positionRange.xyz - P;
+    float dist = length(Lvec);
+    if (dist >= light.positionRange.w || light.positionRange.w <= kEpsilon)
+    {
+        return;
+    }
+    float3 L = Lvec / max(dist, kEpsilon);
+
+    float spotCos = dot(-L, light.directionCosOuter.xyz);
+    if (spotCos <= light.directionCosOuter.w)
+    {
+        return;
+    }
+
+    float angleAtten = saturate((spotCos - light.directionCosOuter.w) * light.shadowParams.z);
+    angleAtten *= angleAtten;
+
+    const float distAtten = LightDistanceAttenuation(dist, light.positionRange.w); // P16.5
+
+    BRDFInput bi;
+    bi.albedo = tint;
+    bi.rough = rough;
+    bi.metal = metal;
+    bi.N = N;
+    bi.V = V;
+    bi.L = L;
+
+    BRDFResult br = EvalBRDF(bi);
+    if (br.NdotL <= 0.0f)
+    {
+        return;
+    }
+
+    float shadow = SampleSpotShadow(light, P, N, geomN, br.NdotL);
+    float3 radiance = light.colorIntensity.xyz * light.colorIntensity.w * distAtten * angleAtten;
+    diffuseAccum += br.diffBRDF * br.NdotL * radiance * shadow;
+    specAccum += br.specBRDF * br.NdotL * radiance * shadow;
+}
+
 struct PSOut
 {
     float4 color : SV_Target0;
@@ -687,85 +607,37 @@ PSOut PSMain(VSOut i)
         }
     }
 
-    uint pointCount = (uint)lightCounts.x;
-    for (uint idx = 0; idx < pointCount; ++idx)
+    // L2: the lamps of this fragment's light grid cell, within a type ascending -- the order the old loops added them
+    // in. The one-cell grid (lights.grid 0, a view without its own grid) is a fact of the constants, the same for the
+    // whole wave: there the walk over every lamp keeps the old loops' bound and lamp loads uniform (a walk by the
+    // cell's header made them per-lane: +0.05 ms of glass at the boat's view, docs/light_grid_plan.md L2). One body,
+    // GlassAddPointLight / GlassAddSpotLight, for both walks; a real grid's cell marked LIGHT_GRID_WALK_ALL (its list
+    // did not fit) walks every lamp through the list's accessors.
+    [branch] if (LightGridIsOneCell())
     {
-        PointLightData light = PointLights[idx];
-        float3 Lvec = light.position - i.posWS;
-        float dist = length(Lvec);
-        if (dist > light.radius || light.radius <= kEpsilon)
+        for (uint pa = 0; pa < lgCounts.x; ++pa)
         {
-            continue;
+            GlassAddPointLight(pa, i.posWS, N, geomN, V, tint, rough, metal, diffuseAccum, specAccum);
         }
-        float3 L = Lvec / max(dist, kEpsilon);
-        const float atten = LightDistanceAttenuation(dist, light.radius); // P16.5
-
-        BRDFInput bi;
-        bi.albedo = tint;
-        bi.rough = rough;
-        bi.metal = metal;
-        bi.N = N;
-        bi.V = V;
-        bi.L = L;
-
-        BRDFResult br = EvalBRDF(bi);
-        if (br.NdotL <= 0.0f)
+        for (uint sa = 0; sa < lgCounts.y; ++sa)
         {
-            continue;
+            GlassAddSpotLight(sa, i.posWS, N, geomN, V, tint, rough, metal, diffuseAccum, specAccum);
         }
-
-        float shadow = PointShadowFactor(light, i.posWS, N, geomN);
-        if (shadow <= 0.0f)
-        {
-            continue;
-        }
-
-        float3 radiance = light.color * light.intensity * atten;
-        diffuseAccum += br.diffBRDF * br.NdotL * radiance * shadow;
-        specAccum += br.specBRDF * br.NdotL * radiance * shadow;
     }
-
-    uint spotCount = (uint)lightCounts.y;
-    for (uint idx = 0; idx < spotCount; ++idx)
+    else
     {
-        SpotLightData light = SpotLights[idx];
-        float3 Lvec = light.positionRange.xyz - i.posWS;
-        float dist = length(Lvec);
-        if (dist >= light.positionRange.w || light.positionRange.w <= kEpsilon)
+        const LightGridCell gridCell =
+            LightGridReadCell(LightGridHeaders[LightGridCellIndex((uint2)i.posH.xy, LightGridViewDepth(i.posH.z))]);
+        for (uint pk = 0; pk < gridCell.points; ++pk)
         {
-            continue;
+            GlassAddPointLight(LightGridPointAt(LightGridList, gridCell, pk), i.posWS, N, geomN, V, tint, rough, metal,
+                               diffuseAccum, specAccum);
         }
-        float3 L = Lvec / max(dist, kEpsilon);
-
-        float spotCos = dot(-L, light.directionCosOuter.xyz);
-        if (spotCos <= light.directionCosOuter.w)
+        for (uint sk = 0; sk < gridCell.spots; ++sk)
         {
-            continue;
+            GlassAddSpotLight(LightGridSpotAt(LightGridList, gridCell, sk), i.posWS, N, geomN, V, tint, rough, metal,
+                              diffuseAccum, specAccum);
         }
-
-        float angleAtten = saturate((spotCos - light.directionCosOuter.w) * light.shadowParams.z);
-        angleAtten *= angleAtten;
-
-        const float distAtten = LightDistanceAttenuation(dist, light.positionRange.w); // P16.5
-
-        BRDFInput bi;
-        bi.albedo = tint;
-        bi.rough = rough;
-        bi.metal = metal;
-        bi.N = N;
-        bi.V = V;
-        bi.L = L;
-
-        BRDFResult br = EvalBRDF(bi);
-        if (br.NdotL <= 0.0f)
-        {
-            continue;
-        }
-
-        float shadow = SampleSpotShadow(light, i.posWS, N, geomN, br.NdotL);
-        float3 radiance = light.colorIntensity.xyz * light.colorIntensity.w * distAtten * angleAtten;
-        diffuseAccum += br.diffBRDF * br.NdotL * radiance * shadow;
-        specAccum += br.specBRDF * br.NdotL * radiance * shadow;
     }
 
     float3 reflectionDir = reflect(-V, N);

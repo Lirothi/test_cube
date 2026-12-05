@@ -32,6 +32,21 @@ struct PointLightData
     float4 shadowParams4; // S10e: x = the light's VSM mip bias; S4: y = 1 / (f - n) of a LINEAR face depth (0 = perspective); S9e: z = its first VSM view
 };
 
+// The reach tests the two Eval functions open with -- the surface at P within the lamp's range (the spot's cone aside),
+// `d` its distance. The world light grid's verify walk (world_light_grid.hlsli) asks the same question: one function
+// answers it for both.
+bool RtSpotInReach(SpotLightData light, float3 P, out float d)
+{
+    d = length(light.positionRange.xyz - P);
+    return !(d >= light.positionRange.w || light.positionRange.w <= kEpsilon);
+}
+
+bool RtPointInReach(PointLightData light, float3 P, out float d)
+{
+    d = length(light.position - P);
+    return !(d > light.radius || light.radius <= kEpsilon);
+}
+
 // Returns the spot light's radiance (color*intensity*distAtten*coneAtten) and the
 // direction/distance to it; returns 0 when the surface is out of range or cone.
 // The caller applies the BRDF and a shadow ray. Matches spotlight_cs.hlsl.
@@ -39,8 +54,8 @@ float3 RtEvalSpotLight(SpotLightData light, float3 P, out float3 L, out float di
 {
     L = float3(0.0f, 0.0f, 1.0f); dist = 0.0f;
     float3 Lvec = light.positionRange.xyz - P;
-    float d = length(Lvec);
-    if (d >= light.positionRange.w || light.positionRange.w <= kEpsilon) { return float3(0.0f, 0.0f, 0.0f); }
+    float d;
+    if (!RtSpotInReach(light, P, d)) { return float3(0.0f, 0.0f, 0.0f); }
 
     float3 dir = Lvec / max(d, kEpsilon);
     float spotCos = dot(-dir, light.directionCosOuter.xyz);
@@ -60,8 +75,8 @@ float3 RtEvalPointLight(PointLightData light, float3 P, out float3 L, out float 
 {
     L = float3(0.0f, 0.0f, 1.0f); dist = 0.0f;
     float3 Lvec = light.position - P;
-    float d = length(Lvec);
-    if (d > light.radius || light.radius <= kEpsilon) { return float3(0.0f, 0.0f, 0.0f); }
+    float d;
+    if (!RtPointInReach(light, P, d)) { return float3(0.0f, 0.0f, 0.0f); }
 
     L = Lvec / max(d, kEpsilon); dist = d;
     return light.color * light.intensity * LightDistanceAttenuation(d, light.radius); // P16.5

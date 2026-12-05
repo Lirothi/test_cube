@@ -16,6 +16,8 @@ class OceanSimulation; // R24: the scene's (ocean/OceanSimulation.h)
 class GpuScene;
 class SdsmShadows;
 class VirtualShadowMap;
+class LightGrid; // rendering/lighting/LightGrid.h (the light grid, L1)
+class WorldLightGrid; // rendering/lighting/WorldLightGrid.h (the world light grid, L8)
 namespace render { class LocalShadowCache; }
 
 // Architecture plan R6: the scene is its game half (World: the objects, the lights, the camera, the clock, the wind, the
@@ -38,6 +40,8 @@ public:
     // R6.4a: the render half's readouts and services (RenderScene says what each is).
     const render::LocalShadowCache& GetLocalShadowCache() const;
     const VirtualShadowMap& Vsm() const;
+    const LightGrid* GetLightGrid() const; // the light grid (L1): null before the first frame's renderer exists
+    const WorldLightGrid* GetWorldLightGrid() const; // the world light grid (L8): likewise
     bool IsRtReflectActive() const;
     void InvalidateRaytracing();
     D3D12_CPU_DESCRIPTOR_HANDLE GetRtTlasSrv(UINT frameIndex) const;

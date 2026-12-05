@@ -4,8 +4,8 @@
 // struct, because HLSL reads the cbuffer as globals: GLASS_VIEW_FIELDS(levels) is spelled inside `cbuffer GlassView
 // {...}` and inside each struct. `levels` = the directional clipmap's level count (HLSL VSM_NUM_CLIPMAP_LEVELS, C++
 // vsm::kNumClipmapLevels). Comments are /* */: a // inside a continued line would swallow the next field. Include
-// shared/shader_types.h first (the C++ type names). New fields are APPENDED at the tail -- an insertion shifts every
-// offset after it.
+// shared/shader_types.h and shared/light_grid.h first (the C++ type names; LIGHT_GRID_FIELDS, the tail). New fields
+// are APPENDED at the tail -- an insertion shifts every offset after it.
 #ifndef TC_SHADERS_SHARED_GLASS_VIEW_H
 #define TC_SHADERS_SHARED_GLASS_VIEW_H
 
@@ -72,6 +72,9 @@
     float4 fogInscatter;                                                                                             \
     /* PackHeightFog's sun lobe own coloured term (DirectionalInscatteringLuminance) / 4 pi, cd/m2. Appended at */   \
     /* the tail. */                                                                                                  \
-    float4 fogSunDirectional;
+    float4 fogSunDirectional;                                                                                        \
+    /* L2 (docs/light_grid_plan.md): the light grid glass walks its lamps by -- the frame's, or one cell that walks */ \
+    /* every lamp (lights.grid 0); LightGrid::WriteReaderConstants writes it whole. Appended at the tail. */         \
+    LIGHT_GRID_FIELDS
 
 #endif

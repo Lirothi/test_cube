@@ -328,6 +328,7 @@ int WINAPI WinMain(
         if (Boot().harness.scalabilityCheckExit != 0) { return Boot().harness.scalabilityCheckExit; } // --scalability-check's failed reads
         if (Boot().harness.sceneStressExit != 0) { return Boot().harness.sceneStressExit; } // --scene-stress ended before its verdict
         if (Boot().harness.settingsSelftestExit != 0) { return Boot().harness.settingsSelftestExit; } // --settings-selftest
+        if (Boot().harness.lightGridSelftestExit != 0) { return Boot().harness.lightGridSelftestExit; } // --light-grid-selftest
         return rtaudit::ExitCode();
     }();
     return exitCode;

@@ -34,8 +34,20 @@ cbuffer VsmAllocCB : register(b0)
     uint gCoarseCache;   // vsm::g_coarseCacheDynamic: a page asked for only as a coarse one is a kind of its own
     uint gSummaryBase;   // the summary in the request buffer: a bit per word of the bitfields (vsm_page_request_cs.hlsl MarkBit)
     uint gNumViews;      // the views the page table holds
-    uint3 _padAlloc;
+    // The views in use this frame (vsm::ActiveViews, the light grid plan's «Попутная правка»): [0, gViewsLowEnd) and
+    // [gViewsHighBegin, gViewsHighEnd); the extra spot views between hold no light. All 0 = every view of gNumViews.
+    uint gViewsLowEnd;
+    uint gViewsHighBegin;
+    uint gViewsHighEnd;
 };
+
+// The views in use: how many, the r-th of them, and whether a view is one.
+uint VsmActiveViewCount() { return gViewsLowEnd == 0u ? gNumViews : gViewsLowEnd + (gViewsHighEnd - gViewsHighBegin); }
+uint VsmActiveView(uint r) { return r < gViewsLowEnd ? r : gViewsHighBegin + (r - gViewsLowEnd); }
+bool VsmViewActive(uint view)
+{
+    return gViewsLowEnd == 0u || view < gViewsLowEnd || (view >= gViewsHighBegin && view < gViewsHighEnd);
+}
 
 // The summary's words: what touch and allocate walk, one thread a word. The bits of a word of it name the bitfields' words with marks.
 uint VsmSummaryWords() { return (((gNumEntries + 31u) / 32u) + 31u) / 32u; }

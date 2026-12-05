@@ -118,6 +118,12 @@ enum class RenderPass : uint16_t {
     Main_SkyOcclusionMap,
     Main_SkyOcclusionReduce,
     Main_SkyVisFallback,
+    // The light grid (docs/light_grid_plan.md, L1; rendering/lighting/LightGrid.h): its build at the frame's start, the
+    // verify pass and the counters' copy after the glass reflections, the heat map over the lit frame.
+    Main_LightGrid,
+    Main_LightGridVerify,
+    Main_LightGridCounters,
+    Main_LightGridDebug,
     Main_Count,
 
     Epilogue_Overlay = Main_Count,
@@ -224,6 +230,10 @@ inline std::wstring_view RenderPassToWString(RenderPass pass)
     case RenderPass::Main_SkyOcclusionMap: return L"SkyOcclusionMap";
     case RenderPass::Main_SkyOcclusionReduce: return L"SkyOcclusionReduce";
     case RenderPass::Main_SkyVisFallback: return L"SkyVisFallback";
+    case RenderPass::Main_LightGrid: return L"LightGrid";
+    case RenderPass::Main_LightGridVerify: return L"LightGridVerify";
+    case RenderPass::Main_LightGridCounters: return L"LightGridCounters";
+    case RenderPass::Main_LightGridDebug: return L"LightGridDebug";
     case RenderPass::Epilogue_Overlay: return L"Overlay";
     case RenderPass::GBuffer_Driver: return L"GBuffer.Driver";
     case RenderPass::GBuffer_OpaqueSimple: return L"GBuffer.OpaqueSimple";

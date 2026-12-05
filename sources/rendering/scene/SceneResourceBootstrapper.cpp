@@ -908,6 +908,25 @@ void SceneResourceBootstrapper::EnsureMaterials(Renderer* renderer)
         cd.csEntry = "CSMain";
         matRtTrace_ = mm->GetOrCreateCompute(renderer, cd);
     }
+    // L8: both again, walking the world light grid (RT_REFLECT_WORLD_GRID=1, rt_reflect_common.hlsli). The scene renderer
+    // takes these when the frame's grid serves the consumer's lamps; the two above walk every lamp alone (by measurement:
+    // the grid's branch compiled into them, not taken, cost the RT trace 0.02 ms at the bathroom and the beach).
+    if (!matRtReflectGrid_ && renderer->IsRaytracingSupported())
+    {
+        Material::ComputeDesc cd{};
+        cd.shaderFile = L"shaders/rt_reflections_cs.hlsl";
+        cd.csEntry = "CSMain";
+        cd.defines = { { "RT_REFLECT_WORLD_GRID", "1" } };
+        matRtReflectGrid_ = mm->GetOrCreateCompute(renderer, cd);
+    }
+    if (!matRtTraceGrid_ && renderer->IsRaytracingSupported())
+    {
+        Material::ComputeDesc cd{};
+        cd.shaderFile = L"shaders/rt_trace_cs.hlsl";
+        cd.csEntry = "CSMain";
+        cd.defines = { { "RT_REFLECT_WORLD_GRID", "1" } };
+        matRtTraceGrid_ = mm->GetOrCreateCompute(renderer, cd);
+    }
     // Interior lighting plan S: the RT sky visibility -- this frame's rays (CSTrace)...
     if (!matSkyVis_ && renderer->IsRaytracingSupported())
     {

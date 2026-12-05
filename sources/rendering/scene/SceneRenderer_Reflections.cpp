@@ -60,6 +60,7 @@
 #include "shaders/shared/reflection_glossy.h" // ReflectionGlossyConstants's fields, once (R5.3)
 #include "shaders/shared/sky_visibility.h" // SkyVisConstants's fields, once (R5.3)
 #include "shaders/shared/rt_reflect.h" // RtReflectConstants's fields, once (R5.3)
+#include "rendering/lighting/WorldLightGrid.h" // L8: the tail of the RT constants, the consumers' counters
 
 #include "rendering/streaming/TextureStreaming.h" // A2: Main_TextureStreaming builder
 #include <cmath>
@@ -203,10 +204,16 @@ struct RtReflectConstants
 {
     // shaders/shared/rt_reflect.h (architecture plan R5.3): the fields, once for HLSL and C++.
     using float3 = shader_shared::float3;
+    using float4 = shader_shared::float4;
     using float4x4 = shader_shared::float4x4;
     using uint = shader_shared::uint;
+    using uint4 = shader_shared::uint4;
     RT_REFLECT_FIELDS
 };
+// L8: the tail is WORLD_LIGHT_GRID_FIELDS (SceneRenderer::WriteWorldLightGrid writes it whole).
+static_assert(offsetof(RtReflectConstants, wlgBoxMin) + WorldLightGrid::kConstantsBytes == sizeof(RtReflectConstants),
+              "RtReflectConstants ends with WORLD_LIGHT_GRID_FIELDS");
+static_assert(offsetof(RtReflectConstants, wlgBoxMin) % 16u == 0u, "WORLD_LIGHT_GRID_FIELDS start a cbuffer row");
 
 // The reflections' scene slots past the trace's 0-12 (BindlessTable kScenePerFrame): the sky payload the trace
 // writes (46) and the resolve reads (47), the sky visibility the resolve (48) and the glass dispatch (49) read.
@@ -471,6 +478,12 @@ void SceneRenderer::Pass_RTTrace(Renderer* renderer, RenderGraphPassContext ctx,
         c.payloadRadianceIndex = rtAs_.Bindless().SceneIndex(frameIndex, 9);
         c.payloadUvIndex = rtAs_.Bindless().SceneIndex(frameIndex, 10);
         c.payloadSkyIndex = rtAs_.Bindless().SceneIndex(frameIndex, kRtSlotPayloadSkyUav);
+        // L8: an off-screen hit walks the lamps of its world grid cell (the grid permutation), or every lamp (the one
+        // without the grid's branch: lights.worldGrid 0, or a grid not built from these lamps).
+        const bool worldGrid = WriteWorldLightGrid(reinterpret_cast<std::uint8_t*>(&c.wlgBoxMin), WorldLightGrid::kConsumerRt,
+                                                   frameIndex, c.pointCount, c.spotCount, 0u);
+        const std::shared_ptr<Material> gridMaterial = worldGrid ? resources_.GetRtTraceMaterial(true) : nullptr;
+        const Material& trace = gridMaterial ? *gridMaterial : *traceMaterial;
 
         auto cb = renderer->GetFrameResource()->AllocDynamic(sizeof(RtReflectConstants), render::kConstantBufferAlignment);
         std::memcpy(cb.cpu, &c, sizeof(c));
@@ -479,8 +492,8 @@ void SceneRenderer::Pass_RTTrace(Renderer* renderer, RenderGraphPassContext ctx,
         // Bespoke bindless dispatch (binds the persistent heap, not the frame heap).
         ID3D12DescriptorHeap* heaps[] = { rtAs_.Bindless().Heap() };
         t.cl->SetDescriptorHeaps(1, heaps);
-        t.cl->SetComputeRootSignature(traceMaterial->GetRootSignature());
-        t.cl->SetPipelineState(traceMaterial->GetPipelineState());
+        t.cl->SetComputeRootSignature(trace.GetRootSignature());
+        t.cl->SetPipelineState(trace.GetPipelineState());
         t.cl->SetComputeRootConstantBufferView(0, cb.gpu);
         const UINT gx = (c.outWidth + 7u) / 8u;
         const UINT gy = (c.outHeight + 7u) / 8u;
@@ -512,9 +525,9 @@ struct SkyVisConstants
 };
 static_assert(sizeof(SkyVisConstants) == 3 * 64 + 7 * 16, "SkyVisConstants mirrors rt_sky_visibility_cs.hlsl");
 
-// Bindless scene slots of this pass (BindlessTable kScenePerFrame = 56): reflections own 0-12 and 46-49, the
-// debug view 13-16, the glass dispatch 17-25. Its own copies of the TLAS / GB1 / depth, because the
-// reflection trace (which writes 0/2/3) does not run when reflections are not RT.
+// Bindless scene slots of this pass (BindlessTable kScenePerFrame = 61): reflections own 0-12 and 46-49, the
+// debug view 13-16, the glass dispatch 17-25, the world light grid 56-60 (L8). Its own copies of the TLAS / GB1 /
+// depth, because the reflection trace (which writes 0/2/3) does not run when reflections are not RT.
 constexpr UINT kSkyVisSlotUav = 26;
 constexpr UINT kSkyVisSlotHistory = 27;
 constexpr UINT kSkyVisSlotVelocity = 28;
@@ -895,6 +908,12 @@ void SceneRenderer::Pass_GlassReflections(Renderer* renderer, RenderGraphPassCon
         c.spotCount = haveSpots ? spotCount : 0u;
         c.pointLightIndex = rtAs_.Bindless().SceneIndex(frameIndex, B + 7);
         c.pointCount = havePoints ? pointCount : 0u;
+        // L8: an off-screen hit walks the lamps of its world grid cell (the grid permutation), or every lamp (the one
+        // without the grid's branch: lights.worldGrid 0, or a grid not built from these lamps).
+        const bool worldGrid = WriteWorldLightGrid(reinterpret_cast<std::uint8_t*>(&c.wlgBoxMin), WorldLightGrid::kConsumerGlass,
+                                                   frameIndex, c.pointCount, c.spotCount, 0u);
+        const std::shared_ptr<Material> gridMaterial = worldGrid ? resources_.GetRtReflectMaterial(true) : nullptr;
+        const Material& reflect = gridMaterial ? *gridMaterial : *reflectMaterial;
         // An off-screen hit's sky, occluded as the resolve does (the glass lends the opaque surface's visibility).
         if (SkyVisApplied() && D.skyVisSRV.ptr != 0)
         {
@@ -909,8 +928,8 @@ void SceneRenderer::Pass_GlassReflections(Renderer* renderer, RenderGraphPassCon
 
         ID3D12DescriptorHeap* heaps[] = { rtAs_.Bindless().Heap() };
         t.cl->SetDescriptorHeaps(1, heaps);
-        t.cl->SetComputeRootSignature(reflectMaterial->GetRootSignature());
-        t.cl->SetPipelineState(reflectMaterial->GetPipelineState());
+        t.cl->SetComputeRootSignature(reflect.GetRootSignature());
+        t.cl->SetPipelineState(reflect.GetPipelineState());
         t.cl->SetComputeRootConstantBufferView(0, cb.gpu);
         const UINT gx = (c.outWidth + 7u) / 8u;
         const UINT gy = (c.outHeight + 7u) / 8u;
@@ -1231,8 +1250,11 @@ void SceneRenderer::Pass_ReflectionBlur(Renderer* renderer, RenderGraphPassConte
 
 // ---- Pass_RTDebug ----
 namespace {
+// Mirrors `cbuffer Probe` in rt_debug_cs.hlsl.
 struct RtDebugConstants
 {
+    using float4 = shader_shared::float4;
+    using uint4 = shader_shared::uint4;
     Math::mat4 invView;
     Math::mat4 invProj;
     uint32_t tlasIndex = 0;
@@ -1244,7 +1266,13 @@ struct RtDebugConstants
     uint32_t outWidth = 0;
     uint32_t outHeight = 0;
     uint32_t _pad = 0;
+    uint32_t _padGrid[3] = {}; // the grid's fields start a row
+    // L8: the world light grid's cells as colours (lights.worldGridDebug, wlgIndex.w).
+    WORLD_LIGHT_GRID_FIELDS
 };
+static_assert(sizeof(RtDebugConstants) == 2 * 64 + 3 * 16 + WorldLightGrid::kConstantsBytes,
+              "RtDebugConstants mirrors rt_debug_cs.hlsl's Probe");
+static_assert(offsetof(RtDebugConstants, wlgBoxMin) == 2 * 64 + 3 * 16, "WORLD_LIGHT_GRID_FIELDS start a cbuffer row");
 } // namespace
 
 void SceneRenderer::Pass_RTDebug(Renderer* renderer, RenderGraphPassContext ctx,
@@ -1269,7 +1297,10 @@ void SceneRenderer::Pass_RTDebug(Renderer* renderer, RenderGraphPassContext ctx,
         const D3D12_CPU_DESCRIPTOR_HANDLE tlasSrv = rtAs_.Manager().TlasSrvCpu(frameIndex);
         if (!pts.trace)
         {
-            break; // no TLAS / bindless table this frame - leave reflection as compose left it
+            // No TLAS / bindless table this frame: nothing is written, and `reflection` goes back to
+            // the read state compose left it in -- the builder declared the restore point for this too.
+            renderer->EmitPoint(t.cl, pts.restore);
+            break;
         }
 
         // Copy this frame's scene descriptors into the persistent bindless heap so
@@ -1293,6 +1324,13 @@ void SceneRenderer::Pass_RTDebug(Renderer* renderer, RenderGraphPassContext ctx,
         c.alphaMode = std::min(frame_->settings.rtAlphaMode, 2u);
         c.outWidth = renderer->GetReflectionTextureWidth();
         c.outHeight = renderer->GetReflectionTextureHeight();
+        // L8: the world grid's cells (lights.worldGridDebug) -- for the lamps the frame's consumers walk.
+        {
+            const LightManager* lm = frame_->lightManager;
+            WriteWorldLightGrid(reinterpret_cast<std::uint8_t*>(&c.wlgBoxMin), kWorldGridNoConsumer, frameIndex,
+                                lm ? static_cast<std::uint32_t>(lm->PointLights().size()) : 0u,
+                                lm ? static_cast<std::uint32_t>(lm->GetSpotLightCount()) : 0u, decisions_.worldGridDebug);
+        }
 
         auto cb = renderer->GetFrameResource()->AllocDynamic(sizeof(RtDebugConstants), render::kConstantBufferAlignment);
         std::memcpy(cb.cpu, &c, sizeof(c));
@@ -1316,7 +1354,7 @@ void SceneRenderer::Pass_RTDebug(Renderer* renderer, RenderGraphPassContext ctx,
 
         // Leave reflection in the same frame-end state compose does, so the texture
         // inspector reads it exactly as it would the normal SSR result. Declared by the builder
-        // as its own point (only on the frames that trace), emitted here as a marker.
+        // as its own point (every frame), emitted here as a marker.
         renderer->EmitPoint(t.cl, pts.restore);
     } while (false);
     ctx.EndCL(t);
@@ -1587,6 +1625,8 @@ void SceneRenderer::BuildRtReflectionTrace(Renderer* renderer, GraphBuild& gb)
                 }
                 ctx.UseDeclared();
                 if (frame_->skybox) frame_->skybox->DeclareEnvironment(ctx, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+                // L8, lights.gridVerify: the world grid's counters this trace adds into (a UAV, legal on this queue).
+                DeclareWorldLightGridCounters(ctx, WorldLightGrid::kConsumerRt);
                 const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
                 return [this, renderer, point](RenderGraphPassContext c) {
                     CPU_SCOPE(ProfilerScopes::kPassRTTrace);
@@ -1712,6 +1752,7 @@ void SceneRenderer::BuildReflectionChain(Renderer* renderer, GraphBuild& gb)
                     Pass_RTResolve(renderer, c, point);
                 };
             });
+        gb.pRtResolve = pReflectionSource; // L8: the trace's world-grid counters are copied after it
     }
     else if (decisions_.clearReflections)
     {
@@ -1915,9 +1956,13 @@ void SceneRenderer::BuildRtDebugView(Renderer* renderer, GraphBuild& gb)
     {
         // pass-flow S5: the TLAS SRV is staged as a plain descriptor and never transitioned, so
         // the declared trio is the whole ENTRY list — but the body also hands `reflection` back to
-        // its resting read state on the frames it traces, and that transition was never registered
-        // at all (silently dropped: a request may only match the current point, and there was no
-        // second point). The builder decides `trace` once and declares the restore point with it.
+        // its resting read state, and that transition was never registered at all (silently
+        // dropped: a request may only match the current point, and there was no second point).
+        // The restore point is declared on EVERY frame, the ones that do not trace too (2026-12-05):
+        // the entry point has moved `reflection` to UAV either way, and a frame without a TLAS (the
+        // first frames after F6, a target recreate) left it there to the frame's end -- off its
+        // canonical, which the texture inspector's preview read as an SRV (GBV id=1358) and which
+        // hung the GPU in a Release editor with the inspector on Reflection.
         rg.AddPass2(RenderPass::Main_RTDebug, { gb.pCompose }, { gb.pCompose, gb.pBuildAS },
             { { D.reflection.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS },
               { D.gb1.Get(), D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE },
@@ -1930,13 +1975,10 @@ void SceneRenderer::BuildRtDebugView(Renderer* renderer, GraphBuild& gb)
                 pts.trace = resources_.GetRtDebugMaterial() && rtAs_.Bindless().FrameReady(frameIndex) &&
                             rtAs_.Manager().TlasSrvCpu(frameIndex).ptr != 0 &&
                             rtAs_.Manager().TlasInstanceCount(frameIndex) != 0;
-                if (pts.trace)
-                {
-                    ctx.NextPoint();
-                    pts.restore = ctx.usePoint ? *ctx.usePoint : 0u;
-                    ctx.Use(renderer->GetDeferredForFrame().reflection.Get(),
-                            D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
-                }
+                ctx.NextPoint();
+                pts.restore = ctx.usePoint ? *ctx.usePoint : 0u;
+                ctx.Use(renderer->GetDeferredForFrame().reflection.Get(),
+                        D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
                 return [this, renderer, pts](RenderGraphPassContext c) {
                     CPU_SCOPE(ProfilerScopes::kPassRTDebug);
                     Pass_RTDebug(renderer, c, *frame_->camera, pts);
@@ -1993,6 +2035,7 @@ void SceneRenderer::BuildGlassReflections(Renderer* renderer, GraphBuild& gb)
                 glassReflDecls,
                 [this, renderer](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
                     ctx.UseDeclared();
+                    DeclareWorldLightGridCounters(ctx, WorldLightGrid::kConsumerGlass); // L8, lights.gridVerify
                     const std::uint32_t point = ctx.usePoint ? *ctx.usePoint : 0u;
                     return [this, renderer, point](RenderGraphPassContext c) {
                         CPU_SCOPE(ProfilerScopes::kPassGlassReflections);

@@ -7,6 +7,7 @@
 #include <cstring>
 
 #include "core/profiling/ProfilerScopes.h"
+#include "core/threading/ThreadRole.h" // WaitRenderForGame before the frame's targets
 #include "rendering/core/Renderer.h"
 #include "materials/MaterialData.h"
 #include "ui/ImGuiRenderer.h" // R4.3: renderer.ImGui()
@@ -280,6 +281,9 @@ void TextureDebugViewer::Draw(Renderer& renderer, ID3D12Resource* oceanShoreDept
         return;
     }
     CPU_SCOPE(ProfilerScopes::kTextureDebugViewerDraw);
+    // The list below reads the frame's targets and their descriptions, and the render half's Present moves the frame
+    // slot they come from: wait for the frame in flight before reading any of them.
+    threading::WaitRenderForGame("TextureDebugViewer::Draw");
 
     const auto targets = BuildTargets(renderer, oceanShoreDepth);
     const TargetView* selected = FindTarget(targets, target_);
@@ -472,7 +476,7 @@ void TextureDebugViewer::Draw(Renderer& renderer, ID3D12Resource* oceanShoreDept
             MakeSrvDesc(*selected, effectiveChannelMode, static_cast<UINT>(std::max(0, mip_)));
 
         // Hand the pass what to resample, then display ITS output. The pass runs later this frame
-        // (the developer window is built before Scene::Render), so what ImGui ends up sampling is
+        // (the hand-over gives it the request before Scene::Render), so what ImGui ends up sampling is
         // this frame's preview, not a stale one.
         Renderer::DebugPreviewRequest req{};
         req.resource = resource;

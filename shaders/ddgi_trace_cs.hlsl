@@ -19,6 +19,7 @@
 #include "rt_lights.hlsli"
 #include "ddgi_common.hlsli"
 #include "ddgi_constants.hlsli"
+#include "world_light_grid.hlsli" // L8: a hit's lamps by the world light grid (DdgiConstants's tail)
 
 SamplerState gSmp      : register(s0); // linear clamp
 SamplerState gSmpPoint : register(s1); // point clamp
@@ -37,6 +38,28 @@ float DdgiTransmittance(RaytracingAccelerationStructure tlas, float3 origin, flo
     ray.TMin = 1.0e-3f;
     ray.TMax = maxDistance;
     return RtVisibilityTransmittance(tlas, ray, kDdgiMaskShadow, meshOpacity);
+}
+
+// One lamp's irradiance at a hit, with its shadow ray (a candle behind a wall lights nothing here): the body of the walk
+// over the lamps -- every lamp, or the world light grid's cell at the hit (L8).
+void DdgiAddSpot(SpotLightData light, RaytracingAccelerationStructure tlas, float3 P, float3 N, float3 shadowOrigin,
+                 inout float3 irradiance)
+{
+    float3 sl; float sdist;
+    const float3 rad = RtEvalSpotLight(light, P, sl, sdist);
+    const float ndl = dot(N, sl);
+    if (ndl <= 0.0f || dot(rad, rad) <= 0.0f) { return; }
+    irradiance += rad * (ndl * DdgiTransmittance(tlas, shadowOrigin, sl, max(sdist - 0.04f, 0.0f)));
+}
+
+void DdgiAddPoint(PointLightData light, RaytracingAccelerationStructure tlas, float3 P, float3 N, float3 shadowOrigin,
+                  inout float3 irradiance)
+{
+    float3 pl; float pdist;
+    const float3 rad = RtEvalPointLight(light, P, pl, pdist);
+    const float ndl = dot(N, pl);
+    if (ndl <= 0.0f || dot(rad, rad) <= 0.0f) { return; }
+    irradiance += rad * (ndl * DdgiTransmittance(tlas, shadowOrigin, pl, max(pdist - 0.04f, 0.0f)));
 }
 
 [numthreads(96, 1, 1)] // kDdgiRays: the 32 fixed rays (one wave) + up to 64 blended (gi.rays)
@@ -167,30 +190,30 @@ void CSMain(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
     {
         irradiance += lightRgb * (sunNdotL * DdgiTransmittance(tlas, shadowOrigin, L, 1.0e4f));
     }
-    // The lamps in reach, each with its shadow ray (a candle behind a wall lights nothing here); gi.lights:0 = none.
+    // The lamps in reach, each with its shadow ray; gi.lights:0 = none. Every lamp when there is no world light grid
+    // this frame, else the lamps of the hit's cell (L8) -- the spots, then the points, each in the same order.
     const bool lamps = (traceFlags & kDdgiTraceLights) != 0u;
-    if (lamps && spotCount > 0u)
+    if (lamps)
     {
         StructuredBuffer<SpotLightData> spots = ResourceDescriptorHeap[spotLightIndex];
-        for (uint si = 0u; si < spotCount; ++si)
-        {
-            float3 sl; float sdist;
-            const float3 rad = RtEvalSpotLight(spots[si], P, sl, sdist);
-            const float ndl = dot(N, sl);
-            if (ndl <= 0.0f || dot(rad, rad) <= 0.0f) { continue; }
-            irradiance += rad * (ndl * DdgiTransmittance(tlas, shadowOrigin, sl, max(sdist - 0.04f, 0.0f)));
-        }
-    }
-    if (lamps && pointCount > 0u)
-    {
         StructuredBuffer<PointLightData> points = ResourceDescriptorHeap[pointLightIndex];
-        for (uint pi = 0u; pi < pointCount; ++pi)
+        if (WorldLightGridWalksAll())
         {
-            float3 pl; float pdist;
-            const float3 rad = RtEvalPointLight(points[pi], P, pl, pdist);
-            const float ndl = dot(N, pl);
-            if (ndl <= 0.0f || dot(rad, rad) <= 0.0f) { continue; }
-            irradiance += rad * (ndl * DdgiTransmittance(tlas, shadowOrigin, pl, max(pdist - 0.04f, 0.0f)));
+            for (uint si = 0u; si < spotCount; ++si) { DdgiAddSpot(spots[si], tlas, P, N, shadowOrigin, irradiance); }
+            for (uint pi = 0u; pi < pointCount; ++pi) { DdgiAddPoint(points[pi], tlas, P, N, shadowOrigin, irradiance); }
+        }
+        else
+        {
+            const WorldLightGridCell cell = WorldLightGridCellAt(P);
+            for (uint ks = 0u; ks < cell.spots; ++ks)
+            {
+                DdgiAddSpot(spots[WorldLightGridSpotAt(cell, ks)], tlas, P, N, shadowOrigin, irradiance);
+            }
+            for (uint kp = 0u; kp < cell.points; ++kp)
+            {
+                DdgiAddPoint(points[WorldLightGridPointAt(cell, kp)], tlas, P, N, shadowOrigin, irradiance);
+            }
+            if (wlgGrid.w != 0u) { WorldLightGridVerify(cell, P, points, pointCount, spots, spotCount); }
         }
     }
     float3 radiance = diffuse * kInvPi * irradiance;

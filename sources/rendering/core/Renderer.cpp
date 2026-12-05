@@ -415,6 +415,7 @@ void Renderer::InitD3D12(HWND window, UINT width, UINT height) {
         BOOT_SCOPE("rhi::Device::InitDevice");
         graphicsDevice_.InitDevice(&render::gbv::ArmPassFilter);
     }
+    render::g_passMarkers = rhi::Device::DredArmed(); // each pass names itself to DRED (RenderGraphPassContext.h)
 
     if (streamlineInitialized_)
     {
@@ -793,6 +794,13 @@ static const char* DredOpName(D3D12_AUTO_BREADCRUMB_OP op)
     case D3D12_AUTO_BREADCRUMB_OP_COPYRAYTRACINGACCELERATIONSTRUCTURE:  return "COPY_AS";
     case D3D12_AUTO_BREADCRUMB_OP_EMITRAYTRACINGACCELERATIONSTRUCTUREPOSTBUILDINFO:
                                                              return "EMIT_AS_POSTBUILD";
+    case D3D12_AUTO_BREADCRUMB_OP_COPYTEXTUREREGION:         return "COPYTEXTUREREGION";
+    case D3D12_AUTO_BREADCRUMB_OP_CLEARRENDERTARGETVIEW:     return "CLEARRTV";
+    case D3D12_AUTO_BREADCRUMB_OP_CLEARDEPTHSTENCILVIEW:     return "CLEARDSV";
+    case D3D12_AUTO_BREADCRUMB_OP_WRITEBUFFERIMMEDIATE:      return "WRITEBUFFERIMMEDIATE";
+    case D3D12_AUTO_BREADCRUMB_OP_DISPATCHMESH:              return "DISPATCHMESH";
+    case D3D12_AUTO_BREADCRUMB_OP_BARRIER:                   return "BARRIER"; // the enhanced barriers
+    case D3D12_AUTO_BREADCRUMB_OP_BEGIN_COMMAND_LIST:        return "BEGIN_COMMAND_LIST";
     default: break;
     }
     static char other[24];
@@ -809,23 +817,48 @@ void Renderer::DumpDredBreadcrumbs(diag::ArtifactFile& f)
         return;
     }
 
+    // DRED 1.2 when the runtime has it: the same nodes plus their context strings -- the PIX events
+    // (GPU_SCOPE) and markers the list recorded, each at the op it precedes, which name the PASS inside
+    // a list a group of passes shares. Device.cpp arms them with --dred (SetBreadcrumbContextEnablement).
+    Microsoft::WRL::ComPtr<ID3D12DeviceRemovedExtendedData1> dred1;
+    D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT1 crumbs1{};
     D3D12_DRED_AUTO_BREADCRUMBS_OUTPUT crumbs{};
-    if (SUCCEEDED(dred->GetAutoBreadcrumbsOutput(&crumbs))) {
+    const bool withContexts = SUCCEEDED(dred.As(&dred1)) && SUCCEEDED(dred1->GetAutoBreadcrumbsOutput1(&crumbs1));
+    if (withContexts || SUCCEEDED(dred->GetAutoBreadcrumbsOutput(&crumbs))) {
+        // The lists that did not finish are what a hang leaves behind, so they are printed first and
+        // all of them (up to kPendingCap); the finished ones are only counted. The dump used to print
+        // the first 12 nodes of any kind: a hang with async compute on showed 12 compute lists queued
+        // behind the hung graphics list, never that list (2026-12-05). A pending list that STOPPED
+        // INSIDE (some ops completed) is where the GPU stuck; one NOT STARTED waits behind it.
+        constexpr int kPendingCap = 48;
         int printed = 0;
-        for (const D3D12_AUTO_BREADCRUMB_NODE* n = crumbs.pHeadAutoBreadcrumbNode;
-             n != nullptr && printed < 12; n = n->pNext) {
+        int done = 0;
+        int pendingPastCap = 0;
+        const auto dumpNode = [&](const auto* n, UINT contextCount, const D3D12_DRED_BREADCRUMB_CONTEXT* contexts) {
             const UINT last = n->pLastBreadcrumbValue ? *n->pLastBreadcrumbValue : 0u;
-            // A node whose last completed op EQUALS its op count finished; the interesting ones are
-            // those that did not, and they are what a hang leaves behind.
-            const bool finished = (last == n->BreadcrumbCount);
+            if (last == n->BreadcrumbCount) { ++done; return; }
+            if (printed >= kPendingCap) { ++pendingPastCap; return; }
             f.Printf("  DRED %s list='%ls' queue='%ls' ops=%u lastCompleted=%u\n",
-                         finished ? "done   " : "PENDING",
+                         last > 0u ? "STOPPED INSIDE" : "NOT STARTED   ",
                          n->pCommandListDebugNameW ? n->pCommandListDebugNameW : L"<unnamed>",
                          n->pCommandQueueDebugNameW ? n->pCommandQueueDebugNameW : L"<unnamed>",
                          n->BreadcrumbCount, last);
+            // The newest context at or before the stall: the event the stalled op ran under.
+            if (last > 0u && contexts != nullptr) {
+                const D3D12_DRED_BREADCRUMB_CONTEXT* under = nullptr;
+                for (UINT c = 0; c < contextCount; ++c) {
+                    if (contexts[c].BreadcrumbIndex <= last &&
+                        (under == nullptr || contexts[c].BreadcrumbIndex >= under->BreadcrumbIndex)) {
+                        under = &contexts[c];
+                    }
+                }
+                if (under != nullptr && under->pContextString != nullptr) {
+                    f.Printf("      under '%ls' (op %u)\n", under->pContextString, under->BreadcrumbIndex);
+                }
+            }
             // For a list that STOPPED, "op 14 of 29" names nothing on its own. The op history
             // does: print the window around the stall so the failing operation has a TYPE.
-            if (!finished && n->pCommandHistory && n->BreadcrumbCount > 0) {
+            if (last > 0u && n->pCommandHistory && n->BreadcrumbCount > 0) {
                 const UINT lo = last > 2u ? last - 2u : 0u;
                 const UINT hi = (last + 3u) < n->BreadcrumbCount ? (last + 3u) : n->BreadcrumbCount;
                 for (UINT i = lo; i < hi; ++i) {
@@ -834,8 +867,21 @@ void Renderer::DumpDredBreadcrumbs(diag::ArtifactFile& f)
                 }
             }
             ++printed;
+        };
+        if (withContexts) {
+            for (const D3D12_AUTO_BREADCRUMB_NODE1* n = crumbs1.pHeadAutoBreadcrumbNode; n != nullptr; n = n->pNext) {
+                dumpNode(n, n->BreadcrumbContextsCount, n->pBreadcrumbContexts);
+            }
+        } else {
+            for (const D3D12_AUTO_BREADCRUMB_NODE* n = crumbs.pHeadAutoBreadcrumbNode; n != nullptr; n = n->pNext) {
+                dumpNode(n, 0u, nullptr);
+            }
         }
-        if (printed == 0) { f.Printf("  DRED: no breadcrumb nodes\n"); }
+        f.Printf("  DRED: %d list(s) finished (not shown), %d pending shown, %d pending past the cap of %d%s\n",
+                 done, printed, pendingPastCap, kPendingCap, withContexts ? "" : " (no context strings: DRED 1.1)");
+    } else {
+        // The interface answers on any device; its outputs only when DRED was armed before device creation.
+        f.Printf("  DRED: no breadcrumbs -- not armed (run with --dred; Debug arms it always)\n");
     }
 
     D3D12_DRED_PAGE_FAULT_OUTPUT pf{};
@@ -942,10 +988,8 @@ void Renderer::BeginFrame() {
         render::g_renderStats.gpuValid = false;
     }
 
-    // The inspector re-states its preview request every frame it is open, so clearing here means a
-    // CLOSED inspector stops the pass instead of leaving it resampling the last target forever.
-    // Order matters and holds: BeginFrame -> UI building (which may re-request) -> Scene::Render.
-    debugPreviewRequest_ = {};
+    // The texture inspector's preview request is NOT cleared here: with the render thread on, the game half that states
+    // it ran before this BeginFrame. HandOverImGui moves it to the render half (Renderer.h, RequestDebugPreview).
 
     if (dlssHandler_)
     {
@@ -1227,7 +1271,28 @@ void Renderer::HandOverImGui()
     exposureView_.readback = exposureMetering_.LatestReadback();
     exposureView_.histogramValid = exposureMetering_.LatestHistogram(
         exposureView_.histogram.data(), ExposureMetering::kHistogramBins, &exposureView_.histogramTotal);
+    // The texture inspector's preview: what this frame's UI asked for, and nothing once it stops asking (a closed
+    // inspector stops the pass instead of leaving it resampling the last target forever).
+    // A request stated before the targets were destroyed (a resize or a recreate in this BeginFrame) may name one of
+    // them: dropped, and the UI's picture of the old preview target with it, BEFORE the UI's hand-over makes it a
+    // descriptor -- that request held the destroyed target's last reference, which went when the UI was recorded,
+    // before the GPU drew it (a GPU hang, 2026-12-05).
+    const bool current = debugPreviewGameGeneration_ == targetGeneration_.load(std::memory_order_relaxed);
+    if (!current && debugPreviewShownGame_ != nullptr)
+    {
+        imgui_->DropTextureRequests(debugPreviewShownGame_);
+    }
+    debugPreviewRequest_ = current ? debugPreviewRequestGame_ : DebugPreviewRequest{};
+    debugPreviewRequestGame_ = {};
+    debugPreviewShownGame_ = nullptr;
     imgui_->HandOver(); // R4.3: the UI's own hand-over (ui::ImGuiRenderer)
+}
+
+void Renderer::RequestDebugPreview(const DebugPreviewRequest& req)
+{
+    debugPreviewRequestGame_ = req;
+    debugPreviewGameGeneration_ = targetGeneration_.load(std::memory_order_relaxed);
+    debugPreviewShownGame_ = GetDeferredForFrame().debugPreview.Get(); // what TextureDebugViewer shows it in
 }
 
 void Renderer::ReportLiveObjects()
@@ -2624,6 +2689,11 @@ void Renderer::CreateDeferredTargets(UINT width, UINT height)
 void Renderer::DestroyDeferredTargets() {
     rtManager_->Destroy(Declarations());
     ResetObjectIdPickState();
+    // The inspector's preview may name a target just destroyed (a resize in BeginFrame runs after the threaded game half
+    // stated it; a recreate inside the render half, before the pass): no preview this frame, the UI states it again on
+    // the new targets next frame. The game's copy is the game half's own -- the hand-over drops it by the generation.
+    debugPreviewRequest_ = {};
+    targetGeneration_.fetch_add(1, std::memory_order_relaxed);
 
     reflectionTextureWidth_ = 1;
     reflectionTextureHeight_ = 1;

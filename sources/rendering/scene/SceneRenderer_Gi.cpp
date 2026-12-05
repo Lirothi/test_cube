@@ -4,6 +4,7 @@
 #include "rendering/scene/SceneRenderer.h"
 
 #include <algorithm>
+#include <cstddef>
 #include <cstring>
 
 #include "core/logging/Log.h"
@@ -18,6 +19,7 @@
 #include "rhi/FrameResource.h" // R23.3: no longer through Renderer.h
 #include "rendering/lighting/DirectionalLight.h"
 #include "rendering/lighting/LightManager.h"
+#include "rendering/lighting/WorldLightGrid.h" // L8: the tail of the trace's constants, its counters
 #include "rendering/lighting/Skybox.h"
 #include "rendering/view/Camera.h"
 #include "rendering/scene/SceneRenderInternal.h"
@@ -77,7 +79,11 @@ struct DdgiConstants
     using uint4 = shader_shared::uint4;
     DDGI_CONSTANTS_FIELDS
 };
-static_assert(sizeof(DdgiConstants) == 64 + 11 * 16, "DdgiConstants mirrors ddgi_constants.hlsli");
+static_assert(sizeof(DdgiConstants) == 64 + 15 * 16, "DdgiConstants mirrors ddgi_constants.hlsli");
+// L8: the tail is WORLD_LIGHT_GRID_FIELDS (SceneRenderer::WriteWorldLightGrid writes it whole).
+static_assert(offsetof(DdgiConstants, wlgBoxMin) + WorldLightGrid::kConstantsBytes == sizeof(DdgiConstants),
+              "DdgiConstants ends with WORLD_LIGHT_GRID_FIELDS");
+static_assert(offsetof(DdgiConstants, wlgBoxMin) % 16u == 0u, "WORLD_LIGHT_GRID_FIELDS start a cbuffer row");
 
 // Mirrors `cbuffer DdgiUsageCB` in shaders/ddgi_usage_cs.hlsl.
 struct DdgiUsageConstants
@@ -96,8 +102,9 @@ constexpr uint32_t kGiTraceLights = 2u;
 constexpr uint32_t kGiTraceBounceVisibility = 4u;
 constexpr uint32_t kGiTraceSkipInactive = 8u;
 
-// Bindless scene slots of the trace (BindlessTable kScenePerFrame = 56): reflections own 0-12 and 46-49, the debug
-// view 13-16, the glass dispatch 17-25, the sky visibility 26-31, 40-41 and 50-53. Per cascade: rays,
+// Bindless scene slots of the trace (BindlessTable kScenePerFrame = 61): reflections own 0-12 and 46-49, the debug
+// view 13-16, the glass dispatch 17-25, the sky visibility 26-31, 40-41 and 50-53, the world light grid 56-60 (L8,
+// SceneRenderer_Lighting.cpp: written once a frame, the trace reads them through WriteWorldLightGrid). Per cascade: rays,
 // irradiance, depth, state -- the near one 33-36, the far one 42-45 -- and the usage stamps 54 / 55; the rest is shared.
 constexpr UINT kGiSlotTlas = 32;
 constexpr UINT kGiSlotRays[2] = { 33, 42 };
@@ -219,6 +226,7 @@ void SceneRenderer::BuildGi(Renderer* renderer, GraphBuild& gb)
                 ctx.Use(ddgi_[k].State(), DdgiVolume::kRestState);
                 ctx.Use(ddgi_[k].Usage(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
             }
+            DeclareWorldLightGridCounters(ctx, WorldLightGrid::kConsumerGi); // L8, lights.gridVerify
             ctx.NextPoint();
             c.pointStamped = ctx.usePoint ? *ctx.usePoint : 0u;
             for (uint32_t k = 0u; k < c.cascades; ++k)
@@ -236,6 +244,7 @@ void SceneRenderer::BuildGi(Renderer* renderer, GraphBuild& gb)
                 Pass_GiTrace(renderer, pc, c);
             };
         });
+    gb.pGiTrace = pTrace; // L8: its world-grid counters are copied after it
     // The update blends what the trace wrote; its mtDep on the trace is what lets it read giTraced_.
     gb.pGiUpdate = rg.AddPass2(RenderPass::Main_GiUpdate, { pTrace }, { pTrace }, {},
         [this, renderer, chain](RenderGraphPassContext& ctx) -> std::function<void(RenderGraphPassContext)> {
@@ -365,6 +374,9 @@ void SceneRenderer::Pass_GiTrace(Renderer* renderer, RenderGraphPassContext ctx,
             c.spotCount = haveSpots ? spotCount : 0u;
             c.pointLightIndex = bindless.SceneIndex(frameIndex, kGiSlotPoints);
             c.pointCount = havePoints ? pointCount : 0u;
+            // L8: a probe ray's hit walks the lamps of its world grid cell (or every lamp: lights.worldGrid 0).
+            WriteWorldLightGrid(reinterpret_cast<std::uint8_t*>(&c.wlgBoxMin), WorldLightGrid::kConsumerGi, frameIndex,
+                                c.pointCount, c.spotCount, 0u);
             // Each cascade feeds back into its own hits once a generation of it exists to read.
             c.bounceOn = (s.giInfiniteBounce && ddgi_[k].AppliedGeneration() == chain.frame[k].generation) ? 1u : 0u;
             c.twoSidedSheets = s.giTwoSidedSheets ? 1u : 0u;

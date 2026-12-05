@@ -6,6 +6,7 @@
 #include "core/profiling/ProfilerScopes.h"
 #include "core/threading/ThreadRole.h"
 #include "rendering/core/Renderer.h"
+#include "rhi/DeferredRelease.h" // a shown texture whose owner let go: released after the frame
 #include "rhi/RhiQueue.h" // R23.3: no longer through Renderer.h
 
 namespace ui
@@ -68,7 +69,17 @@ void ImGuiRenderer::Render(ID3D12GraphicsCommandList* commandList)
                                      renderer_.GetCanonicalState(resource));
     }
     pendingTextureResources_.clear();
-    keepAlive_.clear(); // recorded: the frame's list holds them now, and their owners idle the GPU to free them
+    // Recorded: their owners idle the GPU to free them. Where the UI's reference is the LAST one (the owner freed it
+    // between the UI and the hand-over), it goes when the GPU has drawn this frame, not now: the list is not executed.
+    for (Microsoft::WRL::ComPtr<ID3D12Resource>& resource : keepAlive_)
+    {
+        resource->AddRef();
+        if (resource->Release() == 1u)
+        {
+            render::deferred::Retire(std::move(resource), "ImGui: a shown texture its owner freed");
+        }
+    }
+    keepAlive_.clear();
 }
 
 ImTextureID ImGuiRenderer::CreateTextureId(ID3D12Resource* resource, const D3D12_SHADER_RESOURCE_VIEW_DESC& srvDesc)

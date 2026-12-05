@@ -33,6 +33,15 @@ cbuffer Probe : register(b0)
 {
     RT_REFLECT_FIELDS
 }
+#include "world_light_grid.hlsli" // L8: an off-screen hit's lamps by the world light grid (Probe's tail)
+
+// L8: RT_REFLECT_WORLD_GRID 1 -- the permutation that walks the world light grid (the scene renderer takes it when the
+// frame's grid serves the lamps the pass walks: SceneResourceBootstrapper GetRtTraceMaterial / GetRtReflectMaterial);
+// 0 walks every lamp alone, the loop before L8. Measured: the grid's branch compiled in but not taken cost the RT trace
+// 0.02 ms (bathroom 0.357 against 0.335, beach 0.278 against 0.257; the verify call alone nothing).
+#ifndef RT_REFLECT_WORLD_GRID
+#define RT_REFLECT_WORLD_GRID 0
+#endif
 
 SamplerState gSmp      : register(s0);
 SamplerState gSmpPoint : register(s1);
@@ -64,6 +73,35 @@ float RtTraceShadow(RaytracingAccelerationStructure tlas, float3 origin, float3 
     // The geometry, a leaf card solid: the alpha mode is the reflection ray's, not its shadow rays'
     // (rt_geometry.hlsli RtVisibilityBlocked).
     return RtVisibilityBlocked(tlas, sray, RT_MASK_SHADOW) ? 0.0f : 1.0f;
+}
+
+// One spot's light at an off-screen hit -- accumulated WITHOUT exposure, matching spotlight_cs.hlsl; its shadow a TLAS
+// ray (in place of the base pass's shadow atlas). `bi` the hit's surface, its L set here. The body of the walk over the
+// lamps (TraceReflectionCore): every lamp, or the world light grid's cell at the hit (L8).
+void RtAddSpotLight(SpotLightData light, RaytracingAccelerationStructure tlas, float3 hitWS, float3 hitOrigin,
+                    BRDFInput bi, inout float3 direct)
+{
+    float3 sl; float sdist;
+    const float3 rad = RtEvalSpotLight(light, hitWS, sl, sdist);
+    if (dot(rad, rad) <= 0.0f) { return; }
+    bi.L = sl;
+    const BRDFResult sbr = EvalBRDF(bi);
+    if (sbr.NdotL <= 0.0f) { return; }
+    const float spotTMin = 0.02f / max(dot(bi.N, sl), 0.05f); // P16.11
+    const float ssh = RtTraceShadow(tlas, hitOrigin, sl, max(sdist - 0.04f, 0.0f), spotTMin);
+    direct += (sbr.diffBRDF + sbr.specBRDF) * sbr.NdotL * rad * ssh;
+}
+
+// One point lamp's light at an off-screen hit -- no shadow and no exposure, matching pointlight_cs.hlsl.
+void RtAddPointLight(PointLightData light, float3 hitWS, BRDFInput bi, inout float3 direct)
+{
+    float3 pl; float pdist;
+    const float3 rad = RtEvalPointLight(light, hitWS, pl, pdist);
+    if (dot(rad, rad) <= 0.0f) { return; }
+    bi.L = pl;
+    const BRDFResult pbr = EvalBRDF(bi);
+    if (pbr.NdotL <= 0.0f) { return; }
+    direct += (pbr.diffBRDF + pbr.specBRDF) * pbr.NdotL * rad;
 }
 
 // The GATHER half's result. `radiancePart` is env (+ the full analytic direct term when the
@@ -261,40 +299,34 @@ bool TraceReflectionCore(float3 origin, float3 dir, float3 camPos, float tMin, u
         if (br.NdotL > 0.0f) { col = (br.diffBRDF + br.specBRDF) * br.NdotL * lightRgb * shadow; }
         direct = col * exposure;
 
-        // Spot lights -- accumulated WITHOUT exposure, matching spotlight_cs.hlsl.
-        // Spot shadows use a TLAS ray (in place of the base pass's shadow atlas).
-        if (spotCount > 0u)
+        // The lamps: the spots (a TLAS shadow ray each), then the points -- every lamp when there is no world light
+        // grid this frame, else the lamps of the hit's cell (L8), in the same order within a type.
+        BRDFInput lbi; lbi.albedo = albedo; lbi.rough = rough; lbi.metal = metal; lbi.N = N; lbi.V = V; lbi.L = L;
+        StructuredBuffer<SpotLightData> spots = ResourceDescriptorHeap[spotLightIndex];
+        StructuredBuffer<PointLightData> points = ResourceDescriptorHeap[pointLightIndex];
+#if !RT_REFLECT_WORLD_GRID
+        for (uint si = 0u; si < spotCount; ++si) { RtAddSpotLight(spots[si], tlas, hitWS, hitOrigin, lbi, direct); }
+        for (uint pi = 0u; pi < pointCount; ++pi) { RtAddPointLight(points[pi], hitWS, lbi, direct); }
+#else
+        if (WorldLightGridWalksAll())
         {
-            StructuredBuffer<SpotLightData> spots = ResourceDescriptorHeap[spotLightIndex];
-            for (uint si = 0u; si < spotCount; ++si)
-            {
-                float3 sl; float sdist;
-                float3 rad = RtEvalSpotLight(spots[si], hitWS, sl, sdist);
-                if (dot(rad, rad) <= 0.0f) { continue; }
-                BRDFInput sbi; sbi.albedo = albedo; sbi.rough = rough; sbi.metal = metal; sbi.N = N; sbi.V = V; sbi.L = sl;
-                BRDFResult sbr = EvalBRDF(sbi);
-                if (sbr.NdotL <= 0.0f) { continue; }
-                const float spotTMin = 0.02f / max(dot(N, sl), 0.05f); // P16.11
-                float ssh = RtTraceShadow(tlas, hitOrigin, sl, max(sdist - 0.04f, 0.0f), spotTMin);
-                direct += (sbr.diffBRDF + sbr.specBRDF) * sbr.NdotL * rad * ssh;
-            }
+            for (uint si = 0u; si < spotCount; ++si) { RtAddSpotLight(spots[si], tlas, hitWS, hitOrigin, lbi, direct); }
+            for (uint pi = 0u; pi < pointCount; ++pi) { RtAddPointLight(points[pi], hitWS, lbi, direct); }
         }
-
-        // Point lights -- no shadow + no exposure, matching pointlight_cs.hlsl.
-        if (pointCount > 0u)
+        else
         {
-            StructuredBuffer<PointLightData> points = ResourceDescriptorHeap[pointLightIndex];
-            for (uint pi = 0u; pi < pointCount; ++pi)
+            const WorldLightGridCell cell = WorldLightGridCellAt(hitWS);
+            for (uint ks = 0u; ks < cell.spots; ++ks)
             {
-                float3 pl; float pdist;
-                float3 rad = RtEvalPointLight(points[pi], hitWS, pl, pdist);
-                if (dot(rad, rad) <= 0.0f) { continue; }
-                BRDFInput pbi; pbi.albedo = albedo; pbi.rough = rough; pbi.metal = metal; pbi.N = N; pbi.V = V; pbi.L = pl;
-                BRDFResult pbr = EvalBRDF(pbi);
-                if (pbr.NdotL <= 0.0f) { continue; }
-                direct += (pbr.diffBRDF + pbr.specBRDF) * pbr.NdotL * rad;
+                RtAddSpotLight(spots[WorldLightGridSpotAt(cell, ks)], tlas, hitWS, hitOrigin, lbi, direct);
             }
+            for (uint kp = 0u; kp < cell.points; ++kp)
+            {
+                RtAddPointLight(points[WorldLightGridPointAt(cell, kp)], hitWS, lbi, direct);
+            }
+            if (wlgGrid.w != 0u) { WorldLightGridVerify(cell, hitWS, points, pointCount, spots, spotCount); }
         }
+#endif
     }
 
     // --- Environment (skybox) reflection at an OFF-SCREEN hit -- what makes metals reflect the sky.

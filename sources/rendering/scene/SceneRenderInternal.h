@@ -10,9 +10,11 @@
 
 #include "shaders/shared/shader_types.h" // R5.3: the HLSL type names for C++
 #include "shaders/shared/per_view.h" // PerViewCB's fields, once (R5.3)
+#include "shaders/shared/light_grid.h"   // LIGHT_GRID_FIELDS: the tail of GlassView's (docs/light_grid_plan.md, L2)
 #include "shaders/shared/glass_view.h"   // ...and GlassView's fields, once
 #include <cmath>
 #include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <d3d12.h>
@@ -169,10 +171,16 @@ namespace scene_internal
     {
         using float4 = shader_shared::float4;
         using float4x4 = shader_shared::float4x4;
+        using uint4 = shader_shared::uint4;
         GLASS_VIEW_FIELDS(vsm::kNumClipmapLevels)
     };
-    static_assert(sizeof(GlassViewCB) == 2368,
-        "GlassViewCB must stay byte-identical to cbuffer GlassView (2368 bytes in HLSL's reflection) -- uploaded by memcpy.");
+    static_assert(sizeof(GlassViewCB) == 2640,
+        "GlassViewCB must stay byte-identical to cbuffer GlassView (2640 bytes in HLSL's reflection) -- uploaded by memcpy.");
+    // The light grid's fields close it (LIGHT_GRID_FIELDS, in their order): LightGrid::WriteReaderConstants writes them
+    // there whole (SceneRenderer::WriteLightGridReader).
+    inline constexpr std::size_t kGlassViewLightGridOffset = offsetof(GlassViewCB, lgView);
+    inline constexpr std::size_t kGlassViewLightGridBytes = sizeof(GlassViewCB) - kGlassViewLightGridOffset;
+    static_assert(kGlassViewLightGridBytes == 2 * 64 + 9 * 16, "GlassViewCB ends with LIGHT_GRID_FIELDS");
 
     // MIRRORS WaterCompositeCB in shaders/water_composite_cs.hlsl (ocean G-buffer plan S4), uploaded
     // by raw memcpy: a matrix and two 16-byte rows.
@@ -313,9 +321,13 @@ namespace scene_internal
 
     inline D3D12_GPU_VIRTUAL_ADDRESS BuildGlassViewCB(Renderer* renderer, const Camera& camera, const SceneFrameData& frame,
                                                      const float4& fogVolumeParams, const float4& fogVolumeZParams,
-                                                      bool glassReflActive, const float4& skyVisParams)
+                                                      bool glassReflActive, const float4& skyVisParams,
+                                                      const std::uint8_t* lightGridFields)
     {
         GlassViewCB vc{};
+        // L2: the light grid the glass walks its lamps by -- the frame's, or the one cell over all of them.
+        std::memcpy(reinterpret_cast<std::uint8_t*>(&vc) + kGlassViewLightGridOffset, lightGridFields,
+                    kGlassViewLightGridBytes);
         vc.view = camera.GetViewMatrix();
         vc.proj = camera.GetProjMatrix();
         vc.viewProj = camera.GetViewProjMatrix();

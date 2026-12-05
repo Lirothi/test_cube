@@ -14,6 +14,10 @@
 #include "imgui.h"
 #include "rendering/core/Renderer.h"
 #include "rendering/shadows/ShadowSettings.h"
+#include "rendering/lighting/LightGrid.h" // the light grid section (L1)
+#include "rendering/lighting/LightGridSettings.h"
+#include "rendering/lighting/WorldLightGrid.h" // its sub-section (L8)
+#include "core/threading/ThreadRole.h"
 #include "ocean/OceanSimulation.h"
 #include "text/TextManager.h"
 #include "rendering/renderables/InstanceTypes.h" // R23: Scene.h no longer brings the render half
@@ -297,6 +301,95 @@ void DeveloperWindow::DrawDebugTab(Renderer& renderer, Scene& scene, LevelManage
 #else
     ImGui::Checkbox("GPU instancing", &render::g_instancingEnabled_game);
 #endif
+
+    // The light grid (docs/light_grid_plan.md, L1): the A/B and debug knobs (lights.*), and its counters of the newest
+    // finished frame -- the same numbers as MCP get_readouts lightGrid.
+    if (ImGui::TreeNodeEx("Light grid"))
+    {
+        ImGui::Checkbox("Build the grid (lights.grid)", &lightgrid::g_enabled_game);
+        DevHelp("The screen's froxels (UE LightGridInjection): each cell lists the lamps whose reach touches it, built on "
+                "the GPU at the frame's start. Its readers walk the list instead of every lamp (plan L2, L7).");
+        DrawSettingInt("lights.gridPixels", "Cell (px)");
+        DrawSettingInt("lights.gridZ", "Slices");
+        DrawSettingInt("lights.gridBudget", "Budget / cell");
+        DevHelp("The list holds cells x this entries; a cell past its share walks every lamp (counted as overflow).");
+        DrawSettingInt("lights.gridDebug", "Heat map");
+        DevHelp("1: the lamps of the pixel's cell at its depth; 2: its column's most crowded cell. Blue = 1 lamp, "
+                "red = 16 or more, magenta = a cell that walks every lamp.");
+        ImGui::Checkbox("Verify (lights.gridVerify)", &lightgrid::g_verify_game);
+        DevHelp("Every pixel at six depths walks every lamp and looks each one that reaches it up in its cell: a lamp "
+                "missing from the list is a miss (the first one goes to the log).");
+        // The counters live with the render half: read with it waited.
+        threading::WaitRenderForGame("DeveloperTabDebug: light grid");
+        const LightGrid* grid = scene.GetLightGrid();
+        const LightGrid::Stats st = grid ? grid->GetStats() : LightGrid::Stats{};
+        if (!grid || !grid->Ready())
+        {
+            ImGui::TextDisabled("not built");
+        }
+        else if (!st.valid)
+        {
+            ImGui::TextDisabled("no counters yet");
+        }
+        else
+        {
+            ImGui::Text("frame %llu: %u cells, %u points + %u spots, far %.1f m",
+                        static_cast<unsigned long long>(st.sampleFrame), st.cells, st.points, st.spots,
+                        static_cast<double>(st.farDepth));
+            ImGui::Text("entries %u of %u, max in a cell %u, cells over budget %u", st.entries, st.capacity, st.maxInCell,
+                        st.overflowCells);
+            if (st.verifyRan)
+            {
+                ImGui::Text("verify: %u misses over %u points (%u lamp hits)", st.verifyMisses, st.verifyPoints,
+                            st.verifyHits);
+            }
+        }
+        // The world grid (L8): the ray hits' grid -- the RT reflection trace, the glass reflections, the GI probe trace.
+        if (ImGui::TreeNodeEx("World grid (L8)"))
+        {
+            ImGui::Checkbox("Build the world grid (lights.worldGrid)", &lightgrid::g_worldEnabled_game);
+            DevHelp("Flat cells over XZ of every lamp's reach (UE's ray tracing light grid), built on the CPU when the "
+                    "lamps move: a ray hit walks its cell's lamps instead of every lamp. Off = every lamp walked.");
+            DrawSetting("lights.worldGridMinCell", "Cell at least (m)");
+            DrawSettingInt("lights.worldGridRes", "Cells a side at most");
+            DrawSettingInt("lights.worldGridMaxEntries", "Entries at most");
+            DevHelp("Past this the cell doubles and the build counts again (a Warning in the log).");
+            DrawSettingInt("lights.worldGridDebug", "Heat map (RT debug view)");
+            DevHelp("With the RT debug view [F6] on: 1 the lamps of the cell of the pixel's own point, 2 of its "
+                    "reflection ray's hit. Blue = 1 lamp, red = 16 or more, dark grey none, black outside the lamps' box, "
+                    "magenta = every lamp walked.");
+            const WorldLightGrid* world = scene.GetWorldLightGrid();
+            const WorldLightGrid::Stats ws = world ? world->GetStats() : WorldLightGrid::Stats{};
+            if (!world || !ws.built)
+            {
+                ImGui::TextDisabled("not built");
+            }
+            else
+            {
+                ImGui::Text("%u x %u cells of %.2f m, %u points + %u spots%s", ws.cellsX, ws.cellsZ,
+                            static_cast<double>(ws.cell), ws.points, ws.spots, world->Ready() ? "" : " (not this frame)");
+                ImGui::Text("entries %u (room %u), max in a cell %u, doubled %u x", ws.entries, ws.capacity, ws.maxInCell,
+                            ws.doublings);
+                ImGui::Text("rebuilds %llu, the last %.3f ms", static_cast<unsigned long long>(ws.rebuilds),
+                            ws.lastBuildMs);
+                const WorldLightGrid::VerifyStats& wv = world->GetVerifyStats();
+                if (wv.valid)
+                {
+                    for (std::uint32_t c = 0; c < WorldLightGrid::kConsumerCount; ++c)
+                    {
+                        const auto& pc = wv.consumer[c];
+                        if (pc.ran)
+                        {
+                            ImGui::Text("verify %s: %u misses over %u points (%u lamp hits)",
+                                        WorldLightGrid::kConsumerNames[c], pc.misses, pc.points, pc.hits);
+                        }
+                    }
+                }
+            }
+            ImGui::TreePop();
+        }
+        ImGui::TreePop();
+    }
 
     // (Mesh LOD enable/force + the selection boundaries moved to the "LOD" tab.)
     const Camera& camera = scene.CameraRef();

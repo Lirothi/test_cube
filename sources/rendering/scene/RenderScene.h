@@ -66,6 +66,10 @@ public:
     const render::LocalShadowCache& GetLocalShadowCache() const { return localShadowCache_; } // S7 readout
     // Rung 2: the virtual-shadow-map page pool + page table (dev-window "VSM" tab reads its stats).
     const VirtualShadowMap& Vsm() const { return vsm_; }
+    // The light grid (L1): its counters and the self-test's dump (get_readouts lightGrid, --light-grid-selftest).
+    const LightGrid* GetLightGrid() const { return sceneRenderer_.GetLightGrid(); }
+    // The world light grid (L8): its CPU grid, numbers, verify counters (get_readouts lightGrid.world, the self-test).
+    const WorldLightGrid* GetWorldLightGrid() const { return sceneRenderer_.GetWorldLightGrid(); }
     // S0.1: the whole cascade block, including the *Dbg diagnostics the developer window reads.
     const SceneFrameData::CascadeData& GetCascadeData() const { return frameData_.cascades; }
     // Occlusion plan S5b: the cascade HZB cull's counters for the Render tab (read-only).

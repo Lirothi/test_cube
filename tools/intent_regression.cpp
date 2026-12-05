@@ -1375,6 +1375,35 @@ void TestMcpDrivesTheSameRoad(const EditorActionContext& actionCtx)
         }
         Check(listed, std::string("the tool list offers ") + tool);
     }
+    // The light grid's readout (docs/light_grid_plan.md §3, L1): get_readouts says what its `lightGrid` block holds.
+    {
+        std::string readoutsDescription;
+        for (const json& t : (*list)["result"]["tools"])
+        {
+            if (t.value("name", "") == "get_readouts") { readoutsDescription = t.value("description", ""); }
+        }
+        Check(readoutsDescription.find("`lightGrid`") != std::string::npos &&
+                  readoutsDescription.find("verifyMisses") != std::string::npos,
+              "get_readouts describes its lightGrid block (cells, entries, overflow, verifyMisses)");
+        Check(readoutsDescription.find("`totals`") != std::string::npos &&
+                  readoutsDescription.find("`queues`") != std::string::npos &&
+                  readoutsDescription.find("crossQueueWaits") != std::string::npos,
+              "get_readouts describes the light grid's totals and the queues' block (crossQueueWaits)");
+        // L8: the world grid's block and its consumers' verify counters.
+        Check(readoutsDescription.find("`world` is the world grid's (lights.worldGrid)") != std::string::npos &&
+                  readoutsDescription.find("lights.worldGridMaxEntries") != std::string::npos &&
+                  readoutsDescription.find("missesTotal") != std::string::npos,
+              "get_readouts describes the world grid's block (cells, box, doublings, a consumer's verify counters)");
+        // The texture inspector's preview (2026-12-05): the frame its pass last ran, and the keys `ui key` reaches.
+        std::string uiDescription;
+        for (const json& t : (*list)["result"]["tools"])
+        {
+            if (t.value("name", "") == "ui") { uiDescription = t.value("description", ""); }
+        }
+        Check(readoutsDescription.find("`inspectorPreview`") != std::string::npos &&
+                  uiDescription.find("F6 (the RT debug view)") != std::string::npos,
+              "get_readouts describes the texture inspector's preview frame, and ui says `key` reaches F4 and F6");
+    }
     const std::optional<json> noRuntime = call(10, "tools/call", { { "name", "set_settings" },
         { "arguments", { { "set", "bloom.intensity:0.5" } } } });
     Check((*noRuntime)["result"]["isError"].get<bool>(),

@@ -40,8 +40,8 @@ struct ShadowCullCB
     SHADOW_CULL_FIELDS((render::kShadowViewCeiling + 127u) / 128u)
 };
 static_assert(sizeof(ShadowCullCB::gWindRigid) == sizeof(ShadowCull::ViewMask), "a ViewMask is gWindRigid's rows");
-static_assert(sizeof(ShadowCullCB) == 48 + sizeof(ShadowCull::ViewMask),
-              "ShadowCullCB mirrors shadow_cull_cs.hlsl's CullParams");
+static_assert(sizeof(ShadowCullCB) == 48 + sizeof(ShadowCull::ViewMask) + 8,
+              "ShadowCullCB mirrors shadow_cull_cs.hlsl's CullParams (gRowGapAt, gRowGap behind the rows)");
 
 ShadowCull::CullPostDecisions ShadowCull::PrepareSdsmCullPostPass(RenderGraphPassContext& ctx,
                                                                   D3D12_GPU_VIRTUAL_ADDRESS hzbCB)
@@ -284,7 +284,8 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
     // renders the local views from these rows per page), with the mega buffer the compacted records point into. The
     // draws ask draws_.localCompactFrame_, set HERE on the main thread like camGbuf_.cmdMerge_ (they record on workers in parallel).
     {
-        const std::uint32_t views = activeViews_ > render::kShadowViewCascades ? activeViews_ - render::kShadowViewCascades : 0u;
+        const std::uint32_t lastSlot = activeSlots_.End(); // the atlas modes walk every slot up to it (SetActiveSlots)
+        const std::uint32_t views = lastSlot > render::kShadowViewCascades ? lastSlot - render::kShadowViewCascades : 0u;
         dec.localCompact = render::g_localShadowCompact && !render::VsmActive() && views > 0u &&
                            scene.Draws().LocalCompactReady() &&
                            localArgs_.Valid() && localCounts_.Valid() &&
@@ -470,7 +471,7 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
                          .localRadiusSq = dec.localRadiusSq, .giFirst = scene.StaticCasterCount(), .camOn = dec.gbuffer,
                          .camHzbOn = dec.camHzb, .cam = scene.Inputs().casterCamCpu, .fade = scene.Inputs().casterFadeCpu,
                          .camGroups = scene.VirtualGroupCount(), .casters = dec.giOn ? scene.CasterCount() : scene.StaticCasterCount(),
-                         .views = activeViews_, .groups = scene.VirtualGroupCount(),
+                         .views = activeSlots_.End(), .active = activeSlots_, .groups = scene.VirtualGroupCount(),
                          .frame = ctx.renderer->GetTotalFrameNumber() });
         ctx.NextPoint();
         dec.valCopy = ctx.usePoint ? *ctx.usePoint : 0u;
@@ -521,9 +522,11 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
 
     const UINT f = renderer->GetCurrentFrameIndex();
 
-    // Plan S9: only the views in use (VSM's prefix + the occupied extra local slots); the rows past it stay stale and
-    // nothing draws from them. 142 rows cleared and tested every frame cost wind_test's cull +61 us for 3 lamps.
-    const std::uint32_t numViews = activeViews_;
+    // Plan S9: only the views in use (VSM's prefix + the occupied extra local slots); the rows outside them stay stale and
+    // nothing draws from them. 142 rows cleared and tested every frame cost wind_test's cull +61 us for 3 lamps. The
+    // light grid plan's «Попутная правка»: `numViews` ROWS, row r the slot activeSlots_.Slot(r) (gRowGapAt / gRowGap) --
+    // the extra spot slots no light uses are not walked (+0.047 ms clear, +0.036 ms cull at the spots' ceiling).
+    const std::uint32_t numViews = activeSlots_.Count();
     const std::uint32_t numGroups = scene.VirtualGroupCount(); // S3.6: args are per (view, VIRTUAL group)
     // Step 4 (GI→VSM): when the GI folding path is active this frame, the cull covers ALL count_
     // casters (the scatter below fills the GI region first); otherwise only the static Nstatic (GI
@@ -651,6 +654,8 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
         return c;
     };
     ShadowCullCB cullCB = clearCB(numViews, camView);
+    cullCB.gRowGapAt = activeSlots_.lowEnd; // the main rows only: the other row sets' clears leave both 0 (row = slot)
+    cullCB.gRowGap = activeSlots_.Gap();
     cullCB.gLocalSplit = dec.localSplit ? 1u : 0u;
     cullCB.gGiFirst = scene.StaticCasterCount(); // S9e: casters past it are GI (UploadCasterLods' isGi)
     cullCB.gLocalCam = Math::float4(dec.localCamPos, dec.localRadiusSq);
@@ -673,6 +678,7 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
 
     // Clear/init the per-(view, VIRTUAL group) indirect args + per-view draw counts. Reads perGroupVg_:
     // ranges are per (mesh group, receiver LOD) and therefore VIEW-INDEPENDENT (S3.6).
+    { GPU_SCOPE(cl, ProfilerScopes::kShadowCullClear);
     RecordComputeDispatch(renderer, cl, cullClearMat_.get(), cbSize, writeCB,
         { scene.Inputs().perGroupVg.Srv(f) },
         { cullUav_[f], cullUav_[2 * render::kFrameCount + f], deferredCountUav() },
@@ -729,6 +735,7 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
                 scene.Camera().CamArgsB().buffer.Get());
         }
     }
+    } // ShadowCull.Clear
     // S5: last frame's camera pyramid (t12) and the deferred list (u6); placeholders when off.
     // The CB says `on = 0` then, and the shader never reads either.
     const D3D12_CPU_DESCRIPTOR_HANDLE camHzbPrevSrv = (dec.camHzb && scene.Camera().HzbPrevSrv().ptr != 0) ? scene.Camera().HzbPrevSrv() : renderer->GetDeferredForFrame().shadowSRV;
@@ -746,6 +753,7 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
     // buffers (b1 = the cascade HZB matrices), so the single-CBV helper does not fit -- the same
     // shape, spelled out.
     {
+        GPU_SCOPE(cl, ProfilerScopes::kShadowCullCasters);
         auto cb0 = renderer->GetFrameResource()->AllocDynamic(cbSize, render::kConstantBufferAlignment);
         auto cb1 = renderer->GetFrameResource()->AllocDynamic(static_cast<UINT>(sizeof(render::CascadeHzb::GpuParams)), render::kConstantBufferAlignment);
         auto cb2 = renderer->GetFrameResource()->AllocDynamic(static_cast<UINT>(sizeof(CameraIndirectGBuffer::CameraHzbParams)), render::kConstantBufferAlignment);
@@ -1429,10 +1437,10 @@ void ShadowCull::RebuildDescriptors(Renderer* renderer, const CameraIndirectGBuf
     }
 }
 
-void ShadowCull::SetActiveViewCount(std::uint32_t views, std::uint32_t builtViews)
+void ShadowCull::SetActiveSlots(const render::ActiveShadowSlots& slots, std::uint32_t builtViews)
 {
     // S9e: never past the rows the last rebuild made (a capacity growth rebuilds them before the frame that uses it).
-    activeViews_ = std::clamp<std::uint32_t>(views, render::kVsmShadowViews, std::max(builtViews, render::kVsmShadowViews));
+    activeSlots_ = slots.ClampedTo(std::max(builtViews, render::kVsmShadowViews));
 }
 
 void ShadowCull::UpdateViewFrustums(Renderer* renderer, const Frustum* const* frustums, size_t count,

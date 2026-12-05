@@ -129,6 +129,14 @@ const SettingDesc kOceanRows[] = {
     TC_SETTING_RANGE("ocean.sunShadowBody", Float, SettingTransient, 0.0f, 1.0f,
                      [](SettingContext&, float value) { ocean::g_sunShadowBody_game = value; return true; },
                      [](SettingContext&, float& out) { out = AsFloat(ocean::g_sunShadowBody_game); return true; }),
+    // The lamps on the water (shaders/ocean_lamps.hlsli, light grid plan L7): 0 = the water before them, the A/B.
+    TC_SETTING("ocean.lamps", Bool, SettingTransient,
+               [](SettingContext&, float value) { ocean::g_lamps_game = value != 0.0f; return true; },
+               [](SettingContext&, float& out) { out = AsFloat(ocean::g_lamps_game); return true; }),
+    // Their shadows on the water (local_light_shadow.hlsli, L7's second half): 0 = unshadowed, the A/B.
+    TC_SETTING("ocean.lampShadows", Bool, SettingTransient,
+               [](SettingContext&, float value) { ocean::g_lampShadows_game = value != 0.0f; return true; },
+               [](SettingContext&, float& out) { out = AsFloat(ocean::g_lampShadows_game); return true; }),
     // The water kept out of the marked hulls (ocean/WaterMask.h): 0 = drawn inside them, the A/B.
     TC_SETTING_RANGE("ocean.waterMask", Int, SettingTransient, 0, 3,
                      [](SettingContext&, float value) { ocean::g_waterMask_game = static_cast<int>(value); return true; },

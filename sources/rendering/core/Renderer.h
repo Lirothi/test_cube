@@ -582,9 +582,15 @@ public:
     bool WillEvaluateDlss() const;
     // Debug: freeze the sub-pixel jitter so render-resolution targets stop shimmering in the
     // texture inspector. See DlssHandler::SetJitterPaused for what it costs.
-    // The texture inspector's preview request, left during UI building and consumed by the
-    // preview pass later in the SAME frame (the developer window is drawn before Scene::Render).
-    // `resource` null = nothing to do. See shaders/debug_preview_cs.hlsl for why this exists.
+    // The texture inspector's preview request. The UI states it every frame the inspector is open -- in the game half,
+    // which with the render thread on (frame.renderThread 1) runs BEFORE this frame's BeginFrame -- into the game's
+    // copy; the hand-over (HandOverImGui) moves it to the render half's copy, which the preview pass reads, and empties
+    // the game's, so a CLOSED inspector stops the pass. Destroying the targets (a resize, a recreate) drops the render
+    // half's copy and bumps their generation; the hand-over drops a game copy stated before it -- the resource may be one
+    // of them -- and with it the UI's picture of the old preview target (a GPU hang otherwise: the UI's request held the
+    // destroyed target's last reference). `resource` null = nothing to do. See shaders/debug_preview_cs.hlsl for why
+    // this exists. (Cleared in BeginFrame until 2026-12-05, after the threaded game half had set it: the preview was
+    // blank.)
     struct DebugPreviewRequest
     {
         ID3D12Resource* resource = nullptr;
@@ -593,13 +599,12 @@ public:
         bool stretch = false;
         bool showAlpha = false;
     };
-    void RequestDebugPreview(const DebugPreviewRequest& req)
-    {
-        threading::WaitRenderForGame("Renderer::RequestDebugPreview");
-        debugPreviewRequest_ = req;
-    }
+    void RequestDebugPreview(const DebugPreviewRequest& req); // the game half, after WaitRenderForGame
     const DebugPreviewRequest& DebugPreviewRequestRef() const { return debugPreviewRequest_; }
-    void ClearDebugPreviewRequest() { debugPreviewRequest_ = {}; }
+    // The number of the newest frame whose preview pass was recorded, 0 = none yet (MCP get_readouts
+    // inspectorPreview.frame). The render half writes it, the game half reads it.
+    void NoteDebugPreviewRecorded(std::uint64_t frame) { debugPreviewFrame_.store(frame, std::memory_order_relaxed); }
+    std::uint64_t DebugPreviewRecordedFrame() const { return debugPreviewFrame_.load(std::memory_order_relaxed); }
     // Builds the requested view into the per-frame scratch slot and hands back its handle.
     D3D12_CPU_DESCRIPTOR_HANDLE MakeDebugPreviewSourceSrv(
         ID3D12Resource* resource, const D3D12_SHADER_RESOURCE_VIEW_DESC& desc);
@@ -653,8 +658,13 @@ public:
     }
 
 private:
-    // Texture-inspector preview request; see RequestDebugPreview.
+    // Texture-inspector preview request, the render half's and the game's; see RequestDebugPreview.
     DebugPreviewRequest debugPreviewRequest_{};
+    DebugPreviewRequest debugPreviewRequestGame_{};
+    std::uint64_t debugPreviewGameGeneration_ = 0;        // targetGeneration_ when the game copy was stated
+    ID3D12Resource* debugPreviewShownGame_ = nullptr;     // the preview target the UI shows with it (dropped with it)
+    std::atomic<std::uint64_t> targetGeneration_{ 0 };    // +1 every DestroyDeferredTargets (either thread)
+    std::atomic<std::uint64_t> debugPreviewFrame_{ 0 };
     Renderer(const Renderer&) = delete;
     Renderer& operator=(const Renderer&) = delete;
 

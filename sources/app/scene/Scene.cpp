@@ -49,6 +49,8 @@ const SceneFrameData& Scene::FrameData() const { return render_->FrameData(); }
 const SceneFrameData* Scene::FrameDataAddress() const { return render_->FrameDataAddress(); }
 const render::LocalShadowCache& Scene::GetLocalShadowCache() const { return render_->GetLocalShadowCache(); }
 const VirtualShadowMap& Scene::Vsm() const { return render_->Vsm(); }
+const LightGrid* Scene::GetLightGrid() const { return render_ ? render_->GetLightGrid() : nullptr; }
+const WorldLightGrid* Scene::GetWorldLightGrid() const { return render_ ? render_->GetWorldLightGrid() : nullptr; }
 bool Scene::IsRtReflectActive() const { return render_->IsRtReflectActive(); }
 void Scene::InvalidateRaytracing() { render_->InvalidateRaytracing(); }
 D3D12_CPU_DESCRIPTOR_HANDLE Scene::GetRtTlasSrv(UINT frameIndex) const { return render_->GetRtTlasSrv(frameIndex); }

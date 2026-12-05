@@ -1233,9 +1233,9 @@ void GBufferRenderable::RenderTranslucent(Renderer* renderer, ID3D12GraphicsComm
         cb.matGlass = Math::float4(md->hasTransmission ? 1.0f : 0.0f, p.mrMultiply, md->glassWall, 0.0f);
         std::memcpy(alloc.cpu, &cb, sizeof(cb));
 
-        // The pass's t0..t14 with the slot's normal map at t6, then albedo / MR / transmission at t15..t17,
-        // the opaque depth copy at t18 (the refraction's landing; glassRefraction.x is 0 without it), the RT sky
-        // visibility at t19 (glassSkyVis.x gates it). An absent map binds the null texture; its flag keeps the
+        // The pass's t0..t16 with the slot's normal map at t6, then albedo / MR / transmission at t17..t19,
+        // the opaque depth copy at t20 (the refraction's landing; glassRefraction.x is 0 without it), the RT sky
+        // visibility at t21 (glassSkyVis.x gates it). An absent map binds the null texture; its flag keeps the
         // shader from reading it.
         std::array<D3D12_CPU_DESCRIPTOR_HANDLE, GLASS_MATERIAL_SRV_COUNT> srvs{};
         std::copy(passSrvs->begin(), passSrvs->end(), srvs.begin());

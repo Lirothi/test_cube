@@ -150,6 +150,16 @@ extern const Profiler::ScopeNameKey kGBufferIndirect;      // occlusion plan S4 
 extern const Profiler::ScopeNameKey kGBufferTessy;         // Tessy N5: the camera's clusters inside GBuffer_Indirect
 extern const Profiler::ScopeNameKey kTessyCameraCull;      // Tessy N5 / the cluster view: the camera row's cluster cull
 extern const Profiler::ScopeNameKey kVsmWaterMask;         // the page request's mask: which clipmap pages a caster's box touches
+// The page request's parts (Pass_VsmPageRequest): last frame's marks cleared, the pixels' marks, the allocation (remap,
+// touch, free list, map), the pages' rects per view, the clipmap's fallback pointers, the debug sample's copy.
+extern const Profiler::ScopeNameKey kVsmRequestClear;
+extern const Profiler::ScopeNameKey kVsmRequestMark;
+extern const Profiler::ScopeNameKey kVsmRequestAlloc;
+extern const Profiler::ScopeNameKey kVsmRequestBounds;
+extern const Profiler::ScopeNameKey kVsmRequestPropagate;
+extern const Profiler::ScopeNameKey kVsmRequestReadback;
+extern const Profiler::ScopeNameKey kShadowCullClear;      // Pass_ShadowCull: the view rows' args seeded
+extern const Profiler::ScopeNameKey kShadowCullCasters;    // ... and every (caster, view row) pair tested
 extern const Profiler::ScopeNameKey kTessyCameraPost;      // Tessy N5: the deferred camera clusters' retest (pass B)
 extern const Profiler::ScopeNameKey kTessySunCull;         // tessy.sdsm: the SDSM partitions' cluster cull (Main_SdsmCull)
 extern const Profiler::ScopeNameKey kTessySunDraw;         // tessy.sdsm: a partition's cluster draw (Main_SdsmShadow)
@@ -184,6 +194,11 @@ extern const Profiler::ScopeNameKey kPassGiUpdate; // plan D: ...blended into it
 extern const Profiler::ScopeNameKey kPassGiTraceFar;  // plan D: the far cascade's rays (GPU, inside Main_GiTrace)
 extern const Profiler::ScopeNameKey kPassGiUpdateFar; // plan D: ...and its blend (GPU, inside Main_GiUpdate)
 extern const Profiler::ScopeNameKey kPassGiUsage;     // plan D: the probes the screen reads (GPU, head of Main_GiTrace)
+extern const Profiler::ScopeNameKey kPassLightGrid;         // light grid L1: the cells' lists of lamps
+extern const Profiler::ScopeNameKey kPassLightGridVerify;   // ...every pixel's lamps looked up in its cell (lights.gridVerify)
+extern const Profiler::ScopeNameKey kPassLightGridCounters; // ...its counters copied back and zeroed
+extern const Profiler::ScopeNameKey kPassLightGridDebug;    // ...the heat map (lights.gridDebug)
+extern const Profiler::ScopeNameKey kLightGridWorld;        // light grid L8: the world grid's key, rebuild, upload (CPU)
 extern const Profiler::ScopeNameKey kPassRTResolve;
 extern const Profiler::ScopeNameKey kPassReflectionTemporal;
 extern const Profiler::ScopeNameKey kWaterReflectionTemporal; // the water reflection's resolve (inside Main_WaterReflection)

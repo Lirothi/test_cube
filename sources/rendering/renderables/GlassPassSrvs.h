@@ -12,9 +12,10 @@ class Skybox;
 
 namespace render
 {
-// glass.hlsl's per-PASS table, t0..t14: the opaque scene copy, the sun / spot / point shadow maps, the
+// glass.hlsl's per-PASS table, t0..t16: the opaque scene copy, the sun / spot / point shadow maps, the
 // sky, the light lists, the glass reflection, the VSM page table + pool, the prefiltered sky, the fog
-// volume, the SDSM partitions and the local shadow pool. t6 (the normal map) is the DRAW's and is left
+// volume, the SDSM partitions, the local shadow pool and the light grid's cells and list (L2: the frame's,
+// or the one-cell grid that walks every lamp). t6 (the normal map) is the DRAW's and is left
 // empty here. Gathered once per Main_Translucent by SceneRenderer::Pass_Translucent and published on
 // the renderer (Renderer::DirectInputs().glass) for every glass draw -- the TransparentStaticMesh panes and
 // the glass material slots of opaque objects (GBufferRenderable::RenderTranslucent) -- which have no

@@ -74,9 +74,11 @@ public:
                 std::uint32_t viewCount, D3D12_CPU_DESCRIPTOR_HANDLE viewsSrv, D3D12_CPU_DESCRIPTOR_HANDLE depthSrv,
                 D3D12_CPU_DESCRIPTOR_HANDLE gb1Srv, D3D12_CPU_DESCRIPTOR_HANDLE gbAuxSrv, UINT screenW, UINT screenH,
                 const GpuScene* gpuScene, const Layout& layout);
-    // Step 20: copy request+counters (the page table's) into the readback.
+    // Step 20: copy request+counters (the page table's) into the readback -- of the request words, those of the views in
+    // use (`active`; all 0 = every word).
     void RecordDebugReadback(Renderer* renderer, ID3D12GraphicsCommandList* cl, const ReadbackPoints& pts,
-                             const Layout& layout, ID3D12Resource* allocCounters, ID3D12Resource* physOwner);
+                             const Layout& layout, ID3D12Resource* allocCounters, ID3D12Resource* physOwner,
+                             const vsm::ActiveViews& active);
     // The landed sample: the stats, logs/vsm_pages.log, and the throttled session-log line -- true when that line went.
     bool Poll(Renderer* renderer, const Layout& layout, std::uint32_t views);
 
@@ -104,6 +106,9 @@ private:
     std::uint64_t debugReadbackDoneFrame_ = 0; // frame the last sample logged
     std::uint64_t debugLoggedFrame_ = 0;       // frame the last DBWIN line was emitted (log throttle)
     int           debugReadbackState_ = 0;     // 0 = not started, 1 = pending, 2 = done
+    // The request words the sample copied (the views in use): [0, readbackLowWords_) and [readbackHighFirst_,
+    // readbackHighLast_); Poll reads no other word.
+    std::uint32_t readbackLowWords_ = 0, readbackHighFirst_ = 0, readbackHighLast_ = 0;
 
     // Dev-window readout: filled from the readback each sample (see Poll).
     DebugStats                 stats_;

@@ -236,6 +236,10 @@ const SettingDesc kShadowRows[] = {
     TC_SETTING("shadow.localCompact", Bool, SettingTransient,
                [](SettingContext&, float value) { render::g_localShadowCompact_game = value != 0.0f; return true; },
                [](SettingContext&, float& out) { out = AsFloat(render::g_localShadowCompact_game); return true; }),
+    // The light grid plan's «Попутная правка»: VSM's walks over the shadow views in use (0 = up to the last one, the A/B)
+    TC_SETTING("shadow.slotGap", Bool, SettingTransient,
+               [](SettingContext&, float value) { render::g_shadowSlotGap_game = value != 0.0f; return true; },
+               [](SettingContext&, float& out) { out = AsFloat(render::g_shadowSlotGap_game); return true; }),
     // S7
     TC_SETTING("shadow.localCache", Bool, SettingTransient,
                [](SettingContext&, float value) { render::g_localShadowCache_game = value != 0.0f; return true; },

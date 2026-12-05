@@ -253,6 +253,15 @@ void Device::EnableDredForStress(bool enable)
     g_dredForStress.store(enable, std::memory_order_relaxed);
 }
 
+bool Device::DredArmed()
+{
+#if defined(_DEBUG)
+    return true;
+#else
+    return g_dredForStress.load(std::memory_order_relaxed);
+#endif
+}
+
 void Device::SetGbvShaderPatchMode(int mode)
 {
     g_gbvPatchMode.store(mode, std::memory_order_relaxed);
@@ -284,7 +293,6 @@ void Device::EnableBarrierMessageTrace(bool enable)
 
 void Device::InitDevice(bool (*armGbvPassFilter)(int listedPatchMode))
 {
-    const bool dredStress = g_dredForStress.load(std::memory_order_relaxed);
     const bool gbvStress = g_gbvForStress.load(std::memory_order_relaxed);
 
 #ifdef _DEBUG
@@ -316,11 +324,7 @@ void Device::InitDevice(bool (*armGbvPassFilter)(int listedPatchMode))
     // DRED must be enabled BEFORE device creation. Forced on under --scene-stress
     // (and always in Debug) so a device removal produces auto-breadcrumbs + a
     // page-fault allocation report naming the faulting op/resource.
-#if defined(_DEBUG)
-    const bool enableDred = true;
-#else
-    const bool enableDred = dredStress;
-#endif
+    const bool enableDred = DredArmed();
     if (enableDred) {
         Microsoft::WRL::ComPtr<ID3D12DeviceRemovedExtendedDataSettings> dredSettings;
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dredSettings)))) {

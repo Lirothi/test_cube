@@ -366,6 +366,9 @@
     <ClCompile Include="sources/app/settings/VsmSettingRows.cpp">
       <Filter>sources\app\settings</Filter>
     </ClCompile>
+    <ClCompile Include="sources/app/settings/LightSettingRows.cpp">
+      <Filter>sources\app\settings</Filter>
+    </ClCompile>
     <ClCompile Include="sources/app/settings/UserSettings.cpp">
       <Filter>sources\app\settings</Filter>
     </ClCompile>
@@ -1258,6 +1261,12 @@
       <Filter>sources\rendering\lighting</Filter>
     </ClCompile>
     <ClCompile Include="sources/rendering/lighting/DdgiVolume.cpp">
+      <Filter>sources\rendering\lighting</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/rendering/lighting/LightGrid.cpp">
+      <Filter>sources\rendering\lighting</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/rendering/lighting/WorldLightGrid.cpp">
       <Filter>sources\rendering\lighting</Filter>
     </ClCompile>
     <ClCompile Include="sources/rendering/lighting/Skybox.cpp">
@@ -2444,6 +2453,15 @@
     <ClInclude Include="sources/rendering/lighting/DdgiVolume.h">
       <Filter>sources\rendering\lighting</Filter>
     </ClInclude>
+    <ClInclude Include="sources/rendering/lighting/LightGrid.h">
+      <Filter>sources\rendering\lighting</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/rendering/lighting/WorldLightGrid.h">
+      <Filter>sources\rendering\lighting</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/rendering/lighting/LightGridSettings.h">
+      <Filter>sources\rendering\lighting</Filter>
+    </ClInclude>
     <ClInclude Include="sources/rendering/lighting/VolumetricCloudSettings.h">
       <Filter>sources\rendering\lighting</Filter>
     </ClInclude>
@@ -2787,6 +2805,12 @@
       <Filter>shaders\shared</Filter>
     </None>
     <None Include="shaders\shared\ddgi_constants.h">
+      <Filter>shaders\shared</Filter>
+    </None>
+    <None Include="shaders\shared\light_grid.h">
+      <Filter>shaders\shared</Filter>
+    </None>
+    <None Include="shaders\shared\world_light_grid.h">
       <Filter>shaders\shared</Filter>
     </None>
     <None Include="shaders\shared\ddgi_usage.h">
@@ -3232,6 +3256,27 @@
       <Filter>shaders</Filter>
     </None>
     <None Include="shaders\fog_common.hlsli">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\froxel_common.hlsli">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\light_grid.hlsli">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\world_light_grid.hlsli">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\light_grid_cs.hlsl">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\light_grid_verify_cs.hlsl">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\ocean_lamps.hlsli">
+      <Filter>shaders</Filter>
+    </None>
+    <None Include="shaders\local_light_shadow.hlsli">
       <Filter>shaders</Filter>
     </None>
     <None Include="shaders\glass_view_cb.hlsli">

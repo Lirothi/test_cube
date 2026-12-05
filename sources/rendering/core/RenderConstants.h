@@ -76,6 +76,52 @@ inline bool IsLocalShadowView(unsigned slot)
     return slot >= kShadowViewCascades && slot < MaxShadowViews() &&
            (slot < ShadowViewClipmapSlot(0u) || slot >= ShadowViewClipmapSlot(kShadowViewClipmapLevels));
 }
+// The slots a frame's walks over shadow views visit (the light grid plan's «Попутная правка», 2026-12-04): [0, lowEnd) --
+// the cascades, VSM's prefix, the clipmap and the extra spots in use -- and [highBegin, highEnd) -- the extra point faces
+// in use. Between them lie the extra spot slots the capacity holds and no light uses: a walk "up to the last slot in use"
+// crossed all of them for ONE shadowed point past the prefix (1016 at the spots' ceiling -- on wind_test at noon, five
+// shadowed points, the VSM scatter +0.2 ms and the cull +0.08 ms by the capacity alone). A walk of the set has Count()
+// rows; row r is slot Slot(r).
+struct ActiveShadowSlots
+{
+    unsigned lowEnd = kVsmShadowViews;
+    unsigned highBegin = kVsmShadowViews;
+    unsigned highEnd = kVsmShadowViews;
+    unsigned Count() const { return lowEnd + (highEnd - highBegin); }
+    unsigned Slot(unsigned row) const { return row < lowEnd ? row : highBegin + (row - lowEnd); }
+    unsigned Gap() const { return highBegin - lowEnd; }                      // the slots row lowEnd jumps over
+    unsigned End() const { return highEnd > highBegin ? highEnd : lowEnd; } // one past the last slot in use
+    bool Walks(unsigned slot) const { return slot < lowEnd || (slot >= highBegin && slot < highEnd); }
+    // Every slot of [0, end): the walk "up to the last slot in use" (the atlas modes' local rows).
+    static ActiveShadowSlots UpTo(unsigned end) { ActiveShadowSlots a; a.lowEnd = a.highBegin = a.highEnd = end; return a; }
+    // Nothing at or past `slots` (the rows the buffers were made for: a capacity that grew this frame is not built yet).
+    ActiveShadowSlots ClampedTo(unsigned slots) const
+    {
+        ActiveShadowSlots a = *this;
+        a.lowEnd = a.lowEnd < slots ? a.lowEnd : slots;
+        a.highEnd = a.highEnd < slots ? a.highEnd : slots;
+        a.highBegin = a.highBegin < a.highEnd ? a.highBegin : a.highEnd;
+        a.highBegin = a.highBegin > a.lowEnd ? a.highBegin : a.lowEnd;
+        a.highEnd = a.highEnd > a.highBegin ? a.highEnd : a.highBegin;
+        return a;
+    }
+};
+// `spots` shadowed spots and `pointFaces` shadowed point faces (6 a light), as many as the capacity holds.
+inline ActiveShadowSlots ActiveShadowSlotsFor(unsigned spots, unsigned pointFaces)
+{
+    spots = spots < g_shadowSpotCapacity ? spots : g_shadowSpotCapacity;
+    pointFaces = pointFaces < 6u * g_shadowPointCapacity ? pointFaces : 6u * g_shadowPointCapacity;
+    ActiveShadowSlots a;
+    if (spots > kShadowViewVsmSpots) { a.lowEnd = ShadowViewSpotSlot(spots - 1u) + 1u; }
+    a.highBegin = a.highEnd = a.lowEnd;
+    if (pointFaces > 6u * kShadowViewVsmPoints)
+    {
+        a.highBegin = ShadowViewPointFaceSlot(6u * kShadowViewVsmPoints);
+        a.highEnd = ShadowViewPointFaceSlot(pointFaces - 1u) + 1u;
+    }
+    return a;
+}
+
 // Plan S9: the most atlas pages a local-shadow pool (spots, points) may grow to -- the DSV slots reserved for each
 // (RenderTargetManager); render::g_localShadowMaxPages is the live cap below it.
 inline constexpr unsigned kLocalShadowMaxPagesLimit = 8;

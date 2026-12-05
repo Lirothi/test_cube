@@ -74,7 +74,7 @@ const SceneRenderer::Feature SceneRenderer::kFeatures[] = {
     { "visibility", nullptr, nullptr },
     { "ao", nullptr, nullptr },
     { "skyVis", nullptr, nullptr },
-    { "lighting", nullptr, nullptr },
+    { "lighting", &SceneRenderer::ReconcileLightGrid, &SceneRenderer::DecideLightGrid }, // the light grid (L1)
     { "glass", nullptr, nullptr },
     { "forward", nullptr, nullptr },
     { "overlays", nullptr, nullptr },
@@ -89,6 +89,7 @@ const SceneRenderer::Step SceneRenderer::kFrameSteps[] = {
     { "clouds", "environment", &SceneRenderer::BuildCloudEnvironment },
     { "sky", "environment", &SceneRenderer::BuildSkyEnvironment },
     { "prologue", "clearAndCompute", &SceneRenderer::BuildFramePrologue },
+    { "lighting", "grid", &SceneRenderer::BuildLightGrid }, // SceneRenderer_Lighting.cpp
     { "rayTracing", "accelerationStructures", &SceneRenderer::BuildRtAccelerationStructures },
     { "clouds", "shadow", &SceneRenderer::BuildCloudShadow },
     { "ocean", "surface", &SceneRenderer::BuildOceanSurface },
@@ -113,6 +114,7 @@ const SceneRenderer::Step SceneRenderer::kFrameSteps[] = {
     { "reflections", "toCompose", &SceneRenderer::BuildReflectionChain },
     { "rayTracing", "debugView", &SceneRenderer::BuildRtDebugView },
     { "glass", "reflections", &SceneRenderer::BuildGlassReflections },
+    { "lighting", "counters", &SceneRenderer::BuildLightGridCounters }, // the grid's verify pass and counters' copy
     { "ocean", "waterMask", &SceneRenderer::BuildWaterMask },
     { "ocean", "readback", &SceneRenderer::BuildOceanReadback },
     { "forward", "translucency", &SceneRenderer::BuildForward },
@@ -120,6 +122,7 @@ const SceneRenderer::Step SceneRenderer::kFrameSteps[] = {
     { "editor", "objectIdPick", &SceneRenderer::BuildObjectIdPick },
     { "overlays", "debugDraw", &SceneRenderer::BuildDebugDraw },
     { "editor", "selectionOutline", &SceneRenderer::BuildSelectionOutline },
+    { "lighting", "gridDebug", &SceneRenderer::BuildLightGridDebug }, // the heat map, over the lit frame
     { "sky", "debug", &SceneRenderer::BuildSkyDebug },
     { "exposure", "metering", &SceneRenderer::BuildExposureMetering },
     { "dlss", "upscale", &SceneRenderer::BuildDlss },

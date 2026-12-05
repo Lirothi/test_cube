@@ -438,6 +438,11 @@ ImTextureID ImGuiLayer::CreateTextureIdForSrv(ID3D12Device* device,
     }
 
     PreviewSrvDescriptors& descriptors = previewSrvs_[resource];
+    if (!descriptors.resource)
+    {
+        descriptors.resource = resource; // held: the address stays this object's while the entry lives (the header)
+    }
+    descriptors.lastShown = handOvers_;
     if (descriptors.cpu[frameIndex].ptr == 0)
     {
         descriptors.cpu[frameIndex] = AllocateSrvDescriptor();
@@ -523,6 +528,8 @@ void ImGuiLayer::HandOver(ID3D12Device* device, UINT frameIndex, std::vector<ID3
             ImGui_ImplDX12_UpdateTexture(tex);
         }
     }
+    ++handOvers_;
+    GcPreviewDescriptors();
     std::vector<ImTextureID> real(textureRequests_.size(), ImTextureID_Invalid);
     for (std::size_t i = 0; i < textureRequests_.size(); ++i)
     {
@@ -564,6 +571,30 @@ void ImGuiLayer::HandOver(ID3D12Device* device, UINT frameIndex, std::vector<ID3
         std::swap(snapshot_, renderSnapshot_);
         renderReady_ = true;
         drawDataReady_ = false;
+    }
+}
+
+void ImGuiLayer::GcPreviewDescriptors()
+{
+    // At the hand-over nothing records, and every frame older than the ring has completed: an entry no frame of the
+    // last kForgetAfterHandOvers asked for is read by none in flight, so its descriptors return to the heap and its
+    // reference goes (the last one, if its owner has let go: the object is freed here, no GPU work uses it).
+    for (auto it = previewSrvs_.begin(); it != previewSrvs_.end();)
+    {
+        if (handOvers_ - it->second.lastShown <= kForgetAfterHandOvers)
+        {
+            ++it;
+            continue;
+        }
+        for (D3D12_CPU_DESCRIPTOR_HANDLE& cpuHandle : it->second.cpu)
+        {
+            if (cpuHandle.ptr != 0)
+            {
+                FreeSrvDescriptor(cpuHandle);
+                cpuHandle = {};
+            }
+        }
+        it = previewSrvs_.erase(it);
     }
 }
 

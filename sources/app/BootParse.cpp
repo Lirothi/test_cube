@@ -382,6 +382,19 @@ void SettingsSelftest(const char* cmd)
     Boot().harness.settingsSelftestControl = std::strstr(cmd, "--settings-selftest=control") != nullptr;
 }
 
+// "--light-grid-selftest[=drop|extra|world|world-drop]" (docs/light_grid_plan.md, L1, L8): the screen light grid against
+// the CPU, drop and extra its controls; world the world grid's (L8), world-drop its control (app/harness/GateHarnesses.h,
+// kLightGridArmWorld*). world-drop is looked for before world, which it begins with.
+void LightGridSelftest(const char* cmd)
+{
+    Boot().harness.lightGridSelftest = std::strstr(cmd, "--light-grid-selftest") != nullptr;
+    Boot().harness.lightGridSelftestArm = std::strstr(cmd, "--light-grid-selftest=drop") != nullptr       ? 1
+                                        : std::strstr(cmd, "--light-grid-selftest=extra") != nullptr      ? 2
+                                        : std::strstr(cmd, "--light-grid-selftest=world-drop") != nullptr ? 4
+                                        : std::strstr(cmd, "--light-grid-selftest=world") != nullptr      ? 3
+                                                                                                         : 0;
+}
+
 // "--boot-dump=<file>" (architecture plan R3.2b): what the command line set, then out before the App starts.
 void BootDump(const char* cmd)
 {
