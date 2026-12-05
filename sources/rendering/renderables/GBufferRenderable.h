@@ -212,6 +212,9 @@ public:
     bool HasTranslucentSlots() const override { return !slotGlassMaterials_.empty(); }
     void RenderTranslucent(Renderer* renderer, ID3D12GraphicsCommandList* cl, const Camera& camera,
                            D3D12_GPU_VIRTUAL_ADDRESS viewCB) override;
+    // The glass slots' nearest surface into the glass-reflection G-buffer (glass.hlsl PSReflGbuffer), so the RT / SSR
+    // glass reflection traces them as it does the panes (2026-12-05; before, their reflection was the sky's alone).
+    void RenderGlassReflection(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB) override;
     // A glass slot with NO alpha test (MaterialData::IsGlassOnly): no texel of it is opaque, so it takes
     // no opaque path -- Render / RenderShadow skip it, instancing refuses the object, its indirect
     // G-buffer PSO is null and GpuScene zeroes its group, and an object made only of such slots
@@ -439,5 +442,24 @@ private:
     // Its depth prepass twin (glass.hlsl PSDepthOnly: no colour, depth written): the object's nearest
     // glass surface goes into the depth buffer first, so a cup's far inner wall cannot blend over its near wall.
     std::vector<std::shared_ptr<Material>> slotGlassDepthMaterials_;
+    // ...and its glass-reflection G-buffer twin (PSReflGbuffer: the gb1-encoded normal, depth written); null where it
+    // could not be built -- that slot then reflects the sky alone, its colour pass is untouched.
+    std::vector<std::shared_ptr<Material>> slotGlassReflMaterials_;
     bool hasGlassOnlySlot_ = false;
+
+    // One glass submesh of a LOD, staged once for the draws that read it: its slot, its CB (GlassMaterialCB) and its
+    // SRV table. RenderTranslucent's and RenderGlassReflection's (StageGlassDraws).
+    struct GlassDraw
+    {
+        UINT submesh = 0;
+        uint32_t slot = 0;
+        D3D12_GPU_VIRTUAL_ADDRESS cb = 0;
+        D3D12_GPU_DESCRIPTOR_HANDLE srvs{};
+    };
+    static constexpr size_t kMaxGlassDraws = 32;
+    // The table's pass part from `passSrvs` (render::kGlassPassSrvCount handles), or the null texture without it (the
+    // reflection G-buffer's PSReflGbuffer reads only the draw's own textures). Returns how many it wrote into `out`.
+    size_t StageGlassDraws(Renderer* renderer, const D3D12_CPU_DESCRIPTOR_HANDLE* passSrvs, UINT lod, GlassDraw* out);
+    // s0..s2 as the panes' (TransparentStaticMesh), s3 the G-buffer's material sampler with its DLSS bias.
+    static D3D12_GPU_DESCRIPTOR_HANDLE GlassSamplerTable(Renderer* renderer);
 };

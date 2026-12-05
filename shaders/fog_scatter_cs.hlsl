@@ -84,18 +84,36 @@ static const uint kFogSunRtFallback = 64u;   // FogSunShadow: SDSM or VSM, the T
 // R3 low-discrepancy sequence (Roberts): the extra cell offsets of a history-miss supersample.
 static const float3 kFogR3 = float3(0.8191725134f, 0.6710436067f, 0.5497004779f);
 
-// Plan S9e: the group's local lights. The group's 4x4 cells x 4 slices share one world-space box -- the AABB of its
-// frustum chunk's eight corners, which holds every sample of every cell (the offsets lie in [0, 1]) -- and a light
-// whose range sphere misses the box would `continue` at the loops' range test in every cell of it. Walking only the
-// lights that touch it, in index order, sums the same terms in the same order; past kFogTileLights lights the loops
-// walk all of them, as before. The light passes cull per 8x8 pixel tile the same way (pointlight_cs.hlsl).
+// Plan S9e: the group's local lights. The group's 4x4 cells x 4 slices share one world-space box that holds every
+// sample of every cell -- the AABB of its frustum chunk's eight corners (an offset lies in [0, 1]) grown over the samples
+// the depth constraint pulled in front of a surface (offset.z < 0, FogApplyDepthConstraint: up to fog.depthThreshold
+// slices, out of the chunk) -- and a light whose range sphere misses the box would `continue` at the loops' range test
+// in every cell of it. Walking only the lights that touch it, in index order, sums the same terms in the same order.
+// (2026-12-05: the box was the corners alone, and a pulled sample lost every lamp that reached it but not the box -- the
+// air on silhouettes against far air, leaves and trunks, darker than walking every lamp: docs/light_grid_plan.md.)
+// A mask holds kFogTileLights lights: past them the group builds the next CHUNK's masks and every cell adds that
+// chunk's lights to its samples (CSMain, FogSampleCellChunk; 2026-12-05 -- before, past 1024 lights every cell walked
+// them all, docs/light_grid_plan.md L4/L5, as the light passes did: pointlight_cs.hlsl, which culls per 8x8 pixel
+// tile the same way).
 static const uint kFogTileLights = 1024u;
 static const uint kFogTileWords = kFogTileLights / 32u;
-static const uint kFogLightWalkCeiling = 65536u; // literal loop bound (engine rule); the counts only shorten it
 groupshared uint gsFogSpotMask[kFogTileWords];
 groupshared uint gsFogPointMask[kFogTileWords];
 groupshared float3 gsFogTileMin;
 groupshared float3 gsFogTileMax;
+groupshared uint gsFogBoxKey[6]; // the box while it grows: min xyz, max xyz as FogOrderedKey
+
+// A float as a uint whose unsigned order is the float's order (InterlockedMin / Max over signed world coordinates).
+uint FogOrderedKey(float f)
+{
+    const uint u = asuint(f);
+    return (u & 0x80000000u) != 0u ? ~u : (u | 0x80000000u);
+}
+
+float FogFromOrderedKey(uint k)
+{
+    return asfloat((k & 0x80000000u) != 0u ? (k & 0x7FFFFFFFu) : ~k);
+}
 
 bool FogSphereTouchesTile(float3 centre, float radius)
 {
@@ -105,36 +123,27 @@ bool FogSphereTouchesTile(float3 centre, float radius)
     return radius > 1e-6f && dot(dd, dd) <= reach * reach;
 }
 
-// Every thread of the group calls it (barriers), before any of them returns.
-void BuildFogTileLights(uint groupIndex, uint3 groupId)
+// The masks of lights [chunk, chunk + kFogTileLights): bit i = light chunk + i, against the group's box (FogBuildTileBox,
+// before chunk 0). Every thread of the group calls it (barriers), before any of them returns; a later chunk waits first
+// for every thread to be done with the last one's.
+void BuildFogTileLights(uint groupIndex, uint chunk)
 {
+    if (chunk != 0u)
+    {
+        GroupMemoryBarrierWithGroupSync();
+    }
     if (groupIndex < kFogTileWords)
     {
         gsFogSpotMask[groupIndex] = 0u;
         gsFogPointMask[groupIndex] = 0u;
     }
-    if (groupIndex == 0u)
-    {
-        const uint3 base = groupId * 4u;
-        float3 lo = 1e30f.xxx;
-        float3 hi = -1e30f.xxx;
-        [unroll]
-        for (uint c = 0u; c < 8u; ++c)
-        {
-            const uint3 corner = base + uint3((c & 1u) ? 4u : 0u, (c & 2u) ? 4u : 0u, (c & 4u) ? 4u : 0u);
-            const float3 P = FogCellWorldPosition(corner, 0.0f.xxx, fogGridSize, fogGridZParams, fogProjZ, fogInvViewProjNoJitter);
-            lo = min(lo, P);
-            hi = max(hi, P);
-        }
-        gsFogTileMin = lo;
-        gsFogTileMax = hi;
-    }
     GroupMemoryBarrierWithGroupSync();
     [loop]
     for (uint si = groupIndex; si < kFogTileLights; si += 64u)
     {
-        if (si >= fogLocal.x) { break; }
-        if (FogSphereTouchesTile(SpotLights[si].positionRange.xyz, SpotLights[si].positionRange.w))
+        const uint light = chunk + si;
+        if (light >= fogLocal.x) { break; }
+        if (FogSphereTouchesTile(SpotLights[light].positionRange.xyz, SpotLights[light].positionRange.w))
         {
             InterlockedOr(gsFogSpotMask[si >> 5u], 1u << (si & 31u));
         }
@@ -142,8 +151,9 @@ void BuildFogTileLights(uint groupIndex, uint3 groupId)
     [loop]
     for (uint pi = groupIndex; pi < kFogTileLights; pi += 64u)
     {
-        if (pi >= fogLocal.y) { break; }
-        if (FogSphereTouchesTile(PointLights[pi].position, PointLights[pi].radius))
+        const uint light = chunk + pi;
+        if (light >= fogLocal.y) { break; }
+        if (FogSphereTouchesTile(PointLights[light].position, PointLights[light].radius))
         {
             InterlockedOr(gsFogPointMask[pi >> 5u], 1u << (pi & 31u));
         }
@@ -151,12 +161,11 @@ void BuildFogTileLights(uint groupIndex, uint3 groupId)
     GroupMemoryBarrierWithGroupSync();
 }
 
-// The k-th light of a loop: k itself when the loop walks every light, else the next set bit of the group's mask
-// (`word` / `bits` carry the walk). False = no more lights.
-bool FogNextTileLight(bool spots, bool walkAll, uint count, uint k, inout uint word, inout uint bits, out uint index)
+// The next light of the group's mask for `chunk` (`word` / `bits` carry the walk): its index, chunk + its bit. False =
+// no more lights in this chunk.
+bool FogNextTileLight(bool spots, uint chunk, inout uint word, inout uint bits, out uint index)
 {
-    index = k;
-    if (walkAll) { return k < count; }
+    index = 0u;
     [loop]
     while (bits == 0u && word + 1u < kFogTileWords)
     {
@@ -164,7 +173,7 @@ bool FogNextTileLight(bool spots, bool walkAll, uint count, uint k, inout uint w
         bits = spots ? gsFogSpotMask[word] : gsFogPointMask[word];
     }
     if (bits == 0u) { return false; }
-    index = word * 32u + firstbitlow(bits);
+    index = chunk + word * 32u + firstbitlow(bits);
     bits &= bits - 1u;
     return true;
 }
@@ -398,6 +407,142 @@ void FogApplyDepthConstraint(uint3 coord, inout float3 cellOffset)
     }
 }
 
+// The local lights of the group's masks for `chunk` at a sample P (camera -> sample V, phase g): every spot / point of
+// the chunk whose range reaches it. FogSampleCell's (chunk 0) and FogSampleCellChunk's (the chunks past it).
+float3 FogLocalLights(uint3 coord, float3 P, float3 V, float g, uint chunk)
+{
+    float3 L = 0.0f.xxx;
+    // UE :951-956: the cell radii (to the diagonal neighbour in 3D and within the slice) size the
+    // cone soft edge (LightSoftFading * the 2D radius) and the inverse-square bias
+    // (max(radius * scale, 1)^2 added to d^2), so a cell straddling the cone edge or containing
+    // the source is a blend, not a coin flip -- the stepped, flickering edge the user saw. UE's
+    // floor of 1 is 1 cm (its units): 0.01 m here, as LightDistanceAttenuation's kLightDistanceBiasSqr
+    // (it was 1 m, which dimmed every lamp's glow near the bulb).
+    // From the UNJITTERED cell centre: a per-frame jitter in the bias / soft-fade sizes was one more
+    // thing making a cell's light differ frame to frame (docs/bug_fog_spot_flicker.md, defect 2).
+    const float3 Pc0 = FogCellWorldPosition(coord, 0.5f.xxx, fogGridSize, fogGridZParams, fogProjZ, fogInvViewProjNoJitter);
+    const float3 Pn3 = FogCellWorldPosition(coord + uint3(1u, 1u, 1u), 0.5f.xxx, fogGridSize, fogGridZParams, fogProjZ, fogInvViewProjNoJitter);
+    const float3 Pn2 = FogCellWorldPosition(coord + uint3(1u, 1u, 0u), 0.5f.xxx, fogGridSize, fogGridZParams, fogProjZ, fogInvViewProjNoJitter);
+    const float cellRadius = length(Pc0 - Pn3);
+    const float softFadeDistance = fogLocalParams2.x * length(Pc0 - Pn2);
+    float distanceBiasSqr = max(cellRadius * fogLocalParams2.y, 0.01f);
+    distanceBiasSqr *= distanceBiasSqr;
+    uint spotWord = 0u;
+    uint spotBits = gsFogSpotMask[0];
+    [loop]
+    for (uint sk = 0u; sk < kFogTileLights; ++sk) // literal bound (engine rule): a chunk's mask holds no more
+    {
+        uint si;
+        if (!FogNextTileLight(true, chunk, spotWord, spotBits, si)) { break; }
+        const SpotLightData light = SpotLights[si];
+        const float3 Lvec = light.positionRange.xyz - P;
+        const float d = length(Lvec);
+        if (d >= light.positionRange.w || light.positionRange.w <= 1e-6f) { continue; }
+        const float3 Ldir = Lvec / max(d, 1e-6f);
+        const float spotCos = dot(-Ldir, light.directionCosOuter.xyz);
+        if (spotCos <= light.directionCosOuter.w) { continue; }
+        float angleAtten = saturate((spotCos - light.directionCosOuter.w) * light.shadowParams.z);
+        angleAtten *= angleAtten;
+        // UE GetSpotLightVolumetricSoftFading (DeferredLightingCommon.ush:583): how far inside the
+        // cone aperture the cell sits, faded over the soft distance.
+        float softFade = 1.0f;
+        if (softFadeDistance > 0.0f)
+        {
+            const float cosOuter = light.directionCosOuter.w;
+            const float tanOuter = sqrt(saturate(1.0f - cosOuter * cosOuter)) / max(cosOuter, 1e-3f);
+            const float3 toCell = -Lvec; // light -> cell
+            const float along = dot(light.directionCosOuter.xyz, toCell);
+            const float aperture = along * tanOuter;
+            const float fromAxis = length(toCell - light.directionCosOuter.xyz * along);
+            softFade = saturate((aperture - fromAxis) / softFadeDistance);
+        }
+        const float atten = FogLocalDistanceAttenuation(d, light.positionRange.w, distanceBiasSqr) * angleAtten * softFade;
+        const float shadow = FogSpotShadow(light, P, Ldir, d);
+        // shadowParams2.y = this light's VolumetricScatteringIntensity (plan A4d), times the global knob.
+        L += light.colorIntensity.xyz * light.colorIntensity.w * atten * shadow * fogLocalParams.x * light.shadowParams2.y
+             * FogPhaseHG(g, dot(Ldir, V));
+    }
+    uint pointWord = 0u;
+    uint pointBits = gsFogPointMask[0];
+    [loop]
+    for (uint pk = 0u; pk < kFogTileLights; ++pk)
+    {
+        uint pi;
+        if (!FogNextTileLight(false, chunk, pointWord, pointBits, pi)) { break; }
+        const PointLightData light = PointLights[pi];
+        const float3 Lvec = light.position - P;
+        const float d = length(Lvec);
+        if (d >= light.radius || light.radius <= 1e-6f) { continue; }
+        const float3 Ldir = Lvec / max(d, 1e-6f);
+        const float atten = FogLocalDistanceAttenuation(d, light.radius, distanceBiasSqr);
+        const float shadow = FogPointShadow(light, P, Ldir, d);
+        L += light.color * light.intensity * atten * shadow * fogLocalParams.x * light.volumetric.x * FogPhaseHG(g, dot(Ldir, V));
+    }
+    return L;
+}
+
+// The cell's sample `si` (CSMain's supersamples): the frame's jitter, its antithetic pair, then the R3 sequence -- moved
+// in front of the surface its pixel sees (FogApplyDepthConstraint). The same offset for every chunk of a sample.
+float3 FogSampleOffset(uint3 coord, uint si)
+{
+    float3 cellOffset = (si == 0u) ? fogJitter.xyz
+                      : (si == 1u) ? (1.0f.xxx - fogJitter.xyz)
+                      : frac(fogJitter.xyz + kFogR3 * (float)si);
+    FogApplyDepthConstraint(coord, cellOffset);
+    return cellOffset;
+}
+
+// The group's box (gsFogTileMin / Max, above kFogTileLights): its frustum chunk's eight corners, grown over every
+// sample a cell of it may take (CSMain's loops: at most four, FogSampleOffset) that the depth constraint pulled out of
+// its cell (offset.z < 0). Every thread of the group calls it, before BuildFogTileLights's chunk 0, whose barrier
+// publishes the box before a light is tested.
+void FogBuildTileBox(uint groupIndex, uint3 groupId, uint3 coord)
+{
+    if (groupIndex == 0u)
+    {
+        const uint3 base = groupId * 4u;
+        float3 lo = 1e30f.xxx;
+        float3 hi = -1e30f.xxx;
+        [unroll]
+        for (uint c = 0u; c < 8u; ++c)
+        {
+            const uint3 corner = base + uint3((c & 1u) ? 4u : 0u, (c & 2u) ? 4u : 0u, (c & 4u) ? 4u : 0u);
+            const float3 P = FogCellWorldPosition(corner, 0.0f.xxx, fogGridSize, fogGridZParams, fogProjZ, fogInvViewProjNoJitter);
+            lo = min(lo, P);
+            hi = max(hi, P);
+        }
+        gsFogBoxKey[0] = FogOrderedKey(lo.x);
+        gsFogBoxKey[1] = FogOrderedKey(lo.y);
+        gsFogBoxKey[2] = FogOrderedKey(lo.z);
+        gsFogBoxKey[3] = FogOrderedKey(hi.x);
+        gsFogBoxKey[4] = FogOrderedKey(hi.y);
+        gsFogBoxKey[5] = FogOrderedKey(hi.z);
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if ((fogFlags & kFogDepthConstraint) != 0u && all(coord < fogGridSize))
+    {
+        [loop]
+        for (uint si = 0u; si < 4u; ++si)
+        {
+            const float3 offset = FogSampleOffset(coord, si);
+            if (offset.z >= 0.0f) { continue; } // inside its cell: the corners hold it
+            const float3 P = FogCellWorldPosition(coord, offset, fogGridSize, fogGridZParams, fogProjZ, fogInvViewProjNoJitter);
+            InterlockedMin(gsFogBoxKey[0], FogOrderedKey(P.x));
+            InterlockedMin(gsFogBoxKey[1], FogOrderedKey(P.y));
+            InterlockedMin(gsFogBoxKey[2], FogOrderedKey(P.z));
+            InterlockedMax(gsFogBoxKey[3], FogOrderedKey(P.x));
+            InterlockedMax(gsFogBoxKey[4], FogOrderedKey(P.y));
+            InterlockedMax(gsFogBoxKey[5], FogOrderedKey(P.z));
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+    if (groupIndex == 0u)
+    {
+        gsFogTileMin = float3(FogFromOrderedKey(gsFogBoxKey[0]), FogFromOrderedKey(gsFogBoxKey[1]), FogFromOrderedKey(gsFogBoxKey[2]));
+        gsFogTileMax = float3(FogFromOrderedKey(gsFogBoxKey[3]), FogFromOrderedKey(gsFogBoxKey[4]), FogFromOrderedKey(gsFogBoxKey[5]));
+    }
+}
+
 // One lighting sample of a cell at `cellOffset` inside it: (preExposure * L * scattering, sigma).
 float4 FogSampleCell(uint3 coord, float3 cellOffset, float3 distantAmbient, uint sampleIndex)
 {
@@ -458,89 +603,43 @@ float4 FogSampleCell(uint3 coord, float3 cellOffset, float3 distantAmbient, uint
     // measurable (plan A4) and a lamp's shadow in the air is the point of putting it there.
     if (fogLocalParams.x > 0.0f)
     {
-        // UE :951-956: the cell radii (to the diagonal neighbour in 3D and within the slice) size the
-        // cone soft edge (LightSoftFading * the 2D radius) and the inverse-square bias
-        // (max(radius * scale, 1)^2 added to d^2), so a cell straddling the cone edge or containing
-        // the source is a blend, not a coin flip -- the stepped, flickering edge the user saw. UE's
-        // floor of 1 is 1 cm (its units): 0.01 m here, as LightDistanceAttenuation's kLightDistanceBiasSqr
-        // (it was 1 m, which dimmed every lamp's glow near the bulb).
-        // From the UNJITTERED cell centre: a per-frame jitter in the bias / soft-fade sizes was one more
-        // thing making a cell's light differ frame to frame (docs/bug_fog_spot_flicker.md, defect 2).
-        const float3 Pc0 = FogCellWorldPosition(coord, 0.5f.xxx, fogGridSize, fogGridZParams, fogProjZ, fogInvViewProjNoJitter);
-        const float3 Pn3 = FogCellWorldPosition(coord + uint3(1u, 1u, 1u), 0.5f.xxx, fogGridSize, fogGridZParams, fogProjZ, fogInvViewProjNoJitter);
-        const float3 Pn2 = FogCellWorldPosition(coord + uint3(1u, 1u, 0u), 0.5f.xxx, fogGridSize, fogGridZParams, fogProjZ, fogInvViewProjNoJitter);
-        const float cellRadius = length(Pc0 - Pn3);
-        const float softFadeDistance = fogLocalParams2.x * length(Pc0 - Pn2);
-        float distanceBiasSqr = max(cellRadius * fogLocalParams2.y, 0.01f);
-        distanceBiasSqr *= distanceBiasSqr;
-        const bool spotAll = fogLocal.x > kFogTileLights;
-        uint spotWord = 0u;
-        uint spotBits = gsFogSpotMask[0];
-        [loop]
-        for (uint sk = 0u; sk < kFogLightWalkCeiling; ++sk)
-        {
-            uint si;
-            if (!FogNextTileLight(true, spotAll, fogLocal.x, sk, spotWord, spotBits, si)) { break; }
-            const SpotLightData light = SpotLights[si];
-            const float3 Lvec = light.positionRange.xyz - P;
-            const float d = length(Lvec);
-            if (d >= light.positionRange.w || light.positionRange.w <= 1e-6f) { continue; }
-            const float3 Ldir = Lvec / max(d, 1e-6f);
-            const float spotCos = dot(-Ldir, light.directionCosOuter.xyz);
-            if (spotCos <= light.directionCosOuter.w) { continue; }
-            float angleAtten = saturate((spotCos - light.directionCosOuter.w) * light.shadowParams.z);
-            angleAtten *= angleAtten;
-            // UE GetSpotLightVolumetricSoftFading (DeferredLightingCommon.ush:583): how far inside the
-            // cone aperture the cell sits, faded over the soft distance.
-            float softFade = 1.0f;
-            if (softFadeDistance > 0.0f)
-            {
-                const float cosOuter = light.directionCosOuter.w;
-                const float tanOuter = sqrt(saturate(1.0f - cosOuter * cosOuter)) / max(cosOuter, 1e-3f);
-                const float3 toCell = -Lvec; // light -> cell
-                const float along = dot(light.directionCosOuter.xyz, toCell);
-                const float aperture = along * tanOuter;
-                const float fromAxis = length(toCell - light.directionCosOuter.xyz * along);
-                softFade = saturate((aperture - fromAxis) / softFadeDistance);
-            }
-            const float atten = FogLocalDistanceAttenuation(d, light.positionRange.w, distanceBiasSqr) * angleAtten * softFade;
-            const float shadow = FogSpotShadow(light, P, Ldir, d);
-            // shadowParams2.y = this light's VolumetricScatteringIntensity (plan A4d), times the global knob.
-            L += light.colorIntensity.xyz * light.colorIntensity.w * atten * shadow * fogLocalParams.x * light.shadowParams2.y
-                 * FogPhaseHG(g, dot(Ldir, V));
-        }
-        const bool pointAll = fogLocal.y > kFogTileLights;
-        uint pointWord = 0u;
-        uint pointBits = gsFogPointMask[0];
-        [loop]
-        for (uint pk = 0u; pk < kFogLightWalkCeiling; ++pk)
-        {
-            uint pi;
-            if (!FogNextTileLight(false, pointAll, fogLocal.y, pk, pointWord, pointBits, pi)) { break; }
-            const PointLightData light = PointLights[pi];
-            const float3 Lvec = light.position - P;
-            const float d = length(Lvec);
-            if (d >= light.radius || light.radius <= 1e-6f) { continue; }
-            const float3 Ldir = Lvec / max(d, 1e-6f);
-            const float atten = FogLocalDistanceAttenuation(d, light.radius, distanceBiasSqr);
-            const float shadow = FogPointShadow(light, P, Ldir, d);
-            L += light.color * light.intensity * atten * shadow * fogLocalParams.x * light.volumetric.x * FogPhaseHG(g, dot(Ldir, V));
-        }
+        L += FogLocalLights(coord, P, V, g, 0u);
     }
     return float4(fogMedium2.y * L * scattering, sigma); // pre-exposed, UE :1024
+}
+
+// The same sample's share of a later chunk's local lights (the masks the group holds now): FogSampleCell's position,
+// medium and scaling, the local term alone (no extinction: FogSampleCell's carries it).
+float4 FogSampleCellChunk(uint3 coord, float3 cellOffset, uint chunk)
+{
+    float viewDepth;
+    const float3 P = FogCellWorldPosition(coord, cellOffset, fogGridSize, fogGridZParams,
+                                          fogProjZ, fogInvViewProjNoJitter, viewDepth);
+    const float3 toCell = P - camPosWS;
+    const float dist = length(toCell);
+    const float3 V = dist > 1.0e-4f ? toCell / dist : float3(0.0f, 0.0f, 1.0f);
+    const float3 scattering = fogMedium1.x * FogExtinctionAt(P.y, fogMedium0, fogMedium1.y);
+    return float4(fogMedium2.y * FogLocalLights(coord, P, V, fogMedium1.z, chunk) * scattering, 0.0f);
 }
 
 [numthreads(4, 4, 4)]
 [RootSignature(FOG_SCATTER_RS)]
 void CSMain(uint3 coord : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint groupIndex : SV_GroupIndex)
 {
-    // Plan S9e: the group's light masks, before any thread returns (the builder's barriers). fogLocalParams.x is the
-    // dispatch's constant, so the whole group takes the same side.
-    if (fogLocalParams.x > 0.0f)
+    // Plan S9e: the group's light masks, before any thread returns (the builder's barriers). fogLocalParams.x and the
+    // light counts are the dispatch's constants, so the whole group takes the same side. Past kFogTileLights lights
+    // the later chunks' masks are built below by every thread of the group: a thread with no cell to light then
+    // stays to the end instead of returning (`active`).
+    const bool localLights = fogLocalParams.x > 0.0f;
+    const uint chunkEnd = localLights ? max(fogLocal.x, fogLocal.y) : 0u;
+    const bool laterChunks = chunkEnd > kFogTileLights;
+    if (localLights)
     {
-        BuildFogTileLights(groupIndex, groupId);
+        FogBuildTileBox(groupIndex, groupId, coord);
+        BuildFogTileLights(groupIndex, 0u);
     }
-    if (any(coord >= fogGridSize)) { return; }
+    bool active = all(coord < fogGridSize);
+    if (!active && !laterChunks) { return; }
 
     // Conservative depth (UE :785-800): the furthest pyramid's texel over this cell's 16x16 pixels is
     // the FARTHEST surface any of them sees (min reverse-Z). If even that is in front of the cell's
@@ -548,7 +647,7 @@ void CSMain(uint3 coord : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint 
     // lit data -- nothing on screen looks through this cell: it stores nothing and the sampling
     // (the shadow lookups above all) is skipped. FogTileFarthest clamps its footprint to the pyramid.
     const bool conservative = (fogFlags & kFogConservativeDepth) != 0u;
-    if (conservative)
+    if (conservative && active)
     {
         const float tileFar = FogTileFarthest(HzbFurthest, (int2)coord.xy, fogMisc.x);
         const float nearFaceDepth = FogDepthFromSlice(fogGridZParams, max((float)coord.z - 0.5f, 0.0f));
@@ -556,7 +655,8 @@ void CSMain(uint3 coord : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint 
         if (tileFar > cellNearZ)
         {
             FogScatter[coord] = 0.0f.xxxx;
-            return;
+            if (!laterChunks) { return; }
+            active = false;
         }
     }
 
@@ -567,7 +667,7 @@ void CSMain(uint3 coord : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint 
     // behind a surface last frame stored nothing and must not be blended from.
     float historyWeight = 0.0f;
     float3 historyUv = 0.0f.xxx;
-    if ((fogFlags & kFogHistoryValid) != 0u && fogJitter.w > 0.0f)
+    if (active && (fogFlags & kFogHistoryValid) != 0u && fogJitter.w > 0.0f)
     {
         const float3 Pc = FogCellWorldPosition(coord, 0.5f.xxx, fogGridSize, fogGridZParams,
                                                fogProjZ, fogInvViewProjNoJitter);
@@ -619,13 +719,23 @@ void CSMain(uint3 coord : SV_DispatchThreadID, uint3 groupId : SV_GroupID, uint 
     [loop]
     for (uint si = 0u; si < 4u; ++si)
     {
-        if (si >= superCount) { break; }
-        float3 cellOffset = (si == 0u) ? fogJitter.xyz
-                          : (si == 1u) ? (1.0f.xxx - fogJitter.xyz)
-                          : frac(fogJitter.xyz + kFogR3 * (float)si);
-        FogApplyDepthConstraint(coord, cellOffset);
-        result += FogSampleCell(coord, cellOffset, distantAmbient, si);
+        if (!active || si >= superCount) { break; }
+        result += FogSampleCell(coord, FogSampleOffset(coord, si), distantAmbient, si);
     }
+    // The lights past the first chunk (2026-12-05): each next chunk's masks by the whole group, then every sample of
+    // the cell adds that chunk's lights -- in index order, chunk after chunk.
+    [loop]
+    for (uint chunk = kFogTileLights; chunk < chunkEnd; chunk += kFogTileLights)
+    {
+        BuildFogTileLights(groupIndex, chunk);
+        [loop]
+        for (uint ci = 0u; ci < 4u; ++ci)
+        {
+            if (!active || ci >= superCount) { break; }
+            result += FogSampleCellChunk(coord, FogSampleOffset(coord, ci), chunk);
+        }
+    }
+    if (!active) { return; }
     result /= (float)superCount;
 
     if (historyWeight > 0.0f)

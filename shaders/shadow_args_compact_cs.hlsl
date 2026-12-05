@@ -21,8 +21,10 @@ cbuffer CompactParams : register(b0)
 {
     uint gNumGroups;  // virtual groups (a row's width)
     uint gFirstView;  // the first view compacted (render::kShadowViewCascades)
-    uint gNumViews;   // views compacted
-    uint gCompactPad;
+    uint gNumViews;   // views compacted: rows, row r the local view r + (r >= gGapAt ? gGap : 0)
+    // The light grid plan's «Попутная правка», item 1: the extra spot slots no light uses are stepped over (0 = none).
+    uint gGapAt;
+    uint gGap;
 };
 
 StructuredBuffer<uint4> GroupLodMega : register(t0); // per (group, lod) = virtual group: {megaStart, lodRel, count, baseVertex}
@@ -40,15 +42,16 @@ groupshared uint gsCount;
 [RootSignature(SHADOW_ARGS_COMPACT_RS)]
 void CSMain(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
 {
-    const uint local = gid.x; // the dispatch has exactly gNumViews groups; the guard below never splits a group
+    const uint rowIndex = gid.x; // the dispatch has exactly gNumViews groups; the guard below never splits a group
     if (gi == 0u)
     {
         gsCount = 0u;
     }
     GroupMemoryBarrierWithGroupSync();
 
+    const uint local = rowIndex + (rowIndex >= gGapAt ? gGap : 0u); // the local view (outputs are indexed by it)
     const uint view = gFirstView + local;
-    const uint groups = (local < gNumViews) ? gNumGroups : 0u;
+    const uint groups = (rowIndex < gNumViews) ? gNumGroups : 0u;
     for (uint vg = gi; vg < groups; vg += 64u)
     {
         const uint src = (view * gNumGroups + vg) * kArgStride;
@@ -68,7 +71,7 @@ void CSMain(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         CompactArgs.Store(dst + 16u, Args.Load(src + 16u)); // the view's visible-list slice
     }
     GroupMemoryBarrierWithGroupSync();
-    if (gi == 0u && local < gNumViews)
+    if (gi == 0u && rowIndex < gNumViews)
     {
         CompactCount.Store(local * 4u, gsCount);
     }

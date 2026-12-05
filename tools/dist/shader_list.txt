@@ -126,6 +126,7 @@ shaders/gbuffer_instcb_csm.hlsl|VSMain|vs|NORMALMAP_IS_RG=0;MR_LAYOUT_GLTF=0;SHA
 shaders/gbuffer_instcb_csm.hlsl|VSMain|vs|NORMALMAP_IS_RG=0;MR_LAYOUT_GLTF=0;SHADING_MODEL_ID=2;SHADOW_LINEAR_DEPTH=1
 shaders/glass.hlsl|PSDepthOnly|ps|GLASS_MATERIAL=1;NORMALMAP_IS_RG=0;MR_LAYOUT_GLTF=0
 shaders/glass.hlsl|PSMain|ps|GLASS_MATERIAL=1;NORMALMAP_IS_RG=0;MR_LAYOUT_GLTF=0
+shaders/glass.hlsl|PSReflGbuffer|ps|GLASS_MATERIAL=1;NORMALMAP_IS_RG=0;MR_LAYOUT_GLTF=0
 shaders/glass.hlsl|VSMain|vs|GLASS_MATERIAL=1;NORMALMAP_IS_RG=0;MR_LAYOUT_GLTF=0
 shaders/glass_refl_prepass.hlsl|PSMain|ps|
 shaders/glass_refl_prepass.hlsl|VSMain|vs|
@@ -186,7 +187,6 @@ shaders/rt_sky_visibility_cs.hlsl|CSTrace|cs|
 shaders/rt_trace_cs.hlsl|CSMain|cs|
 shaders/rt_trace_cs.hlsl|CSMain|cs|RT_REFLECT_WORLD_GRID=1
 shaders/rt_wind_deform_cs.hlsl|CSMain|cs|
-shaders/sdsm_analyze_cs.hlsl|CarryFrustums|cs|
 shaders/sdsm_analyze_cs.hlsl|ClearBounds|cs|
 shaders/sdsm_analyze_cs.hlsl|Finalize|cs|
 shaders/sdsm_analyze_cs.hlsl|LogPartitions|cs|

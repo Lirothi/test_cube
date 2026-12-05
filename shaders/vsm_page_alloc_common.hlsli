@@ -15,11 +15,17 @@ static const uint VSM_INVALID      = 0xFFFFFFFFu; // "no owner" sentinel for a f
 
 // AllocCounters[] slot layout (a small RWStructuredBuffer<uint>). Reset each frame in the touch
 // pass; freeCount is built by build-free and consumed (atomic pop) by allocate.
-static const uint VSM_CNT_FREE     = 0u; // # free physical pages this frame (free-list length / pop cursor)
+static const uint VSM_CNT_FREE     = 0u; // # free physical pages this frame (free-list length / the pixels' pages' pop cursor)
 static const uint VSM_CNT_NEEDS    = 1u; // # pages newly allocated this frame (needs-render list length)
-static const uint VSM_CNT_FAIL     = 2u; // # requested pages that could not allocate (pool full)
+static const uint VSM_CNT_FAIL     = 2u; // # pages PIXELS asked for that could not allocate (pool full)
 static const uint VSM_CNT_RESIDENT = 3u; // # resident pages carried over (build-free survivors); + NEEDS = total resident
-static const uint VSM_CNT_COUNT    = 4u; // number of counter slots
+// The light grid plan's L3, found item 1 (2026-12-05): the coarse pages yield to the pixels' pages. 512 shadowed points
+// mark 3072 coarse pages into a pool of 2048; walked in one pass with the pixels' pages they took it first, refused 1346
+// pages, and the dynamic resolution, reading that as the pixels' load, coarsened every lamp (requested ~1010 -> ~200).
+static const uint VSM_CNT_COARSE_FAIL   = 4u; // # pages asked for only as coarse ones that found no room
+static const uint VSM_CNT_COARSE_LISTED = 5u; // # resident pages asked for only as coarse ones: the free list's first entries
+static const uint VSM_CNT_COARSE_POP    = 6u; // the coarse pass's pop cursor, counted up from the pixels' pass's end
+static const uint VSM_CNT_COUNT    = 7u; // number of counter slots (the buffer holds 8: vsm::kAllocCounterWords)
 
 cbuffer VsmAllocCB : register(b0)
 {
@@ -39,6 +45,9 @@ cbuffer VsmAllocCB : register(b0)
     uint gViewsLowEnd;
     uint gViewsHighBegin;
     uint gViewsHighEnd;
+    // vsm_page_alloc_map_cs.hlsl's pass: 0 the pages pixels asked for, 1 then those asked for only as coarse ones (the
+    // other passes ignore it).
+    uint gMapPhase;
 };
 
 // The views in use: how many, the r-th of them, and whether a view is one.
@@ -52,7 +61,7 @@ bool VsmViewActive(uint view)
 // The summary's words: what touch and allocate walk, one thread a word. The bits of a word of it name the bitfields' words with marks.
 uint VsmSummaryWords() { return (((gNumEntries + 31u) / 32u) + 31u) / 32u; }
 
-// Is virtual page `page` set in the request bitfield?
+// Is virtual page `page` set in the request bitfield -- asked for by a pixel (the coarse marks lie at gCoarseBase)?
 bool VsmRequested(RWStructuredBuffer<uint> req, uint page)
 {
     return (req[page >> 5u] & (1u << (page & 31u))) != 0u;

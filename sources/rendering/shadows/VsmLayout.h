@@ -75,6 +75,10 @@ namespace vsm
     inline constexpr std::uint32_t kPoolPageCount = kPoolPagesX * kPoolPagesY;       // 2048
     inline constexpr std::uint32_t kPoolTexelsX = kPoolPagesX * kPageSize;           // 16384
     inline constexpr std::uint32_t kPoolTexelsY = kPoolPagesY * kPageSize;           // 2048
+    // The allocation's counters (vsm_page_alloc_common.hlsli VSM_CNT_*: free, needs, fail, resident, coarse fail, coarse
+    // listed, coarse pop), the buffer and its readbacks rounded up to 8 words.
+    inline constexpr std::uint32_t kAllocCounterWords = 8;
+    inline constexpr std::uint32_t kAllocCounterCoarseFail = 4; // VSM_CNT_COARSE_FAIL
 
     // Single-draw page render: the per-instance visible-list entry carries the physical page index in
     // its high bits so ONE ExecuteIndirect can serve every page (the VS reads that page's projection

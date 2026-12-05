@@ -54,9 +54,15 @@ public:
         // the hidden ones (the previous pyramid was valid; the three S5 passes run).
         bool camHzb = false;
         // Local-light plan S6a: the atlas local views' rows are compacted after the cull (cull_.localArgs_ / cull_.localCounts_)
-        // for one ExecuteIndirect per view; `localViews` = how many views from render::kShadowViewCascades.
+        // for one ExecuteIndirect per view; `localViews` = how many views from render::kShadowViewCascades (the slots up
+        // to the last one in use: what a draw may ask for). The light grid plan's «Попутная правка», item 1: the walks
+        // over them (the static rows' clear, the compaction, Tessy's atlas cull) go by `localRows` ROWS, row r the local
+        // view r + (r >= localGapAt ? localGap : 0) -- the extra spot slots no light uses are stepped over.
         bool localCompact = false;
         std::uint32_t localViews = 0;
+        std::uint32_t localRows = 0;
+        std::uint32_t localGapAt = 0;
+        std::uint32_t localGap = 0;
         // Local-light plan S7: the cull splits the local views' static casters into their own rows this frame.
         bool localSplit = false;
         // Tessy N4: the atlas views' records of groups with clusters go cluster by cluster (tessy_atlas_cull_cs, before

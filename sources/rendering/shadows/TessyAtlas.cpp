@@ -310,7 +310,10 @@ void TessyAtlas::RecordTessyAtlasCull(GpuScene& scene, Renderer* renderer, ID3D1
     const bool camera = rowSet == kTessyCameraRowSet;
     const bool sun = rowSet == kTessySunRowSet; // tessy.sdsm: the SDSM partitions, rows 0.. of the main pair
     const bool byRun = camera && dec.tessyGBuffer;
-    const std::uint32_t views = camera ? (byRun ? dec.tessyCamRows : 1u) : dec.localViews;
+    // The atlas row sets walk the local views in use (dec.localRows, the gap past localGapAt stepped over); the sun's rows
+    // are the partitions.
+    const bool atlasRows = !camera && !sun;
+    const std::uint32_t views = camera ? (byRun ? dec.tessyCamRows : 1u) : sun ? dec.localViews : dec.localRows;
     if (f >= render::kFrameCount || views == 0u || rowSet >= kTessyAtlasRowSets || (sun && frustumSrv.ptr == 0)) { return; }
     // shaders/shared/tessy_atlas_cull.h (architecture plan R5.3): the fields, once for HLSL and C++.
     struct AtlasCullCB
@@ -323,13 +326,16 @@ void TessyAtlas::RecordTessyAtlasCull(GpuScene& scene, Renderer* renderer, ID3D1
     };
     static_assert(sizeof(AtlasCullCB::gStaticViews) == sizeof(ShadowCull::ViewMask), "a ViewMask is gStaticViews' rows");
     static_assert(offsetof(AtlasCullCB, gStaticViews) == 144u, "tessy_atlas_cull_cs.hlsl AtlasCullCB: gStaticViews at 144");
-    static_assert(sizeof(AtlasCullCB) == 144u + sizeof(ShadowCull::ViewMask), "AtlasCullCB mirrors tessy_atlas_cull_cs.hlsl's");
+    static_assert(offsetof(AtlasCullCB, gViewGapAt) == 144u + sizeof(ShadowCull::ViewMask) &&
+                  sizeof(AtlasCullCB) == 152u + sizeof(ShadowCull::ViewMask), "AtlasCullCB mirrors tessy_atlas_cull_cs.hlsl's");
     static constexpr std::uint32_t kFlagKeepRows = 1u, kFlagNoCull = 2u, kFlagClusterId = 4u, kFlagByRun = 8u, // the kernel's
                                    kFlagLevelId = 16u, kFlagOrdered = 32u, kFlagCameraCut = 64u, kFlagRectCull = 128u;
     AtlasCullCB c{};
     c.gNumGroups = empty ? 0u : scene.VirtualGroupCount();
     c.gFirstView = rowSet == 0u ? render::kShadowViewCascades : 0u; // the main rows by view slot, S7's by slot - cascades
     c.gNumViews = views;
+    c.gViewGapAt = atlasRows ? dec.localGapAt : 0u;
+    c.gViewGap = atlasRows ? dec.localGap : 0u;
     c.gRowSet = rowSet;
     c.gViewStride = render::kShadowViewCeiling;
     // The camera's frustum sits past the capacity's views (shadow_cull_cs gCamView); the cluster view alone reads none;

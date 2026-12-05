@@ -14,7 +14,7 @@ namespace settings
 namespace
 {
 const SettingDesc kLightRows[] = {
-    // The screen grid is built (0: no pass; its readers walk every lamp through the one-cell grid, L2 on).
+    // The screen grid is built (default 1; 0: no pass, its readers walk every lamp through the one-cell grid).
     TC_SETTING("lights.grid", Bool, SettingTransient,
                [](SettingContext&, float value) { lightgrid::g_enabled_game = value != 0.0f; return true; },
                [](SettingContext&, float& out) { out = AsFloat(lightgrid::g_enabled_game); return true; }),
@@ -42,7 +42,7 @@ const SettingDesc kLightRows[] = {
     TC_SETTING("lights.gridVerify", Bool, SettingTransient,
                [](SettingContext&, float value) { lightgrid::g_verify_game = value != 0.0f; return true; },
                [](SettingContext&, float& out) { out = AsFloat(lightgrid::g_verify_game); return true; }),
-    // L8: the world grid for the ray hits (0: not built, the hits walk every lamp).
+    // L8: the world grid for the ray hits (default 1; 0: not built, the hits walk every lamp).
     TC_SETTING("lights.worldGrid", Bool, SettingTransient,
                [](SettingContext&, float value) { lightgrid::g_worldEnabled_game = value != 0.0f; return true; },
                [](SettingContext&, float& out) { out = AsFloat(lightgrid::g_worldEnabled_game); return true; }),

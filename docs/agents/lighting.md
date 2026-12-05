@@ -102,8 +102,12 @@ panes) stays as it was. A glass slot draws in Main_Translucent through `glass.hl
   curvature from the pixel quads jumping between its triangles -- torn, stepped blocks; 0 and 5 mm were both
   clean there. A window, a windshield, any open sheet of glass is a pane: the shell model is for closed shapes
   (a cup's far wall). The tumblers keep the frame's; the corner shelf's panes measure the same under every
-  value (0.4 % of pixels, noise). Roughness blurs what is behind (`SampleBehindGlass`, SceneOpaque has one mip). Its reflection is the
-  sky's (a slot is not in the glass-reflection G-buffer) -- **occluded by plan S**: the glass has no bent normal of
+  value (0.4 % of pixels, noise). Roughness blurs what is behind (`SampleBehindGlass`, SceneOpaque has one mip). Its reflection is
+  traced like the panes' since 2026-12-05 (`glass.hlsl PSReflGbuffer` puts the slot's nearest surface -- the split's
+  glass texels, the normal-mapped normal -- into the glass-reflection G-buffer, `GBufferRenderable::RenderGlassReflection`
+  from `Pass_GlassReflGbuffer`; until then a slot reflected the sky alone, and wind_test's glass, all slots, traced
+  nothing). The trace is a mirror: a slot takes it by its gloss (1 - rough) and the sky's mip the rest. The sky's part is
+  **occluded by plan S**: the glass has no bent normal of
   its own, so the opaque surface behind it lends its RT sky visibility (t19, `glassSkyVis` = lighting's
   skyVisParams) to the sky fill and the sky reflection (2026-10-24, owner: "why are the transparent objects so
   blue" -- a tumbler in a closed room reflected the whole night sky x nightBrightness).

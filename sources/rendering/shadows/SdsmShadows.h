@@ -48,14 +48,9 @@ public:
 
     // Once per frame, BEFORE the graph is built (SceneRenderer::DecideFrame): everything the
     // analysis needs that only the CPU knows -- the camera, the sun's light frame, the cascade
-    // config's bias knobs, the atlas geometry and how many cull-view slots to carry over.
+    // config's bias knobs and the atlas geometry.
     void SetFrameParams(const render::sdsm::AnalyzeConstants& cb);
     const render::sdsm::AnalyzeConstants& FrameParams() const { return cb_; }
-    // GpuScene's CPU-uploaded per-view planes for THIS frame's ring region. The analyze pass
-    // copies the non-directional slots out of it, which is what lets shadow_cull_cs.hlsl read one
-    // buffer and stay unaware that SDSM exists. Set every frame -- it is a ring region, so the
-    // handle moves.
-    void SetSourceFrustumSrv(D3D12_CPU_DESCRIPTOR_HANDLE h) { srcFrustumSrv_ = h; }
 
     // ---- S16 (EVSM4) --------------------------------------------------------------------
     // The MOMENTS atlas: RGBA32F of the same edge as the depth atlas, same 2x2 tile layout.
@@ -115,12 +110,11 @@ public:
     // SRV over the partition buffer (StructuredBuffer<SdsmPartition>) -- the depth VS, the cull,
     // lighting, fog and glass all read this one.
     D3D12_CPU_DESCRIPTOR_HANDLE PartitionSrv() const { return partitionSrv_; }
-    // SRV over the GPU-written cull planes, laid out exactly like GpuScene's CPU ring
-    // (ShadowViewFrustum[MaxShadowViews() + 1]) so shadow_cull_cs.hlsl binds it at t1 unchanged.
+    // SRV over the GPU-written cull planes, one ShadowViewFrustum per PARTITION, so shadow_cull_cs.hlsl binds it at
+    // t1 unchanged: Main_SdsmCull walks the cascade rows only (gNumViews = the partitions, no camera row, nothing
+    // local), and tessy.sdsm's sun rows the same. Until 2026-12-05 a sixth entry copied every other view slot of the
+    // capacity (spots, faces, clipmap, camera) in behind them that nobody read -- after a capacity growth hundreds.
     D3D12_CPU_DESCRIPTOR_HANDLE FrustumSrv() const { return frustumSrv_; }
-    // Local-light plan S9e: the frustum slots the buffers were made for -- the view capacity's MaxShadowViews() + the
-    // camera slot. A capacity growth re-creates the resources (Scene::ReconcileShadowCapacity); 0 before.
-    std::uint32_t FrustumViewCapacity() const { return frustumViews_; }
 
     // ---- readout (dev window + --sdsm-readout) ----
     // Copy of the partitions of frame N - kFrameCount, mapped once its fence has passed. Purely a
@@ -141,7 +135,6 @@ private:
     void EnsurePipelines(Renderer* renderer);
 
     render::sdsm::AnalyzeConstants cb_{};
-    D3D12_CPU_DESCRIPTOR_HANDLE srcFrustumSrv_{};
 
     GpuResource partitions_;  // SdsmPartition[kMaxPartitions]
     // LAST frame's partitions, copied out of `partitions_` at the head of the analyze, before
@@ -150,8 +143,7 @@ private:
     GpuResource prevPartitions_;
     GpuResource zbounds_;     // SdsmZBounds[1]
     GpuResource bounds_;      // SdsmBoundsUint[kMaxPartitions]
-    GpuResource frustums_;    // float4[frustumViews_ * kShadowViewPlanes]
-    std::uint32_t frustumViews_ = 0; // S9e: MaxShadowViews() + 1 when frustums_ was made
+    GpuResource frustums_;    // float4[kMaxPartitions * kShadowViewPlanes]
     GpuResource viewCBs_;     // kMaxPartitions x 256 B, each a scene_internal::PerViewCB
     GpuResource cullCB_;      // one render::CascadeHzb::GpuParams, 560 B
     GpuResource moments_;     // S16: RGBA32F EVSM moments, atlas-sized
@@ -185,7 +177,6 @@ private:
     std::shared_ptr<Material> logMat_;
     std::shared_ptr<Material> reduceBoundsMat_;
     std::shared_ptr<Material> finalizeMat_;
-    std::shared_ptr<Material> carryMat_;
     bool pipelinesTried_ = false;
     bool ready_ = false;
 

@@ -231,8 +231,13 @@ public:
     // RT/SSR (S15b): true only for renderables that SAMPLE the off-screen glass reflection
     // (glass / TransparentStaticMesh). The glass-reflection G-buffer prepass rasterizes only
     // these — NOT every transparent object (e.g. the ocean has its own reflection path and
-    // would otherwise flood the glass G-buffer).
+    // would otherwise flood the glass G-buffer) -- and, through RenderGlassReflection, the glass
+    // material slots of objects with HasTranslucentSlots (2026-12-05).
     virtual bool UsesGlassReflection() const { return false; }
+    // Those glass slots' nearest surface into the glass-reflection G-buffer (Pass_GlassReflGbuffer: its normal target
+    // and depth bound; viewCB = a GlassView of the main view). Nothing for an object without glass slots.
+    virtual void RenderGlassReflection(Renderer* /*renderer*/, ID3D12GraphicsCommandList* /*cl*/,
+                                       D3D12_GPU_VIRTUAL_ADDRESS /*viewCB*/) {}
     virtual bool CastsShadow() const = 0;
 
     // Rung 0 (Step 6): true for casters whose shadow can't be one entry in the per-caster

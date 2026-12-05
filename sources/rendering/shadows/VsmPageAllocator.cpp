@@ -35,7 +35,7 @@ void VsmPageAllocator::Create(Renderer* renderer, std::uint32_t views)
     physLastFrame_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, vsm::kPoolPageCount, L"VSM.PhysLastFrame"), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
     freeList_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, vsm::kPoolPageCount, L"VSM.FreeList"), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
     needsRender_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, vsm::kPoolPageCount, L"VSM.NeedsRender"), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
-    allocCounters_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, 4u, L"VSM.AllocCounters"), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
+    allocCounters_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, vsm::kAllocCounterWords, L"VSM.AllocCounters"), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
     levelBounds_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, vsm::LevelBoundsWords(views), L"VSM.LevelBounds"), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
     pageDetail_.Attach(renderer->Declarations(), CreateUavUintBuffer(dev, vsm::kPoolPageCount, L"VSM.PageDetail"), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, nullptr);
     if (!physOwner_ || !physLastFrame_ || !freeList_ || !needsRender_ || !allocCounters_ || !levelBounds_ || !pageDetail_)
@@ -49,7 +49,7 @@ void VsmPageAllocator::Create(Renderer* renderer, std::uint32_t views)
         D3D12_HEAP_PROPERTIES rb{}; rb.Type = D3D12_HEAP_TYPE_READBACK;
         D3D12_RESOURCE_DESC rd{};
         rd.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
-        rd.Width = 4u * sizeof(std::uint32_t);
+        rd.Width = vsm::kAllocCounterWords * sizeof(std::uint32_t);
         rd.Height = 1; rd.DepthOrArraySize = 1; rd.MipLevels = 1;
         rd.Format = DXGI_FORMAT_UNKNOWN; rd.SampleDesc.Count = 1;
         rd.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR; rd.Flags = D3D12_RESOURCE_FLAG_NONE;
@@ -94,7 +94,7 @@ void VsmPageAllocator::Create(Renderer* renderer, std::uint32_t views)
     physLastFrameUav_ = makeUav(physLastFrame_.Get(), vsm::kPoolPageCount, 1);
     freeListUav_      = makeUav(freeList_.Get(),      vsm::kPoolPageCount, 2);
     needsRenderUav_   = makeUav(needsRender_.Get(),   vsm::kPoolPageCount, 3);
-    allocCountersUav_ = makeUav(allocCounters_.Get(), 4u,                  4);
+    allocCountersUav_ = makeUav(allocCounters_.Get(), vsm::kAllocCounterWords, 4);
     levelBoundsUav_   = makeUav(levelBounds_.Get(), vsm::LevelBoundsWords(views), 5);
     pageDetailUav_    = makeUav(pageDetail_.Get(), vsm::kPoolPageCount, 7);
     levelBoundsSrv_   = D3D12_CPU_DESCRIPTOR_HANDLE{ base.ptr + static_cast<SIZE_T>(6u) * incr };
@@ -186,15 +186,19 @@ bool VsmPageAllocator::Record(Renderer* renderer, ID3D12GraphicsCommandList* cl,
     // from the compiled alloc point, emitted wholesale.
     renderer->EmitPoint(cl, in.pointAlloc);
 
-    // vsm_page_alloc_common.hlsli VsmAllocCB; the last three: the views in use (in.active, all 0 = every view).
+    // vsm_page_alloc_common.hlsli VsmAllocCB; then the views in use (in.active, all 0 = every view) and the map pass's phase.
     struct AllocCB { std::uint32_t numEntries, numPages, curFrame, lruThreshold, redrawUnrequestedFrames, coarseBase, coarseCache, summaryBase, numViews,
-                     viewsLowEnd, viewsHighBegin, viewsHighEnd; };
+                     viewsLowEnd, viewsHighBegin, viewsHighEnd, mapPhase; };
     // The last render's per-page verdict (the free list frees what was redrawn for nobody); without it, that rule is off.
     const bool dirtyKnown = in.perPageDirty && in.perPageDirtyUav.ptr != 0;
+    const auto makeCB = [&](std::uint32_t mapPhase)
+    {
+        return AllocCB{ numEntries, numPages, curFrame, vsm::g_lruThreshold, dirtyKnown ? vsm::g_redrawUnrequestedFrames : 0u, in.coarseRequestBase, vsm::g_coarseCacheDynamic ? 1u : 0u,
+                        in.summaryRequestBase, in.views, in.active.lowEnd, in.active.highBegin, in.active.highEnd, mapPhase };
+    };
     auto writeCB = [&](std::uint8_t* dst)
     {
-        AllocCB c{ numEntries, numPages, curFrame, vsm::g_lruThreshold, dirtyKnown ? vsm::g_redrawUnrequestedFrames : 0u, in.coarseRequestBase, vsm::g_coarseCacheDynamic ? 1u : 0u,
-                   in.summaryRequestBase, in.views, in.active.lowEnd, in.active.highBegin, in.active.highEnd };
+        const AllocCB c = makeCB(0u);
         std::memcpy(dst, &c, sizeof(c));
     };
     const UINT cbSize = static_cast<UINT>(sizeof(AllocCB));
@@ -266,7 +270,8 @@ bool VsmPageAllocator::Record(Renderer* renderer, ID3D12GraphicsCommandList* cl,
     RecordComputeDispatch(renderer, cl, allocFreeMat_.get(), cbSize, writeCB,
         {},
         { physOwnerUav_, physLastFrameUav_, in.pageTableUav, freeListUav_, allocCountersUav_,
-          dirtyKnown ? in.perPageDirtyUav : freeListUav_ }, // unread when !dirtyKnown (the CB turns the rule off)
+          dirtyKnown ? in.perPageDirtyUav : freeListUav_, // unread when !dirtyKnown (the CB turns the rule off)
+          in.requestUav }, // a page in use no pixel asked for goes to the list's bottom (the coarse pages yield)
         noSampler,
         1, 1,
         freeList_.Get());
@@ -275,14 +280,22 @@ bool VsmPageAllocator::Record(Renderer* renderer, ID3D12GraphicsCommandList* cl,
     renderer->UAVBarrier(cl, physOwner_.Get());
 
     // Pass 3 (allocate): map each requested-but-not-resident page to a free physical page + append
-    // it to the needs-render list.
-    RecordComputeDispatch(renderer, cl, allocMapMat_.get(), cbSize, writeCB,
-        {},
-        { in.requestUav, in.pageTableUav, physOwnerUav_, physLastFrameUav_, freeListUav_, needsRenderUav_, allocCountersUav_ },
-        noSampler,
-        wordThreads, 1,
-        needsRender_.Get());
-    renderer->UAVBarrier(cl, physOwner_.Get());
+    // it to the needs-render list -- the pages pixels asked for first, then those asked for only as coarse ones, from what
+    // the first left (the light grid plan's L3, found item 1: 3072 coarse pages of 512 shadowed points took the pool from
+    // the pixels' ~1010; vsm_page_alloc_map_cs.hlsl).
+    for (std::uint32_t phase = 0; phase < 2u; ++phase)
+    {
+        RecordComputeDispatch(renderer, cl, allocMapMat_.get(), cbSize,
+            [&](std::uint8_t* dst) { const AllocCB c = makeCB(phase); std::memcpy(dst, &c, sizeof(c)); },
+            {},
+            { in.requestUav, in.pageTableUav, physOwnerUav_, physLastFrameUav_, freeListUav_, needsRenderUav_, allocCountersUav_ },
+            noSampler,
+            wordThreads, 1,
+            needsRender_.Get());
+        renderer->UAVBarrier(cl, physOwner_.Get());
+        renderer->UAVBarrier(cl, in.pageTable);
+        renderer->UAVBarrier(cl, allocCounters_.Get());
+    }
     } // VsmPageRequest.Alloc
 
     // The rect each (view, mip) has pages in, after this frame's mappings: the propagate below and the scatter walk inside it.
@@ -353,7 +366,8 @@ bool VsmPageAllocator::Record(Renderer* renderer, ID3D12GraphicsCommandList* cl,
         const UINT f = renderer->GetCurrentFrameIndex();
         if (f < render::kFrameCount && countersReadback_[f])
         {
-            cl->CopyBufferRegion(countersReadback_[f].Get(), 0, allocCounters_.Get(), 0, 4ull * sizeof(std::uint32_t));
+            cl->CopyBufferRegion(countersReadback_[f].Get(), 0, allocCounters_.Get(), 0,
+                                 static_cast<UINT64>(vsm::kAllocCounterWords) * sizeof(std::uint32_t));
             countersReadbackValid_[f] = true;
             countersLodBias_[f] = vsm::g_dynamicLodBias;
         }

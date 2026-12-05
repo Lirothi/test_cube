@@ -1043,6 +1043,7 @@ void GBufferRenderable::BuildGlassMaterials(Renderer* renderer)
 {
     slotGlassMaterials_.clear();
     slotGlassDepthMaterials_.clear();
+    slotGlassReflMaterials_.clear();
     hasGlassOnlySlot_ = false;
     bool anyGlass = false;
     for (const auto& md : matDatas_)
@@ -1061,7 +1062,9 @@ void GBufferRenderable::BuildGlassMaterials(Renderer* renderer)
 
     std::vector<std::shared_ptr<Material>> built(matDatas_.size());
     std::vector<std::shared_ptr<Material>> builtDepth(matDatas_.size());
+    std::vector<std::shared_ptr<Material>> builtRefl(matDatas_.size());
     bool anyBuilt = false;
+    bool anyRefl = false;
     for (size_t i = 0; i < matDatas_.size(); ++i)
     {
         const MaterialData* md = matDatas_[i].get();
@@ -1150,6 +1153,30 @@ void GBufferRenderable::BuildGlassMaterials(Renderer* renderer)
             LOG_WARNING(logging::LogCategory::Render, "glass material slot {} has no usable PSO: not drawn", i);
             continue;
         }
+        // The glass-reflection G-buffer twin (Pass_GlassReflGbuffer): the same VS, PSReflGbuffer into the gb1-format
+        // normal target at the reflection's resolution, the nearest surface winning as in the panes' prepass
+        // (glass_refl_prepass.hlsl). Optional: without it the slot reflects the sky alone, as before 2026-12-05.
+        Material::GraphicsDesc rd = gd;
+        rd.psEntry = "PSReflGbuffer";
+        rd.numRT = 1;
+        rd.rtvFormats[0] = renderer->GetGBuffer1Format();
+        for (UINT rt = 1; rt < D3D12_SIMULTANEOUS_RENDER_TARGET_COUNT; ++rt) { rd.rtvFormats[rt] = DXGI_FORMAT_UNKNOWN; }
+        rd.blend = D3D12_BLEND_DESC{};
+        rd.blend.RenderTarget[0].RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+        rd.depth.DepthWriteMask = D3D12_DEPTH_WRITE_MASK_ALL;
+        auto refl = renderer->GetMaterialManager()->GetOrCreateGraphics(renderer, rd);
+        if (refl && refl->GetPipelineState() &&
+            refl->GetCBSizeBytesAligned(0, render::kConstantBufferAlignment) ==
+                m->GetCBSizeBytesAligned(0, render::kConstantBufferAlignment))
+        {
+            builtRefl[i] = std::move(refl);
+            anyRefl = true;
+        }
+        else
+        {
+            LOG_WARNING(logging::LogCategory::Render,
+                        "glass material slot {} has no glass-reflection PSO: it reflects the sky alone", i);
+        }
         built[i] = std::move(m);
         builtDepth[i] = std::move(depth);
         anyBuilt = true;
@@ -1158,18 +1185,12 @@ void GBufferRenderable::BuildGlassMaterials(Renderer* renderer)
     {
         slotGlassMaterials_ = std::move(built);
         slotGlassDepthMaterials_ = std::move(builtDepth);
+        if (anyRefl) { slotGlassReflMaterials_ = std::move(builtRefl); }
     }
 }
 
-void GBufferRenderable::RenderTranslucent(Renderer* renderer, ID3D12GraphicsCommandList* cl, const Camera& /*camera*/,
-                                          D3D12_GPU_VIRTUAL_ADDRESS viewCB)
+D3D12_GPU_DESCRIPTOR_HANDLE GBufferRenderable::GlassSamplerTable(Renderer* renderer)
 {
-    Mesh* mesh = GetMesh();
-    if (!renderer || !cl || !mesh || slotGlassMaterials_.empty() || matDatas_.empty()) { return; }
-    const render::GlassPassSrvs* passSrvs = renderer->DirectInputs().Glass();
-    if (!passSrvs) { return; } // a shadow map is missing this frame: no glass, as for the panes
-
-    // s0..s2 as the panes' (TransparentStaticMesh), s3 the G-buffer's material sampler with its DLSS bias.
     D3D12_SAMPLER_DESC aniso = *SamplerManager::AnisoWrap(render::g_textureAnisotropy); // textures.anisotropy
     aniso.MipLODBias = renderer->GetDlssMipBias();
     const auto samplerDescs = std::array{
@@ -1178,39 +1199,35 @@ void GBufferRenderable::RenderTranslucent(Renderer* renderer, ID3D12GraphicsComm
         *SamplerManager::LinearClamp(),
         aniso
     };
-    const D3D12_GPU_DESCRIPTOR_HANDLE samplers = renderer->GetSamplerManager()->GetTable(renderer, samplerDescs);
+    return renderer->GetSamplerManager()->GetTable(renderer, samplerDescs);
+}
+
+size_t GBufferRenderable::StageGlassDraws(Renderer* renderer, const D3D12_CPU_DESCRIPTOR_HANDLE* passSrvs, UINT lod,
+                                          GlassDraw* out)
+{
+    Mesh* mesh = GetMesh();
+    if (!renderer || !mesh || slotGlassMaterials_.empty() || matDatas_.empty()) { return 0; }
     const D3D12_CPU_DESCRIPTOR_HANDLE nullTex = renderer->NullMaterialTextureSrv();
     const D3D12_CPU_DESCRIPTOR_HANDLE depthCopySrv = renderer->GetDeferredForFrame().depthCopySRV;
     const D3D12_CPU_DESCRIPTOR_HANDLE skyVisSrv = renderer->GetDeferredForFrame().skyVisSRV;
 
-    // The camera tier, no dithered crossfade: a BLENDED surface drawn at two tiers would be drawn twice.
-    const UINT lod = GetCameraLod();
     const auto& subs = mesh->SubmeshesForLod(lod);
     const bool multi = MultiSlotDraw();
     constexpr UINT kAlign = render::kConstantBufferAlignment;
-    // Each glass submesh's bindings, staged once for its two draws: the depth prepass over ALL of them
-    // first (the object's nearest glass surface wins the depth test), then the colour pass.
-    struct GlassDraw
-    {
-        UINT submesh = 0;
-        uint32_t slot = 0;
-        D3D12_GPU_VIRTUAL_ADDRESS cb = 0;
-        D3D12_GPU_DESCRIPTOR_HANDLE srvs{};
-    };
-    tc::inl_vector<GlassDraw, 32> draws;
+    size_t count = 0;
     for (size_t s = 0; s < subs.size(); ++s)
     {
         const size_t slot = multi ? std::min<size_t>(subs[s].materialSlot, matDatas_.size() - 1) : 0;
         Material* const glass = slot < slotGlassMaterials_.size() ? slotGlassMaterials_[slot].get() : nullptr;
         const MaterialData* const md = matDatas_[slot].get();
         if (!glass || !md) { continue; }
-        if (draws.size() >= draws.capacity())
+        if (count >= kMaxGlassDraws)
         {
             // The list is on the stack and fixed: the glass submeshes past it are not drawn, and say so. Until 2026-11-18
             // it held 8 with no check: a ninth glass submesh wrote past it (an assert in Debug, the stack in Release).
             LOG_WARNING_ONCE_PER_MESSAGE(logging::LogCategory::Render,
                 "glass: '{}' has more than {} glass submeshes at LOD {}: the rest are not drawn",
-                GetGeometryPath(), draws.capacity(), lod);
+                GetGeometryPath(), kMaxGlassDraws, lod);
             break;
         }
         const MaterialParams& p = DrawParamsForSlot(slot);
@@ -1236,25 +1253,49 @@ void GBufferRenderable::RenderTranslucent(Renderer* renderer, ID3D12GraphicsComm
         // The pass's t0..t16 with the slot's normal map at t6, then albedo / MR / transmission at t17..t19,
         // the opaque depth copy at t20 (the refraction's landing; glassRefraction.x is 0 without it), the RT sky
         // visibility at t21 (glassSkyVis.x gates it). An absent map binds the null texture; its flag keeps the
-        // shader from reading it.
+        // shader from reading it. Without `passSrvs` (the reflection G-buffer) only the draw's own maps: the frame's
+        // targets there are not yet what the colour pass reads (the depth copy is Main_Transparent's).
         std::array<D3D12_CPU_DESCRIPTOR_HANDLE, GLASS_MATERIAL_SRV_COUNT> srvs{};
-        std::copy(passSrvs->begin(), passSrvs->end(), srvs.begin());
+        srvs.fill(nullTex);
+        if (passSrvs)
+        {
+            std::copy(passSrvs, passSrvs + render::kGlassPassSrvCount, srvs.begin());
+            srvs[GLASS_T_OPAQUE_DEPTH] = depthCopySrv.ptr != 0 ? depthCopySrv : nullTex;
+            srvs[GLASS_T_SKY_VIS] = skyVisSrv.ptr != 0 ? skyVisSrv : nullTex;
+        }
         srvs[GLASS_T_NORMAL_MAP] = md->hasNormal ? md->normal.GetSRVCPU() : nullTex;
         srvs[GLASS_T_MAT_ALBEDO] = md->hasAlbedo ? md->albedo.GetSRVCPU() : nullTex;
         srvs[GLASS_T_MAT_MR] = md->hasMR ? md->mr.GetSRVCPU() : nullTex;
         srvs[GLASS_T_MAT_TRANSMISSION] = md->hasTransmission ? md->transmission.GetSRVCPU() : nullTex;
-        srvs[GLASS_T_OPAQUE_DEPTH] = depthCopySrv.ptr != 0 ? depthCopySrv : nullTex;
-        srvs[GLASS_T_SKY_VIS] = skyVisSrv.ptr != 0 ? skyVisSrv : nullTex;
 
-        draws.push_back(GlassDraw{ static_cast<UINT>(s), static_cast<uint32_t>(slot), alloc.gpu,
-                                   renderer->StageSrvUavTable(srvs).gpu });
+        out[count++] = GlassDraw{ static_cast<UINT>(s), static_cast<uint32_t>(slot), alloc.gpu,
+                                  renderer->StageSrvUavTable(srvs).gpu };
     }
+    return count;
+}
+
+void GBufferRenderable::RenderTranslucent(Renderer* renderer, ID3D12GraphicsCommandList* cl, const Camera& /*camera*/,
+                                          D3D12_GPU_VIRTUAL_ADDRESS viewCB)
+{
+    Mesh* mesh = GetMesh();
+    if (!renderer || !cl || !mesh || slotGlassMaterials_.empty() || matDatas_.empty()) { return; }
+    const render::GlassPassSrvs* passSrvs = renderer->DirectInputs().Glass();
+    if (!passSrvs) { return; } // a shadow map is missing this frame: no glass, as for the panes
+
+    const D3D12_GPU_DESCRIPTOR_HANDLE samplers = GlassSamplerTable(renderer);
+    // The camera tier, no dithered crossfade: a BLENDED surface drawn at two tiers would be drawn twice.
+    const UINT lod = GetCameraLod();
+    // Each glass submesh's bindings, staged once for its two draws: the depth prepass over ALL of them
+    // first (the object's nearest glass surface wins the depth test), then the colour pass.
+    std::array<GlassDraw, kMaxGlassDraws> drawStore;
+    const size_t drawCount = StageGlassDraws(renderer, passSrvs->data(), lod, drawStore.data());
 
     for (int pass = 0; pass < 2; ++pass)
     {
         const std::vector<std::shared_ptr<Material>>& psos = pass == 0 ? slotGlassDepthMaterials_ : slotGlassMaterials_;
-        for (const GlassDraw& d : draws)
+        for (size_t k = 0; k < drawCount; ++k)
         {
+            const GlassDraw& d = drawStore[k];
             Material* const pso = d.slot < psos.size() ? psos[d.slot].get() : nullptr;
             if (!pso) { continue; }
             auto h = renderer->GetRenderContextPool()->Acquire();
@@ -1270,5 +1311,34 @@ void GBufferRenderable::RenderTranslucent(Renderer* renderer, ID3D12GraphicsComm
             }
             mesh->DrawSubmesh(cl, d.submesh, lod);
         }
+    }
+}
+
+void GBufferRenderable::RenderGlassReflection(Renderer* renderer, ID3D12GraphicsCommandList* cl, D3D12_GPU_VIRTUAL_ADDRESS viewCB)
+{
+    Mesh* mesh = GetMesh();
+    if (!renderer || !cl || !mesh || slotGlassReflMaterials_.empty() || matDatas_.empty()) { return; }
+    const D3D12_GPU_DESCRIPTOR_HANDLE samplers = GlassSamplerTable(renderer);
+    // RenderTranslucent's tier: the G-buffer must hold the very surface the colour pass shades.
+    const UINT lod = GetCameraLod();
+    std::array<GlassDraw, kMaxGlassDraws> drawStore;
+    const size_t drawCount = StageGlassDraws(renderer, /*passSrvs=*/nullptr, lod, drawStore.data());
+    for (size_t k = 0; k < drawCount; ++k)
+    {
+        const GlassDraw& d = drawStore[k];
+        Material* const pso = d.slot < slotGlassReflMaterials_.size() ? slotGlassReflMaterials_[d.slot].get() : nullptr;
+        if (!pso) { continue; }
+        auto h = renderer->GetRenderContextPool()->Acquire();
+        auto& ctx = h.ref();
+        ctx.cbv[0] = d.cb;
+        ctx.cbv[1] = viewCB; // Pass_GlassReflGbuffer's GlassView CB
+        ctx.srvTable[0] = d.srvs;
+        ctx.samplerTable[0] = samplers;
+        if (!pso->Bind(cl, ctx, false))
+        {
+            render::ReportMissingGBufferBindings(this, d.slot, "GBufferRenderable::RenderGlassReflection");
+            continue;
+        }
+        mesh->DrawSubmesh(cl, d.submesh, lod);
     }
 }

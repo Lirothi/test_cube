@@ -29,7 +29,8 @@ public:
         std::uint32_t requested = 0;                     // total requested virtual pages (this sample)
         std::uint32_t resident = 0;                      // physical pages currently mapped (of kPoolPageCount)
         std::uint32_t newAlloc = 0;                      // pages newly allocated on the sampled frame
-        std::uint32_t fail = 0;                          // requests that couldn't allocate (pool full)
+        std::uint32_t fail = 0;                          // pixels' requests that couldn't allocate (pool full)
+        std::uint32_t coarseFail = 0;                    // coarse-only pages left out: they take what the pixels' leave
         std::uint32_t perLevel[vsm::kNumMipLevels] = {}; // requested pages per mip level (LOD histogram)
     };
 

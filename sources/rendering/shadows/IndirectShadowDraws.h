@@ -58,10 +58,10 @@ public:
     bool MaskedShadowsBindless() const;
     void RefreshGroupMaskForFrame(Renderer* renderer, std::uint32_t numMeshGroups);
     // S6a / S7: the local views' records compacted into localArgs_/localCounts_ (or the static rows' pair); `cullUav`:
-    // the cull's UAV table, kCullUavSets x kFrameCount.
-    void RecordLocalArgsCompact(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t views, bool staticRows,
-                                std::uint32_t numVirtualGroups, D3D12_CPU_DESCRIPTOR_HANDLE groupLodMegaSrv,
-                                const D3D12_CPU_DESCRIPTOR_HANDLE* cullUav);
+    // the cull's UAV table, kCullUavSets x kFrameCount. `views` rows, row r the local view r + (r >= gapAt ? gap : 0).
+    void RecordLocalArgsCompact(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t views, std::uint32_t gapAt,
+                                std::uint32_t gap, bool staticRows, std::uint32_t numVirtualGroups,
+                                D3D12_CPU_DESCRIPTOR_HANDLE groupLodMegaSrv, const D3D12_CPU_DESCRIPTOR_HANDLE* cullUav);
 
     // R19.7: the shader resources, once with the GPU scene's (the args compaction, the indirect depth PSOs and their
     // twins, the atlas clusters' mesh shaders). False when the plain indirect PSO failed.

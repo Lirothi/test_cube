@@ -9,17 +9,21 @@
 //     -- UE's cost;
 //   - AVAILABLE: resident and cached, but not requested this frame (touch ran first, so a requested page has
 //     last-frame == gCurFrame) -- it keeps its content and its mapping, and allocate evicts it only if it has to;
-//   - in use: requested this frame. Not listed.
-// The list is [available, most recently requested first ... least recently last | empty], so allocate's pop from the end
-// takes the empty pages first and then the least recently requested cached ones: LRU under pressure, nothing thrown away
-// while there is room. FreeCount = the list's length (UE's "available" count, the dynamic-resolution load's free pages).
+//   - COARSE IN USE: requested this frame only as a coarse page (the light grid plan's L3, found item 1) -- listed first,
+//     so the pixels' pages may evict it once nothing else is left and a coarse page never does (the map pass);
+//   - in use: requested this frame by a pixel. Not listed.
+// The list is [coarse in use | available, most recently requested first ... least recently last | empty], so allocate's
+// pop from the end takes the empty pages first and then the least recently requested cached ones: LRU under pressure,
+// nothing thrown away while there is room. FreeCount = the list's length (UE's "available" count, the dynamic-resolution
+// load's free pages: the coarse pages in use count as free there -- they yield to the pixels'); COARSE_LISTED = how many
+// of its first entries are coarse pages in use.
 // One group of 1024 threads, each handling two pages of the 2048 (t and t + 1024), sorted in groupshared by a bitonic sort:
 // the comparators of a step are disjoint pairs, so one thread may run two of them.
 #include "vsm_page_alloc_common.hlsli"
 
 #define VSM_PAGE_ALLOC_FREELIST_RS \
     "CBV(b0), " \
-    "DescriptorTable(UAV(u0, numDescriptors=6, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE))"
+    "DescriptorTable(UAV(u0, numDescriptors=7, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE))"
 
 RWStructuredBuffer<uint> PhysOwner     : register(u0); // physical -> virtual owner / VSM_INVALID (rw)
 RWStructuredBuffer<uint> PhysLastFrame : register(u1); // physical -> last requested frame (read)
@@ -27,13 +31,16 @@ RWStructuredBuffer<uint> PageTable     : register(u2); // virtual -> packed entr
 RWStructuredBuffer<uint> FreeList      : register(u3); // the pages allocate may take, in pop order (write)
 RWStructuredBuffer<uint> AllocCounters : register(u4); // VSM_CNT_FREE = list length, VSM_CNT_RESIDENT = pages kept
 RWStructuredBuffer<uint> PerPageDirty  : register(u5); // the last render's verdict per page (read; 1 = it was redrawn)
+RWStructuredBuffer<uint> Request       : register(u6); // request bitfield (read): a page in use no pixel asked for is coarse
 
 #define VSM_FREELIST_THREADS 1024
 #define VSM_FREELIST_PAGES 2048 // kPoolPageCount
 static const uint kPageBits = 11u;
 static const uint kPageMask = 0x7FFu;
-// Sort key, above the page index's 11 bits: the age of an available page (1 .. gLruThreshold - 1, ascending = most
-// recently requested first), then every empty page, then the pages in use (past the list's end).
+// Sort key, above the page index's 11 bits: a coarse page in use (0, the list's bottom), the age of an available page
+// (1 .. gLruThreshold - 1, ascending = most recently requested first), then every empty page, then the pages in use (past
+// the list's end).
+static const uint kKeyCoarseInUse = 0u;
 static const uint kKeyEmpty = 0xFFFFEu;
 static const uint kKeyInUse = 0xFFFFFu;
 
@@ -69,6 +76,11 @@ uint PageKey(uint p)
                 uint dummy;
                 InterlockedAdd(AllocCounters[VSM_CNT_RESIDENT], 1u, dummy);
                 key = (age == 0u) ? kKeyInUse : min(age, kKeyEmpty - 1u);
+                if (age == 0u && !VsmRequested(Request, owner)) // touched this frame, by a coarse mark alone
+                {
+                    key = kKeyCoarseInUse;
+                    InterlockedAdd(AllocCounters[VSM_CNT_COARSE_LISTED], 1u, dummy);
+                }
             }
         }
         if (key != kKeyInUse)

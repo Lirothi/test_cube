@@ -203,7 +203,20 @@ lowEnd) the prefix, the clipmap and the extra spots in use; [highBegin, highEnd)
 `ShadowCullCB gRowGapAt / gRowGap`, `ScatterCB gLocalGapAt / gLocalGap`, `VsmAllocCB gViewsLowEnd / HighBegin / HighEnd`
 (all 0 = every view). `shadow.slotGap:0` is the walk before it (the A/B): at the ceiling +0.33 ms, the same frame
 (0.81-0.90 % against the floor's 0.76-0.88 % with 20 points' faces past the gap); `cull validation PASS` at 59, 951 and
-2451 views in VSM, 1075 and 1675 in the atlas modes. The ATLAS modes (SDSM, Legacy) still walk [0, the last slot in use): their local rows -- the compaction, the
-static rows, Tessy's atlas cull, the draws -- index by row; after a growth to the ceiling SDSM pays +0.13 ms
-(`ShadowCull.Clear` 0.03 -> 0.13, `Pass_SdsmAnalyze` 0.08 -> 0.16, `Pass_LocalShadowCache` 0.05 -> 0.11). A new walk
+2451 views in VSM, 1075 and 1675 in the atlas modes. The ATLAS modes (SDSM, Legacy) take the set too since 2026-12-05:
+their local rows -- the compaction (`shadow_args_compact_cs.hlsl`), Tessy's atlas cull (`shared/tessy_atlas_cull.h`), the
+draws (`IndirectShadowDraws`, `TessyAtlas.cpp`, `RenderScene.cpp`) -- map a row past `ShadowCull`'s `localGapAt` by
+`localGap`; after a growth to the ceiling `ShadowCull.Clear` / `Casters` 0.04 / 0.02 ms against 0.13 / 0.064 with
+`shadow.slotGap:0`, the frame at the floor, `cull validation PASS` at 1073 views in modes 2, 0, 1. SDSM's frustum
+buffer holds `kMaxPartitions` views: its `CarryFrustums` copied every view of the capacity for a `Main_SdsmCull` that
+reads only the cascades' rows (`Pass_SdsmAnalyze` 0.08 -> 0.16 at the ceiling, now 0.066 at any capacity). A new walk
 over views takes the set; one that indexes by row maps the row first.
+
+A coarse page yields to a pixel's (2026-12-05, `docs/light_grid_plan.md`, «Найденное по дороге — исправлено», item 1):
+512 shadowed points mark 3072 coarse pages into a pool of 2048, and in one pass with the pixels' pages they took it
+first -- `fail` 1346, and the dynamic resolution, reading that as the pixels' load, coarsened every lamp (`requested`
+~1010 -> ~200). A page only a coarse mark asked for this frame is "coarse in use": key 0, the free list's bottom
+(`VSM_CNT_COARSE_LISTED`); the map pass runs twice (`gMapPhase` 0: the pixels' pages, which may evict a coarse page in
+use; 1: the coarse ones from what is left), a coarse page with no room counts in `coarseFail` (`vsmPages`), never in
+`fail`, and the dynamic resolution counts the coarse pages in use as free. Any new kind of page request: give it its
+place in that order.

@@ -1759,14 +1759,14 @@ void RenderScene::Render(Renderer* renderer) {
             gpuScene_.Cull().SetLocalStaticDrawn(staticDrawn);
         }
         gpuScene_.Cull().UpdateViewFrustums(renderer, frustums.data(), frustums.size(), shadowViews_.LocalViewCullPtr().data());
-        // Plan S9: the cull walks VSM's prefix and, past it, only the extra slots in use -- by VSM the two runs of them
-        // (render::ActiveShadowSlots; shadow.slotGap 0, the A/B: up to the last one); the atlas modes' local rows (their
-        // compaction, static rows, Tessy's atlas cull) go by row, so there the walk stays [0, the last slot in use).
+        // Plan S9: the cull walks VSM's prefix and, past it, only the extra slots in use -- the two runs of them
+        // (render::ActiveShadowSlots; shadow.slotGap 0, the A/B: up to the last one). The atlas modes' local rows (their
+        // static rows, compaction, Tessy's atlas cull) step over the same gap since the light grid plan's «Попутная
+        // правка», item 1 (CullDecisions::localRows).
         {
             const render::ActiveShadowSlots active =
                 render::ActiveShadowSlotsFor(static_cast<unsigned>(spotCount), static_cast<unsigned>(pointFaceCount));
-            gpuScene_.Cull().SetActiveSlots(render::VsmActive() && render::g_shadowSlotGap
-                                                ? active : render::ActiveShadowSlots::UpTo(active.End()),
+            gpuScene_.Cull().SetActiveSlots(render::g_shadowSlotGap ? active : render::ActiveShadowSlots::UpTo(active.End()),
                                             gpuScene_.BuiltViewCount());
         }
 

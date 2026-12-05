@@ -119,7 +119,7 @@ cbuffer SdsmAnalyzeCB : register(b0)
     uint   gTileRes;
     uint   gBorderRes;
 
-    uint   gViewFrustumCount;
+    uint   gViewFrustumPad; // was the carried views' count (sdsm_analyze_cs.hlsl t1)
     float  gBlendFraction;
     float  gEvsmPos;
     float  gEvsmNeg;

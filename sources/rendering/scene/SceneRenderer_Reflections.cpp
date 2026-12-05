@@ -817,6 +817,29 @@ void SceneRenderer::Pass_GlassReflGbuffer(Renderer* renderer, RenderGraphPassCon
         };
         drawBucket(SceneRenderQueue::BucketType::TransparentSimple);
         drawBucket(SceneRenderQueue::BucketType::TransparentComplex);
+
+        // The glass material SLOTS of opaque objects (thinTranslucent; Scene::PrepareViewQueue puts them in
+        // translucentComplex), since 2026-12-05 -- before, only the panes were here and a slot's reflection was the
+        // sky's alone (docs/light_grid_plan.md, L8's "found on the way" 3: wind_test's glass is all slots). Each binds
+        // its own PSO (glass.hlsl PSReflGbuffer, glass.hlsl's VS reads a GlassView), so after the panes; the depth test
+        // against theirs keeps the nearest glass of either kind.
+        bool slotGlass = false;
+        for (const RenderableObjectBase* o : mainView.translucentComplex)
+        {
+            if (o && o->HasTranslucentSlots()) { slotGlass = true; break; }
+        }
+        if (slotGlass)
+        {
+            std::uint8_t lightGridFields[kGlassViewLightGridBytes];
+            WriteLightGridReader(lightGridFields);
+            const D3D12_GPU_VIRTUAL_ADDRESS glassViewCB = BuildGlassViewCB(renderer, camera, *frame_,
+                decisions_.fogVolumeParams, decisions_.fogVolumeZParams, decisions_.glassRefl, SkyVisShaderParams(),
+                lightGridFields);
+            for (RenderableObjectBase* o : mainView.translucentComplex)
+            {
+                if (o && o->HasTranslucentSlots()) { o->RenderGlassReflection(renderer, t.cl, glassViewCB); }
+            }
+        }
     } while (false);
     ctx.EndCL(t);
 }

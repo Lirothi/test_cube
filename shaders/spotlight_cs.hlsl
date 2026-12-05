@@ -296,16 +296,37 @@ float ComputeSpotShadow(const SpotLightData light, float3 P, float3 N, float3 Ng
 
 // TILED LIGHT CULLING (2026-10-21, a hundred lamps on wind_test) -- pointlight_cs.hlsl's, the spot's reach sphere
 // against the tile's box: a pixel walks only the tile's lights, in index order, so the sum is the old one bit for bit.
-static const uint kTileLights = 1024u;           // the mask's lights; a frame with more walks every light, as before
+// More lights than the mask holds go in chunks of kTileLights (the light grid plan's L3, found item 3: past 1024 every
+// pixel walked every light -- 1008 shadowed spots took this pass from 0.06 to 2.5 ms).
+static const uint kTileLights = 1024u;           // the mask's lights: lights [chunk, chunk + kTileLights)
 static const uint kTileWords = kTileLights / 32u;
-static const uint kLightWalkCeiling = 65536u;    // the literal bound of the per-pixel walk (the CB's count stops it)
 groupshared uint gsTileMask[kTileWords];
 groupshared uint gsTileZNear; // device depth bits (reverse-Z): the nearest is the largest
 groupshared uint gsTileZFar;
 groupshared float3 gsTileMin;
 groupshared float3 gsTileMax;
 
-// Every thread of the group calls it, before any of them returns.
+// The tile's lights of [chunk, chunk + kTileLights) into the mask, bit i - chunk. Every thread of the group calls it.
+void FillTileMask(uint groupIndex, uint chunk, uint count)
+{
+    if (gsTileZNear != 0u)
+    {
+        const uint end = min(count, chunk + kTileLights);
+        for (uint i = chunk + groupIndex; i < end; i += 64u)
+        {
+            const float4 pr = SpotLights[i].positionRange;
+            const float3 d = max(max(gsTileMin - pr.xyz, pr.xyz - gsTileMax), 0.0f);
+            const float reach = pr.w * 1.001f + 1e-3f; // the corners' rounding: never lose a light a pixel keeps
+            if (pr.w > kEpsilon && dot(d, d) <= reach * reach)
+            {
+                InterlockedOr(gsTileMask[(i - chunk) >> 5u], 1u << ((i - chunk) & 31u));
+            }
+        }
+    }
+    GroupMemoryBarrierWithGroupSync();
+}
+
+// The tile's box and the first chunk's mask. Every thread of the group calls it, before any of them returns.
 void BuildTileLights(uint groupIndex, uint2 groupId, float z, bool hasSurface, uint count)
 {
     if (groupIndex == 0u) { gsTileZNear = 0u; gsTileZFar = 0x7F7FFFFFu; }
@@ -335,21 +356,16 @@ void BuildTileLights(uint groupIndex, uint2 groupId, float z, bool hasSurface, u
         gsTileMax = mx;
     }
     GroupMemoryBarrierWithGroupSync();
-    if (gsTileZNear != 0u && count <= kTileLights)
-    {
-        for (uint i = groupIndex; i < kTileLights; i += 64u)
-        {
-            if (i >= count) { break; }
-            const float4 pr = SpotLights[i].positionRange;
-            const float3 d = max(max(gsTileMin - pr.xyz, pr.xyz - gsTileMax), 0.0f);
-            const float reach = pr.w * 1.001f + 1e-3f; // the corners' rounding: never lose a light a pixel keeps
-            if (pr.w > kEpsilon && dot(d, d) <= reach * reach)
-            {
-                InterlockedOr(gsTileMask[i >> 5u], 1u << (i & 31u));
-            }
-        }
-    }
+    FillTileMask(groupIndex, 0u, count);
+}
+
+// The next chunk's mask, once every pixel is done with this one's. Every thread of the group calls it.
+void NextTileMask(uint groupIndex, uint chunk, uint count)
+{
     GroupMemoryBarrierWithGroupSync();
+    for (uint w = groupIndex; w < kTileWords; w += 64u) { gsTileMask[w] = 0u; }
+    GroupMemoryBarrierWithGroupSync();
+    FillTileMask(groupIndex, chunk, count);
 }
 
 [numthreads(8, 8, 1)]
@@ -363,8 +379,11 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Gro
     float2 uv = (float2(dispatchThreadId.xy) + 0.5f) * invScreenSize;
     float z = inside ? DepthT.SampleLevel(gSmpPoint, uv, 0).r : 0.0f;
     const uint count = (uint)lightCount;
-    BuildTileLights(groupIndex, groupId.xy, z, inside && z > kEpsilon, count);
-    if (!inside || z <= kEpsilon)
+    const bool shade = inside && z > kEpsilon;
+    BuildTileLights(groupIndex, groupId.xy, z, shade, count);
+    // One chunk: no barrier follows, a pixel with nothing to light leaves. More: every thread stays for the chunks' masks
+    // (the reads below are wasted on those, the walk is not run).
+    if (!shade && count <= kTileLights)
     {
         return;
     }
@@ -395,28 +414,21 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Gro
         subsurface = GB2.SampleLevel(gSmpPoint, uv, 0).rgb;
     }
 
-    float4 base = LightTarget[dispatchThreadId.xy];
+    float4 base = shade ? LightTarget[dispatchThreadId.xy] : 0.0f.xxxx;
     float3 accum = 0.0f.xxx;   // this pass's lights, in radiance; pre-exposed into `base` at the end
 
-    // The tile's lights in index order (every light when there are more than the mask holds).
-    const bool walkAll = count > kTileLights;
+    // The tile's lights in index order, chunk by chunk (the group's loop: `count` is the CB's).
+    [loop] for (uint chunk = 0u; chunk < count; chunk += kTileLights)
+    {
+    if (chunk != 0u) { NextTileMask(groupIndex, chunk, count); }
     uint word = 0u;
     uint bits = gsTileMask[0];
-    [loop] for (uint k = 0u; k < kLightWalkCeiling; ++k)
+    [loop] for (uint k = 0u; shade && k < kTileLights; ++k)
     {
-        uint i;
-        if (walkAll)
-        {
-            if (k >= count) { break; }
-            i = k;
-        }
-        else
-        {
-            [loop] while (bits == 0u && word + 1u < kTileWords) { ++word; bits = gsTileMask[word]; }
-            if (bits == 0u) { break; }
-            i = word * 32u + firstbitlow(bits);
-            bits &= bits - 1u; // before the body: its `continue`s go to the next light
-        }
+        [loop] while (bits == 0u && word + 1u < kTileWords) { ++word; bits = gsTileMask[word]; }
+        if (bits == 0u) { break; }
+        const uint i = chunk + word * 32u + firstbitlow(bits);
+        bits &= bits - 1u; // before the body: its `continue`s go to the next light
         SpotLightData light = SpotLights[i];
         float3 Lvec = light.positionRange.xyz - P;
         float dist = length(Lvec);
@@ -503,7 +515,12 @@ void CSMain(uint3 dispatchThreadId : SV_DispatchThreadID, uint3 groupId : SV_Gro
             accum += (br.diffBRDF + br.specBRDF) * br.NdotL * radiance * shadow;
         }
     }
+    } // chunk
 
+    if (!shade)
+    {
+        return;
+    }
     LightTarget[dispatchThreadId.xy] = float4(base.rgb + accum * lightPreExposure, base.a);
 }
 

@@ -164,7 +164,7 @@ struct alignas(16) AnalyzeConstants
     std::uint32_t tileRes = 0u;
     std::uint32_t borderRes = 0u;        // the S5 gutter, in texels
 
-    std::uint32_t viewFrustumCount = 0u; // how many slots of the frustum buffer to carry over
+    std::uint32_t viewFrustumPad = 0u;   // was the carried views' count (sdsm_analyze_cs.hlsl t1)
     // S15.4: the cull volume needs the SAME slice extension Legacy gives it -- a receiver in the
     // previous partition's cross-fade band samples THIS partition too (S10), so the casters over
     // it must survive this cull. CascadeShadowConfig::blendFraction.

@@ -226,7 +226,7 @@ void VsmPageRequests::RecordDebugReadback(Renderer* renderer, ID3D12GraphicsComm
     if (!pts.readback) { return; }
 
     const UINT64 reqBytes   = static_cast<UINT64>(layout.requestWords) * sizeof(std::uint32_t);
-    const UINT64 cntBytes   = 4ull * sizeof(std::uint32_t);
+    const UINT64 cntBytes   = static_cast<UINT64>(vsm::kAllocCounterWords) * sizeof(std::uint32_t);
     const UINT64 ownerBytes = static_cast<UINT64>(vsm::kPoolPageCount) * sizeof(std::uint32_t); // physOwner snapshot (dev grid)
     const UINT64 summaryBytes = static_cast<UINT64>(layout.summaryWords) * sizeof(std::uint32_t);
     if (!debugReadback_)
@@ -303,7 +303,7 @@ bool VsmPageRequests::Poll(Renderer* renderer, const Layout& layout, std::uint32
     if (renderer->GetTotalFrameNumber() < debugReadbackFrame_ + render::kFrameCount) { return logged; }
 
     const size_t reqBytes   = static_cast<size_t>(layout.requestWords) * sizeof(std::uint32_t);
-    const size_t cntBytes   = 4 * sizeof(std::uint32_t);
+    const size_t cntBytes   = vsm::kAllocCounterWords * sizeof(std::uint32_t);
     const size_t ownerBytes = static_cast<size_t>(vsm::kPoolPageCount) * sizeof(std::uint32_t);
     const size_t summaryBytes = static_cast<size_t>(layout.summaryWords) * sizeof(std::uint32_t);
     D3D12_RANGE readRange{ 0, reqBytes + cntBytes + ownerBytes + summaryBytes };
@@ -352,8 +352,9 @@ bool VsmPageRequests::Poll(Renderer* renderer, const Layout& layout, std::uint32
     // Alloc counters (VSM_CNT_*): resident = carried-over survivors + newly allocated this frame.
     const std::uint32_t freeCount = counters[0]; // post-allocate: leftover free pages (may underflow if pool full)
     const std::uint32_t newAlloc  = counters[1]; // pages allocated (needs-render) this frame
-    const std::uint32_t failCount = counters[2]; // requested pages that couldn't allocate (pool full)
+    const std::uint32_t failCount = counters[2]; // pages pixels asked for that couldn't allocate (pool full)
     const std::uint32_t resident  = counters[3] + newAlloc;
+    const std::uint32_t coarseFail = counters[vsm::kAllocCounterCoarseFail]; // coarse-only pages left out (they yield)
     (void)freeCount;
 
     // Physical-page ownership snapshot for the dev-window grid (physical -> owning virtual page).
@@ -371,6 +372,7 @@ bool VsmPageRequests::Poll(Renderer* renderer, const Layout& layout, std::uint32
     stats_.resident = resident;
     stats_.newAlloc = newAlloc;
     stats_.fail = failCount;
+    stats_.coarseFail = coarseFail;
     for (std::uint32_t l = 0; l < vsm::kNumMipLevels; ++l) { stats_.perLevel[l] = perLevel[l]; }
 
     // File log — every sample (no DBWIN throttle), logs/vsm_pages.log. The per-view residency

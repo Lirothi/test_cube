@@ -284,13 +284,20 @@ ShadowCull::CullDecisions ShadowCull::PrepareCullPass(GpuScene& scene, RenderGra
     // renders the local views from these rows per page), with the mega buffer the compacted records point into. The
     // draws ask draws_.localCompactFrame_, set HERE on the main thread like camGbuf_.cmdMerge_ (they record on workers in parallel).
     {
-        const std::uint32_t lastSlot = activeSlots_.End(); // the atlas modes walk every slot up to it (SetActiveSlots)
-        const std::uint32_t views = lastSlot > render::kShadowViewCascades ? lastSlot - render::kShadowViewCascades : 0u;
+        // The slots up to the last one in use, and the rows of the ones in use (SetActiveSlots: shadow.slotGap 0 = every
+        // slot up to it, as before the light grid plan's «Попутная правка»).
+        const std::uint32_t cascades = render::kShadowViewCascades;
+        const std::uint32_t lastSlot = activeSlots_.End();
+        const std::uint32_t views = lastSlot > cascades ? lastSlot - cascades : 0u;
         dec.localCompact = render::g_localShadowCompact && !render::VsmActive() && views > 0u &&
                            scene.Draws().LocalCompactReady() &&
                            localArgs_.Valid() && localCounts_.Valid() &&
                            scene.Mega().MegaReady() && scene.Mega().MegaVertexBuffer() && scene.Mega().MegaIndexBuffer() && scene.Mega().GroupLodMegaSrv().ptr != 0;
         dec.localViews = dec.localCompact ? views : 0u;
+        const std::uint32_t rows = activeSlots_.Count();
+        dec.localRows = dec.localCompact ? (rows > cascades ? rows - cascades : 0u) : 0u;
+        dec.localGapAt = activeSlots_.lowEnd > cascades ? activeSlots_.lowEnd - cascades : 0u;
+        dec.localGap = activeSlots_.Gap();
         // Local-light plan S7: the local views' static casters in their own rows, for the shadow cache. Never on the
         // validation-readback frame (decided the same way below): the CPU reference counts every caster in one row.
         const bool readbackWanted = scene.Validator().Idle() && !scene.IsGiIndirectActive() &&
@@ -690,8 +697,15 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
     // The counts and counters the clear also writes are the same buffers as above, rewritten with harmless values.
     if (dec.localSplit)
     {
-        const std::uint32_t localRows = dec.localViews;
-        auto writeCBS = [&](std::uint8_t* dst) { const ShadowCullCB c = clearCB(localRows, 0u); std::memcpy(dst, &c, sizeof(c)); };
+        // The local views in use, row r the local view r + the gap past localGapAt (as the main rows' slots).
+        const std::uint32_t localRows = dec.localRows;
+        auto writeCBS = [&](std::uint8_t* dst)
+        {
+            ShadowCullCB c = clearCB(localRows, 0u);
+            c.gRowGapAt = dec.localGapAt;
+            c.gRowGap = dec.localGap;
+            std::memcpy(dst, &c, sizeof(c));
+        };
         RecordComputeDispatch(renderer, cl, cullClearMat_.get(), cbSize, writeCBS,
             { scene.Inputs().perGroupVg.Srv(f) },
             { cullUav_[16 * render::kFrameCount + f], cullUav_[2 * render::kFrameCount + f], deferredCountUav() },
@@ -814,8 +828,8 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
     }
     if (dec.localCompact)
     {
-        scene.Draws().RecordLocalArgsCompact(renderer, cl, dec.localViews, /*staticRows=*/false, scene.VirtualGroupCount(),
-                                             scene.Mega().GroupLodMegaSrv(), cullUav_.data());
+        scene.Draws().RecordLocalArgsCompact(renderer, cl, dec.localRows, dec.localGapAt, dec.localGap, /*staticRows=*/false,
+                                             scene.VirtualGroupCount(), scene.Mega().GroupLodMegaSrv(), cullUav_.data());
     }
     if (dec.localSplit) // S7: the static rows the same way, once the cull's adds on them have landed
     {
@@ -825,8 +839,8 @@ void ShadowCull::RecordCull(GpuScene& scene, Renderer* renderer, ID3D12GraphicsC
             scene.Atlas().RecordTessyAtlasCull(scene, renderer, cl, dec, 1u);
             renderer->UAVBarrier(cl, staticArgs_.buffer.Get());
         }
-        scene.Draws().RecordLocalArgsCompact(renderer, cl, dec.localViews, /*staticRows=*/true, scene.VirtualGroupCount(),
-                                             scene.Mega().GroupLodMegaSrv(), cullUav_.data());
+        scene.Draws().RecordLocalArgsCompact(renderer, cl, dec.localRows, dec.localGapAt, dec.localGap, /*staticRows=*/true,
+                                             scene.VirtualGroupCount(), scene.Mega().GroupLodMegaSrv(), cullUav_.data());
     }
     if (dec.tessyAtlas || dec.tessyView || dec.tessyGBuffer)
     {

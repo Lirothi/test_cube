@@ -30,6 +30,7 @@
 #include <string_view>
 #include <cstdlib>   // std::abort, for the terminate handler that reports a device removal
 #include <exception> // std::set_terminate
+#include <stdexcept> // StopOnDeviceRemoval's throw
 #include <vector>
 #include <utility>
 #include <dxgidebug.h>
@@ -905,9 +906,43 @@ void Renderer::DumpDredBreadcrumbs(diag::ArtifactFile& f)
     }
 }
 
+// BeginFrame's stop on a removed device: the report and DRED, the watch's stacks, the Fatal line, then a throw on the
+// thread that begins the frames.
+[[noreturn]] static void StopOnDeviceRemoval(Renderer& renderer)
+{
+    renderer.ReportDeviceRemovalOnce();
+    render::WaitDeviceRemovalWatch(1000);
+    const unsigned reason = static_cast<unsigned>(renderer.GetDevice()->GetDeviceRemovedReason());
+    LOG_FATAL(logging::LogCategory::Render,
+              "device removed (reason 0x{:08X}): no frame can be drawn on it and the engine does not recreate a device -- "
+              "the process stops (logs/device_removed.log)", reason);
+    logging::Flush(2000);
+    if (render::DeviceRemovalSelfTestHang())
+    {
+        // --device-removal-selftest=<n>,hang: a frame that waits for good, as one blocked on the GPU would; the removal
+        // watch's deadline must end the run.
+        for (;;) { Sleep(INFINITE); }
+    }
+    throw std::runtime_error("the device was removed");
+}
+
 void Renderer::BeginFrame() {
     TC_CHECK_RENDER("Renderer::BeginFrame");
     CPU_SCOPE(ProfilerScopes::kRendererBeginFrame);
+
+    // A REMOVED DEVICE DRAWS NO MORE FRAMES, and this engine does not recreate one. Until 2026-12-05 the process went on
+    // without it -- Maps and screenshots failing, MCP answering -- until the first target it recreated threw out of
+    // ThrowIfFailed (an uncaught exception at a random place, 300 frames on), or it hung where a thread waited on the GPU
+    // (docs/light_grid_plan.md L7, L8). Now the first frame after the watch saw it (or the --dr-check poll) stops: the
+    // report, the watch's stacks, a Fatal line and a throw -- --scene-stress's catch gives its FAULT verdict, any other
+    // run the crash report (the minidump; Shipping's message box names the graphics card). Before anything below, which
+    // recreates targets. A hang before this frame is the watch's deadline (rhi/DeviceRemovalWatch.h).
+    render::DeviceRemovalSelfTestFrame(GetDevice(), frame_->FrameNumber() + 1u); // --device-removal-selftest
+    if (!render::DeviceRemovalSelfTestKeep() &&
+        (render::DeviceRemovalSeen() || (render::g_deviceRemovalCheck && FAILED(GetDevice()->GetDeviceRemovedReason()))))
+    {
+        StopOnDeviceRemoval(*this);
+    }
 
     // WM_SIZE can arrive after BeginFrame (including reentrantly inside DXGI). Rebuilding the
     // swapchain there switches currentFrameIndex_ after only the OLD slot's pools were reset:

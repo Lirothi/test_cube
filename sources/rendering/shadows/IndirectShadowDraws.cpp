@@ -392,16 +392,18 @@ void IndirectShadowDraws::RefreshGroupMaskForFrame(Renderer* renderer, std::uint
 }
 
 void IndirectShadowDraws::RecordLocalArgsCompact(Renderer* renderer, ID3D12GraphicsCommandList* cl, std::uint32_t views,
-                                                 bool staticRows, std::uint32_t numVirtualGroups,
+                                                 std::uint32_t gapAt, std::uint32_t gap, bool staticRows,
+                                                 std::uint32_t numVirtualGroups,
                                                  D3D12_CPU_DESCRIPTOR_HANDLE groupLodMegaSrv,
                                                  const D3D12_CPU_DESCRIPTOR_HANDLE* cullUav)
 {
     if (!renderer || !cl || views == 0u || !localCompactMat_) { return; }
     const UINT f = renderer->GetCurrentFrameIndex();
     if (f >= render::kFrameCount) { return; }
-    struct CompactCB { std::uint32_t numGroups, firstView, numViews, pad; };
-    // The main rows are indexed by view slot; S7's static rows already by slot - kShadowViewCascades.
-    const CompactCB c{ numVirtualGroups, staticRows ? 0u : render::kShadowViewCascades, views, 0u };
+    struct CompactCB { std::uint32_t numGroups, firstView, numViews, gapAt, gap, pad0, pad1, pad2; };
+    // The main rows are indexed by view slot; S7's static rows already by slot - kShadowViewCascades. `views` rows, row r
+    // the local view r + (r >= gapAt ? gap : 0) (the light grid plan's «Попутная правка», item 1).
+    const CompactCB c{ numVirtualGroups, staticRows ? 0u : render::kShadowViewCascades, views, gapAt, gap, 0u, 0u, 0u };
     const std::size_t src = staticRows ? 16u : 0u;
     const std::size_t outArgs = staticRows ? 18u : 14u;
     const std::size_t outCounts = staticRows ? 19u : 15u;

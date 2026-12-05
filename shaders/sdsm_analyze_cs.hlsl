@@ -25,14 +25,11 @@
 // t0: the camera depth buffer at RENDER resolution, reverse-Z (clear 0.0 = the far plane, which
 //     is also what the sky leaves behind -- see the accept window in SampleViewZ).
 Texture2D                        DepthTex   : register(t0);
-// t1: the CPU-uploaded per-view cull planes. Finalize carries slots [gPartitions, count) over
-//     VERBATIM (spot + point + clipmap views, which the CPU still owns) and overwrites the
-//     directional slots with the partition boxes. Copying rather than binding two buffers keeps
-//     shadow_cull_cs.hlsl completely unaware that SDSM exists.
-//     Read through SdsmViewFrustum (stride 256), NOT as a flat float4 array: the SRV over that
-//     ring is created with StructureByteStride 256, and D3D12 requires the shader's element size
-//     to match it.
-StructuredBuffer<SdsmViewFrustum> SrcFrustums : register(t1);
+// t1: unread, a placeholder that keeps the table's positions. It was the CPU ring of every view's cull
+//     planes, which a sixth entry (CarryFrustums) copied past the partitions into OutFrustums; their
+//     readers -- Main_SdsmCull (gNumViews = the partitions, no camera row) and Tessy's sun rows --
+//     read the partitions alone, and the copy grew with the shadow-view capacity: 0.08 -> 0.16 ms of
+//     this pass at its ceiling (the light grid plan's «Попутная правка», item 1). Gone 2026-12-05.
 // t2: LAST frame's partitions -- a copy taken at the head of this pass, before ClearBounds. The
 // HZB occlusion test projects a caster box into the tile the pyramid was RENDERED with, and that
 // is last frame's matrix; testing it with this frame's would compare a box against a depth buffer
@@ -42,7 +39,7 @@ StructuredBuffer<SdsmPartition>   PrevPartitions : register(t2);
 RWStructuredBuffer<SdsmZBounds>    ZBounds    : register(u0);
 RWStructuredBuffer<SdsmBoundsUint> Bounds     : register(u1);
 RWStructuredBuffer<SdsmPartition>  Partitions : register(u2);
-// One flat float4 per plane: view v's plane i is at v * 16 + i (render::kShadowViewPlanes).
+// One flat float4 per plane: partition p's plane i is at p * 16 + i (render::kShadowViewPlanes).
 RWStructuredBuffer<float4>         OutFrustums : register(u3);
 // u4/u5: two CONSTANT BUFFERS the GPU writes and the CPU then binds by address -- the depth pass's
 // per-partition PerView block (256 B each, render::sdsm::kViewCbStride) and the cull's
@@ -928,29 +925,4 @@ void Finalize(uint groupIndex : SV_GroupIndex)
             if (k >= written) { OutFrustums[base + k] = float4(0.0f, 0.0f, 0.0f, 1.0f); }
         }
     }
-}
-
-// ---------------------------------------------------------------------------------------------
-// 6. CarryFrustums -- copy the non-directional view slots (spot, point faces, clipmap) from the
-//    CPU-uploaded ring into the SDSM frustum buffer verbatim. A separate entry point rather than
-//    part of Finalize because it is a different thread mapping (one per plane, not one per
-//    partition), and because a copy loop inside a 4-thread group would serialise 42 views onto
-//    four lanes.
-// ---------------------------------------------------------------------------------------------
-[numthreads(64, 1, 1)]
-[RootSignature(SDSM_ANALYZE_RS)]
-void CarryFrustums(uint3 dtid : SV_DispatchThreadID)
-{
-    // One thread per (view, plane) of the slots PAST the partitions. The source is indexed by
-    // VIEW (stride 256) and the destination by PLANE (stride 16) -- two views of one layout, and
-    // the reason the two descriptors are built differently in SdsmShadows::EnsureDescriptors.
-    // Starts at the LITERAL partition cap, not at the active count: slots between the two are
-    // Finalize's reject-all sentinels, and copying the CPU ring over them would resurrect a
-    // directional view the analysis deliberately switched off. The CPU dispatches exactly this
-    // many groups, from the same constant.
-    const uint i = dtid.x;
-    const uint view = (uint)SDSM_MAX_PARTITIONS + (i / kViewPlanes);
-    const uint plane = i % kViewPlanes;
-    if (view >= gViewFrustumCount) { return; }
-    OutFrustums[view * kViewPlanes + plane] = SrcFrustums[view].planes[plane];
 }

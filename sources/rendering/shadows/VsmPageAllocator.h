@@ -93,7 +93,7 @@ private:
     GpuResource physLastFrame_; // [kPoolPageCount] physical -> last requested frame
     GpuResource freeList_;      // [kPoolPageCount] free physical indices (rebuilt per frame)
     GpuResource needsRender_;   // [kPoolPageCount] pages allocated this frame (Step 22 input)
-    GpuResource allocCounters_; // [4] free / needs / fail / resident
+    GpuResource allocCounters_; // [vsm::kAllocCounterWords] free / needs / fail / resident / coarse fail, listed, pop
     GpuResource levelBounds_;   // vsm::LevelBoundsWords: the rect each (view, mip) has pages in (vsm_page_bounds_cs.hlsl)
     GpuResource pageDetail_;    // [kPoolPageCount] what each page is asked for as (ditto)
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> allocUavHeap_; // the alloc-state UAVs + the bounds' SRV

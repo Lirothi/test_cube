@@ -411,6 +411,8 @@ void DeveloperWindow::DrawVsmTabPages(Scene& scene)
                 vstats.fail);
         else
             ImGui::TextDisabled("Alloc fails: 0");
+        // The coarse pages take what the pixels' pages leave (vsm_page_alloc_map_cs.hlsl): a fail there is no hole.
+        ImGui::TextDisabled("Coarse pages left out: %u", vstats.coarseFail);
         ImGui::Text("Request LOD  L0=%u  L1=%u  L2=%u  L3=%u  L4=%u  L5=%u  L6=%u  L7=%u",
             vstats.perLevel[0], vstats.perLevel[1], vstats.perLevel[2], vstats.perLevel[3],
             vstats.perLevel[4], vstats.perLevel[5], vstats.perLevel[6], vstats.perLevel[7]);

@@ -4,6 +4,7 @@
 #include <TlHelp32.h>
 #include <wrl/client.h>
 
+#include <atomic>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -21,6 +22,16 @@ namespace render {
 namespace {
 
 constexpr int kMaxFrames = 40;
+// How long after a removal the process may take to stop before the watch ends it (WatchMain): the next frame stops it
+// in milliseconds, --scene-stress's FAULT verdict and DRED file take about a second.
+constexpr unsigned kStopDeadlineMs = 15000;
+
+std::atomic<bool> g_seen{ false };
+// --device-removal-selftest (app/BootParseDev.cpp): the frame the device is removed at (0 = none), the hang arm (the game
+// thread then sleeps for good: only the watch's deadline ends the run) and the control (nothing stops the process).
+std::uint64_t g_selfTestFrame = 0;
+bool g_selfTestHang = false;
+bool g_selfTestKeep = false;
 
 struct ThreadStack
 {
@@ -138,28 +149,8 @@ void AppendFrame(std::string& line, void* frame)
     line += text;
 }
 
-void WatchMain(ID3D12Device* device)
+void LogStacks(logging::LogLevel level)
 {
-    logging::SetCurrentThreadName("Removal Watch");
-    const HANDLE handles[2] = { g_stop, g_event };
-    if (WaitForMultipleObjects(2, handles, FALSE, INFINITE) != WAIT_OBJECT_0 + 1)
-    {
-        return;
-    }
-    // Emergency, unbuffered: a thread that notices the removal usually takes the process down within milliseconds.
-    const HRESULT reason = device->GetDeviceRemovedReason();
-    char head[96];
-    std::snprintf(head, sizeof(head), "device removal, the moment: reason 0x%08X", static_cast<unsigned>(reason));
-    logging::EmergencyWrite(logging::LogLevel::Error, logging::LogCategory::RenderRhi, head);
-    bool none = false;
-    {
-        std::lock_guard<std::mutex> lock(g_threadsLock);
-        none = g_threads.empty();
-    }
-    if (none)
-    {
-        RefreshDeviceRemovalWatch(); // a run that did not ask for the threads ahead of time: late, better than nothing
-    }
     const std::vector<ThreadStack> stacks = CaptureOtherThreads();
     for (const ThreadStack& stack : stacks)
     {
@@ -174,9 +165,53 @@ void WatchMain(ID3D12Device* device)
         {
             AppendFrame(line, stack.frames[i]);
         }
-        logging::EmergencyWrite(logging::LogLevel::Error, logging::LogCategory::RenderRhi, line);
+        logging::EmergencyWrite(level, logging::LogCategory::RenderRhi, line);
     }
+}
+
+void WatchMain(ID3D12Device* device)
+{
+    logging::SetCurrentThreadName("Removal Watch");
+    const HANDLE handles[2] = { g_stop, g_event };
+    if (WaitForMultipleObjects(2, handles, FALSE, INFINITE) != WAIT_OBJECT_0 + 1)
+    {
+        return;
+    }
+    g_seen.store(true, std::memory_order_release); // Renderer::BeginFrame stops the next frame on it
+    // Emergency, unbuffered: a thread that notices the removal usually takes the process down within milliseconds.
+    const HRESULT reason = device->GetDeviceRemovedReason();
+    char head[96];
+    std::snprintf(head, sizeof(head), "device removal, the moment: reason 0x%08X", static_cast<unsigned>(reason));
+    logging::EmergencyWrite(logging::LogLevel::Error, logging::LogCategory::RenderRhi, head);
+    bool none = false;
+    {
+        std::lock_guard<std::mutex> lock(g_threadsLock);
+        none = g_threads.empty();
+    }
+    if (none)
+    {
+        RefreshDeviceRemovalWatch(); // a run that did not ask for the threads ahead of time: late, better than nothing
+    }
+    LogStacks(logging::LogLevel::Error);
     SetEvent(g_done);
+
+    // The deadline. The process is expected to stop at its next frame (Renderer::BeginFrame); a thread that waits on what
+    // the GPU will never finish keeps it from getting there, and until 2026-12-05 such a run sat until the harness's
+    // timeout (40 min, docs/light_grid_plan.md L7). Past kStopDeadlineMs the watch ends it: where every thread stands
+    // NOW (the hang's site, for tools/symbolize.py), then the process, the removal's reason as its exit code.
+    if (g_selfTestKeep || WaitForSingleObject(g_stop, kStopDeadlineMs) != WAIT_TIMEOUT)
+    {
+        return; // stopped in time (or --device-removal-selftest's control: nothing stops it)
+    }
+    char late[192];
+    std::snprintf(late, sizeof(late),
+                  "device removal: the process has not stopped %u s after it (a thread waits on what the GPU will never "
+                  "finish) -- ended by the removal watch, exit code 0x%08X; where every thread stands:",
+                  kStopDeadlineMs / 1000u, static_cast<unsigned>(reason));
+    logging::EmergencyWrite(logging::LogLevel::Fatal, logging::LogCategory::RenderRhi, late);
+    RefreshDeviceRemovalWatch();
+    LogStacks(logging::LogLevel::Fatal);
+    TerminateProcess(GetCurrentProcess(), static_cast<UINT>(reason));
 }
 
 // D3DKMTMarkDeviceAsError: how the runtime and the driver finish a device from the CPU side. A removal that comes this
@@ -311,6 +346,43 @@ void WaitDeviceRemovalWatch(unsigned milliseconds)
     {
         WaitForSingleObject(g_done, milliseconds);
     }
+}
+
+bool DeviceRemovalSeen()
+{
+    return g_seen.load(std::memory_order_acquire);
+}
+
+void ArmDeviceRemovalSelfTest(std::uint64_t frame, bool hang, bool keep)
+{
+    g_selfTestFrame = frame;
+    g_selfTestHang = hang;
+    g_selfTestKeep = keep;
+}
+
+std::uint64_t DeviceRemovalSelfTestFrameNumber() { return g_selfTestFrame; }
+bool DeviceRemovalSelfTestHang() { return g_selfTestHang; }
+bool DeviceRemovalSelfTestKeep() { return g_selfTestKeep; }
+
+void DeviceRemovalSelfTestFrame(ID3D12Device* device, std::uint64_t frame)
+{
+    if (g_selfTestFrame == 0 || frame != g_selfTestFrame || !device)
+    {
+        return;
+    }
+    ComPtr<ID3D12Device5> device5;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&device5))))
+    {
+        LOG_ERROR(logging::LogCategory::RenderRhi, "device removal self-test: no ID3D12Device5 -- the device is not removed");
+        return;
+    }
+    LOG_INFO(logging::LogCategory::RenderRhi, "device removal self-test: the device is removed at frame {}{}{}", frame,
+             g_selfTestHang ? " (hang: the frame then waits for good)" : "",
+             g_selfTestKeep ? " (control: nothing stops the process)" : "");
+    device5->RemoveDevice();
+    // A real removal happens while the GPU runs, and the watch has woken long before the next frame begins; here it is
+    // this very frame's call, so the frame waits for the watch -- the stop is then the next check's, every run alike.
+    WaitDeviceRemovalWatch(2000);
 }
 
 } // namespace render

@@ -128,7 +128,6 @@ COMPUTE_ENTRIES = [
     ("sdsm_analyze_cs.hlsl", "LogPartitions"),
     ("sdsm_analyze_cs.hlsl", "ReduceBounds"),
     ("sdsm_analyze_cs.hlsl", "Finalize"),
-    ("sdsm_analyze_cs.hlsl", "CarryFrustums"),
     # S16: the EVSM4 converter (depth tile -> moments).
     ("sdsm_evsm_cs.hlsl", "CSMain"),
     ("sdsm_evsm_blur_cs.hlsl", "CSMain"),

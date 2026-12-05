@@ -1071,9 +1071,6 @@ void ShadowViewPlanner::UpdateSdsmFrameParams(const ShadowPlanInputs& in, Render
     cb.contentRes = static_cast<float>(contentRes);
     cb.tileRes = tileRes;
     cb.borderRes = borderRes;
-    // Clamped to what the SDSM frustum buffer holds (MaxShadowViews() + 1, the camera slot
-    // included). GpuScene owns this count; a slot added there must not run off this buffer.
-    cb.viewFrustumCount = std::min<std::uint32_t>(in.gpuScene.Cull().ViewFrustumCount(), in.sdsm.FrustumViewCapacity());
     // S15.4: the accurate cull volume, on the SAME knob Legacy uses -- it is the same construction
     // (UE's ComputeShadowCullingVolume), just evaluated in the analyze instead of on the CPU,
     // because the partition intervals it needs are a GPU result.
@@ -1187,7 +1184,6 @@ void ShadowViewPlanner::UpdateSdsmFrameParams(const ShadowPlanInputs& in, Render
     }
 
     in.sdsm.SetFrameParams(cb);
-    in.sdsm.SetSourceFrustumSrv(in.gpuScene.Cull().ViewFrustumSrv(renderer->GetCurrentFrameIndex()));
     in.sdsm.PollReadout(renderer);
     // The Anno grabble, made visible: a GPU-instanced caster the GI fold did not take is drawn in
     // Legacy by Pass_CSM's CPU tail with the cascade's matrix. SDSM has no such matrix on the CPU,

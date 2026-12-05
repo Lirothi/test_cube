@@ -9,9 +9,10 @@
 namespace lightgrid
 {
 // The screen grid is built (Main_LightGrid). 0 = no build pass, and a reader binds the one-cell grid that walks every
-// lamp -- the old loop as the behaviour of that cell. Off until its consumers are accepted (plan L2, L7).
-inline bool g_enabled = false;
-inline bool g_enabled_game = false;
+// lamp -- the old loop as the behaviour of that cell. On since its consumers were accepted (plan L2, L7; the owner's word
+// 2026-12-05): the build costs ~0.02 ms, water over the frame walks every lamp without it (+1.9 ms at 105 lamps).
+inline bool g_enabled = true;
+inline bool g_enabled_game = true;
 inline const bool g_enabled_knob = ::knob::Register(g_enabled_game, g_enabled, "lightgrid::g_enabled");
 // A cell's side in render pixels (UE r.Forward.LightGridPixelSize 64).
 inline unsigned g_pixels = 64u;
@@ -39,9 +40,10 @@ inline const bool g_verify_knob = ::knob::Register(g_verify_game, g_verify, "lig
 // The world grid (L8, rendering/lighting/WorldLightGrid.h): flat cells over XZ of the lamps' box, built on the CPU when
 // the lamps change, walked by the ray hits -- the RT reflection trace, the glass reflections, the GI probe trace. 0 = not
 // built: the hits walk every lamp (the grid's one path: its walk-all state). Read once a frame in
-// SceneRenderer::EnsureFrameResources (the build) and DecideLightGrid (the binding). Off until its consumers are accepted.
-inline bool g_worldEnabled = false;
-inline bool g_worldEnabled_game = false;
+// SceneRenderer::EnsureFrameResources (the build) and DecideLightGrid (the binding). On since L8's acceptance (the owner's
+// word 2026-12-05): the traces cost less already at the level's 111 lamps; a lamp that moves rebuilds it (0.01-0.34 ms).
+inline bool g_worldEnabled = true;
+inline bool g_worldEnabled_game = true;
 inline const bool g_worldEnabled_knob = ::knob::Register(g_worldEnabled_game, g_worldEnabled, "lightgrid::g_worldEnabled");
 // A cell's side at least (m); the box / lights.worldGridRes when that is larger.
 inline float g_worldMinCell = 4.0f;

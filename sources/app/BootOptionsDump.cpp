@@ -4,6 +4,7 @@
 #include "ocean/OceanSimulationConfig.h"
 #include "ocean/OceanSurfSim.h"
 #include "rhi/CommandListBindState.h"
+#include "rhi/DeviceRemovalWatch.h" // --device-removal-selftest
 #include "rhi/FrameResource.h"
 #include "rendering/core/RenderGraphKnobs.h" // R23.1: render::g_barrierComparator, g_barrierCompileLog, g_dumpBarriers
 #include "rendering/core/RendererKnobs.h" // R23.3: the renderer's switches, not the renderer
@@ -197,6 +198,9 @@ bool WriteBootDump(const std::string& path)
     line("dev.render::g_uploadRingCheckSelftest", Dev(render::g_uploadRingCheckSelftest));
     line("dev.render::g_megaBufferSelfTest", Dev(render::g_megaBufferSelfTest));
     line("dev.render::g_megaBufferSelfTestLoads", Dev(render::g_megaBufferSelfTestLoads));
+    line("dev.render::DeviceRemovalSelfTestFrameNumber", Dev(render::DeviceRemovalSelfTestFrameNumber()));
+    line("dev.render::DeviceRemovalSelfTestHang", Dev(render::DeviceRemovalSelfTestHang()));
+    line("dev.render::DeviceRemovalSelfTestKeep", Dev(render::DeviceRemovalSelfTestKeep()));
     line("dev.render::g_visDumpReadout_game", Dev(render::g_visDumpReadout_game));
     line("dev.render::sdsm::g_dumpReadout_game", Dev(render::sdsm::g_dumpReadout_game));
     line("dev.tessy::g_lodFold_game", Dev(tessy::g_lodFold_game));

@@ -460,6 +460,30 @@ struct PSOut
 #endif
 };
 
+#if GLASS_MATERIAL
+// The slot's shading normal before the face flip: the material's normal map in the FRONT face's frame. PSMain shades by
+// it, and PSReflGbuffer hands it to the glass-reflection trace -- the mirror ray of the very normal the colour pass
+// reflects the sky by.
+float3 GlassMaterialNormal(VSOut i, float2 matUv)
+{
+    float3 N = normalize(i.normalWS);
+    if (matTexFlags.z > 0.5f)
+    {
+        const float3 T = normalize(i.tangentWS);
+        const float3 B = normalize(i.bitangentWS);
+#if NORMALMAP_IS_RG
+        const float2 nrg = NormalMap.Sample(MatSampler, matUv).rg * 2.0f - 1.0f;
+        const float3 nTS = normalize(float3(nrg * matTexFlags.w, max(sqrt(saturate(1.0f - dot(nrg, nrg))), 1e-4f)));
+#else
+        float3 nTS = NormalMap.Sample(MatSampler, matUv).xyz * 2.0f - 1.0f;
+        nTS = normalize(float3(nTS.xy * matTexFlags.w, nTS.z));
+#endif
+        N = normalize(T * nTS.x + B * nTS.y + N * nTS.z);
+    }
+    return N;
+}
+#endif
+
 [RootSignature(GLASS_RS)]
 #if GLASS_MATERIAL
 PSOut PSMain(VSOut i, bool isFront : SV_IsFrontFace)
@@ -520,19 +544,7 @@ PSOut PSMain(VSOut i)
     rough = saturate(mr.y);
     const float transmissionShare = saturate(matSurface.z *
         ((matGlass.x > 0.5f) ? MatTransmission.Sample(MatSampler, matUv).r : 1.0f));
-    if (matTexFlags.z > 0.5f)
-    {
-        const float3 T = normalize(i.tangentWS);
-        const float3 B = normalize(i.bitangentWS);
-#if NORMALMAP_IS_RG
-        const float2 nrg = NormalMap.Sample(MatSampler, matUv).rg * 2.0f - 1.0f;
-        const float3 nTS = normalize(float3(nrg * matTexFlags.w, max(sqrt(saturate(1.0f - dot(nrg, nrg))), 1e-4f)));
-#else
-        float3 nTS = NormalMap.Sample(MatSampler, matUv).xyz * 2.0f - 1.0f;
-        nTS = normalize(float3(nTS.xy * matTexFlags.w, nTS.z));
-#endif
-        N = normalize(T * nTS.x + B * nTS.y + N * nTS.z);
-    }
+    N = GlassMaterialNormal(i, matUv);
     bool useNormalMap = false; // the material's map, applied above
 #else
     bool useNormalMap = (normalInfo > 0.5f) && (normalStrength > 0.0f);
@@ -664,15 +676,20 @@ PSOut PSMain(VSOut i)
     // ray missed (a < 1). Gated by lightCounts.z (reflection source is SSR/RT); when off,
     // GlassReflection is not produced this frame and is never read here. lightCounts.w
     // independently suppresses the cubemap in the true None mode.
-#if !GLASS_MATERIAL
-    // (A material slot is not rasterized into the glass-reflection G-buffer, so its reflection is the sky's.)
     if (lightCounts.z > 0.5f)
     {
         float2 reflUV = i.posH.xy * screenSizeInv.zw; // SV_POSITION pixel -> normalized screen UV
         float4 gr = GlassReflection.SampleLevel(LinearSampler, reflUV, 0);
+#if GLASS_MATERIAL
+        // A material slot is in the glass-reflection G-buffer too since 2026-12-05 (PSReflGbuffer, drawn by
+        // GBufferRenderable::RenderGlassReflection; before, its reflection was the sky's alone -- docs/light_grid_plan.md,
+        // L8's "found on the way" 3). The trace is a MIRROR with no lobe of its own: a rough slot takes it by its gloss
+        // and the sky's mip at its roughness the rest, the rule an off-screen hit's sky follows (rt_reflect_common.hlsli).
+        // The panes take it whole, as before.
+        gr *= saturate(1.0f - rough);
+#endif
         envRefl = gr.rgb + skyRefl * (1.0f - gr.a);
     }
-#endif
     //return float4(envRefl, 1.0f);
 
     //ior = 1.0f;
@@ -852,5 +869,20 @@ void PSDepthOnly(VSOut i)
     const float2 matUv = i.uv * matTexOffsScale.zw + matTexOffsScale.xy;
     const float alpha = (matTexFlags.x > 0.5f) ? MatAlbedo.Sample(MatSampler, matUv).a : 1.0f;
     if (matSurface.w >= 0.0f && alpha * matBaseColor.a >= matSurface.w) { discard; }
+}
+
+// The glass slot's entry into the glass-reflection G-buffer (SceneRenderer::Pass_GlassReflGbuffer through
+// GBufferRenderable::RenderGlassReflection, at the reflection's resolution, depth GREATER_EQUAL + write against the
+// panes' own): glass_refl_prepass.hlsl's output for a material slot -- the split's glass texels only (PSDepthOnly's
+// cut), the shading normal PSMain reflects by, encoded as the G-buffer's (rt_reflections_cs / ssr_cs decode gb1).
+// Reads only the draw's textures (t6, t17): the pass part of its table is null there.
+[RootSignature(GLASS_RS)]
+float4 PSReflGbuffer(VSOut i, bool isFront : SV_IsFrontFace) : SV_Target0
+{
+    const float2 matUv = i.uv * matTexOffsScale.zw + matTexOffsScale.xy;
+    const float alpha = (matTexFlags.x > 0.5f) ? MatAlbedo.Sample(MatSampler, matUv).a : 1.0f;
+    if (matSurface.w >= 0.0f && alpha * matBaseColor.a >= matSurface.w) { discard; }
+    const float3 N = GlassMaterialNormal(i, matUv) * (isFront ? 1.0f : -1.0f);
+    return float4(N * 0.5f + 0.5f, 1.0f);
 }
 #endif

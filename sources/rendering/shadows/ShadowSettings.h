@@ -204,8 +204,9 @@ inline const bool g_localShadowCompact_knob = ::knob::Register(g_localShadowComp
 // The light grid plan's «Попутная правка»: VSM's walks go over the shadow views in use (render::ActiveShadowSlots) --
 // the cull's rows and the scatter's local targets [the prefix .. the last shadowed spot] and [the extra point faces in
 // use], the page bounds and the debug sample the same -- where a fifth shadowed point sent them across every extra spot
-// view the capacity holds (+0.45 ms at its ceiling). false = the walk before it (the A/B): the cull and the scatter up to
-// the last view in use, the bounds and the sample over every view: `--set shadow.slotGap:0|1`.
+// view the capacity holds (+0.45 ms at its ceiling). The atlas modes (SDSM, Legacy) the same since 2026-12-05: the cull's
+// rows, the static rows, the args compaction and Tessy's atlas cull. false = the walk before it (the A/B): up to the last
+// view in use, the bounds and the sample over every view: `--set shadow.slotGap:0|1`.
 inline bool g_shadowSlotGap = true;
 inline bool g_shadowSlotGap_game = true;
 inline const bool g_shadowSlotGap_knob = ::knob::Register(g_shadowSlotGap_game, g_shadowSlotGap, "render::g_shadowSlotGap");

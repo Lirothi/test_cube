@@ -281,6 +281,12 @@ space with the open sky, and one fix uncovered the next (2026-10-26, owner in a 
   three open views the constraint at 1 or 128 moves the mean <= 0.15 %, the changed pixels at the noise floor of the
   same shot taken twice. `--set=fog.depthOffset:-1` = off, the A/B. Both `fog.depthOffset/depthThreshold` are
   project knobs under fog.* (like `fog.gridPixels`): `reset_settings` leaves them as set.
+  A moved sample leaves its cell, and its group's box with it: the box the group's lamp masks are built against
+  (`FogBuildTileBox`, `fog_scatter_cs.hlsl`) grows over every sample the constraint pulled out of its cell. It was the
+  eight corners alone until 2026-12-05, and a pulled sample lost every lamp that reached it but not the box -- the air
+  on silhouettes against far air (leaves, trunks) darker than walking every lamp, found with 2300 lamps
+  (`docs/light_grid_plan.md`, «Найденное по дороге — исправлено», item 3). Anything culled per group or tile and then
+  sampled at a moved position: cull against where it samples. Past 1024 lamps the masks come in chunks of 1024 (item 2).
 - GBV (`--gbv-passes=VolumetricFog,Compose,Skybox --gbv-selftest=1@Skybox`, the injection caught): clean.
 
 The UE review that followed (owner: "fix the volumetric fog"), each against `VolumetricFog.usf` / `HeightFogCommon.ush`:

@@ -465,9 +465,14 @@ void CSMain(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
 {
     // The dispatch has exactly gNumViews x gSplit groups; this one's run is its own slot (gid.x), its view gid.x / gSplit.
     const uint split = max(gSplit, 1u);
-    const uint view = gid.x / split;
+    const uint rowIndex = gid.x / split;
     const uint slice = gid.x % split;
-    if (view >= gNumViews) { return; } // uniform: the whole group
+    if (rowIndex >= gNumViews) { return; } // uniform: the whole group
+    // The atlas row sets' rows step over the extra spot slots no light uses (gViewGapAt / gViewGap; 0 elsewhere): `view`
+    // is the local view, and its info / args slot moves with it.
+    const uint skipped = rowIndex >= gViewGapAt ? gViewGap : 0u;
+    const uint view = rowIndex + skipped;
+    const uint infoSlot = gid.x + skipped * split;
     if (gRowSet == 1u)
     {
         const uint s = gFrustumFirst + view; // the view's slot
@@ -475,7 +480,7 @@ void CSMain(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
         {
             if (gi == 0u)
             {
-                const uint info = gRowSet * gViewStride + gid.x;
+                const uint info = gRowSet * gViewStride + infoSlot;
                 TessyAtlasViewInfo[info] = uint2(0u, 0u);
                 TessyAtlasArgs.Store3(info * 12u, uint3(0u, 0u, 1u));
             }
@@ -705,7 +710,7 @@ void CSMain(uint3 gid : SV_GroupID, uint gi : SV_GroupIndex)
     if (gi == 0u)
     {
         const uint fitted = gsFits ? min(gsRecords, gsClaimed) : 0u;
-        const uint info = gRowSet * gViewStride + gid.x;
+        const uint info = gRowSet * gViewStride + infoSlot;
         TessyAtlasViewInfo[info] = uint2(gRecordBase + gsRunBase, fitted);
         TessyAtlasArgs.Store3(info * 12u, fitted == 0u ? uint3(0u, 0u, 1u)
                                                       : uint3(min(fitted, kTessyMsRow), (fitted + kTessyMsRow - 1u) / kTessyMsRow, 1u));

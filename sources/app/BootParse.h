@@ -87,6 +87,7 @@ void DrCheck(const char* cmdLine);
 void UploadRingCheck(const char* cmdLine);
 void WaterMaskSelftest(const char* cmdLine);
 void MegaSelftest(const char* cmdLine);
+void DeviceRemovalSelftest(const char* cmdLine);
 void TexstreamSelftest(const char* cmdLine);
 void DumpBarriers(const char* cmdLine);
 void DumpSubmitOrder(const char* cmdLine);

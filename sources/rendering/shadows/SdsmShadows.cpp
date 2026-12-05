@@ -21,13 +21,10 @@ namespace
 using render::sdsm::kMaxPartitions;
 
 constexpr UINT kPlanesPerView = render::kShadowViewPlanes;
-// ONE MORE SLOT THAN MaxShadowViews(). GpuScene's own ring carries the CAMERA frustum past
-// the shadow views (occlusion plan S4 addresses it as slot MaxShadowViews()), so its
-// ViewFrustumCount() is one more than the views -- and CarryFrustums copies every slot that count names.
-// Sizing this to the views alone made the copy write one view past the end, which GBV reports as an
-// out-of-bounds UAV store and which a Release run would simply corrupt whatever follows.
-// Local-light plan S9e: sized from the view capacity when the buffers are made (frustumViews_); a capacity growth
-// re-creates them (Scene::ReconcileShadowCapacity).
+// The cull planes hold the PARTITIONS only: Main_SdsmCull and tessy.sdsm's sun rows read nothing else. Until
+// 2026-12-05 the buffer was sized to the view capacity + the camera slot and a sixth entry (CarryFrustums) copied
+// GpuScene's other slots in behind the partitions every frame -- read by no one, and after a capacity growth
+// (light grid plan, found item) hundreds of views of work.
 
 // Heap slots, in the order EnsureDescriptors writes them. Named because a descriptor TABLE is
 // positional (a skipped slot shifts everything after it) and these are staged as two tables.
@@ -89,15 +86,13 @@ bool SdsmShadows::EnsureResources(Renderer* renderer)
     if (ready_) { return true; }
     if (!renderer || !renderer->GetDevice()) { return false; }
     EnsurePipelines(renderer);
-    if (!clearMat_ || !reduceZMat_ || !logMat_ || !reduceBoundsMat_ || !finalizeMat_ || !carryMat_)
+    if (!clearMat_ || !reduceZMat_ || !logMat_ || !reduceBoundsMat_ || !finalizeMat_)
     {
         return false;
     }
     if (!EnsureBuffers(renderer) || !EnsureDescriptors(renderer)) { return false; }
     ready_ = true;
-    LOG_INFO(logging::LogCategory::RenderShadow,
-             "SDSM resources ready ({} partitions, {} cull-view slots)",
-             kMaxPartitions, frustumViews_ - 1u);
+    LOG_INFO(logging::LogCategory::RenderShadow, "SDSM resources ready ({} partitions)", kMaxPartitions);
     return true;
 }
 
@@ -113,8 +108,7 @@ bool SdsmShadows::EnsureBuffers(Renderer* renderer)
         D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE | D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
 
     bool ok = true;
-    if (!frustums_) { frustumViews_ = render::MaxShadowViews() + 1u; } // S9e: the capacity's views + the camera slot
-    const UINT frustumFloat4s = frustumViews_ * kPlanesPerView;
+    const UINT frustumFloat4s = kMaxPartitions * kPlanesPerView;
     ok &= CreateBuffer(renderer, partitions_, sizeof(render::sdsm::Partition) * kMaxPartitions,
                        kSrvAll, L"SDSM.Partitions");
     ok &= CreateBuffer(renderer, zbounds_, sizeof(render::sdsm::ZBoundsScratch),
@@ -202,7 +196,7 @@ bool SdsmShadows::EnsureDescriptors(Renderer* renderer)
     structuredUav(zbounds_.Get(), sizeof(render::sdsm::ZBoundsScratch), 1u, kSlotZBoundsUav);
     structuredUav(bounds_.Get(), sizeof(render::sdsm::BoundsUint), kMaxPartitions, kSlotBoundsUav);
     structuredUav(partitions_.Get(), sizeof(render::sdsm::Partition), kMaxPartitions, kSlotPartitionUav);
-    structuredUav(frustums_.Get(), sizeof(float) * 4u, frustumViews_ * kPlanesPerView, kSlotFrustumUav);
+    structuredUav(frustums_.Get(), sizeof(float) * 4u, kMaxPartitions * kPlanesPerView, kSlotFrustumUav);
     // Both constant blocks are WRITTEN as float4 arrays and READ as cbuffers; only the write side
     // needs a descriptor at all (the read side is a raw address).
     structuredUav(viewCBs_.Get(), sizeof(float) * 4u,
@@ -214,7 +208,7 @@ bool SdsmShadows::EnsureDescriptors(Renderer* renderer)
     // SRV has to describe it that way -- a float4 view here would make the shader read every
     // sixteenth plane. The UAV above is the float4 view, because the writer indexes planes.
     structuredSrv(frustums_.Get(), sizeof(float) * 4u * kPlanesPerView,
-                  frustumViews_, kSlotFrustumSrv);
+                  kMaxPartitions, kSlotFrustumSrv);
 
     zboundsUav_ = slot(kSlotZBoundsUav);
     boundsUav_ = slot(kSlotBoundsUav);
@@ -289,7 +283,6 @@ void SdsmShadows::EnsurePipelines(Renderer* renderer)
     logMat_ = make("LogPartitions");
     reduceBoundsMat_ = make("ReduceBounds");
     finalizeMat_ = make("Finalize");
-    carryMat_ = make("CarryFrustums");
 }
 
 void SdsmShadows::ReleaseResources(Renderer* renderer)
@@ -313,7 +306,6 @@ void SdsmShadows::ReleaseResources(Renderer* renderer)
     zbounds_.Reset();
     bounds_.Reset();
     frustums_.Reset();
-    frustumViews_ = 0; // S9e: the next EnsureBuffers sizes it from the (possibly grown) capacity
     viewCBs_.Reset();
     cullCB_.Reset();
     readback_.Reset();
@@ -643,14 +635,12 @@ void SdsmShadows::RecordAnalyze(Renderer* renderer, ID3D12GraphicsCommandList* c
     const UINT cbSize = static_cast<UINT>(sizeof(render::sdsm::AnalyzeConstants));
     const auto writeCB = [this](std::uint8_t* dst) { std::memcpy(dst, &cb_, sizeof(cb_)); };
 
-    // Every dispatch binds the SAME two tables: the root signature declares both for all six entry
+    // Every dispatch binds the SAME two tables: the root signature declares both for all five entry
     // points, and Material::Bind reports an SRV table left unbound whether the shader reads it or
     // not. One staging call per dispatch is the price of not tracking which entry uses what.
-    // t1 is the CPU ring's region for this frame. When the caller has not set it (a frame with no
-    // GpuScene) the depth SRV stands in: the table must have no hole, and CarryFrustums is
-    // the only reader -- it is dispatched with zero groups in that case.
-    const D3D12_CPU_DESCRIPTOR_HANDLE srcFrustums = (srcFrustumSrv_.ptr != 0) ? srcFrustumSrv_ : depthSrv;
-    const D3D12_CPU_DESCRIPTOR_HANDLE srvs[3] = { depthSrv, srcFrustums, prevPartitionSrv_ };
+    // t1 is an unread placeholder since CarryFrustums went (2026-12-05): the depth SRV stands in, because a table
+    // must have no hole and the root signature keeps the slot (prevPartitions stays t2).
+    const D3D12_CPU_DESCRIPTOR_HANDLE srvs[3] = { depthSrv, depthSrv, prevPartitionSrv_ };
     const D3D12_CPU_DESCRIPTOR_HANDLE uavs[6] = { zboundsUav_, boundsUav_, partitionUav_, frustumUav_,
                                                   viewCbUav_, cullCbUav_ };
 
@@ -701,19 +691,6 @@ void SdsmShadows::RecordAnalyze(Renderer* renderer, ID3D12GraphicsCommandList* c
     renderer->UAVBarrier(cl, frustums_.Get());
     renderer->UAVBarrier(cl, viewCBs_.Get());
     renderer->UAVBarrier(cl, cullCB_.Get());
-
-    // 6. carry the CPU-owned view slots (spot, point faces, clipmap, camera) into the same buffer.
-    // Clamped to what the buffer actually holds: the count comes from GpuScene, and a future
-    // slot added there must not silently run off the end of this one.
-    {
-        const UINT views = std::min<UINT>(cb_.viewFrustumCount, frustumViews_);
-        if (srcFrustumSrv_.ptr != 0 && views > kMaxPartitions)
-        {
-            const UINT planes = (views - kMaxPartitions) * kPlanesPerView;
-            dispatch(carryMat_.get(), (planes + 63u) / 64u, 1u);
-            renderer->UAVBarrier(cl, frustums_.Get());
-        }
-    }
 
     if (dec.readback && readback_)
     {

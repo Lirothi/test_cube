@@ -1309,12 +1309,14 @@ namespace
                 const VirtualShadowMap::DebugStats& ps = scene_.Vsm().Stats();
                 const std::vector<std::uint32_t>& owners = scene_.Vsm().PhysOwnerSnapshot();
                 const auto owned = std::count_if(owners.begin(), owners.end(), [](std::uint32_t o) { return o != 0xFFFFFFFFu; });
-                char pagesItem[384];
+                char pagesItem[512];
                 std::snprintf(pagesItem, sizeof(pagesItem),
                               ",\"vsmPages\":{\"allocated\":%s,\"valid\":%s,\"sampleFrame\":%llu,\"requested\":%u,\"resident\":%u,"
-                              "\"newAlloc\":%u,\"fail\":%u,\"perLevel\":[%u,%u,%u,%u,%u,%u,%u,%u],\"owned\":%lld,\"snapshot\":%zu}",
+                              "\"newAlloc\":%u,\"fail\":%u,\"coarseFail\":%u,\"perLevel\":[%u,%u,%u,%u,%u,%u,%u,%u],\"owned\":%lld,"
+                              "\"snapshot\":%zu}",
                               scene_.Vsm().IsAllocated() ? "true" : "false", ps.valid ? "true" : "false",
                               static_cast<unsigned long long>(ps.sampleFrame), ps.requested, ps.resident, ps.newAlloc, ps.fail,
+                              ps.coarseFail,
                               ps.perLevel[0], ps.perLevel[1], ps.perLevel[2], ps.perLevel[3], ps.perLevel[4], ps.perLevel[5],
                               ps.perLevel[6], ps.perLevel[7], static_cast<long long>(owned), owners.size());
                 out += pagesItem;

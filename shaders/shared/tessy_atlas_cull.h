@@ -51,6 +51,10 @@
     /* S7's rows (gRowSet 1): one bit per view slot, the views that draw their static rows this frame (a cache */     \
     /* miss, an uncached view). A hit copies them from the pool, so its rows are left as they are (nothing draws */   \
     /* them). */                                                                                                      \
-    uint4 gStaticViews[STATIC_VIEW_ROWS];
+    uint4 gStaticViews[STATIC_VIEW_ROWS];                                                                             \
+    /* The light grid plan's «Попутная правка», item 1: the atlas row sets' gNumViews are ROWS, row r the local view */ \
+    /* r + (r >= gViewGapAt ? gViewGap : 0) -- the extra spot slots no light uses are stepped over; 0 = row = view. */  \
+    uint gViewGapAt;                                                                                                  \
+    uint gViewGap;
 
 #endif
