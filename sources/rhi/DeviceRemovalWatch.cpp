@@ -14,6 +14,7 @@
 #include <utility>
 #include <vector>
 
+#include "core/diagnostics/CrashHandler.h" // crash::Reporting: the deadline leaves a report under way alone
 #include "core/logging/Log.h"
 
 using Microsoft::WRL::ComPtr;
@@ -23,15 +24,18 @@ namespace {
 
 constexpr int kMaxFrames = 40;
 // How long after a removal the process may take to stop before the watch ends it (WatchMain): the next frame stops it
-// in milliseconds, --scene-stress's FAULT verdict and DRED file take about a second.
+// in milliseconds, --scene-stress's FAULT verdict and DRED file take about a second. A crash report under way by then
+// is a stop of its own length (a minidump, the player's message box): the deadline leaves it alone.
 constexpr unsigned kStopDeadlineMs = 15000;
 
 std::atomic<bool> g_seen{ false };
 // --device-removal-selftest (app/BootParseDev.cpp): the frame the device is removed at (0 = none), the hang arm (the game
-// thread then sleeps for good: only the watch's deadline ends the run) and the control (nothing stops the process).
+// thread then sleeps for good: only the watch's deadline ends the run), the control (nothing stops the process) and the
+// box arm (the crash report keeps a message box open past the deadline: the report ends the run, not the watch).
 std::uint64_t g_selfTestFrame = 0;
 bool g_selfTestHang = false;
 bool g_selfTestKeep = false;
+bool g_selfTestBox = false;
 
 struct ThreadStack
 {
@@ -203,6 +207,21 @@ void WatchMain(ID3D12Device* device)
     {
         return; // stopped in time (or --device-removal-selftest's control: nothing stops it)
     }
+    // The stop is under way: a crash report -- BeginFrame's throw, or whatever else died of the removal -- ends the
+    // process itself, after its minidump (it waits up to a minute for one) and, in a packaged build, the message box
+    // that tells the player it was the graphics card, open until closed. The deadline is for a process that never got
+    // that far. Until 2026-12-07 it ended a report too: the player's box gone 15 s after the removal, a Fatal line
+    // saying a thread waits on the GPU, the removal's reason in place of the crash's exit code (the review of the light
+    // grid plan's item 6; --device-removal-selftest=<frame>,box).
+    if (crash::Reporting())
+    {
+        char standDown[160];
+        std::snprintf(standDown, sizeof(standDown),
+                      "device removal: %u s after it the crash report is ending the process -- the removal watch's "
+                      "deadline stands down", kStopDeadlineMs / 1000u);
+        logging::EmergencyWrite(logging::LogLevel::Info, logging::LogCategory::RenderRhi, standDown);
+        return;
+    }
     char late[192];
     std::snprintf(late, sizeof(late),
                   "device removal: the process has not stopped %u s after it (a thread waits on what the GPU will never "
@@ -353,16 +372,19 @@ bool DeviceRemovalSeen()
     return g_seen.load(std::memory_order_acquire);
 }
 
-void ArmDeviceRemovalSelfTest(std::uint64_t frame, bool hang, bool keep)
+void ArmDeviceRemovalSelfTest(std::uint64_t frame, bool hang, bool keep, bool box)
 {
     g_selfTestFrame = frame;
     g_selfTestHang = hang;
     g_selfTestKeep = keep;
+    g_selfTestBox = box;
 }
 
 std::uint64_t DeviceRemovalSelfTestFrameNumber() { return g_selfTestFrame; }
 bool DeviceRemovalSelfTestHang() { return g_selfTestHang; }
 bool DeviceRemovalSelfTestKeep() { return g_selfTestKeep; }
+bool DeviceRemovalSelfTestBox() { return g_selfTestBox; }
+unsigned DeviceRemovalSelfTestBoxMs() { return kStopDeadlineMs + 8000u; }
 
 void DeviceRemovalSelfTestFrame(ID3D12Device* device, std::uint64_t frame)
 {
@@ -376,9 +398,10 @@ void DeviceRemovalSelfTestFrame(ID3D12Device* device, std::uint64_t frame)
         LOG_ERROR(logging::LogCategory::RenderRhi, "device removal self-test: no ID3D12Device5 -- the device is not removed");
         return;
     }
-    LOG_INFO(logging::LogCategory::RenderRhi, "device removal self-test: the device is removed at frame {}{}{}", frame,
+    LOG_INFO(logging::LogCategory::RenderRhi, "device removal self-test: the device is removed at frame {}{}{}{}", frame,
              g_selfTestHang ? " (hang: the frame then waits for good)" : "",
-             g_selfTestKeep ? " (control: nothing stops the process)" : "");
+             g_selfTestKeep ? " (control: nothing stops the process)" : "",
+             g_selfTestBox ? " (box: the crash report's message box stays open past the watch's deadline)" : "");
     device5->RemoveDevice();
     // A real removal happens while the GPU runs, and the watch has woken long before the next frame begins; here it is
     // this very frame's call, so the frame waits for the watch -- the stop is then the next check's, every run alike.

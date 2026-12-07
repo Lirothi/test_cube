@@ -31,6 +31,13 @@ namespace crash
     // The renderer saw the device go (Renderer::ReportDeviceRemovalOnce): the report that follows tells the player it was
     // the graphics card or its driver, and to update the driver.
     void NoteDeviceRemoved(unsigned reason);
+    // A report is under way -- its minidump (waited for up to a minute), its Fatal line, the player's message box, open
+    // until closed -- and ends the process itself. Whoever else would end the process meanwhile leaves it to the report:
+    // the device removal watch's deadline (rhi/DeviceRemovalWatch.cpp) is for a process that never got as far as one.
+    [[nodiscard]] bool Reporting();
+    // --device-removal-selftest=<frame>,box: the report that follows shows the message box whatever the build, closing
+    // itself after `timeoutMs` (a packaged build's stays until the player closes it).
+    void SelfTestMessageBox(unsigned timeoutMs);
     // std::terminate's handler is per thread in the MSVC CRT: a thread of ours calls this when it starts.
     void InstallThisThread();
     // Run on the aborting thread before abort()'s report (SIGABRT): Debug's stderr pipe empties into the log there, so an

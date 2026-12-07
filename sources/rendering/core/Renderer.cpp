@@ -923,6 +923,12 @@ void Renderer::DumpDredBreadcrumbs(diag::ArtifactFile& f)
         // watch's deadline must end the run.
         for (;;) { Sleep(INFINITE); }
     }
+    if (render::DeviceRemovalSelfTestBox())
+    {
+        // --device-removal-selftest=<n>,box: the crash report this throw ends in shows its message box, as a packaged
+        // build's does to the player, and keeps it past the removal watch's deadline -- the report must end the run.
+        crash::SelfTestMessageBox(render::DeviceRemovalSelfTestBoxMs());
+    }
     throw std::runtime_error("the device was removed");
 }
 

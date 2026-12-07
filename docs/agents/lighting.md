@@ -717,8 +717,9 @@ the page request itself did not move.
 
 Since 2026-12-05 (`docs/light_grid_plan.md`, L8) the ray hits -- the RT reflection trace and the glass reflections
 (`rt_reflect_common.hlsli`) and the GI probe trace (`ddgi_trace_cs.hlsl`) -- can walk a world grid instead of every lamp:
-`lights.worldGrid` (0 by default until the owner says), UE's ray tracing light grid with one XZ grid over the 3D box of
-every lamp's reach (`rendering/lighting/WorldLightGrid.h`, `shaders/world_light_grid.hlsli`, the fields
+`lights.worldGrid` (1 by default since the owner's word 2026-12-05; 0 = every hit walks every lamp), UE's ray tracing
+light grid with one XZ grid over the 3D box of every lamp's reach (`rendering/lighting/WorldLightGrid.h`,
+`shaders/world_light_grid.hlsli`, the fields
 `shaders/shared/world_light_grid.h`). The CPU builds it in `SceneRenderer::EnsureFrameResources` from the authored
 reaches, and only when a key moves (the counts, a hash of positions and reaches, the knobs); the lists are sized
 exactly, and past `lights.worldGridMaxEntries` the cell doubles with a Warning -- no cell ever "walks all". A consumer

@@ -514,9 +514,11 @@ void MegaSelftest(const char* lpCmdLine)
         }
 }
 
-// "--device-removal-selftest=<frame>[,hang][,keep]": the device removed at that frame (ID3D12Device5::RemoveDevice) --
-// the next frame must stop the run (Renderer::BeginFrame: the Fatal line, a throw); `hang`: that frame then sleeps for
-// good and the removal watch's deadline must end it; `keep`: the control, nothing stops it (rhi/DeviceRemovalWatch.h).
+// "--device-removal-selftest=<frame>[,hang][,keep][,box]": the device removed at that frame
+// (ID3D12Device5::RemoveDevice) -- the next frame must stop the run (Renderer::BeginFrame: the Fatal line, a throw);
+// `hang`: that frame then sleeps for good and the removal watch's deadline must end it; `keep`: the control, nothing
+// stops it; `box`: the crash report keeps its message box open past that deadline, and the report must end the run, not
+// the watch (rhi/DeviceRemovalWatch.h).
 void DeviceRemovalSelftest(const char* lpCmdLine)
 {
         const std::string arm = ExtractArgValue(lpCmdLine, "--device-removal-selftest");
@@ -528,9 +530,10 @@ void DeviceRemovalSelftest(const char* lpCmdLine)
         }
         const bool hang = arm.find(",hang") != std::string::npos;
         const bool keep = arm.find(",keep") != std::string::npos;
-        render::ArmDeviceRemovalSelfTest(static_cast<std::uint64_t>(frame), hang, keep);
-        LOG_INFO(logging::LogCategory::RenderRhi, "device removal self-test: armed at frame {}{}{} (--device-removal-selftest={})",
-                 frame, hang ? ", hang" : "", keep ? ", keep (the control)" : "", arm);
+        const bool box = arm.find(",box") != std::string::npos;
+        render::ArmDeviceRemovalSelfTest(static_cast<std::uint64_t>(frame), hang, keep, box);
+        LOG_INFO(logging::LogCategory::RenderRhi, "device removal self-test: armed at frame {}{}{}{} (--device-removal-selftest={})",
+                 frame, hang ? ", hang" : "", keep ? ", keep (the control)" : "", box ? ", box" : "", arm);
 }
 
 // "--texstream-selftest=layout|size": the first texture stream-in is built wrong -- its last new mip one row past

@@ -356,6 +356,15 @@ bool Installed() { return g_installed.load(); }
 
 void NoteDeviceRemoved(unsigned reason) { g_deviceRemovedReason.store(reason == 0 ? 1u : reason); }
 
+bool Reporting() { return g_reporting.load(); }
+
+void SelfTestMessageBox(unsigned timeoutMs)
+{
+    // Written on the thread about to throw into the report (Renderer::BeginFrame's stop), which reads them there.
+    g_options.messageBox = true;
+    g_options.messageBoxTimeoutMs = timeoutMs;
+}
+
 void SetAbortHook(void (*hook)()) { g_abortHook.store(hook); }
 
 void InstallThisThread()

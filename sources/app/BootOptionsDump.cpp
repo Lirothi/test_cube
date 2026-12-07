@@ -201,6 +201,7 @@ bool WriteBootDump(const std::string& path)
     line("dev.render::DeviceRemovalSelfTestFrameNumber", Dev(render::DeviceRemovalSelfTestFrameNumber()));
     line("dev.render::DeviceRemovalSelfTestHang", Dev(render::DeviceRemovalSelfTestHang()));
     line("dev.render::DeviceRemovalSelfTestKeep", Dev(render::DeviceRemovalSelfTestKeep()));
+    line("dev.render::DeviceRemovalSelfTestBox", Dev(render::DeviceRemovalSelfTestBox()));
     line("dev.render::g_visDumpReadout_game", Dev(render::g_visDumpReadout_game));
     line("dev.render::sdsm::g_dumpReadout_game", Dev(render::sdsm::g_dumpReadout_game));
     line("dev.tessy::g_lodFold_game", Dev(tessy::g_lodFold_game));

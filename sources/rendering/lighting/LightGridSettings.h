@@ -3,9 +3,10 @@
 #include "core/threading/Knob.h" // game thread plan G5: knobs with a game twin
 
 // The light grid's knobs (docs/light_grid_plan.md §3 "Ручки"; rendering/lighting/LightGrid.h). `--set lights.*`, MCP
-// set_settings, Developer Controls > Debug > "Light grid" (app/settings/LightSettingRows.cpp). Each is read ONCE a frame,
-// in SceneRenderer::DecideLightGrid; a size changed is made at the next frame's reconcile (the old buffers retired).
-// Transient: an A/B and a debug view, not the player's graphics.
+// set_settings, Developer Controls > Debug > "Light grid" (app/settings/LightSettingRows.cpp). The render copies are
+// the frame's: SceneRenderer reads them in ReconcileLightGrid (the buffers' sizes; a size changed is made there, the old
+// buffers retired), DecideLightGrid (the screen grid's frame and bindings), EnsureFrameResources and
+// UpdateWorldLightGrid (the world grid's build). Transient: an A/B and a debug view, not the player's graphics.
 namespace lightgrid
 {
 // The screen grid is built (Main_LightGrid). 0 = no build pass, and a reader binds the one-cell grid that walks every
