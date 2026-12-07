@@ -1104,6 +1104,12 @@ EMA строки профайлера по четырём чтениям чер�
 экспозиция ещё не сошлась (`--shot-delay` — секунды, под GBV это два кадра); тот же вид в Release на кадре 283 — ночной
 пляж как есть. Release `--scene-stress=150 --rt-audit --stress-level=data/levels/tmp_fx_many.json` — CLEAN, `rt audit:
 PASS` (455 кадров), `mem tags: STABLE`.
+Остальные гейты §6 — догнаны 2026-12-07 после коммита `d7ac7378` (сверка «все ли сделали по плану?»), на `tmp_lg_lamps`,
+скрытый стол, сетки — по умолчанию (без `--set`): Debug `--scene-stress=12` — CLEAN; Release `--scene-stress=30
+--set=frame.renderThread:0` — CLEAN; `--mem-readout=180` — PASS (круче всех `vram.local` 0.011 МБ/с) и с
+`--no-streamline` — PASS (0.008 МБ/с); `--light-grid-selftest` — PASS (367 ламп, 0 промахов);
+`--light-grid-selftest=world` — PASS (rt 6 076 444 точек, gi 5 708 458, промахов 0; стекла в кадре нет — его счёт
+выше, в п. 5).
 
 Не исправлено: одно потерянное нажатие F6 через MCP на контрольном exe (L8, п. 2, «Не объяснено») — в 46 нажатиях
 потом ни разу, не разбиралось.
