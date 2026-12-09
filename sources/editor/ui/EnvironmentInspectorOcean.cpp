@@ -330,12 +330,10 @@ void EnvironmentInspector::OceanSections::SubsurfaceScattering()
 {
     if (ImGui::CollapsingHeader("Subsurface scattering"))
     {
-        renderDrag("Sun Scatter", render.sunScatterStrength, 0.01f, 0.0f, 10.0f);
-        renderDrag("Sky Scatter", render.skyScatterStrength, 0.01f, 0.0f, 10.0f);
+        renderDrag("Crest Scatter", render.sunScatterStrength, 0.01f, 0.0f, 10.0f);
         renderDrag("Scatter Spread", render.scatterSpread, 0.005f, 0.001f, 2.0f);
         renderDrag("View Alignment", render.viewAlignmentStrength, 0.005f, 0.0f, 1.0f);
         renderDrag("Height Bias", render.sssHeightBias, 0.01f, -10.0f, 10.0f);
-        renderDrag("Distance Fade", render.sssFadeDistance, 0.1f, 0.0f, 1000.0f);
     }
 }
 

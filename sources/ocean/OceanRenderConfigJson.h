@@ -76,16 +76,12 @@ namespace OceanRenderConfigJson
 
         render.sunScatterStrength = std::max(
             0.0f, ReadFloat(object, "sunScatterStrength", render.sunScatterStrength));
-        render.skyScatterStrength = std::max(
-            0.0f, ReadFloat(object, "skyScatterStrength", render.skyScatterStrength));
         render.scatterSpread = std::max(
             0.001f, ReadFloat(object, "scatterSpread", render.scatterSpread));
         render.viewAlignmentStrength = Math::Saturate(
             ReadFloat(object, "viewAlignmentStrength", render.viewAlignmentStrength));
 
         render.sssHeightBias = ReadFloat(object, "sssHeightBias", render.sssHeightBias);
-        render.sssFadeDistance = std::max(
-            0.0f, ReadFloat(object, "sssFadeDistance", render.sssFadeDistance));
         render.horizonFogDistanceScale = std::max(
             0.0f, ReadFloat(object, "horizonFogDistanceScale", render.horizonFogDistanceScale));
         render.reflectionNormalStrength = Math::Saturate(
@@ -625,12 +621,10 @@ namespace OceanRenderConfigJson
         out["fogDensity"] = render.fogDensity;
 
         out["sunScatterStrength"] = render.sunScatterStrength;
-        out["skyScatterStrength"] = render.skyScatterStrength;
         out["scatterSpread"] = render.scatterSpread;
         out["viewAlignmentStrength"] = render.viewAlignmentStrength;
 
         out["sssHeightBias"] = render.sssHeightBias;
-        out["sssFadeDistance"] = render.sssFadeDistance;
         out["horizonFogDistanceScale"] = render.horizonFogDistanceScale;
         out["reflectionNormalStrength"] = render.reflectionNormalStrength;
         out["reflectionSkyHorizonPull"] = render.reflectionSkyHorizonPull;

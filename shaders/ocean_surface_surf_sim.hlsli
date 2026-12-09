@@ -51,8 +51,8 @@ cbuffer OceanCB : TC_REGISTER(b, OCEAN_B_OCEAN)
     float4 foamCascadeWeights;         // per-cascade foam weighting
     float4 specularParams;             // x: spec strength, y: roughness scale, z: roughness distance, w: horizon fog strength
     float4 refractionParams;           // x: surface refraction strength, y: underwater refraction strength, z: absorption depth scale, w: fog density
-    float4 subsurfaceParams;           // x: sun scatter strength, y: sky scatter strength, z: scatter spread, w: view alignment strength
-    float4 heightFogParams;            // x: SSS height bias, y: SSS fade distance, z: horizon fog distance scale, w: reflection normal strength
+    float4 subsurfaceParams;           // x: crest scatter strength, y: free (the sky lobe's, until 2026-12-09), z: scatter spread, w: view alignment strength
+    float4 heightFogParams;            // x: SSS crest bias, y: the live sea's reference wave height (the crest's measure), z: horizon fog distance scale, w: reflection normal strength
     float4 normalSamplingParams;       // x: detail normal mip bias, y: active macro normal mip bias,
                                        // z: FFT cascades in the reflection normal (4 = all)
     // P4: how bright this level's sky is. compose already scaled its sky samples by
@@ -1147,7 +1147,7 @@ float3 RefractionCoords(float refractionStrength, float4 positionNDC, float view
     return float3(refractedUV, depthSample);
 }
 
-float3 Refraction(const LightingInput li, const FoamData foamData, float2 sss, float3 foamColor, const OceanLampLight lamps)
+float3 Refraction(const LightingInput li, const FoamData foamData, const OceanSubsurface sss, float3 foamColor, const OceanLampLight lamps)
 {
     float depthScale = 0.0f;
     // P16.5 -- THESE TWO ARE SCATTERED LIGHT, NOT EMISSION. They were added as ABSOLUTE radiance,
@@ -1186,16 +1186,18 @@ float3 Refraction(const LightingInput li, const FoamData foamData, float2 sss, f
     const float3 waterLight = li.mainLight.color * (bodyShadow * sunEntry) + skyFill;
     float3 color = DeepScatterColor(depthScale) * waterLight;
 
-    float3 sssColor = SssColor(depthScale);
-    color += sssColor * saturate(sss.x + sss.y) * waterLight * bodyShadow;
+    // The light through a crest, each lobe by its own light (SubsurfaceScattering says why): the sun's by the sun at
+    // full strength under the body's shadow, the lamps' by their illuminance.
+    color += sss.tint * (sss.sun * bodyShadow * li.mainLight.color + lamps.subsurface);
     
     //return color;
 
     float ndotl = saturate(dot(li.normal, -li.mainLight.direction));
-    // The directional part keeps its 0.8 weight; the 0.2 sun-tinted floor is the sky term above.
-    color += (ndotl * 0.8f * bodyShadow * sunEntry * li.mainLight.color + skyFill) * DiffuseColor(depthScale);
-    // L7: the lamps' light into the body, through the sun's two lines (no subsurface lobe: that one is the sun's, seen
-    // through a crest).
+    // The directional part keeps its 0.8 weight; the 0.2 sun-tinted floor is the sky term above. N.L is this line's
+    // cosine, so of the sun's entry it takes the surface's share alone (SurfaceEntry).
+    color += (ndotl * 0.8f * bodyShadow * SunSurfaceEntry(li.mainLight.direction) * li.mainLight.color + skyFill)
+           * DiffuseColor(depthScale);
+    // L7: the lamps' light into the body, through the sun's two lines (their lobe through a crest is lamps.subsurface, above).
     color += DeepScatterColor(depthScale) * lamps.body + 0.8f * lamps.bodyDiffuse * DiffuseColor(depthScale);
 
     //return color;
@@ -1244,9 +1246,9 @@ float3 GetOceanColor(const LightingInput li, const FoamData foamData, out OceanG
     // full normal: at a grazing view the mean of F over the ripples is below F of their mean normal, which the distance
     // law's variance does not make up -- taken from the filtered normal the sun-lit lagoon turned bluer.
     const BrunetonInputs reflectionBi = BuildReflectionBrunetonInputs(li, bi);
-    float2 sss = SubsurfaceScatteringFactor(li);
-    // L7: the lamps of this pixel's cell, once -- their glint, their light into the body and on the foam.
-    const OceanLampLight lamps = OceanLamps(li, OceanGlintRoughness(bi), foamData.normal);
+    const OceanSubsurface sss = SubsurfaceScattering(li);
+    // L7: the lamps of this pixel's cell, once -- their glint, their light into the body, through a crest and on the foam.
+    const OceanLampLight lamps = OceanLamps(li, OceanGlintRoughness(bi), foamData.normal, sss);
     float3 foamLitColor = LitFoamColor(li, foamData, lamps.foam);
 
     float fresnel = EffectiveFresnel(li, bi);

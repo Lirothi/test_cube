@@ -2107,9 +2107,11 @@ Math::float4 OceanRenderable::GetRefractionParams() const
 Math::float4 OceanRenderable::GetSubsurfaceParams() const
 {
     const OceanRenderConfig& render = GetRenderConfig();
+    // y is free: the sky lobe's strength (skyScatterStrength) until 2026-12-09 -- ocean_surface_common.hlsli says why
+    // the light through a crest has no sky lobe.
     return Math::float4(
         render.sunScatterStrength,
-        render.skyScatterStrength,
+        0.0f,
         render.scatterSpread,
         render.viewAlignmentStrength);
 }
@@ -2117,9 +2119,14 @@ Math::float4 OceanRenderable::GetSubsurfaceParams() const
 Math::float4 OceanRenderable::GetHeightFogParams() const
 {
     const OceanRenderConfig& render = GetRenderConfig();
+    // y: the LIVE sea's reference wave height -- the preset's at the wind blowing now -- by which the light through a
+    // crest measures a crest (ocean_surface_common.hlsli SubsurfaceScattering). windParams1.z is the height at the
+    // shore's "full" wind, not the sea's. The slot held the subsurface term's distance fade (sssFadeDistance) until
+    // the rewrite of 2026-12-09 took that fade out.
+    const float liveWaveHeight = simulation_ ? simulation_->ReferenceWaveHeightAt(simulation_->GetWindForce01()) : 0.0f;
     return Math::float4(
         render.sssHeightBias,
-        render.sssFadeDistance,
+        liveWaveHeight,
         render.horizonFogDistanceScale,
         render.reflectionNormalStrength);
 }

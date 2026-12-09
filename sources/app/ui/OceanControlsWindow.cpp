@@ -1170,12 +1170,10 @@ namespace
     void OceanRenderControls::SubsurfaceScattering()
     {
         ImGui::SeparatorText("Subsurface scattering");
-        drag("Sun scatter", render.sunScatterStrength, 0.01f, 0.0f, 10.0f);
-        drag("Sky scatter", render.skyScatterStrength, 0.01f, 0.0f, 10.0f);
+        drag("Crest scatter", render.sunScatterStrength, 0.01f, 0.0f, 10.0f);
         drag("Scatter spread", render.scatterSpread, 0.005f, 0.001f, 2.0f);
         drag("View alignment", render.viewAlignmentStrength, 0.005f, 0.0f, 1.0f);
         drag("SSS height bias", render.sssHeightBias, 0.01f, -10.0f, 10.0f);
-        drag("SSS distance fade", render.sssFadeDistance, 0.1f, 0.0f, 1000.0f);
     }
 
     void OceanRenderControls::WindShading()

@@ -690,7 +690,9 @@ are ~15x brighter in UE. Not changed (every spot in the levels would brighten); 
 Since 2026-12-04 (`docs/light_grid_plan.md`, L7) the surf-sim water surface takes the point and spot lamps
 (`shaders/ocean_lamps.hlsli`; the run-up surface takes none). To the water a lamp is a local sun: its glint is the
 sun's GGX (F0 0.02, `OceanGlintRoughness`, x `specularParams.x`), its light into the body goes through `Refraction`'s
-deep scatter and diffuse lines with `BodyEntry(L.y)` -- no preset floor, a lamp is not a low sun -- and the foam
+deep scatter line by `BodyEntry(L.y)` and its diffuse line by `SurfaceEntry(L.y)` x N.L ("The Water Body's
+Colour", below) -- no preset floor, a lamp is not a low sun --, through a
+crest by the sun's lobe ("Light Through a Crest", below), and the foam
 takes it through `LitFoamColor`'s wrap. A lamp's light at the point is `RtEvalPointLight` / `RtEvalSpotLight`
 (`rt_lights.hlsli`: the deferred passes' range, cone and falloff), so the water is to sand under a lamp what it
 is under a high sun. Punctual; a lamp under the surface (`L.y <= 0`) is skipped. The lamps' buffers and the light grid
@@ -712,6 +714,156 @@ sun's (`VsmWaterPlane().z`, `MarkLocalLights` in `vsm_page_request_cs.hlsl`): ov
 surface asks for them, and without the marks the shadow there is read from coarser pages (a buoy's cage smeared). Cost:
 8 shadowed lamps round two boats, the water most of a 1440p frame, +0.47 ms on `Ocean.Surface` (VSM and Legacy alike);
 the page request itself did not move.
+
+## Light Through a Crest -- the Water's Subsurface Term
+
+Since 2026-12-09 (owner: "at a low sun, isn't there too much see-through? how right is it by the physics?", then
+"fix all of it, and do it for the point and spot lights too"). `SubsurfaceScattering` / `OceanSubsurfaceLobe` in
+`shaders/ocean_surface_common.hlsli`, applied in both surface variants' `Refraction`; the lamps' in
+`ocean_lamps.hlsli` `OceanAddLamp` (`OceanLampLight::subsurface`).
+
+- **What it is.** Water scatters almost only forward: a wave glows where the eye looks toward a light through the
+  thin water of its crest, on the face turned away from that light. One lobe per light -- the sun or the moon, and
+  every lamp of the pixel's cell:
+  `sunScatterStrength x facing x crest x (L . ray)^(1 / scatterSpread) x (0.5 - 0.5 L.N)^3 x the light x tint`, with
+  `crest` 0 at the mean level and 1 half the LIVE sea's reference height above it (`OceanCB.heightFogParams.y` =
+  `OceanSimulation::ReferenceWaveHeightAt(GetWindForce01())`; `sssHeightBias` shifts it), `facing` the old
+  `viewAlignmentStrength` blend, and `tint = sssColor^(1 .. 1/4)` -- the level's colour is the light after a whole
+  wave, a crest's tip a quarter of that path, so the lip is paler, not greener. The sun's lobe takes the sun at full
+  strength under the body's shadow (not `SunBodyEntry`: a crest is lit through its back face, not through the mean
+  horizontal surface). It is Atlas' crest term (GDC 2019, "Wakes, Explosions and Lighting", slide 52, read from the
+  slide: `(k1 H <L.-V>^4 (0.5 - 0.5 L.N)^3 + k2 <V.N>^2) Css Lsun / (1 + Lambda(L)) + k3 <L.N> Css Lsun + k4 Pf Cf
+  Lsun`); Atlas' k2 and k3, Crest's "base" and Unity HDRP's "body" / "ambient" scattering are our deep-scatter and
+  diffuse lines. At the level's 0.35 a crest lit from behind returns 0.05-0.1 of a white surface's light by the
+  formula -- single scattering over 0.3 m of coastal water is about that (an estimate, not a measurement).
+- **What it was.** `sssColor x saturate(sun lobe + "sky" lobe) x (sun + sky) x 6 m / (6 m + distance)`: the "sky"
+  lobe took the sun and knew no azimuth, the height factor was 0.5 at the mean level, the colour was one saturated
+  green for any path, the fade was a pool that followed the camera, and the body's shadow was applied twice. Measured
+  on wind_test (camera `27.41 2.63 160.96` pitch 8, sun 8 degrees = clock 18.288, exposure pinned, wind frozen, 8
+  probe points of radius 12, `ocean.sssR|G|B` on / off alternated twice): 17 % of the water's luminance toward the
+  sun (yaw 257; 23 % at one point), 32 % AWAY from it (yaw 77; 59 % at one point), 33 % across -- an equivalent
+  albedo of 0.03-0.06 over the body's 0.012-0.026, the sea emerald all round at dusk and turquoise by day. After:
+  0 % at the same points both ways (2 % at one): the light is on the crests' far faces only.
+- **By day the sea's colour is the body's** (`deepScatterColor`, `diffuseColor`): wind_test at a sun 30 degrees up
+  went from turquoise to its body's blue. A greener sea is those two colours' job, not this term's ("The Water
+  Body's Colour", below, says what they should be).
+- **A sun 2 degrees up** gives an amber crest (the sun's colour x the tint), not green patches.
+- **No sky lobe, no fade.** `skyScatterStrength` and `sssFadeDistance` are gone (the struct, the JSON, both panels,
+  `data/ocean/default.json`; a level's old keys are ignored on read and dropped at its next save;
+  `subsurfaceParams.y` is free). From above the water a forward lobe reaches only the sky at the horizon behind the
+  wave, 1 / (n + 1) of the lobe: at 0.35 that changed 0.11 % / 0.09 % of the pixels by more than 8 levels (away from
+  / toward the sun, the floor 0.02 %). The Fresnel weight takes the far water to its reflection without a fade.
+- **Lamps.** The same lobe with the lamp's direction and illuminance (shadowed as its glint is). It shows for a LOW
+  lamp behind waves (a point lamp 0.8 m over the water, seen from 12 m across them: green through the near faces); a
+  lamp high over the water has `(0.5 - 0.5 L.N)^3` near 0 and lights the body only. The cyan patch under the owner's
+  camera at dusk is Lamp 080's BODY light (a spot 3.8 m up at `24.6 3.8 155.9`), not this term.
+- **The knob.** Inspector "Crest Scatter" (the level's `sunScatterStrength`, the lamps' too): 0.35 -> 1.5 changes
+  39 % of the pixels of the frame toward the sun (the floor 0.016 %) and stays on the crests.
+- **Cost.** `Ocean.Surface`, old shaders against new on one binary, alternated three times, my editor with the
+  panels closed, 2560x1440 DLSS Balanced, wind frozen: open sea at a sun 8 degrees up (`27.41 2.63 220.96`, yaw 257,
+  pitch 8) 0.536 -> 0.521 ms; night toward Lamp 080 (`24.0 0.8 170.0`, yaw 177, pitch 4) 0.461 -> 0.463; the owner's
+  night view (`27.41 2.63 160.96`, yaw 207.9, pitch -2.4) 0.362 -> 0.376 -- all inside the rounds' spread (0.06 ms).
+- **Gates.** `check_shaders.py` is the run-up variant's only compile here (`ocean::g_shoreRunup` defaults to
+  false). The narrowed GBV `--gbv-passes=Transparent,Skybox` did not reach its first frame in 400 s (the ocean
+  shader's patching) and was not run to its end: allow 20 min, as for Lighting.
+
+## The Water Body's Colour -- a Water Type, by Ocean Optics
+
+Since 2026-12-09 (owner: "look in the sources what the water's colour should be and fit ours"). The numbers come
+from `python tools/water_color.py [chl ...]` (its header names every source); `--keys <chl>` prints a level's
+`ocean.render` keys for a water type and the same as a `set_settings` string.
+
+- **What the sources say.** A deep sea's own colour is its water-leaving light, the remote-sensing reflectance
+  `Rrs` = f(bb / (a + bb)): absorption `a` is pure water's (Pope & Fry 1997) plus the plankton's and the dissolved
+  matter's, backscatter `bb` the water's (Morel 1974) plus the particles' (the Ocean Optics Web Book's classic
+  Case 1 model, by chlorophyll in mg/m3; Lee's QAA turns it into `Rrs`). As a diffuse reflectance, `pi x Rrs`, in
+  linear sRGB:
+
+  | Chl | water | body `pi x Rrs` | luminance | through 4 m | through 16 m |
+  |---|---|---|---|---|---|
+  | 0.03 | the clearest gyres | 0.0003, 0.0029, 0.0336 | 0.0046 | 0.30, 0.81, 0.96 | 0, 0.41, 0.80 |
+  | 0.1 | open tropical ocean | 0, 0.0044, 0.0245 | 0.0049 | 0.30, 0.79, 0.93 | 0, 0.39, 0.70 |
+  | 0.3 | open temperate ocean | 0, 0.0056, 0.0172 | 0.0052 | 0.30, 0.77, 0.87 | 0, 0.35, 0.54 |
+  | 1 | a productive coast | 0.0005, 0.0064, 0.0111 | 0.0055 | 0.30, 0.73, 0.74 | 0, 0.27, 0.29 |
+  | 3 | a bloom | 0.0014, 0.0062, 0.0070 | 0.0052 | 0.29, 0.65, 0.55 | 0, 0.17, 0.09 |
+
+  The body is DARK -- half a percent of a white surface's light for every type -- and the type moves its hue, from
+  ultramarine to a green-grey; most of what the eye takes for the sea's colour is the sky in it. Turquoise is not a
+  deep water's colour: it is a bright bed through a few metres of water, which takes the red in 3 m (0.29 1/m),
+  carries the green 17 m (0.058) and the blue 50 m (0.02, clear water). The control: NASA's OC4 chlorophyll
+  algorithm reads the model's own `Rrs` back as 0.02 / 0.08 / 0.20 / 0.56 / 1.6 for 0.03 / 0.1 / 0.3 / 1 / 3 (the
+  classic model is a little bluer than the world's average).
+- **What the shader does with it.** `Refraction`'s body is `deepScatterColor x E / pi`, E the irradiance that
+  entered the water: the sky's at the surface normal plus the sun's through `SunBodyEntry` = sin(elevation) x
+  (1 - F), over the preset's `lowSunBodyLight` floor. Until this date that ramp was normalised to 1 at 12 degrees
+  and capped: the deep-scatter line, which has no cosine of its own, took the sun whole at every height above it --
+  twice the light at 30 degrees, seven times at 12. `BodyEntry` now carries the cosine; the diffuse line has N.L and
+  takes `SurfaceEntry` (1 - F alone, `SunSurfaceEntry` with the floor); the lamps' two lines the same
+  (`ocean_lamps.hlsli`). So `deepScatterColor` IS `pi x Rrs`; `diffuseColor` is a share of it shaded by the wave's
+  facet (Atlas' k3) -- physically 0 in clear water, whose light comes from metres down, not from the facet -- and
+  `sssColor` is the transmittance over a wave, about 4 m (its crest takes the fourth root).
+- **Over a bed** (`ColorThroughWater`): bed x T + body x (1 - T), a channel each -- the shallow-water model (Lee et
+  al. 1998, Maritorena et al. 1994) --, T the absorption gradient at exp(-path / `absorptionDepthScale`), the path
+  the view's through the water plus the bed's depth. `fogDensity` is murk on top: a grey extinction along the
+  view's path that multiplies T (0 = the gradient's water alone). Before, the body came in by that fog ALONE,
+  `lerp(bed x T, body, 1 - exp(-fog x path))`: over a bed the water had none of its own colour where the fog was
+  thin. No bed shows through an endless path: T goes to 0 over the gradient's last 5 %, whatever its first key
+  holds (wind_test's is not black).
+- **wind_test, measured.** Its colours were `deepScatterColor` (0.0006, 0.012, 0.040) + `diffuseColor` (0, 0.022,
+  0.027): luminance 0.012 + 0.018 against the sources' 0.005, G/B 0.3 and 0.8 against 0.18, and at 30 degrees the
+  deep line doubled -- an azure pool to the horizon. With the shader's change alone the level's open water is 15-25 %
+  darker at every hour (a 400-pixel box of the tone-mapped frame from the boat's level, G / B: noon 0.22 / 0.46 ->
+  0.17 / 0.37, the sun at 30 degrees 0.21 / 0.34 -> 0.18 / 0.26, at 8 degrees looking away 0.12 / 0.15 -> 0.10 /
+  0.12). The first fit shown was Chl 0.1 with `diffuseColor` 0: the open sea ultramarine (the same boxes 0.04 /
+  0.17, 0.12 / 0.18, 0.08 / 0.11), the shelf round the island turquoise -- the bluest water there is, and the
+  owner asked where the green went ("Atlas' sea, measured", below).
+- **wind_test holds Chl 1** since 2026-12-09 (owner: "write us Chl 1 and fog 0.1"): `deepScatterColor` (0.00055,
+  0.00635, 0.01106), `diffuseColor` 0, `sssColor` (0.296, 0.727, 0.741), the absorption gradient's four keys at
+  the positions they had (the first one black), `fogDensity` 0.1 as it was -- `tools/water_color.py --keys 1`,
+  written into the file's own lines (15 of them). The same boxes: 0.05 / 0.10, 0.12 / 0.14, 0.08 / 0.10 -- the open
+  sea a dark teal-blue with the green share the old colours had, the shelf round the island green-turquoise. The
+  level reads them: the frames of the file against the same colours through `set_settings` in one session differ
+  by 1.06 / 0.15 / 0.61 % (noon from 25 m, the boat's level at noon, the sun at 30 degrees) against a floor of
+  1.03 % (the file twice), a control of 59 % against Chl 0.1. Two SESSIONS of one water differ by 9-25 % at equal
+  means: `wind.freezeAt` holds the waves' clock, not the foam's and the surf sim's state -- compare arms inside
+  one session. The default preset `data/ocean/default.json` and the compiled defaults (`OceanRenderConfig`,
+  `OceanSimulationConfig.h`) hold the same keys (owner: "yes, into the preset too"): a level without its own
+  colours reads them -- wind_test without the four keys answers `get_settings` with the Chl 1 values from the
+  preset, and with a preset that lacks them too from the compiled defaults (both within 2e-8). The other levels
+  (atoll, demo, occlusion_test) and the other presets keep their own.
+- **The atoll's skirt ends 12 m down** (`tools/gen_island.py`: `skirt_depth` -12 at a radius of 185 m, and no bed
+  past it). 12 m of water does not hide a sand bed (owner: "12 m is deep enough not to see the bed, with waves
+  all the more"): by the shallow-water form -- above the surface 0.52 x albedo / pi x T over the path down and up,
+  a sand of albedo 0.4 -- the water over a bed 12 m down is, seen straight down, 10 times as bright as over the
+  deep at Chl 0.1, 5 times at Chl 1, 3.7 times at Chl 2 (8, 3.6 and 2.4 times from a deck at a shallow angle,
+  before the sky's reflection), and within 20 % of the deep only at 60 m, 30 m and 27 m. Waves blur a bed's
+  detail, not its light; what hides a bed 12 m down is a coast's murk (sediment, dissolved matter), and that is
+  `fogDensity`. So with `fogDensity` 0 the skirt's end is a hard ring from above; the level's 0.1 leaves a faint
+  step there, and is why it stays. The engine's bed lacks the surface's 0.52 (the body's `pi x Rrs` has it): it
+  shows a bed up to twice as bright against the body as the form does (not changed: the lagoon's look is the
+  owner's).
+- **Atlas' sea, measured** (owner: "so you want the green out of the water altogether? Atlas' own shots show it").
+  Slide 54's panels, the water without glints and foam (the mean of the pixels between the 10th and 70th percentile
+  of luminance; sRGB, then G/B linear): the sun at 45 degrees 38 62 77 (0.66), at 15 degrees 38 77 76 (1.03), at 5
+  degrees 40 86 56 (2.39). Ours from `27 30 1500` pitch 35, 1.3 km off the island, looking across the sun (clock
+  12.5 -- the level's highest sun is 37 degrees, it stands in for 45 --, 17.543 and 18.621; the exposure pinned per
+  view): the level's colours 15 120 166 (0.50), Chl 0.1 34 63 121 (0.26), Chl 2 41 70 89 (0.61). So by day Atlas'
+  water is a green temperate sea of about Chl 2 and as dark as the sources say, and a day sea's green is its water
+  type's: Chl 1 has about the share the level's own colours had. Toward a low sun Atlas' sea turns green because
+  its scatter terms take the sun whole at any height (k2 has the masking 1 / (1 + Lambda) alone, no cosine onto the
+  mean surface) under a sun and a sky that stay white; ours darkens to the sky's reflection (Chl 2: 61 70 66 at 15
+  degrees, 75 55 41 at 5 under the level's sunset sky). That look is the floor's, `lowSunBodyLight`: 0.5 gives 63 82
+  73 and 79 66 42 -- a style, not the physics (a level surface takes sin(5 degrees) = 9 % of the sun and lets under
+  half of that in).
+- **Lamps at night.** Lamp 080's patch on the water (a spot 3.8 m up) dims with the same change -- by the formula
+  its light enters at 20-40 degrees, 0.3-0.6 of what it was -- and with the fitted colours it is a faint blue under
+  the glint. The lamps' crest term with the level's Chl 1 (a point lamp of 6000 lm 0.8 m over the water at `27.41
+  0.8 226`, seen from `27.41 1.0 214` pitch 3; added by `addLights`, undone): `sssColor` on against 0 changes
+  10.3 % of the pixels (the floor 0.86 %) -- teal through the faces of the waves between the lamp and the eye.
+- **The pictures.** My editor, 2560x1440 DLSS Balanced, `wind.freezeAt:30`, the exposure metered once per view on
+  the old shader and pinned: noon (clock 12.5) from `27 90 300` yaw 180 pitch 35 and `27 25 215` pitch 20, the boat
+  level at `27.41 2.63 220.96`, the sun at 30 degrees (15.618) and 8 (18.288) toward and away.
+- **Gates.** `check_shaders.py` (every permutation; the run-up variant's only compile). No C++ changed.
 
 ## The World Light Grid -- the Ray Hits' Lamps
 

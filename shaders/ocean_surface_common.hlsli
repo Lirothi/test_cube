@@ -470,24 +470,30 @@ float SampleDistantRoughness(float2 worldUV, float viewDist)
     return roughness;
 }
 
-// How much of the SUN gets into the water body, relative to the sun the scatter colours were tuned
-// under. The body is lit through the mean (horizontal) surface: the irradiance there is the sun's
-// times sin(elevation), and of that the surface reflects F(90 deg - elevation) (Schlick, water) --
-// so a sun 2 degrees up puts ~1 % of its noon light into the sea. The body terms used the sun colour
-// at FULL strength whatever its height, and at sunset the whole sea lit up green ("солнце на угле 2
-// градуса дико зеленит воду"); UE's water has no such glow.
-// Normalised at 12 degrees and capped at 1, so every sun at or above it -- every authored level,
-// the lowest at 13.5 -- keeps exactly the look it was tuned with, and the fade happens below:
-// 10 deg 0.75, 5 deg 0.22, 2 deg 0.04. The pure fade left the sunset sea too dark for the owner
-// ("черезчур погасил"), so the preset's lowSunBodyLight (cloudShadowParams.w) is its floor: what the
-// body keeps with the sun on the horizon. Only the light INTO the water: the glints and the reflected
-// sun are the surface's and keep the full sun.
-// BodyEntry is the physical ramp alone, 1 from 12 degrees up -- the lamps' (ocean_lamps.hlsli, L7: a lamp has no preset
-// floor), at the sine of the lamp's elevation over the point.
+// How much of a light gets INTO the water body. The body is lit through the mean (horizontal) surface: the irradiance
+// there is the light's times sin(elevation), and of that the surface reflects F(90 deg - elevation) (Schlick, water) --
+// so a sun 2 degrees up puts ~1 % of its noon light into the sea, one 30 degrees up half of it. The body terms used the
+// sun colour at FULL strength whatever its height, and at sunset the whole sea lit up green ("солнце на угле 2 градуса
+// дико зеленит воду"); UE's water has no such glow.
+// The body's colours are the water's diffuse reflectance -- pi x the remote-sensing reflectance of its water type
+// (tools/water_color.py) -- so the light they multiply is the irradiance that entered, over pi.
+// Until 2026-12-09 the ramp was normalised to 1 at 12 degrees and capped there (the levels kept the look they were
+// tuned with): the deep-scatter line, which has no cosine of its own, took the sun whole at every height above it --
+// twice the light at 30 degrees, seven times at 12 -- and the lamps' body the same.
+// SurfaceEntry: the share the surface lets through, 1 - F. BodyEntry: that with the cosine, for a line without its own
+// (the deep scatter); the diffuse line carries N.L and takes SurfaceEntry.
+// The sun's two take the preset's lowSunBodyLight (cloudShadowParams.w) as their floor, what the body keeps with the
+// sun on the horizon: the pure fade left the sunset sea too dark for the owner ("черезчур погасил"). Only the light
+// INTO the water: the glints and the reflected sun are the surface's and keep the full sun. A lamp has no floor
+// (ocean_lamps.hlsli, L7), at the sine of its elevation over the point.
+float SurfaceEntry(float sinElevation)
+{
+    return 1.0f - pow(1.0f - sinElevation, 5.0f);
+}
+
 float BodyEntry(float sinElevation)
 {
-    const float entry = sinElevation * (1.0f - pow(1.0f - sinElevation, 5.0f));
-    return saturate(entry * (1.0f / 0.1430860f)); // sin(12) * (1 - (1 - sin(12))^5)
+    return sinElevation * SurfaceEntry(sinElevation);
 }
 
 float SunBodyEntry(float3 lightDirection)
@@ -495,24 +501,72 @@ float SunBodyEntry(float3 lightDirection)
     return lerp(saturate(cloudShadowParams.w), 1.0f, BodyEntry(saturate(-lightDirection.y)));
 }
 
-float2 SubsurfaceScatteringFactor(const LightingInput li)
+float SunSurfaceEntry(float3 lightDirection)
 {
-    float3 aligned = normalize(lerp(li.viewDir, li.normal, subsurfaceParams.w));
-    float normalFactor = saturate(dot(aligned, li.viewDir));
+    return lerp(saturate(cloudShadowParams.w), 1.0f, SurfaceEntry(saturate(-lightDirection.y)));
+}
 
-    float heightOffset = li.referenceWaveHeight * (1.0f + heightFogParams.x);
-    float heightFactor = saturate((li.positionWS.y + heightOffset) * 0.5f / max(0.5f, li.referenceWaveHeight));
-    heightFactor = pow(abs(heightFactor), max(1.0f, li.referenceWaveHeight * 0.4f));
+// LIGHT THROUGH A CREST (2026-12-09, owner: "at a low sun, isn't there too much see-through? how right is it by the
+// physics?" -- then "fix all of it, and do it for the point and spot lights too").
+//
+// What it stands for: water scatters almost only FORWARD, so a wave glows where the eye looks toward a light through
+// the thin water of its crest, on the face turned away from that light -- and nowhere else. Looking down-sun there is
+// only the body's own colour, which the deep-scatter and diffuse lines carry.
+//
+// What it was: sssColor x saturate(sun lobe + "sky" lobe) x (sun + sky), faded by 6 m / (6 m + distance). The "sky"
+// lobe took the SUN too and knew no azimuth: measured on wind_test at a sun 8 degrees up it was a third of the water's
+// luminance looking AWAY from the sun (59 % on single faces), two thirds of the whole term looking toward it, and the
+// sea was emerald all round -- turquoise by day. Its height factor was 0.5 at the mean level (the whole surface, not
+// the crests), its colour the same saturated green through a 20 cm lip as through metres, and its fade a pool that
+// followed the camera.
+//
+// Now, one lobe per light (the sun or the moon; every lamp of the pixel's cell, ocean_lamps.hlsli):
+//   shape = sunScatterStrength x facing the eye x crest (0 at the mean level, 1 half the live sea's reference height
+//           above it; heightFogParams.x, the level's sssHeightBias, shifts it)
+//   lobe  = (toward the light . the view ray)^(1 / spread) x (0.5 - 0.5 L.N)^3 -- forward, on the face turned away
+//   light = shape x lobe x the light's colour (the sun's under the body's shadow) x tint
+//   tint  = sssColor^(1 .. 1/4): sssColor is the light that crossed a whole wave, a crest's tip a quarter of that path
+//           (Beer-Lambert: a thinner lip absorbs less, so it is paler, not greener).
+// At the level's 0.35 a crest lit from behind returns 0.05-0.1 of a white surface's light -- about what single
+// scattering gives over 0.3 m of coastal water (an estimate: b ~0.3 1/m, the phase function ~0.5 1/sr at 15 degrees).
+// No distance fade: the Fresnel weight takes the far water to its reflection by itself. The sun's lobe takes the sun
+// at full strength, not SunBodyEntry's: that is the entry through the mean, horizontal surface -- right for the body,
+// while a crest is lit through its back face, which a low sun meets nearly head-on.
+// No sky lobe (skyScatterStrength is gone): from above the water a forward lobe reaches only the sky at the horizon
+// behind the wave, 1 / (n + 1) of the lobe -- at the old knob's 0.35 under 1 % of the sky's fill, below what a frame
+// shows. The sky lights the body through the deep-scatter and diffuse lines.
+// The shape is the industry's crest term: Atlas' (GDC 2019, "Wakes, Explosions and Lighting", slide 52)
+//   k1 H <L.-V>^4 (0.5 - 0.5 L.N)^3 Css Lsun / (1 + Lambda(L))
+// with the height measured by the live sea, the exponent the level's, and the body's shadow for Lambda; Crest's "sun"
+// term with its falloff and Unity HDRP's "direct light tip scattering" are the same idea. Their omnidirectional terms
+// (Atlas' k2 <V.N>^2 and k3 <L.N>, Crest's "base", HDRP's "body" and "ambient") are our deep-scatter and diffuse lines.
+struct OceanSubsurface
+{
+    float  shape;    // sunScatterStrength x facing x crest: a lobe's weight before its light's direction
+    float  sun;      // the sun's lobe
+    float  exponent; // the forward lobe's exponent
+    float3 tint;     // the colour of the light after its path through the wave at this height
+};
 
-    float spread = max(subsurfaceParams.z, 1e-3f);
-    float sunDot = saturate(dot(-li.mainLight.direction, -li.viewDir));
-    float sunExponent = min(50.0f, 1.0f / spread);
-    float sun = subsurfaceParams.x * normalFactor * heightFactor * pow(sunDot, sunExponent);
+float OceanSubsurfaceLobe(float3 towardLight, const LightingInput li, float exponent)
+{
+    const float forward = pow(saturate(dot(towardLight, -li.viewDir)), exponent);
+    const float backLit = saturate(0.5f - 0.5f * dot(towardLight, li.normal));
+    return forward * backLit * backLit * backLit;
+}
 
-    float distFade = heightFogParams.y;
-    float environment = subsurfaceParams.y * normalFactor * heightFactor * saturate(1.0f - li.viewDir.y);
-    float fade = distFade / (distFade + li.viewDist + 1e-3f);
-    return float2(sun, environment) * fade;
+OceanSubsurface SubsurfaceScattering(const LightingInput li)
+{
+    OceanSubsurface s;
+    const float3 aligned = normalize(lerp(li.viewDir, li.normal, subsurfaceParams.w));
+    const float facing = saturate(dot(aligned, li.viewDir));
+    // A crest stands about half the sea's reference height above the mean level (heightFogParams.y: the LIVE sea's).
+    const float crest = saturate(li.positionWS.y / max(0.1f, 0.5f * heightFogParams.y) + heightFogParams.x);
+    s.exponent = min(50.0f, 1.0f / max(subsurfaceParams.z, 1e-3f));
+    s.shape = subsurfaceParams.x * facing * crest;
+    s.sun = s.shape * OceanSubsurfaceLobe(-li.mainLight.direction, li, s.exponent);
+    s.tint = pow(max(sssColor.rgb, 0.0f), lerp(1.0f, 0.25f, crest)); // a black sssColor stays black: no light through
+    return s;
 }
 
 float meanFresnel(float cosThetaV, float sigmaV)
@@ -605,11 +659,6 @@ float3 DeepScatterColor(float depthScale)
     return deepScatterColor.rgb;
 }
 
-float3 SssColor(float depthScale)
-{
-    return sssColor.rgb;
-}
-
 float3 DiffuseColor(float depthScale)
 {
     return diffuseColor.rgb;
@@ -627,19 +676,29 @@ float3 AbsorptionTint(float attenuation)
     return SampleGradient(gradient, attenuation);
 }
 
+// What the eye gets through the water over a bed: the bed through the water's transmittance T, and the body's own colour
+// where the water took the bed away -- bed x T + body x (1 - T), a channel each, the shallow-water model of ocean
+// optics (Lee et al. 1998, Maritorena et al. 1994). T is the absorption gradient at exp(-path / absorptionDepthScale);
+// the path is the view's through the water plus the bed's depth, the sun's way down.
+// fogDensity (refractionParams.w, 1/m) is the water's murk on top of that: a grey extinction along the view's path that
+// multiplies T. 0 = the gradient's water alone -- clear ocean water shows a sand bed 12 m down at half its brightness;
+// 0.1 hides it by 6 m.
+// Until 2026-12-09 the body came in by that fog ALONE, lerp(bed x T, body, 1 - exp(-fog x path)): over a bed the water
+// had none of its own colour where the fog was thin, however much of the bed the gradient had taken -- a red-less bed
+// 5 m down under water half as bright as the same water beside it.
+// No bed shows through an endless path, whatever the gradient's first key holds (it was "the tint at infinity" while the
+// fog covered it): the transmittance goes to 0 over the gradient's last 5 %, a path of 3 absorption depths and more.
 float3 ColorThroughWater(float3 color, float3 volumeColor, float distThroughWater, float depth)
 {
     distThroughWater = max(distThroughWater, 0.0f);
     depth = max(depth, 0.0f);
 
-    float absorptionScale = max(refractionParams.z, 1.0f);
-    float fogDensity = max(refractionParams.w, 0.0f);
-
-    float attenuation = exp(-(distThroughWater + depth) / absorptionScale);
-    float3 tinted = color * AbsorptionTint(attenuation);
-
-    float fog = 1.0f - exp(-fogDensity * distThroughWater);
-    return lerp(tinted, volumeColor, saturate(fog));
+    const float absorptionScale = max(refractionParams.z, 1.0f);
+    const float fogDensity = max(refractionParams.w, 0.0f);
+    const float attenuation = exp(-(distThroughWater + depth) / absorptionScale);
+    const float3 transmittance = saturate(AbsorptionTint(attenuation))
+                               * (saturate(attenuation * 20.0f) * exp(-fogDensity * distThroughWater));
+    return lerp(volumeColor, color, transmittance);
 }
 
 #endif // OCEAN_SURFACE_COMMON_HLSLI

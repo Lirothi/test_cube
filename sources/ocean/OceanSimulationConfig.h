@@ -11,9 +11,13 @@
 
 struct OceanRenderConfig
 {
-    Math::float4 deepScatterColor = Math::float4(0.0f, 0.012745098f, 0.04019608f, 1.0f);
-    Math::float4 sssColor = Math::float4(0.13333334f, 0.9411765f, 0.6039216f, 1.0f);
-    Math::float4 diffuseColor = Math::float4(0.0f, 0.025490196f, 0.02745098f, 1.0f);
+    // The body's colours are a water type's -- Chl 1, a green coastal sea: `python tools/water_color.py --keys 1`
+    // (docs/agents/lighting.md "The Water Body's Colour"). deepScatterColor is pi x Rrs, sssColor the transmittance
+    // over 4 m, diffuseColor a facet-shaded share of the body (0 in clear water); absorptionColors, below, the same
+    // water's transmittance at each key's path.
+    Math::float4 deepScatterColor = Math::float4(0.00054634997f, 0.006350074f, 0.011061562f, 1.0f);
+    Math::float4 sssColor = Math::float4(0.29577553f, 0.72710884f, 0.7406881f, 1.0f);
+    Math::float4 diffuseColor = Math::float4(0.0f, 0.0f, 0.0f, 1.0f);
     Math::float4 foamTint = Math::float4(1.0f, 1.0f, 1.0f, 1.0f);
 
     float specularStrength = 1.1f;
@@ -34,12 +38,10 @@ struct OceanRenderConfig
     float fogDensity = 0.1f;
 
     float sunScatterStrength = 0.35f;
-    float skyScatterStrength = 0.35f;
     float scatterSpread = 0.2f;
     float viewAlignmentStrength = 0.8f;
 
     float sssHeightBias = 0.0f;
-    float sssFadeDistance = 6.0f;
     float horizonFogDistanceScale = 2.5f;
     // How far the water's reflection normal is pulled toward +Y (1 = a flat mirror). ONE normal for both
     // halves of the reflection: the sky sample and, since the ocean G-buffer plan's S3, the screen-space
@@ -301,9 +303,9 @@ struct OceanRenderConfig
 
     float absorptionGradientType = 0.0f;
     std::vector<Math::float4> absorptionColors = {
-        Math::float4(0.0f, 0.041025557f, 0.094412796f, 0.0f),
-        Math::float4(0.0f, 0.17351386f, 0.43203577f, 0.2f),
-        Math::float4(0.16198544f, 0.68352747f, 0.79865986f, 0.66608685f),
+        Math::float4(0.0f, 0.0f, 0.0f, 0.0f),
+        Math::float4(0.0f, 0.26763493f, 0.2903558f, 0.2f),
+        Math::float4(0.28993818f, 0.72335297f, 0.7371217f, 0.66608685f),
         Math::float4(1.0f, 1.0f, 1.0f, 1.0f)
     };
 };
