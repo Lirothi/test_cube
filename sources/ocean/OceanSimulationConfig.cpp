@@ -516,9 +516,6 @@ namespace
         json out;
         out["resolution"] = settings.GetResolution();
         out["cascadeCount"] = settings.GetCascadeCount();
-        out["anisotropyLevel"] = settings.GetAnisotropyLevel();
-        out["simulateFoam"] = settings.ShouldSimulateFoam();
-        out["updateSpectrum"] = settings.ShouldUpdateSpectrum();
         out["readbackCascades"] = ReadbackModeName(settings.GetReadbackMode());
         out["samplingIterations"] = settings.GetSamplingIterations();
 
@@ -650,10 +647,6 @@ namespace
                 settings.SetCascadeCount(value);
             }
         }
-
-        settings.SetAnisotropyLevel(ReadUIntMember(object, "anisotropyLevel", settings.GetAnisotropyLevel()));
-        settings.SetSimulateFoam(ReadBoolMember(object, "simulateFoam", settings.ShouldSimulateFoam()));
-        settings.SetUpdateSpectrum(ReadBoolMember(object, "updateSpectrum", settings.ShouldUpdateSpectrum()));
 
         if (const json* member = FindMember(object, "readbackCascades"))
         {

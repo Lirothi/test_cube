@@ -44,9 +44,6 @@ namespace
     {
         return lhs.GetResolution() == rhs.GetResolution() &&
             lhs.GetCascadeCount() == rhs.GetCascadeCount() &&
-            lhs.GetAnisotropyLevel() == rhs.GetAnisotropyLevel() &&
-            lhs.ShouldUpdateSpectrum() == rhs.ShouldUpdateSpectrum() &&
-            lhs.ShouldSimulateFoam() == rhs.ShouldSimulateFoam() &&
             lhs.GetReadbackMode() == rhs.GetReadbackMode() &&
             lhs.GetSamplingIterations() == rhs.GetSamplingIterations() &&
             lhs.GetDomainsMode() == rhs.GetDomainsMode() &&

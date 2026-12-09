@@ -20,6 +20,7 @@
 #include "ocean/OceanRenderable.h" // ocean::g_shoreRunup_game gates the Shore and surf section
 #include "ocean/OceanSimulation.h"
 #include "ocean/OceanWakeKnobs.h"
+#include "ocean/OceanWaterType.h"
 #include "imgui.h"
 
 // R10.3: the Inspector's ocean -- simulation, rendering, shore and surf, wake, swell (EnvironmentInspector.h).
@@ -67,6 +68,7 @@ private:
     void renderColor(const char* label, Math::float4& color);
     void renderVector4(const char* label, Math::float4& value, float speed, float minimum,
         float maximum);
+    void renderWaterType(); // Surface color's first row: the colours below by one number
 
     // The inspector's, as the lambdas and the sections reached them.
     nlohmann::json& tgt() { return self.tgt(); }
@@ -268,10 +270,32 @@ void EnvironmentInspector::OceanSections::renderVector4(const char* label, Math:
     finishRenderContinuousEdit(changed);
 }
 
+void EnvironmentInspector::OceanSections::renderWaterType()
+{
+    float chlorophyll = render.waterChlorophyll;
+    // range-ok: the ocean's render config has no table of keys: the water type's own span (ocean/OceanWaterType.h)
+    const bool changed = ImGui::SliderFloat("Water Type (Chl)", &chlorophyll, ocean::kWaterChlorophyllMin,
+        ocean::kWaterChlorophyllMax, ocean::MatchesWaterType(render) ? "%.2f mg/m3" : "custom (%.2f)",
+        ImGuiSliderFlags_Logarithmic);
+    beginRenderContinuousEdit();
+    if (changed)
+    {
+        ocean::ApplyWaterType(render, chlorophyll);
+        storeRender();
+    }
+    finishRenderContinuousEdit(changed);
+    if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("The sea's colours by one number: its chlorophyll, mg/m3 (Case 1 water).\n"
+                          "0.03 the clearest gyres, 0.1 the open tropical ocean, 0.3 the open temperate ocean,\n"
+                          "1 a productive coast, 3 a bloom. It sets the three tints below and the absorption\n"
+                          "gradient's keys; \"custom\" = one of them was changed by hand since.");
+}
+
 void EnvironmentInspector::OceanSections::SurfaceColor()
 {
     if (ImGui::CollapsingHeader("Surface color", ImGuiTreeNodeFlags_DefaultOpen))
     {
+        renderWaterType();
         renderColor("Deep Scatter Tint", render.deepScatterColor);
         renderColor("Subsurface Tint", render.sssColor);
         renderColor("Diffuse Tint", render.diffuseColor);
@@ -334,6 +358,13 @@ void EnvironmentInspector::OceanSections::SubsurfaceScattering()
         renderDrag("Scatter Spread", render.scatterSpread, 0.005f, 0.001f, 2.0f);
         renderDrag("View Alignment", render.viewAlignmentStrength, 0.005f, 0.0f, 1.0f);
         renderDrag("Height Bias", render.sssHeightBias, 0.01f, -10.0f, 10.0f);
+        renderDrag("Face Glow", render.faceGlowStrength, 0.02f, 0.0f, 10.0f);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("The subsurface tint on the faces turned to the eye, by the light that entered the\n"
+                              "water: at 1 a face turned straight to the eye adds the body's own brightness, 2 reads\n"
+                              "clearly by day, 4 is a strong turquoise. A style term: 0 = off, the physics -- a deep\n"
+                              "sea's body sends the same light from every face. The day's counterpart of the crest\n"
+                              "scatter, which needs the eye to look toward the light through a wave.");
     }
 }
 

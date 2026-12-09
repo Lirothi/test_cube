@@ -18,6 +18,10 @@ struct OceanRenderConfig
     Math::float4 deepScatterColor = Math::float4(0.00054634997f, 0.006350074f, 0.011061562f, 1.0f);
     Math::float4 sssColor = Math::float4(0.29577553f, 0.72710884f, 0.7406881f, 1.0f);
     Math::float4 diffuseColor = Math::float4(0.0f, 0.0f, 0.0f, 1.0f);
+    // The water type those colours were set from, mg/m3 of chlorophyll (ocean/OceanWaterType.h: the "Water Type"
+    // knob, `ocean.chlorophyll`). The knob's position and no more: a file's colours are what loads, and a colour
+    // changed by hand since shows the knob as "custom".
+    float waterChlorophyll = 1.0f;
     Math::float4 foamTint = Math::float4(1.0f, 1.0f, 1.0f, 1.0f);
 
     float specularStrength = 1.1f;
@@ -37,9 +41,17 @@ struct OceanRenderConfig
     float absorptionDepthScale = 10.0f;
     float fogDensity = 0.1f;
 
-    float sunScatterStrength = 0.35f;
+    // The light through a crest (ocean_surface_common.hlsli SubsurfaceScattering). 1.5 since 2026-12-10: at the 0.35
+    // before it the term moved 9 % of the water's pixels toward a sun 8 degrees up and the owner saw none of it; at
+    // 1.5 it is 24 %, and still nothing by day (docs/agents/lighting.md "Light Through a Crest").
+    float sunScatterStrength = 1.5f;
     float scatterSpread = 0.2f;
     float viewAlignmentStrength = 0.8f;
+    // The light out of the faces turned to the eye (ocean_surface_common.hlsli OceanFaceGlow) -- a STYLE term, the
+    // day's counterpart of the crest's: 0 = off, the physics (a deep sea's body sends the same light from every face).
+    // Counted in the body's own brightness: at 1 a face turned straight to the eye adds as much as the body sends
+    // (OceanRenderable::GetSubsurfaceParams); 2 reads clearly by day, 4 is a strong turquoise.
+    float faceGlowStrength = 0.0f;
 
     float sssHeightBias = 0.0f;
     float horizonFogDistanceScale = 2.5f;

@@ -5,6 +5,7 @@
 
 #include "ocean/OceanSimulationConfig.h"
 #include "ocean/OceanWakeKnobs.h"
+#include "ocean/OceanWaterType.h"
 
 #pragma warning(push)
 #pragma warning(disable: 26819)
@@ -53,6 +54,9 @@ namespace OceanRenderConfigJson
         render.deepScatterColor = ReadFloat4(object, "deepScatterColor", render.deepScatterColor);
         render.sssColor = ReadFloat4(object, "sssColor", render.sssColor);
         render.diffuseColor = ReadFloat4(object, "diffuseColor", render.diffuseColor);
+        // The knob's position alone: the colours are the file's (ocean::ApplyWaterType is the knob).
+        render.waterChlorophyll = Math::Clamp(ReadFloat(object, "waterChlorophyll", render.waterChlorophyll),
+            ocean::kWaterChlorophyllMin, ocean::kWaterChlorophyllMax);
         render.foamTint = ReadFloat4(object, "foamTint", render.foamTint);
 
         render.specularStrength = std::max(
@@ -80,6 +84,8 @@ namespace OceanRenderConfigJson
             0.001f, ReadFloat(object, "scatterSpread", render.scatterSpread));
         render.viewAlignmentStrength = Math::Saturate(
             ReadFloat(object, "viewAlignmentStrength", render.viewAlignmentStrength));
+        render.faceGlowStrength = std::max(
+            0.0f, ReadFloat(object, "faceGlowStrength", render.faceGlowStrength));
 
         render.sssHeightBias = ReadFloat(object, "sssHeightBias", render.sssHeightBias);
         render.horizonFogDistanceScale = std::max(
@@ -607,6 +613,7 @@ namespace OceanRenderConfigJson
         out["deepScatterColor"] = WriteFloat4(render.deepScatterColor);
         out["sssColor"] = WriteFloat4(render.sssColor);
         out["diffuseColor"] = WriteFloat4(render.diffuseColor);
+        out["waterChlorophyll"] = render.waterChlorophyll;
         out["foamTint"] = WriteFloat4(render.foamTint);
 
         out["specularStrength"] = render.specularStrength;
@@ -623,6 +630,7 @@ namespace OceanRenderConfigJson
         out["sunScatterStrength"] = render.sunScatterStrength;
         out["scatterSpread"] = render.scatterSpread;
         out["viewAlignmentStrength"] = render.viewAlignmentStrength;
+        out["faceGlowStrength"] = render.faceGlowStrength;
 
         out["sssHeightBias"] = render.sssHeightBias;
         out["horizonFogDistanceScale"] = render.horizonFogDistanceScale;

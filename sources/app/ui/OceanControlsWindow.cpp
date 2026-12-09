@@ -19,6 +19,7 @@
 #include "ocean/OceanRenderable.h"
 #include "ocean/OceanSimulation.h"
 #include "ocean/OceanSpectrum.h"
+#include "ocean/OceanWaterType.h"
 
 namespace
 {
@@ -860,27 +861,6 @@ namespace
             ImGui::EndCombo();
         }
 
-        int anisotropy = static_cast<int>(edited.GetAnisotropyLevel());
-        if (ImGui::DragInt("Anisotropy", &anisotropy, 1.0f, 1, 16))
-        {
-            edited.SetAnisotropyLevel(static_cast<uint32_t>(std::max(1, anisotropy)));
-            settingsChanged = true;
-        }
-
-        bool simulateFoam = edited.ShouldSimulateFoam();
-        if (ImGui::Checkbox("Simulate foam", &simulateFoam))
-        {
-            edited.SetSimulateFoam(simulateFoam);
-            settingsChanged = true;
-        }
-
-        bool updateSpectrum = edited.ShouldUpdateSpectrum();
-        if (ImGui::Checkbox("Update spectrum each frame", &updateSpectrum))
-        {
-            edited.SetUpdateSpectrum(updateSpectrum);
-            settingsChanged = true;
-        }
-
         OceanSimulationSettings::ReadbackCascadesMode readbackMode = edited.GetReadbackMode();
         if (ImGui::BeginCombo("Readback cascades", ReadbackModeLabel(readbackMode)))
         {
@@ -1043,6 +1023,7 @@ namespace
             const char* format = "%.3f");
         void dragVector4(const char* label, Math::float4& value, float speed, float minimum,
             float maximum);
+        void waterType(); // Surface color's first row: the colours below by one number
 
         OceanRenderConfig& render; // DrawOceanRenderControls'
         bool& changed;             // ... and whether a row changed it
@@ -1119,9 +1100,29 @@ namespace
         }
     }
 
+    void OceanRenderControls::waterType()
+    {
+        float chlorophyll = render.waterChlorophyll;
+        // range-ok: the water type's own span (ocean/OceanWaterType.h), a decade a third of the slider
+        if (ImGui::SliderFloat("Water type (Chl)", &chlorophyll, ocean::kWaterChlorophyllMin, ocean::kWaterChlorophyllMax,
+                ocean::MatchesWaterType(render) ? "%.2f mg/m3" : "custom (%.2f)", ImGuiSliderFlags_Logarithmic))
+        {
+            ocean::ApplyWaterType(render, chlorophyll);
+            changed = true;
+        }
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("The sea's colours by one number: its chlorophyll, mg/m3 (Case 1 water).\n"
+                              "0.03 the clearest gyres, 0.1 the open tropical ocean, 0.3 the open temperate ocean,\n"
+                              "1 a productive coast, 3 a bloom. It sets the three tints below and the absorption\n"
+                              "gradient's keys; \"custom\" = one of them was changed by hand since.");
+        }
+    }
+
     void OceanRenderControls::SurfaceColor()
     {
         ImGui::SeparatorText("Surface color");
+        waterType();
         drawColor("Deep scatter tint", render.deepScatterColor);
         drawColor("Subsurface tint", render.sssColor);
         drawColor("Diffuse tint", render.diffuseColor);
@@ -1174,6 +1175,15 @@ namespace
         drag("Scatter spread", render.scatterSpread, 0.005f, 0.001f, 2.0f);
         drag("View alignment", render.viewAlignmentStrength, 0.005f, 0.0f, 1.0f);
         drag("SSS height bias", render.sssHeightBias, 0.01f, -10.0f, 10.0f);
+        drag("Face glow", render.faceGlowStrength, 0.02f, 0.0f, 10.0f);
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("The subsurface tint on the faces turned to the eye, by the light that entered the\n"
+                              "water: at 1 a face turned straight to the eye adds the body's own brightness, 2 reads\n"
+                              "clearly by day, 4 is a strong turquoise. A style term: 0 = off, the physics -- a deep\n"
+                              "sea's body sends the same light from every face. The day's counterpart of the crest\n"
+                              "scatter, which needs the eye to look toward the light through a wave.");
+        }
     }
 
     void OceanRenderControls::WindShading()

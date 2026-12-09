@@ -321,6 +321,17 @@ float3 NormalFromDerivatives(DerivativesSet derivatives, float4 normalWeights)
     return NormalFromCombinedDerivatives(combined);
 }
 
+// A shading normal that faces away from the eye is mirrored back to it about the view direction (Ocean-URP's
+// Ocean.shader: `if (backface) li.normal = reflect(li.normal, li.viewDir)`; the port had left it out). The normal map
+// is finer than the mesh and kNormalScale steepens it, so at a grazing view the far faces of a visible point's ripples
+// turn away from the eye. Unmirrored, the mean Fresnel raised 1 - N.V above 1 -- such a face reflected more than the
+// water at the horizon does -- and its reflected ray went down into the water.
+float3 OceanFaceViewer(float3 normal, float3 viewDir)
+{
+    const float nv = dot(normal, viewDir);
+    return nv < 0.0f ? normal - 2.0f * nv * viewDir : normal;
+}
+
 // EXPERIMENT (2026-10-12): weights that keep the first `count` cascades (the largest waves) and drop
 // the rest, for the reflection normal (SceneRenderSettings::waterReflectionNormalCascades,
 // normalSamplingParams.z).
@@ -521,14 +532,15 @@ float SunSurfaceEntry(float3 lightDirection)
 // followed the camera.
 //
 // Now, one lobe per light (the sun or the moon; every lamp of the pixel's cell, ocean_lamps.hlsli):
-//   shape = sunScatterStrength x facing the eye x crest (0 at the mean level, 1 half the live sea's reference height
-//           above it; heightFogParams.x, the level's sssHeightBias, shifts it)
+//   shape = sunScatterStrength x facing the eye x crest (the cube of the point's height between a trough, 0, and a
+//           crest, 1, of the live sea's reference height; heightFogParams.x, the level's sssHeightBias, shifts it)
 //   lobe  = (toward the light . the view ray)^(1 / spread) x (0.5 - 0.5 L.N)^3 -- forward, on the face turned away
 //   light = shape x lobe x the light's colour (the sun's under the body's shadow) x tint
-//   tint  = sssColor^(1 .. 1/4): sssColor is the light that crossed a whole wave, a crest's tip a quarter of that path
-//           (Beer-Lambert: a thinner lip absorbs less, so it is paler, not greener).
-// At the level's 0.35 a crest lit from behind returns 0.05-0.1 of a white surface's light -- about what single
-// scattering gives over 0.3 m of coastal water (an estimate: b ~0.3 1/m, the phase function ~0.5 1/sr at 15 degrees).
+//   tint  = sssColor^(1.75 .. 1/4), trough to crest: sssColor is the light that crossed a wave at the mean level, a
+//           crest's tip a quarter of that path (Beer-Lambert: a thinner lip absorbs less, so it is paler, not greener).
+// At 0.35 the best face of the highest crest returns 0.05-0.1 of a white surface's light -- about what single
+// scattering gives over 0.3 m of coastal water (an estimate: b ~0.3 1/m, the phase function ~0.5 1/sr at 15 degrees);
+// the level's 1.5 is what the faces of a real sea need for it to show (docs/agents/lighting.md, measured).
 // No distance fade: the Fresnel weight takes the far water to its reflection by itself. The sun's lobe takes the sun
 // at full strength, not SunBodyEntry's: that is the entry through the mean, horizontal surface -- right for the body,
 // while a crest is lit through its back face, which a low sun meets nearly head-on.
@@ -560,13 +572,40 @@ OceanSubsurface SubsurfaceScattering(const LightingInput li)
     OceanSubsurface s;
     const float3 aligned = normalize(lerp(li.viewDir, li.normal, subsurfaceParams.w));
     const float facing = saturate(dot(aligned, li.viewDir));
-    // A crest stands about half the sea's reference height above the mean level (heightFogParams.y: the LIVE sea's).
-    const float crest = saturate(li.positionWS.y / max(0.1f, 0.5f * heightFogParams.y) + heightFogParams.x);
+    // Where the point stands between a trough (0) and a crest (1) of the LIVE sea: heightFogParams.y is its reference
+    // height, trough to crest, the mean level half way up; heightFogParams.x, the level's sssHeightBias, shifts the
+    // point by crests. The weight is that height's cube: no level at which the light begins. It was a linear ramp
+    // from the mean level up, and the ramp's foot drew a straight line across every far wave (owner, 2026-12-10:
+    // "the border of the transition from the sss is strongly visible"); the cube has that ramp's mean over a wave
+    // and its 1 on a crest, so the strength means what it meant.
+    const float height =
+        saturate(0.5f + 0.5f * (li.positionWS.y / max(0.1f, 0.5f * heightFogParams.y) + heightFogParams.x));
+    const float crest = height * height * height;
     s.exponent = min(50.0f, 1.0f / max(subsurfaceParams.z, 1e-3f));
     s.shape = subsurfaceParams.x * facing * crest;
     s.sun = s.shape * OceanSubsurfaceLobe(-li.mainLight.direction, li, s.exponent);
-    s.tint = pow(max(sssColor.rgb, 0.0f), lerp(1.0f, 0.25f, crest)); // a black sssColor stays black: no light through
+    // The path through the wave by the same height, one line with no corner at the mean level: sssColor there (a
+    // wave, about 4 m), a quarter of that path at a crest's tip, 1.75 of it in a trough.
+    s.tint = pow(max(sssColor.rgb, 0.0f), lerp(1.75f, 0.25f, height)); // a black sssColor stays black: no light through
     return s;
+}
+
+// LIGHT OUT OF THE FACES TURNED TO THE EYE (2026-12-10, owner: "I in fact do not see the SSS: at a high sun the
+// direction vector leaves none of it, at a low one it is damped"). By day the crest's lobe is nothing by its
+// construction -- a sun 60 degrees up is 65-70 degrees off the view ray, and (0.5 - 0.5 L.N)^3 of a face under it is
+// 0.0003 -- and by the physics that is right: a deep sea's body sends the same half a percent of the light from
+// every face (the deep-scatter line), and what the eye reads as depth in a wave's face is the Fresnel weight.
+// Games have a glow there all the same. This is that glow as a STYLE term, off at 0: Atlas' k2 <V.N>^2 Css Lsun
+// (GDC 2019, slide 52) -- the scatter colour on the faces the eye looks into. Unlike Atlas' it takes the light that
+// ENTERED the water (the sun by SunBodyEntry under the body's shadow, the sky's fill, the lamps' body light), so at
+// a low sun it fades as the body does and the crest's lobe takes over; its colour is sssColor as it is.
+// subsurfaceParams.y is the share of sssColor a face turned straight to the eye sends: the level's
+// faceGlowStrength, which counts in the body's brightness, x luminance(deepScatterColor) / luminance(sssColor)
+// (OceanRenderable::GetSubsurfaceParams) -- 0.0086 a unit for the Chl 1 water.
+float OceanFaceGlow(const LightingInput li)
+{
+    const float facing = saturate(dot(li.viewDir, li.normal));
+    return subsurfaceParams.y * facing * facing;
 }
 
 float meanFresnel(float cosThetaV, float sigmaV)

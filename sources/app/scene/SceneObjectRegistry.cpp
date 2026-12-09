@@ -1,7 +1,6 @@
 #include "app/scene/SceneObjectRegistry.h"
 #include "core/vfs/Vfs.h"
 
-#include <cassert>
 #include <cmath>
 #include <memory>
 #include <string>
@@ -12,6 +11,7 @@
 #include "app/scene/Scene.h"
 #include "app/scene/SceneObjectFactory.h"
 #include "core/JsonField.h" // R9.6b: Value / As -- strict only under the level loader's scope
+#include "core/logging/Log.h"
 #include "core/math/Math.h"
 #include "ocean/OceanRenderable.h"
 #include "ocean/OceanSimulation.h"
@@ -194,6 +194,15 @@ std::string ReadOceanPresetPath(const json& ocean)
     return {};
 }
 
+// An ocean block that names no preset: the level loads without its ocean and says so. It was an assert: a Release
+// build passed it in silence (a level without its sea and not a line in the log), a Debug build died on it.
+void RefuseOceanWithoutPreset(Scene& scene)
+{
+    LOG_ERROR(logging::LogCategory::Scene,
+        "the level's \"ocean\" names no preset file (\"preset\": \"data/ocean/default.json\"): the level loads without an ocean");
+    scene.DestroyOceanSimulation();
+}
+
 SceneObjectRegistry::ObjectList CreateOcean(SceneObjectRegistry::CreationContext& ctx, const json& ocean)
 {
     SceneObjectRegistry::ObjectList objects;
@@ -206,16 +215,14 @@ SceneObjectRegistry::ObjectList CreateOcean(SceneObjectRegistry::CreationContext
             return objects;
         }
 
-        assert(false && "Level ocean requires a preset file path");
-        ctx.scene.DestroyOceanSimulation();
+        RefuseOceanWithoutPreset(ctx.scene);
         return objects;
     }
 
     const std::string presetPath = ReadOceanPresetPath(ocean);
     if (presetPath.empty())
     {
-        assert(false && "Level ocean requires preset/config path");
-        ctx.scene.DestroyOceanSimulation();
+        RefuseOceanWithoutPreset(ctx.scene);
         return objects;
     }
 

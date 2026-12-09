@@ -6,6 +6,9 @@
 A water type is its chlorophyll content in mg/m3 (Case 1 water: the open sea, where the colour follows the plankton):
 0.03 the clearest gyres, 0.1 the open tropical ocean, 0.3 the open temperate ocean, 1 a productive coast, 3 a bloom.
 
+The engine's "Water Type" knob (sources/ocean/OceanWaterType.cpp, `ocean.chlorophyll`) is this file in C++, and
+tools/inspector_regression.cpp holds its colours to the ones printed here: a number changed here is changed there.
+
 What comes out, in linear sRGB:
   body   pi x Rrs, the water's diffuse reflectance seen from above -- deepScatterColor (+ diffuseColor, if it is to keep
          a share): the shader multiplies it by the irradiance that entered the water over pi.

@@ -39378,6 +39378,7 @@
         0.0,
         1.0
       ],
+      "faceGlowStrength": 0.0,
       "foamNormalStrength": 0.0,
       "foamTint": [
         0.8936877250671387,
@@ -39490,7 +39491,7 @@
       "sssFadeDistance": 6.0,
       "sssHeightBias": 0.0,
       "sunGlintSmear": 1.0,
-      "sunScatterStrength": 0.3499999940395355,
+      "sunScatterStrength": 1.5,
       "surfSimBreakOnset": 0.10000000149011612,
       "surfSimBreakerGamma": 0.5,
       "surfSimCapWidth": 0.699999988079071,
@@ -39551,6 +39552,7 @@
       "wakeTexel": 0.5,
       "wakeWashBow": 0.0,
       "wakeWashFoam": 10.0,
+      "waterChlorophyll": 1.0,
       "wavesScale": 1.0,
       "windAlignment": 0.5,
       "windSpeed": 12.0,

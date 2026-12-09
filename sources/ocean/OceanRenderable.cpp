@@ -2107,11 +2107,23 @@ Math::float4 OceanRenderable::GetRefractionParams() const
 Math::float4 OceanRenderable::GetSubsurfaceParams() const
 {
     const OceanRenderConfig& render = GetRenderConfig();
-    // y is free: the sky lobe's strength (skyScatterStrength) until 2026-12-09 -- ocean_surface_common.hlsli says why
-    // the light through a crest has no sky lobe.
+    // y: the light out of the faces turned to the eye (OceanFaceGlow), as the shader takes it -- a share of the
+    // scatter colour, sssColor. The level's faceGlowStrength counts in the body's brightness instead (at 1 a face
+    // turned straight to the eye adds the luminance deepScatterColor sends): the scatter colour is a path's
+    // transmittance, some hundred times the body's reflectance, and a strength that was its share would have its
+    // whole use below 0.05 and mean another glow for every water type. The slot held the sky lobe's strength
+    // (skyScatterStrength) until 2026-12-09 -- ocean_surface_common.hlsli says why the light through a crest has
+    // no sky lobe.
+    const auto luminance = [](const Math::float4& colour)
+    {
+        return 0.2126f * colour.x + 0.7152f * colour.y + 0.0722f * colour.z;
+    };
+    const float scatter = luminance(render.sssColor);
+    const float faceGlow =
+        scatter > 1.0e-6f ? render.faceGlowStrength * luminance(render.deepScatterColor) / scatter : 0.0f;
     return Math::float4(
         render.sunScatterStrength,
-        0.0f,
+        faceGlow,
         render.scatterSpread,
         render.viewAlignmentStrength);
 }

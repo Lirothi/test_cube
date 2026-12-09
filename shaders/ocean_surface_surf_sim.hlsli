@@ -51,7 +51,7 @@ cbuffer OceanCB : TC_REGISTER(b, OCEAN_B_OCEAN)
     float4 foamCascadeWeights;         // per-cascade foam weighting
     float4 specularParams;             // x: spec strength, y: roughness scale, z: roughness distance, w: horizon fog strength
     float4 refractionParams;           // x: surface refraction strength, y: underwater refraction strength, z: absorption depth scale, w: fog density
-    float4 subsurfaceParams;           // x: crest scatter strength, y: free (the sky lobe's, until 2026-12-09), z: scatter spread, w: view alignment strength
+    float4 subsurfaceParams;           // x: crest scatter strength, y: face glow's share of sssColor (OceanFaceGlow), z: scatter spread, w: view alignment strength
     float4 heightFogParams;            // x: SSS crest bias, y: the live sea's reference wave height (the crest's measure), z: horizon fog distance scale, w: reflection normal strength
     float4 normalSamplingParams;       // x: detail normal mip bias, y: active macro normal mip bias,
                                        // z: FFT cascades in the reflection normal (4 = all)
@@ -1189,6 +1189,8 @@ float3 Refraction(const LightingInput li, const FoamData foamData, const OceanSu
     // The light through a crest, each lobe by its own light (SubsurfaceScattering says why): the sun's by the sun at
     // full strength under the body's shadow, the lamps' by their illuminance.
     color += sss.tint * (sss.sun * bodyShadow * li.mainLight.color + lamps.subsurface);
+    // The light out of the faces turned to the eye, by the light in the body (OceanFaceGlow: a style term, 0 = off).
+    color += sssColor.rgb * (OceanFaceGlow(li) * (waterLight + lamps.body));
     
     //return color;
 
@@ -1415,8 +1417,8 @@ PSOut PSMain(VSOutput input)
     light.geometryShadow = OceanSunShadow(shadedPos);
 
     LightingInput li;
-    li.normal = normal;
-    li.reflectionNormal = reflectionNormal;
+    li.normal = OceanFaceViewer(normal, viewDir);
+    li.reflectionNormal = OceanFaceViewer(reflectionNormal, viewDir);
     li.viewDir = viewDir;
     li.viewDist = viewDist;
     li.roughnessMap = roughnessMap;
@@ -1442,8 +1444,8 @@ PSOut PSMain(VSOutput input)
     [branch] if (normalSamplingParams.z < 3.5f)
     {
         LightingInput reflectionLi = li;
-        reflectionLi.reflectionNormal = NormalFromCombinedDerivatives(
-            CombineDerivatives(reflectionDeriv, normalWeights * ReflectionCascadeMask(normalSamplingParams.z)));
+        reflectionLi.reflectionNormal = OceanFaceViewer(NormalFromCombinedDerivatives(
+            CombineDerivatives(reflectionDeriv, normalWeights * ReflectionCascadeMask(normalSamplingParams.z))), viewDir);
         gb.reflectionNormal = OceanReflectionNormal(reflectionLi);
     }
 

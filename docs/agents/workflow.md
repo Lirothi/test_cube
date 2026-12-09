@@ -59,6 +59,12 @@ the ones a hand-edited or foreign file reaches in a frame are done, the levels' 
   id=935, nothing alive at exit; `RTTrace` and `GlassReflections` were not in that run, and the editor on such a level
   opens, draws its panels and bakes thumbnails. That list patches Lighting, Compose and the G-buffer: 5 minutes to the
   first frame on a warm cache, 8 cold -- give such a run 20 minutes.
+- **A level's ocean that names no preset** (`"ocean": true`, or a block without `"preset"`) is an Error and a level
+  without an ocean: `the level's "ocean" names no preset file (...)` (`SceneObjectRegistry.cpp`
+  `RefuseOceanWithoutPreset`, 2026-12-09). It was an `assert`: a Release build passed it in silence -- a level
+  without its sea and not a line in the log -- and a Debug build died on it (`CRT assert`, exit 3, 1.7 s into the
+  run; that was the control). After: demo.json with its preset key taken out boots in Debug, draws its frame
+  without the water and ends with `session end: clean shutdown`.
 - Gates: `intent_regression` `TestJsonFieldsAreReadWithoutThrowing` (it also asserts that the library DOES throw, so
   nobody "simplifies" the readers back), `TestAMaterialOfTheWrongTypeIsAnErrorNotACrash`.
 

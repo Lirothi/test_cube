@@ -726,16 +726,19 @@ Since 2026-12-09 (owner: "at a low sun, isn't there too much see-through? how ri
   thin water of its crest, on the face turned away from that light. One lobe per light -- the sun or the moon, and
   every lamp of the pixel's cell:
   `sunScatterStrength x facing x crest x (L . ray)^(1 / scatterSpread) x (0.5 - 0.5 L.N)^3 x the light x tint`, with
-  `crest` 0 at the mean level and 1 half the LIVE sea's reference height above it (`OceanCB.heightFogParams.y` =
-  `OceanSimulation::ReferenceWaveHeightAt(GetWindForce01())`; `sssHeightBias` shifts it), `facing` the old
-  `viewAlignmentStrength` blend, and `tint = sssColor^(1 .. 1/4)` -- the level's colour is the light after a whole
-  wave, a crest's tip a quarter of that path, so the lip is paler, not greener. The sun's lobe takes the sun at full
+  `crest` the cube of the point's height between a trough (0) and a crest (1) of the LIVE sea
+  (`OceanCB.heightFogParams.y` = `OceanSimulation::ReferenceWaveHeightAt(GetWindForce01())`, trough to crest;
+  `sssHeightBias` shifts the point by crests), `facing` the old `viewAlignmentStrength` blend, and
+  `tint = sssColor^(1.75 .. 1/4)`, trough to crest -- the level's colour is the light after a wave at the mean
+  level, a crest's tip a quarter of that path, so the lip is paler, not greener. The sun's lobe takes the sun at full
   strength under the body's shadow (not `SunBodyEntry`: a crest is lit through its back face, not through the mean
   horizontal surface). It is Atlas' crest term (GDC 2019, "Wakes, Explosions and Lighting", slide 52, read from the
   slide: `(k1 H <L.-V>^4 (0.5 - 0.5 L.N)^3 + k2 <V.N>^2) Css Lsun / (1 + Lambda(L)) + k3 <L.N> Css Lsun + k4 Pf Cf
   Lsun`); Atlas' k2 and k3, Crest's "base" and Unity HDRP's "body" / "ambient" scattering are our deep-scatter and
-  diffuse lines. At the level's 0.35 a crest lit from behind returns 0.05-0.1 of a white surface's light by the
-  formula -- single scattering over 0.3 m of coastal water is about that (an estimate, not a measurement).
+  diffuse lines (Atlas' k2 as a style term: "The faces turned to the eye", below). At 0.35 a crest lit from behind
+  returns 0.05-0.1 of a white surface's light by the formula -- single scattering over 0.3 m of coastal water is
+  about that (an estimate, not a measurement) --, but that is the best face of the highest crest: "The strength",
+  below.
 - **What it was.** `sssColor x saturate(sun lobe + "sky" lobe) x (sun + sky) x 6 m / (6 m + distance)`: the "sky"
   lobe took the sun and knew no azimuth, the height factor was 0.5 at the mean level, the colour was one saturated
   green for any path, the fade was a pool that followed the camera, and the body's shadow was applied twice. Measured
@@ -757,8 +760,69 @@ Since 2026-12-09 (owner: "at a low sun, isn't there too much see-through? how ri
   lamp behind waves (a point lamp 0.8 m over the water, seen from 12 m across them: green through the near faces); a
   lamp high over the water has `(0.5 - 0.5 L.N)^3` near 0 and lights the body only. The cyan patch under the owner's
   camera at dusk is Lamp 080's BODY light (a spot 3.8 m up at `24.6 3.8 155.9`), not this term.
-- **The knob.** Inspector "Crest Scatter" (the level's `sunScatterStrength`, the lamps' too): 0.35 -> 1.5 changes
-  39 % of the pixels of the frame toward the sun (the floor 0.016 %) and stays on the crests.
+- **The strength is 1.5** since 2026-12-10 (owner: "I in fact do not see the SSS now: at a high angle the direction
+  vector leaves none of it, at a low one it is damped"; 0.35 before). Inspector "Crest Scatter" (the level's
+  `sunScatterStrength`, the lamps' too; `ocean.crestScatter`, with `ocean.scatterSpread` and `ocean.sssHeightBias`,
+  in `set_settings`). The 0.35 fitted the best face of the highest crest and left nothing on a real sea:
+  `(0.5 - 0.5 L.N)^3` is 0.08-0.33 on faces 0-30 degrees steep, the crest factor about a quarter on average,
+  `1 - F` 0.4-0.7, and the lobe sits in the glitter path. Measured on wind_test's open sea (camera `27 2.6 1500`,
+  2560x1440, the exposure metered once a view and pinned, `wind.freezeAt:30`, clouds off; the water's pixels more
+  than 8 levels from strength 0; the floor, one arm twice, 0.0-0.2 %):
+
+  | view | 0.35 | 1 | 1.5 | 2.5 |
+  |---|---|---|---|---|
+  | sun 8 degrees up (clock 18.288), toward it (yaw 257, pitch 5) | 8.2 % | 21.0 % | 27.7 % | 36.7 % |
+  | the same sun, 35 degrees off it (yaw 222) | 6.4 % | 16.0 % | 20.9 % | 27.6 % |
+  | sun 15 degrees up (17.543), toward it (yaw 248.5, pitch 4) | 6.2 % | 16.5 % | 22.1 % | 29.9 % |
+  | sun 5 degrees up (18.621), toward it (yaw 261.5, pitch 4) | 10.4 % | 24.6 % | 31.6 % | 40.8 % |
+
+  0.35 against 1.5, alternated twice: noon across the sun (12.5, yaw 255.4) 0.1 %, noon toward a sun 37 degrees up
+  (yaw 165.4, pitch 6) 2.0 %; at night with the level's lamps on, toward a lamp 0.8 m over the water
+  (`24 0.8 170`, yaw 177, pitch 4) 6.0 % against a floor of 1.4 % -- the crest before the lamp glows --, the
+  owner's night view of the beach (`27.41 2.63 160.96`, yaw 207.9, pitch -2.4) 0.9-1.1 %, its floor. At 2.5 the
+  near crests read as yellow-green paint; 1.5 was picked from the sheet. By day no strength shows: that is the
+  lobe, and "The faces turned to the eye" below. wind_test, `data/ocean/default.json` and the compiled default
+  hold 1.5; atoll, demo and occlusion_test hold their own 0.35 in their files.
+- **No line at the mean level** (same day, owner, of the 2.5 panel: "the border of the transition from the sss is
+  strongly visible"). `crest` was a linear ramp, `saturate(y / half the reference height + bias)`: nothing below
+  the mean level, and its foot a straight line across the face of every far wave, where a wave is a few pixels
+  high. Shown by the bias: at 0 -> 0.5 -> 1 the line walked down the face (53 % and 70 % of the water changed).
+  Now the weight is the cube of the height between a trough and a crest, and the tint's path one line through the
+  same height (1.75 of the mean level's path in a trough, a quarter at a crest's tip): no level at which the light
+  begins, the ramp's mean over a wave (1/4) and its 1 on a crest, so the strength means what it meant -- at 1.5
+  toward the sun at 8 degrees the water's mean is 111.5, 90.3, 53.8 with the ramp and 112.0, 91.4, 53.9 with the
+  cube, 23.6 % against 27.7 % of its pixels moved from strength 0 (the ramp twice: 23.6 / 23.3 %). The square of
+  the height (38.6 %, +3 levels of the mean) and its smoothstep (52.9 %, +8) were brighter seas, not softer edges.
+  The arms were swapped by the shader's hot reload in one session of my editor; the table above is the cube's,
+  and a cold start of the rebuilt binaries reads the level's 1.5 the same (111.9, 91.5, 54.1; 27.1 % from 0).
+- **Away from the light there is none, and that is the water** (same day, owner: "a candle under a lamp shows its
+  SSS at any angle of view -- why is it different here?"). Wax scatters light hundreds of times within a
+  centimetre and absorbs almost none: the light forgets where it came from and leaves by every side. The level's
+  Chl 1 water scatters once in 3 m (b 0.30 1/m at 550 nm), 99 % of it forward (the particles' backward share is
+  0.8 %), and absorbs within 12 m (a 0.08 1/m): a crest 1 m thick is a third of ONE scattering event, and what
+  comes out of it keeps the light's direction. What water sends back at any angle is the body, `pi x Rrs` -- half
+  a percent, there in every frame and dark. A sea glows from every side where it is wax: foam and aerated wakes,
+  silt, a bright bed under a few metres. Measured at the sun 8 degrees up, strength 1.5 against 0 (alternated
+  twice), the frame's centre 0 / 35 / 60 / 90 / 180 degrees off the sun: 27.2 / 20.7 / 24.6 / 9.4 / 0.0 % of the
+  water (each view at its own metered exposure; a frame is 80 degrees wide). `scatterSpread` 0.2 -> 0.5 / 1 / 2
+  widens it across the sun (0 -> 19.0 / 24.5 / 28.4 %) and never past 90 degrees (away: 0.0 %). A glow away from
+  a low sun is a style, and it is "Face Glow" over a raised `lowSunBodyLight`: away from the sun at 8 degrees
+  Face Glow 2 / 4 moves 6.0 / 19.9 % of the water at the level's floor 0.1 and 25.7 / 45.4 % at 0.5.
+- **The faces turned to the eye -- a style term, off by default** (same day). By day the crest's lobe is nothing by
+  its construction, and by the physics there is nothing to add: a deep sea's body sends the same half a percent
+  from every face. Games glow there all the same, so `OceanFaceGlow` is that glow as an option: Atlas'
+  `k2 <V.N>^2 Css Lsun` -- `sssColor x (V.N)^2 x the light that ENTERED the water` (the sun through `SunBodyEntry`
+  under the body's shadow, the sky's fill, the lamps' body light), added in both variants' `Refraction`. Inspector
+  "Face Glow" (the level's `faceGlowStrength`, 0; `ocean.faceGlow`), counted in the body's brightness: at 1 a face
+  turned straight to the eye adds the luminance `deepScatterColor` sends (`OceanRenderable::GetSubsurfaceParams`
+  packs `strength x luminance(deepScatterColor) / luminance(sssColor)` into `subsurfaceParams.y`: 0.0086 a unit
+  for the Chl 1 water). As a plain share of `sssColor` -- a path's transmittance, a hundred times the body's
+  reflectance -- 0.05 was turquoise milk (64 % of the water, +25 levels of green) and the knob's whole use lay
+  below it. Measured as above, against 0: noon across the sun 1 / 2 / 4 -> 23.6 / 43.8 / 58.0 % of the water (its
+  mean 38, 84, 112 -> 39, 88, 115 / 40, 93, 118 / 43, 101, 124), looking down 15 degrees 20.8 / 43.4 / 57.1 %,
+  from 10 m 8.9 / 27.9 / 45.1 %; at a sun 15 degrees up 2 / 4 -> 0.0 / 7.1 %, at 8 degrees 0.0 / 0.1 % -- it
+  leaves with the body's light, where the crest's lobe begins. 1 is a green depth in the near faces, 2 reads
+  clearly, 4 is a strong turquoise.
 - **Cost.** `Ocean.Surface`, old shaders against new on one binary, alternated three times, my editor with the
   panels closed, 2560x1440 DLSS Balanced, wind frozen: open sea at a sun 8 degrees up (`27.41 2.63 220.96`, yaw 257,
   pitch 8) 0.536 -> 0.521 ms; night toward Lamp 080 (`24.0 0.8 170.0`, yaw 177, pitch 4) 0.461 -> 0.463; the owner's
@@ -831,6 +895,31 @@ from `python tools/water_color.py [chl ...]` (its header names every source); `-
   colours reads them -- wind_test without the four keys answers `get_settings` with the Chl 1 values from the
   preset, and with a preset that lacks them too from the compiled defaults (both within 2e-8). The other levels
   (atoll, demo, occlusion_test) and the other presets keep their own.
+- **The Water Type knob** (2026-12-10, owner: "make a knob for Chl too, which can change the set of params under
+  the hood"). `ocean::ApplyWaterType(render, chl)` (`sources/ocean/OceanWaterType.cpp`) is `tools/water_color.py`
+  in C++, formula for formula: it sets `deepScatterColor` (`pi x Rrs`), `diffuseColor` (0), `sssColor` (4 m of this
+  water) and every key of `absorptionColors` at the key's OWN position over the config's `absorptionDepthScale`,
+  and names the type in `waterChlorophyll`; the murk (`fogDensity`) and every strength stay the level's. Inspector
+  and Ocean Controls "Water Type (Chl)", the first row of "Surface color", a logarithmic 0.01-10 mg/m3 (one edit,
+  one undo step); `ocean.chlorophyll` in `set_settings`. The colours are what a file holds and what loads --
+  `waterChlorophyll` is the knob's position alone, a file with the key and no colours gets the compiled ones --,
+  and a tint, a key or the depth scale changed by hand since shows the knob as "custom (1.00)"
+  (`ocean::MatchesWaterType`, two parts in a thousand): moving it sets the type's colours again. Measured on the
+  open sea as in "Light Through a Crest" (noon across the sun, the exposure pinned at Chl 1's; the water's mean
+  colour and the share of its pixels more than 8 levels from Chl 1's):
+
+  | Chl | 0.03 | 0.1 | 0.3 | 1 | 3 | back to 1 |
+  |---|---|---|---|---|---|---|
+  | mean | 38, 64, 150 | 37, 74, 137 | 37, 80, 125 | 38, 84, 112 | 43, 83, 103 | 38, 84, 112 |
+  | moved | 85.5 % | 80.5 % | 68.5 % | -- | 59.7 % | 0.0 % |
+
+  Toward a sun 8 degrees up the type shows in the crests alone: 7.8 / 1.8 / 0.1 / -- / 0.6 %. Typed into either
+  panel's row as a person does (MCP `ui`: ctrl+click, the number, Enter), 0.1 and 0.3 give the table's colours in
+  the scene and, from the Inspector, in the document; `undo` is one step back to Chl 1. Gate:
+  `inspector_regression` `TestAWaterTypeIsTheToolsColours` -- the knob's colours against `--keys 0.1` and
+  `--keys 1` to six decimals, the compiled water is Chl 1's, a round trip through the JSON; with the particles'
+  scatter 0.30 -> 0.31 it FAILS at "water type Chl 0.100000: the body is the tool's pi x Rrs". A number changed
+  in the tool is changed in the `.cpp` too.
 - **The atoll's skirt ends 12 m down** (`tools/gen_island.py`: `skirt_depth` -12 at a radius of 185 m, and no bed
   past it). 12 m of water does not hide a sand bed (owner: "12 m is deep enough not to see the bed, with waves
   all the more"): by the shallow-water form -- above the surface 0.52 x albedo / pi x T over the path down and up,
@@ -864,6 +953,68 @@ from `python tools/water_color.py [chl ...]` (its header names every source); `-
   the old shader and pinned: noon (clock 12.5) from `27 90 300` yaw 180 pitch 35 and `27 25 215` pitch 20, the boat
   level at `27.41 2.63 220.96`, the sun at 30 degrees (15.618) and 8 (18.288) toward and away.
 - **Gates.** `check_shaders.py` (every permutation; the run-up variant's only compile). No C++ changed.
+
+## The Water Against Ocean-URP -- What Is Carried Over, What Is Ours
+
+The water came from gasgiant/Ocean-URP (MIT). On 2026-12-09 it was read against that repository line by line (its
+commit `47db0cd` of 2023-11-04; owner: "see how exactly our water is carried over, is everything right").
+
+- **The same, to the formula.** The simulation whole: the spectra (`OceanSpectrum.cpp` = `Oceanography.hlsl`:
+  JONSWAP with the TMA depth term, Hasselmann's spread, the dispersion with its capillary term), the cascades'
+  lengths and wave-number bands, the initial spectrum's amplitude and its conjugate, the time evolution and the
+  packed derivatives, the FFT (inverse, unscaled, the sign permute after it), both mip chains, the foam's Jacobian
+  and persistence, the wind force's blend of two presets, the equalizer (ours evaluates the filters where the
+  reference bakes a 128-texel ramp, half a texel off). The surface: the clipmap's vertex and morph, the cascades'
+  fade weights, the UV warp, the displacement and the derivatives, the foam's coverage, trail texture, detail and
+  under-water layer, the mean Fresnel, the slope variance by distance, the refraction's coordinates.
+- **Ours, on purpose.** `kNormalScale` 1.5 on the slopes (2025-10-28); the sun's glint (GGX and a sphere light where
+  the reference has Bruneton's) and the sky's reflection (the prefiltered cube by the slope variance's roughness
+  where it has a mean sky radiance over a sky map); the specular under foam, `(1 - coverage)^5` (2026-09-14); the
+  body, the crest term and the colour through water (the two sections above); the engine's fog for the horizon
+  blend; the shore, the wake, the lamps, the sun's and the clouds' shadows, the G-buffer layer; a readback that
+  mirrors the vertex shader. `mul(worldToWind, v)` turns the wind onto +x; the reference's matrix turns it to twice
+  its angle (its slip: the slope variance's upwind / crosswind split, 15 % at most, lies on another axis there).
+- **The one thing the port had lost: a shading normal that faces away from the eye is mirrored back** about the
+  view direction (`OceanFaceViewer`, `ocean_surface_common.hlsli`; the reference's `if (backface) li.normal =
+  reflect(li.normal, li.viewDir)`), the normal and the reflection's normal, in both surfaces. The normal map is
+  finer than the mesh and `kNormalScale` steepens it: at a grazing view the far faces of a visible point's ripples
+  turn away. Unmirrored, the mean Fresnel's `1 - N.V` went above 1 -- such a face reflected MORE than the water at
+  the horizon does (|N.V| 0.2 at a slope deviation of 0.14: a weight of 0.85 where the mirrored normal gives 0.23)
+  -- and its reflected ray pointed into the water (the `abs` on its height covered that). Measured in one editor
+  session, the arms swapped by the shader's hot reload (rows 1, 2 and 4 twice), `wind.freezeAt:30`, the exposure
+  pinned per view; the share of the water's pixels more than 8 levels apart, the floor (one arm twice) 0.04-0.18 %:
+
+  | view (wind_test, the open sea at `27 y 1500`) | the water | its far quarter |
+  |---|---|---|
+  | the deck, 2.6 m, pitch 4, across the sun (clock 12.5) | 1.6 % | 3.4 % |
+  | 10 m, pitch 10, across the sun | 2.2 % | 5.9 % |
+  | the deck, toward a sun at 15 degrees | 2.2 % | 4.2 % |
+  | the deck, toward a sun at 5 degrees | 4.1 % | 7.2 % |
+  | 30 m, pitch 35 (few normals turn away from a steep view) | 0.6 % | 1.8 % |
+
+  The far water darkens by about a level of 255: small, and where the reference has it. The rebuilt binary against
+  the hot-reloaded arm: 0.04-0.21 %, the floor.
+- **Not carried.** The under-water view (`GetOceanColorUnderwater`, the submergence mask). The foam's fade by
+  altitude and distance (`coverage *= 1 - saturate((cameraY + viewDist / 2 - 2000) * 0.0005)`: no foam past 4-8 km
+  from the deck) -- an aliasing guard with the reference scene's constants; whitecaps at the horizon are real, and
+  ours go into the fog. The clock's wrap: the reference's time is a double taken modulo 18000 s; ours is a float
+  that only adds (`OceanRenderable::Tick`), shared with the wind, the wake, the surf and the buoyancy. Its step is
+  0.5 ms after 1.1 h, 2 ms after 4.5 h, 4 ms after 9 h (a frame is 16.7 ms), so a session of many hours moves its
+  waves in coarser steps. A wrap has to reach every reader of that clock, and the reference's own pops (its
+  frequencies are no multiples of 2 pi / 18000). OPEN, the owner's call.
+- **Three settings nothing read are gone.** The reference's `anisoLevel`, `simulateFoam` and `updateSpectrum` had
+  come over as fields, preset keys and controls of the Ocean window ("Anisotropy", "Simulate foam", "Update
+  spectrum each frame"); changing one rebuilt the simulation and nothing else. The surface's sampler takes
+  `textures.anisotropy`, the foam is always simulated, the initial spectrum is rebuilt when its inputs change. A
+  preset's old keys are ignored and leave the file at its next save.
+- **The slopes the spectrum makes** (`data/ocean/default.json`: 256 x 4 cascades of 600 / 56 / 5.3 / 0.49 m; the
+  mean square slope the cascades resolve, before `kNormalScale`): 0.013 at a wind of 1.5 m/s (force 0.2), 0.051 at
+  2.5, 0.076 at 4.5 (wind_test's force 0.6), 0.097 at 7, 0.111 at 9.2; the rms height 0.02 / 0.08 / 0.30 / 0.75 /
+  1.24 m. Cox and Munk's sea has 0.003 + 0.00512 U: 0.026 at 4.5 m/s. From 2.5 m/s up the preset's sea is 2-3 times a
+  real one's slope variance at its wind, and `kNormalScale` multiplies the shading's by 2.25 more -- a look, to be
+  known as one. The initial spectrum drops an amplitude under 1e-6 (the reference keeps every cell): 57-71 % of the
+  cells, 0.02-0.13 % of the slope variance, nothing of the height.
+- **Gates.** `check_shaders.py` 336 / 336; Debug, Release_Editor, Release; the Ocean window read through MCP `ui`.
 
 ## The World Light Grid -- the Ray Hits' Lamps
 

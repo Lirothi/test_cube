@@ -1095,6 +1095,9 @@
     <ClCompile Include="sources/ocean/OceanSpectrum.cpp">
       <Filter>sources\ocean</Filter>
     </ClCompile>
+    <ClCompile Include="sources/ocean/OceanWaterType.cpp">
+      <Filter>sources\ocean</Filter>
+    </ClCompile>
     <ClCompile Include="sources/rhi/FrameResource.cpp">
       <Filter>sources\rhi</Filter>
     </ClCompile>
@@ -2190,6 +2193,9 @@
       <Filter>sources\ocean</Filter>
     </ClInclude>
     <ClInclude Include="sources/ocean/OceanSpectrum.h">
+      <Filter>sources\ocean</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/ocean/OceanWaterType.h">
       <Filter>sources\ocean</Filter>
     </ClInclude>
     <ClInclude Include="sources/rendering/core/ComputeDispatch.h">

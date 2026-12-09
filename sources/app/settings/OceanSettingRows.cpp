@@ -6,6 +6,7 @@
 #include "ocean/OceanSimulation.h"
 #include "ocean/OceanSimulationConfig.h"
 #include "ocean/OceanWakeKnobs.h"
+#include "ocean/OceanWaterType.h"
 #include "ocean/WaterMask.h"
 #include "vfx/ParticleTypes.h"
 
@@ -237,6 +238,26 @@ const SettingDesc kOceanRows[] = {
                    return true;
                },
                nullptr),
+    // The water type as one number (ocean/OceanWaterType.h): the body's colour, the crest's and the absorption
+    // gradient set to Case 1 water's at this chlorophyll content, mg/m3 -- what the Inspector's "Water Type" writes.
+    TC_SETTING_RANGE("ocean.chlorophyll", Float, SettingLevelOwned, ocean::kWaterChlorophyllMin, ocean::kWaterChlorophyllMax,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { ocean::ApplyWaterType(cfg, value); }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->waterChlorophyll); return true; }),
+    // The light through a crest (ocean_surface_common.hlsli SubsurfaceScattering: its strength, the lobe's spread,
+    // where a crest begins) and out of the faces turned to the eye (OceanFaceGlow) -- the Inspector's "Subsurface
+    // scattering" rows, to weigh them on a view.
+    TC_SETTING_RANGE("ocean.crestScatter", Float, SettingLevelOwned, 0.0f, 10.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sunScatterStrength = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sunScatterStrength); return true; }),
+    TC_SETTING_RANGE("ocean.scatterSpread", Float, SettingLevelOwned, 0.001f, 2.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.scatterSpread = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->scatterSpread); return true; }),
+    TC_SETTING_RANGE("ocean.sssHeightBias", Float, SettingLevelOwned, -10.0f, 10.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.sssHeightBias = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->sssHeightBias); return true; }),
+    TC_SETTING_RANGE("ocean.faceGlow", Float, SettingLevelOwned, 0.0f, 10.0f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.faceGlowStrength = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->faceGlowStrength); return true; }),
     // The sea state live (the level's ocean.windForce, 0..1 across the preset's keys -- what the Inspector's "Wind
     // Force" slider sets), to pick it on a view; `--ocean-wind=<v>` is the boot-time override.
     TC_SETTING("ocean.windForce", Float, SettingTransient,

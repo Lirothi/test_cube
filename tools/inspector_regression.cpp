@@ -31,6 +31,8 @@
 #include "rendering/core/Renderer.h"
 #include "rendering/renderables/StaticMesh.h"
 #include "vfx/ParticleEmitterObject.h"
+#include "ocean/OceanRenderConfigJson.h"
+#include "ocean/OceanWaterType.h"
 #include "imgui.h"
 #include "imgui_internal.h"
 #include "ImGuizmo/ImGuizmo.h"
@@ -1034,6 +1036,71 @@ void TestTheInspectorDrawsFieldsOfAnotherType(Renderer& renderer, Scene& scene, 
     Check(targets >= 100 && environment >= 20 && draws >= 4000, "the levels' objects and environment objects were drawn");
 }
 
+// The "Water Type" knob (ocean/OceanWaterType.h) is tools/water_color.py in C++. Its colours are the tool's
+// (`python tools/water_color.py --keys 0.1`, `--keys 1`: six decimals, the gradient's keys at 0, 0.2, 0.666 and 1
+// over 10 m), the compiled water is Chl 1's, a colour changed by hand is no longer the type's ("custom" on the knob),
+// and a level file keeps the knob's position while its colours stay the file's.
+void TestAWaterTypeIsTheToolsColours()
+{
+    struct Tool { float chlorophyll; float body[3]; float crest[3]; float key1[3]; float key2[3]; };
+    const Tool kTool[] = {
+        { 0.1f, { 0.0f, 0.004395f, 0.024535f }, { 0.302974f, 0.794449f, 0.925494f },
+          { 0.0f, 0.385663f, 0.696974f }, { 0.296791f, 0.791403f, 0.924225f } },
+        { 1.0f, { 0.000546f, 0.00635f, 0.011062f }, { 0.295776f, 0.727109f, 0.740688f },
+          { 0.0f, 0.267635f, 0.290356f }, { 0.289819f, 0.723276f, 0.737048f } } };
+    const float black[3] = { 0.0f, 0.0f, 0.0f };
+    const float white[3] = { 1.0f, 1.0f, 1.0f };
+    const auto same = [](const Math::float4& colour, const float* tool)
+    {
+        return std::abs(colour.x - tool[0]) < 1.5e-6f && std::abs(colour.y - tool[1]) < 1.5e-6f
+            && std::abs(colour.z - tool[2]) < 1.5e-6f;
+    };
+    for (const Tool& tool : kTool)
+    {
+        OceanRenderConfig render;
+        render.absorptionColors = { Math::float4(1.0f, 1.0f, 1.0f, 0.0f), Math::float4(1.0f, 1.0f, 1.0f, 0.2f),
+                                    Math::float4(1.0f, 1.0f, 1.0f, 0.666f), Math::float4(0.0f, 0.0f, 0.0f, 1.0f) };
+        render.absorptionDepthScale = 10.0f;
+        render.diffuseColor = Math::float4(0.5f, 0.5f, 0.5f, 1.0f);
+        ocean::ApplyWaterType(render, tool.chlorophyll);
+        const std::string at = "water type Chl " + std::to_string(tool.chlorophyll) + ": ";
+        Check(render.waterChlorophyll == tool.chlorophyll, at + "the config names it");
+        Check(same(render.deepScatterColor, tool.body), at + "the body is the tool's pi x Rrs");
+        Check(same(render.sssColor, tool.crest), at + "the crest is the tool's 4 m of water");
+        Check(same(render.absorptionColors[0], black) && same(render.absorptionColors[1], tool.key1)
+                && same(render.absorptionColors[2], tool.key2) && same(render.absorptionColors[3], white),
+            at + "the gradient's keys are the tool's");
+        Check(same(render.diffuseColor, black), at + "the diffuse share is 0");
+        Check(render.absorptionColors[2].w == 0.666f && render.deepScatterColor.w == 1.0f,
+            at + "a key keeps its position, a colour its w");
+        Check(ocean::MatchesWaterType(render), at + "the colours it set are its own");
+    }
+
+    const OceanRenderConfig compiled;
+    Check(compiled.waterChlorophyll == 1.0f && ocean::MatchesWaterType(compiled), "the compiled water is water type Chl 1");
+    OceanRenderConfig edited = compiled;
+    edited.sssColor.y *= 1.01f;
+    Check(!ocean::MatchesWaterType(edited), "a colour changed by hand is not the water type's");
+    OceanRenderConfig renamed = compiled;
+    renamed.waterChlorophyll = 0.3f;
+    Check(!ocean::MatchesWaterType(renamed), "Chl 1's colours are not Chl 0.3's");
+
+    OceanRenderConfig typed;
+    ocean::ApplyWaterType(typed, 0.3f);
+    OceanRenderConfig read;
+    OceanRenderConfigJson::ApplyOverrides(OceanRenderConfigJson::ToJson(typed), read);
+    Check(read.waterChlorophyll == 0.3f && ocean::MatchesWaterType(read), "a saved water type reads back as itself");
+    OceanRenderConfig keyOnly;
+    OceanRenderConfigJson::ApplyOverrides(Json{ { "waterChlorophyll", 0.3 } }, keyOnly);
+    Check(keyOnly.waterChlorophyll == 0.3f && keyOnly.deepScatterColor.z == compiled.deepScatterColor.z
+            && !ocean::MatchesWaterType(keyOnly),
+        "a file's waterChlorophyll alone moves the knob, not the colours");
+    OceanRenderConfig beyond;
+    ocean::ApplyWaterType(beyond, 1000.0f);
+    Check(beyond.waterChlorophyll == ocean::kWaterChlorophyllMax && ocean::MatchesWaterType(beyond),
+        "a chlorophyll past the span is the span's end");
+}
+
 int main()
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -1048,6 +1115,7 @@ int main()
     try
     {
         TestComponents();
+        TestAWaterTypeIsTheToolsColours();
         TestPanelRegistryIsTheList(); // R10.1
         std::puts("Inspector regression: construct CPU context");
         auto renderer = std::make_unique<Renderer>();

@@ -39,9 +39,6 @@ public:
 
     uint32_t GetResolution() const { return static_cast<uint32_t>(resolution_); }
     uint32_t GetCascadeCount() const { return static_cast<uint32_t>(cascadesNumber_); }
-    uint32_t GetAnisotropyLevel() const { return static_cast<uint32_t>(anisoLevel_); }
-    bool ShouldUpdateSpectrum() const { return updateSpectrum_; }
-    bool ShouldSimulateFoam() const { return simulateFoam_; }
     ReadbackCascadesMode GetReadbackMode() const { return readbackCascades_; }
     uint32_t GetSamplingIterations() const { return static_cast<uint32_t>(samplingIterations_); }
     CascadeDomainsMode GetDomainsMode() const { return domainsMode_; }
@@ -52,9 +49,6 @@ public:
 
     void SetResolution(ResolutionValue value) { resolution_ = value; }
     void SetCascadeCount(CascadesNumberValue value) { cascadesNumber_ = value; }
-    void SetAnisotropyLevel(uint32_t value) { anisoLevel_ = static_cast<int>(value); }
-    void SetUpdateSpectrum(bool value) { updateSpectrum_ = value; }
-    void SetSimulateFoam(bool value) { simulateFoam_ = value; }
     void SetReadbackMode(ReadbackCascadesMode value) { readbackCascades_ = value; }
     void SetSamplingIterations(uint32_t value) { samplingIterations_ = static_cast<int>(value); }
     void SetDomainsMode(CascadeDomainsMode value) { domainsMode_ = value; }
@@ -79,9 +73,9 @@ private:
 
     ResolutionValue resolution_;
     CascadesNumberValue cascadesNumber_;
-    int anisoLevel_;
-    bool simulateFoam_;
-    bool updateSpectrum_;
+    // Ocean-URP's anisoLevel, simulateFoam and updateSpectrum are not carried: nothing here read them. The surface's
+    // sampler takes textures.anisotropy, the foam is always simulated, the initial spectrum is rebuilt when its inputs
+    // change. A preset's old keys ("anisotropyLevel", "simulateFoam", "updateSpectrum") are ignored.
     ReadbackCascadesMode readbackCascades_;
     int samplingIterations_;
     CascadeDomainsMode domainsMode_;
