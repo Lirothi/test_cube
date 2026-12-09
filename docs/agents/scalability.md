@@ -144,7 +144,16 @@ table `data/config/scalability.json`, the menu `sources/app/ui/GameSettingsMenu.
   the review fixes through MCP, scratchpad-style `preset_cost.py`): today 4.02-4.09, Ultra 4.03-4.08, High 3.89-3.91, Medium
   3.25, Low 2.44-2.45 ms -- High 96 %, Medium 80 %, Low 60 % of Ultra. A preset takes 4-40 % off; the render resolution, the
   player's own choice, is the larger lever. High's first cut (UE High's VSM bias 0, solid foliage in RT) cost MORE than Ultra here:
-  measure a cell before believing it.
+  measure a cell before believing it. These numbers predate Ultra's fog grid of 2026-12-09 (below): Ultra and "today" are
+  +0.35-0.7 ms since, the other levels as they were -- not re-measured on this view.
+- **Ultra's fog grid is UE Epic's** (2026-12-09, the owner's word after a lamp's cone 5.8 m from the camera showed its
+  froxels): `fog.gridPixels` / `fog.gridZ` 8 / 128 at Ultra, 16 / 64 at High and Medium (UE `BaseScalability.ini`
+  ShadowQuality@3 / @2), 32 / 32 at Low. "Ultra = today" moved with it: `tools/dist/graphics_defaults.json
+  performance.fogGridPixels / fogGridZ` are 8 / 128 too (`--scalability-check`: 0 knobs differ; with the defaults left at
+  16 / 64 it names both, 2 differ); the compiled `kFogGridPixels` / `kFogGridZ` stay UE's cvar defaults, 16 / 64. What it
+  costs and what it buys: `sky_fog_and_ue.md`, "The fog grid against UE's". An override noted while a control was tried
+  survives a change of the table: the owner's file held `fog.gridPixels` 16 / `fog.gridZ` 64 "set by hand" -- the old
+  Ultra's own numbers -- which would have kept the new Ultra at 16 / 64; taken out by hand with the change.
 - **Gates**: `--scalability-selftest` (no window: the table parses and validates; the control arms -- a misspelt knob, a
   sticky key, a knob in two groups, a ceiling on a project knob, a level missing -- each refused; the ceilings through
   Apply: Low, Ultra gives the level's value back, a level edited to the ceiling's value keeps it, not managed puts a project

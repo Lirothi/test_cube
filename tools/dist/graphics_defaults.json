@@ -56,8 +56,8 @@
   },
   "performance": {
     "asyncCompute": true,
-    "fogGridPixels": 16,
-    "fogGridZ": 64,
+    "fogGridPixels": 8,
+    "fogGridZ": 128,
     "gbufferHzbCull": true,
     "gpuDrivenGBuffer": true,
     "rasterBindless": true

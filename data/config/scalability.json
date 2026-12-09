@@ -103,7 +103,7 @@
         "High": { "fog.gridPixels": 16, "fog.gridZ": 64, "fog.volumetric": "level", "fog.samplesPerCell": { "max": 2 },
                   "skyVis.fogRays": 1, "cloud.viewSampleCountMax": { "max": 96 }, "cloud.viewSampleCountMin": "level",
                   "cloud.shadowMapSampleCount": { "max": 6 }, "cloud.msOctaves": "level", "cloud.captureTexels": 0.5 },
-        "Ultra": { "fog.gridPixels": 16, "fog.gridZ": 64, "fog.volumetric": "level", "fog.samplesPerCell": "level",
+        "Ultra": { "fog.gridPixels": 8, "fog.gridZ": 128, "fog.volumetric": "level", "fog.samplesPerCell": "level",
                    "skyVis.fogRays": 2, "cloud.viewSampleCountMax": "level", "cloud.viewSampleCountMin": "level",
                    "cloud.shadowMapSampleCount": "level", "cloud.msOctaves": "level", "cloud.captureTexels": 0.5 }
       }

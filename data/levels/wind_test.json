@@ -32506,7 +32506,7 @@
         0.45
       ],
       "emissiveStrength": 3000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2134,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32537,7 +32537,7 @@
         0.45
       ],
       "emissiveStrength": 3000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2135,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32568,7 +32568,7 @@
         0.45
       ],
       "emissiveStrength": 3000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2136,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32599,7 +32599,7 @@
         0.45
       ],
       "emissiveStrength": 3000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2137,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32630,7 +32630,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2138,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32660,7 +32660,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2139,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32690,7 +32690,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2140,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32720,7 +32720,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2141,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32750,7 +32750,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2142,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32780,7 +32780,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2143,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32810,7 +32810,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2144,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32840,7 +32840,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2145,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32870,7 +32870,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2146,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32900,7 +32900,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2147,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32930,7 +32930,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2148,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32960,7 +32960,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2149,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -32990,7 +32990,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2150,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33020,7 +33020,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2151,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33050,7 +33050,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2152,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33080,7 +33080,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2153,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33110,7 +33110,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2154,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33140,7 +33140,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2155,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33170,7 +33170,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2156,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33200,7 +33200,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2157,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33230,7 +33230,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2158,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33260,7 +33260,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2159,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33290,7 +33290,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2160,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33320,7 +33320,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2161,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33350,7 +33350,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2162,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33380,7 +33380,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2163,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33410,7 +33410,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2164,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33440,7 +33440,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2165,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33470,7 +33470,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2166,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33500,7 +33500,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2167,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33530,7 +33530,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2168,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33560,7 +33560,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2169,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33590,7 +33590,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2170,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33620,7 +33620,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2171,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33650,7 +33650,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2172,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33680,7 +33680,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2173,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33710,7 +33710,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2174,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33740,7 +33740,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2175,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33770,7 +33770,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2176,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33800,7 +33800,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2177,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33830,7 +33830,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2178,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33860,7 +33860,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2179,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33890,7 +33890,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2180,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33920,7 +33920,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2181,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33950,7 +33950,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2182,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -33980,7 +33980,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2183,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34010,7 +34010,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2184,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34040,7 +34040,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2185,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34070,7 +34070,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2186,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34100,7 +34100,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2187,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34130,7 +34130,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2188,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34160,7 +34160,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2189,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34190,7 +34190,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2190,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34220,7 +34220,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2191,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34250,7 +34250,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2192,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34280,7 +34280,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2193,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34310,7 +34310,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2194,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34340,7 +34340,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2195,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34370,7 +34370,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2196,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34400,7 +34400,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2197,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34430,7 +34430,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2198,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34460,7 +34460,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2199,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34490,7 +34490,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2200,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34520,7 +34520,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2201,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34550,7 +34550,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2202,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34580,7 +34580,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2203,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34610,7 +34610,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2204,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34640,7 +34640,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2205,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34670,7 +34670,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2206,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34700,7 +34700,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2207,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34730,7 +34730,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2208,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34760,7 +34760,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2209,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34790,7 +34790,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2210,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34820,7 +34820,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2211,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34850,7 +34850,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2212,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34880,7 +34880,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2213,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34910,7 +34910,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2214,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34940,7 +34940,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2215,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -34970,7 +34970,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2216,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35000,7 +35000,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2217,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35030,7 +35030,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2218,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35060,7 +35060,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2219,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35090,7 +35090,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2220,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35120,7 +35120,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2221,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35150,7 +35150,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2222,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35180,7 +35180,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2223,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35210,7 +35210,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2224,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35240,7 +35240,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2225,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35270,7 +35270,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2226,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35300,7 +35300,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2227,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35330,7 +35330,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2228,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35360,7 +35360,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2229,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35390,7 +35390,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2230,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35420,7 +35420,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2231,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35450,7 +35450,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2232,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35480,7 +35480,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2233,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35510,7 +35510,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2234,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35540,7 +35540,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2235,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35570,7 +35570,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2236,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -35600,7 +35600,7 @@
         0.45
       ],
       "emissiveStrength": 100000.0,
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "id": 2237,
       "mesh": "models/sphere/sphere.mesh.json",
@@ -39565,7 +39565,7 @@
         0.78,
         0.5
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Beach Lamp 1",
@@ -39585,7 +39585,7 @@
         0.78,
         0.5
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Beach Lamp 2",
@@ -39605,7 +39605,7 @@
         0.78,
         0.5
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Beach Lamp 3",
@@ -39625,7 +39625,7 @@
         0.78,
         0.5
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Palm Lamp",
@@ -39645,7 +39645,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 001",
@@ -39664,7 +39664,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 002",
@@ -39683,7 +39683,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 003",
@@ -39702,7 +39702,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 004",
@@ -39721,7 +39721,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 005",
@@ -39740,7 +39740,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 006",
@@ -39759,7 +39759,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 007",
@@ -39778,7 +39778,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 008",
@@ -39797,7 +39797,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 009",
@@ -39816,7 +39816,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 010",
@@ -39835,7 +39835,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 011",
@@ -39854,7 +39854,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 012",
@@ -39873,7 +39873,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 013",
@@ -39892,7 +39892,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 014",
@@ -39911,7 +39911,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 015",
@@ -39930,7 +39930,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 016",
@@ -39949,7 +39949,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 017",
@@ -39968,7 +39968,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 018",
@@ -39987,7 +39987,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 019",
@@ -40006,7 +40006,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 020",
@@ -40025,7 +40025,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 021",
@@ -40044,7 +40044,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 022",
@@ -40063,7 +40063,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 023",
@@ -40082,7 +40082,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 024",
@@ -40101,7 +40101,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 025",
@@ -40120,7 +40120,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 026",
@@ -40139,7 +40139,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 027",
@@ -40158,7 +40158,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 028",
@@ -40177,7 +40177,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 029",
@@ -40196,7 +40196,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 030",
@@ -40215,7 +40215,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 031",
@@ -40234,7 +40234,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 032",
@@ -40253,7 +40253,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 033",
@@ -40272,7 +40272,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 034",
@@ -40291,7 +40291,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 035",
@@ -40310,7 +40310,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 036",
@@ -40329,7 +40329,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 037",
@@ -40348,7 +40348,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 038",
@@ -40367,7 +40367,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 039",
@@ -40386,7 +40386,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 040",
@@ -40405,7 +40405,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 041",
@@ -40424,7 +40424,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 042",
@@ -40443,7 +40443,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 043",
@@ -40462,7 +40462,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 044",
@@ -40481,7 +40481,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 045",
@@ -40500,7 +40500,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 046",
@@ -40519,7 +40519,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 047",
@@ -40538,7 +40538,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 048",
@@ -40557,7 +40557,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 049",
@@ -40576,7 +40576,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 050",
@@ -40595,7 +40595,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 051",
@@ -40614,7 +40614,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 052",
@@ -40633,7 +40633,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 053",
@@ -40652,7 +40652,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 054",
@@ -40671,7 +40671,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 055",
@@ -40690,7 +40690,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 056",
@@ -40709,7 +40709,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 057",
@@ -40728,7 +40728,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 058",
@@ -40747,7 +40747,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 059",
@@ -40766,7 +40766,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 060",
@@ -40785,7 +40785,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 061",
@@ -40804,7 +40804,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 062",
@@ -40823,7 +40823,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 063",
@@ -40842,7 +40842,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 064",
@@ -40861,7 +40861,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 065",
@@ -40880,7 +40880,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 066",
@@ -40899,7 +40899,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 067",
@@ -40918,7 +40918,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 068",
@@ -40937,7 +40937,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 069",
@@ -40956,7 +40956,7 @@
         0.82,
         0.6
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "luminousFluxLm": 400.0,
       "name": "Lamp 070",
@@ -41349,7 +41349,7 @@
         -0.989,
         0.148
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 20.0,
       "luminousFluxLm": 1500.0,
@@ -41378,7 +41378,7 @@
         -0.99,
         -0.099
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 20.0,
       "luminousFluxLm": 1500.0,
@@ -41407,7 +41407,7 @@
         -0.9929,
         0.1188
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41433,7 +41433,7 @@
         -0.9929,
         -0.0813
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41459,7 +41459,7 @@
         -0.9929,
         0.0012
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41485,7 +41485,7 @@
         -0.9929,
         0.0796
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41511,7 +41511,7 @@
         -0.9929,
         -0.1186
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41537,7 +41537,7 @@
         -0.9929,
         0.0953
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41563,7 +41563,7 @@
         -0.9929,
         -0.0219
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41589,7 +41589,7 @@
         -0.9929,
         -0.063
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41615,7 +41615,7 @@
         -0.9929,
         0.1148
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41637,20 +41637,20 @@
         0.6
       ],
       "direction": [
-        -0.0539,
-        -0.9929,
-        -0.1063
+        -0.05389799550175667,
+        -0.5884923934936523,
+        0.8067042231559753
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
       "name": "Lamp 080",
       "outerAngleDeg": 40.0,
       "position": [
-        13.74,
-        6.4,
-        61.86
+        24.63975715637207,
+        3.800044059753418,
+        155.85855102539063
       ],
       "range": 18.0,
       "shadowsEnabled": true,
@@ -41667,7 +41667,7 @@
         -0.9929,
         0.042
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41693,7 +41693,7 @@
         -0.9929,
         0.0444
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41719,7 +41719,7 @@
         -0.9929,
         -0.1074
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41745,7 +41745,7 @@
         -0.9929,
         0.114
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41771,7 +41771,7 @@
         -0.9929,
         -0.0607
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41797,7 +41797,7 @@
         -0.9929,
         -0.0244
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41823,7 +41823,7 @@
         -0.9929,
         0.0968
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41849,7 +41849,7 @@
         -0.9929,
         -0.1183
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41875,7 +41875,7 @@
         -0.9929,
         0.0777
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41901,7 +41901,7 @@
         -0.9929,
         0.0038
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41927,7 +41927,7 @@
         -0.9929,
         -0.0832
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41953,7 +41953,7 @@
         -0.9929,
         0.119
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -41979,7 +41979,7 @@
         -0.9929,
         -0.0922
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -42005,7 +42005,7 @@
         -0.9929,
         0.017
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -42031,7 +42031,7 @@
         -0.9929,
         0.0671
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -42057,7 +42057,7 @@
         -0.9929,
         -0.116
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -42083,7 +42083,7 @@
         -0.9929,
         0.1039
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -42109,7 +42109,7 @@
         -0.9929,
         -0.0373
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -42135,7 +42135,7 @@
         -0.9929,
         -0.0489
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -42161,7 +42161,7 @@
         -0.9929,
         0.1095
       ],
-      "enabled": false,
+      "enabled": true,
       "group": "Lamps",
       "innerAngleDeg": 25.0,
       "luminousFluxLm": 1600.0,
@@ -42311,7 +42311,7 @@
       "sunTemperatureK": 6500.0,
       "useSunTemperature": true
     },
-    "time": 18.0,
+    "time": 22.350000381469727,
     "timeScale": 60.0,
     "twilight": {
       "lightHandOverDeg": 3.0,

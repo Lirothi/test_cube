@@ -317,6 +317,35 @@ The UE review that followed (owner: "fix the volumetric fog"), each against `Vol
   the tunnel and over the sea; 60 m instead of 300 would add +0.02. GBV (`VolumetricFog,Compose,Skybox,
   TransparentFog,Translucent` + Skybox self-test, the bathroom at 00:00): clean.
 
+**The fog grid against UE's** (2026-12-09, owner, a night shot of wind_test at `Cam: 27.41 2.63 160.96, rot: 0.0051
+0.9702 0.0205 -0.2413`, 22:21: "should I see such pixels with these settings? check against Unreal"; then "put Ultra
+at 8 / 128 as UE Epic"):
+
+- The blocky patch in the air was no bug: the cone of the spot "Lamp 080" (1600 lm, outer 40 deg) 5.8 m in front of the
+  camera, seen 38 deg off its axis, sampled by 16 px x 64 slices -- a cell there ~0.125 m wide and ~0.55 m deep, 27.6
+  display pixels at DLSS Balanced, the 1/d^2 peak flattened over the cell's radius (the distance bias, UE's
+  `InverseSquaredLightDistanceBiasScale`). `fog.localSoftFading:0` and `fog.jitter:0` barely move it, the lamp masks
+  of d7ac7378 are not at fault; 8 / 128 and 4 / 128 converge on the analytic wedge. A lamp's cone that close to the
+  camera is the grid's worst case: read the grid before looking for a defect.
+- UE 5.8 shows the same bricks at the same grid (the owner's editor through its MCP: a blank map, black sky, the same
+  lamp, camera and fog, a pinned exposure, the internal width matched by the viewport's screen percentage,
+  `r.VolumetricFog.GridPixelSize` / `GridSizeZ` 16/64, 8/128, 4/128; the same arm twice differs in 0.06-0.10 % of
+  pixels). Its levels (`BaseScalability.ini`, ShadowQuality): @0 and @1 no volumetric fog, @2 High 16 / 64 -- the cvars'
+  defaults and what an editor at High runs --, @3 Epic 8 / 128, Cine 4 / 128 with 16 history-miss samples.
+- So our levels are UE's: Low 32 / 32, Medium and High 16 / 64, **Ultra 8 / 128** (`data/config/scalability.json`, and
+  `tools/dist/graphics_defaults.json` with it -- "Ultra = today", `scalability.md`).
+- What 8 / 128 costs against 16 / 64 (my editor, panels closed, 2560x1440 DLSS Balanced = 1485x835 rendered, exposure
+  pinned, the arms alternated x3, 6 s windows): the lamp view at 22:21 `Pass_VolumetricFog` 0.124-0.129 -> 0.470-0.539 ms
+  (Scatter 0.10 -> 0.41-0.48, Integrate 0.027 -> 0.06), the GPU frame 3.71-3.85 -> 4.05-4.41; a beach view at 18:00
+  (`-62 4 50`, yaw 37.6, pitch 6) 0.185-0.193 -> 0.754-0.908 ms, the frame 4.12-4.41 -> 4.78-5.72 (the frame's own spread
+  there is ~0.3 ms: read the pass). Memory, `get_memory` tag `fog` (6 resources): 18 -> 144 MB, ~58 bytes a cell of
+  186x105x128 -- it grows with the RENDER size: by that figure ~320 MB at 4K Balanced and ~950 MB at native 4K (computed,
+  not measured).
+- Gates: `--scalability-selftest` PASS, `--scalability-check` PASS with 0 knobs differing at Ultra (the build's defaults
+  left at 16 / 64: 2 differ, both named); the editor booted at the owner's Ultra reads 8 / 128 and `sg.volumetrics`
+  2 / 3 / 1 / 0 / 3 gives 16/64, 8/128, 16/64, 32/32, 8/128; Debug with the grid as the boot's default, GBV
+  `VolumetricFog,Skybox` + the Skybox self-test: only the injected id=935, `live objects at exit: none`.
+
 **The analytic fog's COLOUR is UE's under the procedural sky** (2026-10-31, owner after a side-by-side with UE 5.8: wind_test
 at 18:00 rebuilt in his UE -- island, 661 palms, UE's ocean, our sky and fog numbers, one exposure -- "do it as in UE").
 Extinction and the volume were already UE's (palm-line contrast kept at density 0.002 / 0.01 / 0.04: ours 89/61/22 %, UE
