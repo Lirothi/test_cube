@@ -4203,7 +4203,7 @@ void TestJobs(const EditorActionContext& actionCtx)
     for (const char* job : {
              R"({"id": 401, "name": "Reef sprint", "type": "job", "kind": "timeTrial", "position": [100, 0, 500], "track": "reef", "laps": 1,
                  "reward": 120, "par": {"fast_boat_13": 100.0, "small_yacht": 110.0}, "medals": [1.0, 1.06, 1.15]})",
-             R"({"id": 402, "name": "Classic race", "type": "job", "kind": "race", "position": [0, 0, 0], "title": "The classic", "laps": 2, "reward": 200,
+             R"({"id": 402, "name": "Classic race", "type": "job", "kind": "race", "position": [0, 0, 0], "title": "The classic", "track": "classic", "laps": 2, "reward": 200,
                  "requires": ["Reef sprint"], "rivals": [{"kind": "police_boat", "level": "hard"}, {"kind": "small_yacht", "level": "easy"}]})",
              R"({"id": 403, "name": "Night run", "type": "job", "kind": "race", "position": [0, 0, 0], "reward": 50, "hours": [20, 5]})",
              R"({"id": 404, "name": "Ghost", "type": "job", "kind": "race", "position": [0, 0, 0], "reward": 10, "requires": "Nobody"})",
@@ -4251,6 +4251,13 @@ void TestJobs(const EditorActionContext& actionCtx)
     Check(classic.kind == game::JobKind::Race && classic.Title() == "The classic" && classic.laps == 2 && classic.rivals.size() == 2 && classic.rivals[0].level == 2 &&
               classic.rivals[1].level == 0 && classic.required == std::vector<std::string>{ "Reef sprint" } && classic.problems.empty(),
           "the race's keys: its title, two rivals at their levels, what it requires");
+    {
+        // J4: "classic" is the unnamed course, as the board calls it -- read so, and written as no key (placeJob, setJob).
+        Json written;
+        std::string why;
+        const bool keyed = game::JobKeyValue(*game::FindJobKey("track"), Json("classic"), written, why, nullptr);
+        Check(classic.track.empty() && keyed && written.is_null(), "track 'classic' is the unnamed course: read as it, written as no key");
+    }
     Check(fromFile.jobs[3].required == std::vector<std::string>{ "Nobody" }, "\"requires\": one name is a list of one");
     {
         std::string problems;

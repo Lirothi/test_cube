@@ -252,7 +252,9 @@ and two hairpins: "you just made a sausage -- study race courses and do it prope
 white albedo to tint later").
 
 - **A level holds several courses.** A mark's `"raceTrack": "<name>"` says whose it is (absent = the level's first, the
-  unnamed one, shown as "classic"); each numbers its gates from 1 (`RaceCourse::TrackNames`: the unnamed first, then by
+  unnamed one, shown as "classic" -- and a person may NAME it "classic": a job's `track` and MCP `race_bots` go through
+  `game::TrackKey`, the other way of `TrackDisplayName`; J4 found a job with track "classic" refused by a board that
+  calls that course classic); each numbers its gates from 1 (`RaceCourse::TrackNames`: the unnamed first, then by
   name; `RaceTrack::Build(course, track, report)`). In Play every course's start zone is lit and the one a helm drives
   into is raced (`Race::SelectCourse`: the lines are rebuilt); a script's `race.start:1` runs `race.track` (0, 1, ... in
   that order). The HUD, the results and `get_readouts` race {track, tracks [{name, gates, zone}]} name it. Inspector >

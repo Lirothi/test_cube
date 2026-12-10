@@ -51,4 +51,8 @@ namespace game
     };
     // How a course is called on screen: its name, the unnamed one "classic".
     inline std::string TrackDisplayName(const std::string& track) { return track.empty() ? std::string("classic") : track; }
+    // The other way: a course a person names -- a job's track, MCP race_bots -- as its marks' raceTrack, "classic" the
+    // unnamed one, as the screen calls it (J4: a job with track "classic" was refused "the level has no course 'classic'"
+    // by a board that calls that very course classic).
+    inline std::string TrackKey(const std::string& name) { return name == TrackDisplayName(std::string()) ? std::string() : name; }
 }

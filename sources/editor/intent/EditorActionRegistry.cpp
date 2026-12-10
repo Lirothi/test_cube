@@ -214,7 +214,7 @@ void EditorActionRegistry::AddQueryAndSwitchActions()
             { "name", EditorParamKind::String, false, "its name: what another job's requires names. Omit for 'Race 3' and the like" },
             { "title", EditorParamKind::String, false, "the board's name of it. Omit to show the name" },
             { "reward", EditorParamKind::Number, false, "coins. Omit for 100" },
-            { "track", EditorParamKind::String, false, "the course: its marks' raceTrack. Omit for the unnamed one" },
+            { "track", EditorParamKind::String, false, "the course: its marks' raceTrack. Omit (or \"classic\") for the unnamed one" },
             { "laps", EditorParamKind::Number, false, "laps of the course, 1-20. Omit for 1" },
         },
         &BuildPlaceJob,

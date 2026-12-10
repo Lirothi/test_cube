@@ -650,8 +650,7 @@ namespace editormcp
             if (!g_playHost) { return Error("There is no running app here to race in."); }
             if (g_playHost->Playing()) { return Error("The level is playing: call stop first (a bots' race starts its own session)."); }
             const json args = arguments.is_object() ? arguments : json::object();
-            std::string track = args.value("track", std::string());
-            if (track == "classic") { track.clear(); }
+            const std::string track = game::TrackKey(args.value("track", std::string()));
             const auto levelOf = [](const std::string& text, int fallback)
             {
                 return text == "easy" ? 0 : text == "medium" ? 1 : text == "hard" ? 2 : fallback;

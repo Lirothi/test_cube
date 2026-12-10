@@ -1,5 +1,6 @@
 #include "app/game/Job.h"
 #include "app/game/JobJson.h"
+#include "app/game/RaceCourse.h" // TrackKey: "classic" names the unnamed course
 
 #include <algorithm>
 #include <cmath>
@@ -98,7 +99,7 @@ const std::vector<JobKey>& JobKeys()
         { "requires", JobKeyType::Names, kJobEveryKind, "the names of the jobs done before it can be taken" },
         { "hours", JobKeyType::Hours, kJobEveryKind, "[from, to]: the clock it can be taken in (to under from: over midnight)", 0.0f, 24.0f },
         { "timeLimit", JobKeyType::Number, kJobEveryKind, "s of the world's time to do it in (not a race's: it has its own finish window)", 0.0f, 86400.0f },
-        { "track", JobKeyType::Text, kRaceJobs, "the course it runs on (its marks' raceTrack); none = the unnamed one, classic" },
+        { "track", JobKeyType::Text, kRaceJobs, "the course it runs on (its marks' raceTrack); none or \"classic\" = the unnamed one" },
         { "laps", JobKeyType::Int, kRaceJobs, "laps of the course, 1-20", 1.0f, 20.0f },
         { "rivals", JobKeyType::Rivals, JobKindBit(JobKind::Race), "the boats against the player: a kind of the fleet each, at a level (easy, medium, hard)" },
         { "par", JobKeyType::Par, JobKindBit(JobKind::TimeTrial), "s a hard bot takes on the course, by boat", 1.0f, 3600.0f },
@@ -158,8 +159,12 @@ bool JobKeyValue(const JobKey& key, const nlohmann::json& value, nlohmann::json&
             why = "'" + name + "' takes text";
             return false;
         }
-        if (!value.get<std::string>().empty()) { out = value; }
+    {
+        // A course written as the screen calls it: "classic" is the unnamed one, which a job names by no key.
+        const std::string text = name == "track" ? TrackKey(value.get<std::string>()) : value.get<std::string>();
+        if (!text.empty()) { out = text; }
         return true;
+    }
     case JobKeyType::Names:
     {
         nlohmann::json names = nlohmann::json::array();
@@ -405,7 +410,7 @@ void ReadJobKeys(const nlohmann::json& object, std::uint64_t id, const std::stri
     }
     out.timeLimit = std::max(NumberOf(object, "timeLimit", 0.0f, out), 0.0f);
 
-    if (takes("track")) { out.track = TextOf(object, "track", out); }
+    if (takes("track")) { out.track = TrackKey(TextOf(object, "track", out)); }
     if (takes("laps"))
     {
         const JobKey& lapsKey = *FindJobKey("laps");
