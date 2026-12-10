@@ -199,6 +199,40 @@ namespace game
         cameraCut_ = false;
         resultsOpen_ = false;
         resultsFresh_ = false;
+        nextGrid_ = RaceGrid{};
+        nextArmed_ = false;
+        raceJob_ = 0;
+        playerSplits_.clear();
+        result_ = RaceResult{};
+        resultSerial_ = 0;
+    }
+
+    void Race::SetNextGrid(const RaceGrid& grid)
+    {
+        nextGrid_ = grid;
+        nextGrid_.pending = false; // not the editor's: the player's start takes it
+        nextArmed_ = true;
+        LOG_INFO(logging::LogCategory::App, "race: the next start on '{}' is job #{}'s -- {} lap(s), {} boat(s) beside the player", TrackDisplayName(grid.track),
+                 grid.job, grid.laps, grid.boats.size());
+    }
+
+    void Race::ClearNextGrid()
+    {
+        if (!nextArmed_) { return; }
+        nextArmed_ = false;
+        nextGrid_ = RaceGrid{};
+        LOG_INFO(logging::LogCategory::App, "race: no job's grid any more: the zones start the fleet's races again");
+    }
+
+    std::string Race::HelmBoat() const { return helmDriven_ ? VesselName(helmVessel_) : std::string(); }
+
+    std::size_t Race::CourseIndex(const std::string& name) const
+    {
+        for (std::size_t i = 0; i < courses_.size(); ++i)
+        {
+            if (courses_[i].name == name) { return i; }
+        }
+        return courses_.size();
     }
 
     bool Race::ToggleAutopilot()
@@ -276,7 +310,9 @@ namespace game
         drillStats_.clear();
         laps_ = std::clamp(grid ? grid->laps : static_cast<int>(std::lround(settings.laps)), 1, 20);
         playerRaces_ = helmDriven_;
-        startByGrid_ = grid != nullptr;
+        startByGrid_ = grid != nullptr && grid->job == 0; // the editor's: its camera (a job's leaves race.watch alone)
+        raceJob_ = grid ? grid->job : 0u;
+        playerSplits_.clear();
         // Who: the editor's grid, else the fleet's kinds in turn -- three beside the player, four alone, a time trial one.
         std::vector<Entry> picks;
         if (grid)
@@ -412,6 +448,7 @@ namespace game
         playerRaces_ = false;
         resultsOpen_ = false;
         armed_ = false;
+        raceJob_ = 0; // a job's grid stays armed (nextGrid_): its start is made again the same way
         LOG_INFO(logging::LogCategory::App, "race: called off -- {}", why);
     }
 
@@ -428,6 +465,13 @@ namespace game
             }
             racer.missed = status.gatesMissed;
             racer.missedWidths = status.missedWidths;
+            // The player's splits (a job's time trial, J2): the race's clock at each gate their helm's bot saw them cross,
+            // passed or missed -- the finish's crossing too, before it ends their racing below.
+            if (racer.player)
+            {
+                const std::size_t crossed = static_cast<std::size_t>(std::max(status.gatesPassed + status.gatesMissed, 0));
+                while (playerSplits_.size() < crossed) { playerSplits_.push_back(clock_); }
+            }
             const float length = racer.bot->Line().Length();
             racer.progress = static_cast<float>(status.lap) * length + (status.started ? status.station : status.station - length);
             while (static_cast<int>(racer.laps.size()) < std::min(status.lap, laps_))
@@ -747,14 +791,22 @@ namespace game
         case Phase::Free:
         {
             // Every course's zone waits: the one the player drives into is the race's. A script's start runs race.track.
-            const std::size_t zone = helmDriven_ ? ZoneAt(helmAt) : courses_.size();
+            // A job's grid (SetNextGrid): only its course's zone, and a script's start at a helm runs that course with it.
+            const std::size_t jobCourse = nextArmed_ ? CourseIndex(nextGrid_.track) : courses_.size();
+            std::size_t zone = helmDriven_ ? ZoneAt(helmAt) : courses_.size();
+            if (nextArmed_ && zone != jobCourse) { zone = courses_.size(); }
             const bool inZone = zone < courses_.size();
             if (!inZone) { armed_ = true; }
             if (inZone && armed_)
             {
                 armed_ = false;
                 SelectCourse(zone);
-                BeginStart(nullptr);
+                BeginStart(nextArmed_ ? &nextGrid_ : nullptr);
+            }
+            else if (startAsked_ && nextArmed_ && helmDriven_ && jobCourse < courses_.size())
+            {
+                SelectCourse(jobCourse);
+                BeginStart(&nextGrid_);
             }
             else if (startAsked_ && !courses_.empty())
             {
@@ -839,7 +891,28 @@ namespace game
                 sinceFinish_ = 0.0f;
                 resultsOpen_ = true;
                 resultsFresh_ = true;
-                if (player) { LOG_INFO(logging::LogCategory::App, "race: the player is {} of {}", PlaceOf(*player), racers_.size()); }
+                // What it decided for the player (J2: a job reads it).
+                result_ = RaceResult{};
+                result_.serial = ++resultSerial_;
+                result_.job = raceJob_;
+                result_.track = trackName_;
+                result_.laps = laps_;
+                if (player)
+                {
+                    const RaceSettings& race = RaceSettingsRef();
+                    result_.player = true;
+                    result_.finished = player->finish >= 0.0f;
+                    result_.place = PlaceOf(*player);
+                    result_.of = static_cast<int>(racers_.size());
+                    result_.time = TimeOf(*player);
+                    result_.missed = player->missed;
+                    result_.penalty = race.missPenalty * player->missedWidths + race.resetPenalty * static_cast<float>(player->resets);
+                    result_.boat = VesselName(player->vessel);
+                    result_.splits = playerSplits_;
+                    LOG_INFO(logging::LogCategory::App, "race: the player is {} of {}; result #{}: {}, {:.2f} s ({:.2f} s of penalties), {} split(s){}", result_.place,
+                             result_.of, result_.serial, result_.finished ? "finished" : "did not finish", result_.time, result_.penalty, result_.splits.size(),
+                             result_.job ? ", a job's race (#" + std::to_string(result_.job) + ")" : std::string());
+                }
             }
             break;
         }
@@ -861,6 +934,7 @@ namespace game
                 DespawnBots(world); // the race's own boats go with it
                 phase_ = Phase::Free;
                 playerRaces_ = false;
+                raceJob_ = 0;
                 armed_ = false; // the boat lies in the zone, or near it: it waits again once it has left
             }
             break;
@@ -908,6 +982,15 @@ namespace game
         case Phase::Free:
         {
             if (!helmDriven_) { return {}; }
+            if (nextArmed_) // a job's (its own line says what it pays)
+            {
+                const std::size_t boats = nextGrid_.boats.size();
+                const std::wstring against = boats == 0 ? std::wstring(L"alone, against the clock") : L"against " + std::to_wstring(boats) + (boats == 1 ? L" boat" : L" boats");
+                std::swprintf(line, sizeof(line) / sizeof(line[0]), L"RACE: the job's course '%ls' -- drive into its lit start zone: %d lap%ls, %ls   %ls",
+                              Wide(TrackDisplayName(nextGrid_.track)).c_str(), nextGrid_.laps, nextGrid_.laps == 1 ? L"" : L"s", against.c_str(),
+                              autopilot_ ? L"AUTOPILOT, B takes the helm back" : L"B autopilot");
+                return line;
+            }
             const int rivals = fleet_.empty() ? 0 : 3; // made for the race, of the fleet's kinds
             std::wstring names;
             for (const Course& course : courses_) { names += (names.empty() ? L"" : L", ") + Wide(TrackDisplayName(course.name)); }
@@ -1084,6 +1167,22 @@ namespace game
             }
             out += "]}";
         }
+        // A job's grid (J2), and what the last race decided for the player.
+        std::snprintf(item, sizeof(item), ",\"nextGrid\":{\"armed\":%s,\"track\":\"%s\",\"laps\":%d,\"boats\":%zu,\"job\":%u},\"raceJob\":%u", nextArmed_ ? "true" : "false",
+                      nextGrid_.track.c_str(), nextGrid_.laps, nextGrid_.boats.size(), nextGrid_.job, RaceJob());
+        out += item;
+        std::snprintf(item, sizeof(item),
+                      ",\"result\":{\"serial\":%u,\"player\":%s,\"job\":%u,\"finished\":%s,\"place\":%d,\"of\":%d,\"time\":%.3f,\"missed\":%d,\"penalty\":%.3f,\"boat\":\"%s\","
+                      "\"track\":\"%s\",\"laps\":%d,\"splits\":[",
+                      result_.serial, result_.player ? "true" : "false", result_.job, result_.finished ? "true" : "false", result_.place, result_.of, result_.time, result_.missed,
+                      result_.penalty, result_.boat.c_str(), result_.track.c_str(), result_.laps);
+        out += item;
+        for (std::size_t i = 0; i < result_.splits.size(); ++i)
+        {
+            std::snprintf(item, sizeof(item), "%s%.3f", i > 0 ? "," : "", result_.splits[i]);
+            out += item;
+        }
+        out += "]},\"splitsNow\":" + std::to_string(playerSplits_.size()); // the race on now's, beside the last result
         out += "}";
         return out;
     }
@@ -1184,7 +1283,10 @@ namespace game
             };
             if (phase_ == Phase::Free)
             {
-                for (const Course& course : courses_) { zone(course.start); }
+                for (const Course& course : courses_)
+                {
+                    if (!nextArmed_ || course.name == nextGrid_.track) { zone(course.start); } // a job's: its course's alone
+                }
             }
             else { zone(start_); }
         }

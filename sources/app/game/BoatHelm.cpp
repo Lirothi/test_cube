@@ -109,8 +109,9 @@ std::wstring BoatHelm::HudLine(const Scene& scene) const
     return line;
 }
 
-RenderableObject* BoatHelm::InReach(Scene& scene, const Math::float3& feet) const
+bool BoatHelm::InReach(Scene& scene, const Math::float3& feet, RenderableObject*& vessel) const
 {
-    return scene.Vessels().FindVessel(feet, kHelmReach); // the way aboard: within a few metres of a hull
+    vessel = scene.Vessels().FindVessel(feet, kHelmReach); // the way aboard: within a few metres of a hull
+    return vessel != nullptr;
 }
 } // namespace game

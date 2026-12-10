@@ -101,6 +101,9 @@
 #include "app/game/Race.h"                         // TestEditorRaceTracks: the bots' race grid
 #include "app/game/Profile.h"                      // TestPlayerProfile, TestProfileSlotIsTheSessions
 #include "app/game/PlayWorld.h"                    // TestProfileSlotIsTheSessions: game::ProfileSystem
+#include "app/game/BoatHelm.h"                     // TestJobs: the helm's interact key
+#include "app/game/JobJson.h"                      // TestJobs
+#include "app/game/JobSystem.h"                    // TestJobs
 #include "editor/commands/SetRaceKeyCommand.h"    // TestEditorRaceTracks
 #include "editor/scene/EditorRaceTracks.h"        // TestEditorRaceTracks
 #include <algorithm>
@@ -1405,6 +1408,12 @@ void TestMcpDrivesTheSameRoad(const EditorActionContext& actionCtx)
         Check(readoutsDescription.find("`inspectorPreview`") != std::string::npos &&
                   uiDescription.find("F6 (the RT debug view)") != std::string::npos,
               "get_readouts describes the texture inspector's preview frame, and ui says `key` reaches F4 and F6");
+        // The game's (docs/gameplay_activities_plan.md J1, J2): the profile, the jobs and what the race decided for the player.
+        Check(readoutsDescription.find("`profile` is the session's player profile") != std::string::npos &&
+                  readoutsDescription.find("`job` is the level's jobs") != std::string::npos &&
+                  readoutsDescription.find("what job.accept takes") != std::string::npos &&
+                  readoutsDescription.find("`nextGrid`") != std::string::npos && readoutsDescription.find("`splitsNow`") != std::string::npos,
+              "get_readouts describes the profile and job blocks, and the race's job grid, its result and splits");
     }
     const std::optional<json> noRuntime = call(10, "tools/call", { { "name", "set_settings" },
         { "arguments", { { "set", "bloom.intensity:0.5" } } } });
@@ -3963,6 +3972,264 @@ void TestProfileSlotIsTheSessions()
         naive.Close();
         Check(where.Bytes(playerFile) != player, "the trap: a reset that does not ask the slot changes slot 0's file");
     }
+}
+
+// docs/gameplay_activities_plan.md J2: the level's jobs. A level with two courses, two bot boats, a board and six jobs
+// reads the same from its file (PlayWorld::LevelObject) and from the editor's document (EditorController::FindGameData's
+// road); what can be taken and why not (requires done, requires a name the level lacks, hours over midnight, a kind of a
+// later step); taken -> its grid armed; a race's result paid by §3.4's table -- not finished 0, the same medal again 0,
+// a better one the difference, a race again pays again, a race without the job and the race of a job abandoned nothing;
+// a job renamed keeps its progress (the trap: a key by name loses it). The interact key: each Interactable does one of
+// the two -- the helm hands control, the board opens.
+void TestJobs(const EditorActionContext& actionCtx)
+{
+    Scene& scene = actionCtx.editor.scene;
+    const ProfileCheckFolder where("jobs_check");
+    game::RequestProfileSlot(1, nullptr);
+    const std::string path = "data/levels/jobs_check.json";
+    const std::string yacht = "models/small_yacht/small_yacht.mesh.json";
+    const std::string police = "models/police_boat/police_boat.mesh.json";
+
+    // ---- the level ----
+    Json level = Json::array();
+    std::uint64_t nextId = 100;
+    const auto mark = [&](float x, float z, int gate, const char* track)
+    {
+        Json o = { { "id", nextId++ }, { "name", "buoy" }, { "type", "staticMesh" }, { "mesh", "models/box/box.mesh.json" }, { "position", { x, 0.0f, z } },
+                   { "raceGate", gate } };
+        if (track[0] != '\0') { o["raceTrack"] = track; }
+        level.push_back(o);
+    };
+    for (int i = 0; i < 3; ++i)
+    {
+        const float x = 100.0f * static_cast<float>(i);
+        mark(x, -10.0f, i + 1, "");
+        mark(x, 10.0f, i + 1, "");
+        mark(x, 490.0f, i + 1, "reef");
+        mark(x, 510.0f, i + 1, "reef");
+    }
+    level.push_back({ { "id", 200 }, { "name", "Yacht" }, { "type", "staticMesh" }, { "mesh", yacht }, { "position", { 0.0f, 0.0f, -60.0f } }, { "raceBot", true } });
+    level.push_back({ { "id", 201 }, { "name", "Police" }, { "type", "staticMesh" }, { "mesh", police }, { "position", { 20.0f, 0.0f, -60.0f } }, { "raceBot", true } });
+    level.push_back({ { "id", 300 }, { "name", "Board" }, { "type", "staticMesh" }, { "mesh", "models/box/box.mesh.json" }, { "position", { 35.0f, 1.1f, 84.0f } },
+                      { "jobBoard", true } });
+    for (const char* job : {
+             R"({"id": 401, "name": "Reef sprint", "type": "job", "kind": "timeTrial", "position": [100, 0, 500], "track": "reef", "laps": 1,
+                 "reward": 120, "par": {"fast_boat_13": 100.0, "small_yacht": 110.0}, "medals": [1.0, 1.06, 1.15]})",
+             R"({"id": 402, "name": "Classic race", "type": "job", "kind": "race", "position": [0, 0, 0], "title": "The classic", "laps": 2, "reward": 200,
+                 "requires": ["Reef sprint"], "rivals": [{"kind": "police_boat", "level": "hard"}, {"kind": "small_yacht", "level": "easy"}]})",
+             R"({"id": 403, "name": "Night run", "type": "job", "kind": "race", "position": [0, 0, 0], "reward": 50, "hours": [20, 5]})",
+             R"({"id": 404, "name": "Ghost", "type": "job", "kind": "race", "position": [0, 0, 0], "reward": 10, "requires": "Nobody"})",
+             R"({"id": 405, "name": "Haul", "type": "job", "kind": "delivery", "position": [0, 0, 0], "reward": 30, "par": 5})",
+             R"({"id": 406, "name": "Off", "type": "job", "kind": "race", "enabled": false, "position": [0, 0, 0]})" })
+    {
+        level.push_back(Json::parse(job));
+    }
+
+    // ---- read from the file and from the document: the same ----
+    game::PlayWorld world;
+    world.BeginLevel(path);
+    for (const Json& o : level) { world.LevelObject(o, o.value("enabled", true)); }
+    world.EndLevel();
+    const game::LevelGameData& fromFile = world.LevelData();
+    EditorSceneDocument document;
+    for (const Json& o : level) { document.Objects().push_back(EditorSceneDocument::ObjectFromJson(EditorObjectId{ o["id"].get<std::uint64_t>() }, o)); }
+    game::LevelGameData fromDocument;
+    for (const EditorObject& object : document.Objects())
+    {
+        if (object.enabled) { game::ReadGameKeys(object.properties, object.type, object.id.value, object.name, object.transform.position, fromDocument); }
+    }
+    const auto sameJob = [](const game::Job& a, const game::Job& b)
+    {
+        bool rivals = a.rivals.size() == b.rivals.size();
+        for (std::size_t i = 0; rivals && i < a.rivals.size(); ++i) { rivals = a.rivals[i].kind == b.rivals[i].kind && a.rivals[i].level == b.rivals[i].level; }
+        return rivals && a.id == b.id && a.name == b.name && a.kind == b.kind && a.kindName == b.kindName && a.title == b.title && a.reward == b.reward &&
+               a.required == b.required && a.hoursFrom == b.hoursFrom && a.hoursTo == b.hoursTo && a.timeLimit == b.timeLimit && a.track == b.track &&
+               a.laps == b.laps && a.par == b.par && a.medals[0] == b.medals[0] && a.medals[1] == b.medals[1] && a.medals[2] == b.medals[2] &&
+               a.problems == b.problems && a.position.x == b.position.x && a.position.y == b.position.y && a.position.z == b.position.z;
+    };
+    Check(fromFile.jobs.size() == 5 && fromDocument.jobs.size() == 5, "five enabled jobs, from the file and from the document (the disabled one not)");
+    for (std::size_t i = 0; i < fromFile.jobs.size(); ++i)
+    {
+        Check(sameJob(fromFile.jobs[i], fromDocument.jobs[i]), "'" + fromFile.jobs[i].name + "' reads the same from the file and from the document");
+    }
+    Check(fromFile.boards.size() == 1 && fromDocument.boards.size() == 1 && fromFile.boards[0].z == 84.0f && fromDocument.boards[0].z == 84.0f, "one board, where it stands");
+    Check(fromFile.course.marks.size() == 12 && fromDocument.course.marks.size() == 12 && fromFile.course.fleet == fromDocument.course.fleet &&
+              fromFile.course.fleet == std::vector<std::string>{ yacht, police } && fromFile.course.level == path,
+          "and the race's course the same: twelve marks, the fleet, the level's file");
+    const game::Job& sprint = fromFile.jobs[0];
+    const game::Job& classic = fromFile.jobs[1];
+    Check(sprint.kind == game::JobKind::TimeTrial && sprint.track == "reef" && sprint.laps == 1 && sprint.par.at("small_yacht") == 110.0f && sprint.problems.empty(),
+          "the time trial's keys");
+    Check(classic.kind == game::JobKind::Race && classic.Title() == "The classic" && classic.laps == 2 && classic.rivals.size() == 2 && classic.rivals[0].level == 2 &&
+              classic.rivals[1].level == 0 && classic.required == std::vector<std::string>{ "Reef sprint" } && classic.problems.empty(),
+          "the race's keys: its title, two rivals at their levels, what it requires");
+    Check(fromFile.jobs[3].required == std::vector<std::string>{ "Nobody" }, "\"requires\": one name is a list of one");
+    {
+        std::string problems;
+        for (const std::string& p : fromFile.jobs[4].problems) { problems += p + "; "; }
+        Check(fromFile.jobs[4].kind == game::JobKind::Unknown && problems.find("delivery") != std::string::npos && problems.find("'par'") != std::string::npos,
+              "a kind of a later step, and a key of the wrong type, are problems, not a throw: " + problems);
+    }
+
+    // ---- a session: the profile on slot 1, the race on the level's courses, the jobs ----
+    game::Profile profile;
+    game::ProfileSystem profiles{ profile };
+    game::Race race;
+    game::JobSystem jobs{ profile, race };
+    const auto begin = [&](const game::LevelGameData& data)
+    {
+        profiles.Begin();
+        race.Begin(data.course);
+        jobs.Begin(data);
+        jobs.Tick(12.0f, 0.0f); // noon
+    };
+    begin(fromFile);
+    Check(profile.IsOpen() && profile.Slot() == 1, "the session's profile: slot 1");
+    Check(jobs.Jobs()[0].key == "jobs_check#401" && jobs.Jobs()[1].key == "jobs_check#402", "a job's key: the level file's stem and the object's id -- " + jobs.Jobs()[0].key);
+    const Json readout = Json::parse("{" + jobs.ReadoutJson().substr(1) + "}");
+    Check(readout["job"]["state"] == "none" && readout["job"]["jobs"].size() == 5 && readout["job"]["jobs"][0]["n"] == 1, "get_readouts' job block is JSON: the board's five");
+
+    std::string why;
+    Check(jobs.Available(0, &why), "the sprint can be taken: " + why);
+    Check(!jobs.Available(1, &why) && why.find("Reef sprint") != std::string::npos, "the classic needs the sprint done first: " + why);
+    Check(!jobs.Accept(2, &why) && jobs.GetState() == game::JobSystem::State::None && !race.NextGridArmed(), "and job.accept refuses it, nothing armed: " + why);
+    Check(!jobs.Available(2, &why) && why.find("from 20:00 to 05:00") != std::string::npos, "the night run, not at noon: " + why);
+    jobs.Tick(22.0f, 0.0f);
+    Check(jobs.Available(2, &why), "at 22:00 it can be: " + why);
+    jobs.Tick(3.0f, 0.0f);
+    Check(jobs.Available(2, &why), "and at 03:00, over midnight: " + why);
+    jobs.Tick(12.0f, 0.0f);
+    Check(!jobs.Available(3, &why) && why.find("'Nobody', which this level does not have") != std::string::npos, "a job that requires a name the level lacks: never: " + why);
+    Check(!jobs.Available(4, &why) && why.find("not in this version") != std::string::npos, "a kind of a later step: on the board, not taken: " + why);
+
+    // The interact key: the helm hands control and Uses nothing; the board hands none and its key opens the window.
+    {
+        game::BoatHelm helm{ world, [](std::string, double) {} };
+        Check(helm.Controls() != nullptr && !helm.Use(scene, nullptr), "the helm: its key hands control, it Uses nothing");
+        game::Interactable& board = jobs.Board();
+        RenderableObject* target = nullptr;
+        Check(board.InReach(scene, Math::float3(36.5f, 1.1f, 85.5f), target) && !board.InReach(scene, Math::float3(39.5f, 1.1f, 84.0f), target),
+              "the board within 3 m of it, not 4.5 m");
+        Check(board.Controls() == nullptr && board.Use(scene, nullptr) && jobs.WantsCursor(), "the board: no control; its key opens the window, which takes the mouse");
+        jobs.CloseWindows();
+        Check(!jobs.WantsCursor(), "closed");
+    }
+
+    // ---- taken, paid ----
+    std::uint32_t serial = 0;
+    const auto result = [&](bool finished, int place, float time, const std::string& boat)
+    {
+        game::RaceResult r;
+        r.serial = ++serial;
+        r.player = true;
+        r.job = jobs.Ticket();
+        r.finished = finished;
+        r.place = place;
+        r.of = 3;
+        r.time = finished ? time : -1.0f;
+        r.boat = boat;
+        r.laps = 1;
+        r.splits = { 0.5f, 0.5f * time, time };
+        return r;
+    };
+    const auto coins = [&] { return profile.Data().coins; };
+    const auto record = [&](std::size_t index) { return jobs.RecordOf(jobs.Jobs()[index]); };
+    Check(jobs.Accept(1, &why), "job.accept:1 takes the sprint: " + why);
+    {
+        const Json grid = Json::parse("{" + race.ReadoutJson().substr(1) + "}")["race"]["nextGrid"];
+        Check(jobs.GetState() == game::JobSystem::State::Taken && grid["armed"] == true && grid["track"] == "reef" && grid["laps"] == 1 && grid["boats"] == 0 &&
+                  grid["job"] == jobs.Ticket(),
+              "taken: its grid armed on reef, one lap, nobody beside the player, its ticket -- " + grid.dump());
+        const Json raceBlock = Json::parse("{" + race.ReadoutJson().substr(1) + "}")["race"];
+        Check(raceBlock.contains("splitsNow") && raceBlock["result"].contains("splits") && !raceBlock["result"].contains("splitsNow"),
+              "the race's block: splitsNow beside the last result, not in it");
+    }
+    Check(!jobs.Accept(3, &why) && why.find("one job at a time") != std::string::npos, "one job at a time: " + why);
+    jobs.Settle(result(false, 1, 0.0f, "small_yacht"));
+    Check(coins() == 0 && !record(0).done && jobs.GetState() == game::JobSystem::State::Result && !race.NextGridArmed(),
+          "not finished: nothing paid, not done; the job is over, its grid gone, its result up");
+    jobs.CloseWindows();
+    Check(jobs.Accept(1, &why), "taken again: " + why);
+    jobs.Settle(result(true, 1, 120.0f, "small_yacht")); // par 110: bronze up to 126.5
+    Check(coins() == 42 && record(0).done && record(0).medal == game::Medal::Bronze && record(0).best == 120.0f, "bronze: 120 x 0.35 = 42, done");
+    Check(jobs.Accept(1, &why), "the sprint again");
+    jobs.Settle(result(true, 1, 121.0f, "small_yacht"));
+    Check(coins() == 42 && record(0).best == 120.0f, "bronze again: nothing, the best kept");
+    Check(jobs.Accept(1, &why), "and again");
+    jobs.Settle(result(true, 1, 108.0f, "small_yacht"));
+    Check(coins() == 120 && record(0).medal == game::Medal::Gold && record(0).best == 108.0f && record(0).splits.size() == 3 && record(0).splits[1] == 54.0f,
+          "gold: the difference, 120 - 42 = 78 -- 120 in all; the best run's splits kept");
+    {
+        const Json listed = Json::parse("{" + jobs.ReadoutJson().substr(1) + "}")["job"]["jobs"][0];
+        Check(listed["done"] == true && listed["medal"] == "gold" && listed["splits"] == 3 && listed["best"].get<float>() == 108.0f,
+              "get_readouts' board list holds it: done, gold, the best and its splits -- " + listed.dump());
+    }
+    Check(jobs.Accept(1, &why), "and again");
+    jobs.Settle(result(true, 1, 112.0f, "small_yacht"));
+    Check(coins() == 120 && record(0).medal == game::Medal::Gold, "silver under a gold: nothing");
+    Check(jobs.Accept(1, &why), "on a boat it has no par for");
+    jobs.Settle(result(true, 1, 50.0f, "police_boat"));
+    Check(coins() == 120 && record(0).medal == game::Medal::Gold &&
+              Json::parse("{" + jobs.ReadoutJson().substr(1) + "}")["job"]["result"]["why"].get<std::string>().find("no par") != std::string::npos,
+          "no par for the boat: no medal, nothing");
+    Check(record(0).best == 50.0f, "the job's best is its best run on any boat (the splits a later run is held to)");
+
+    // The race: open now (the sprint is done). Its rivals as the grid's boats, at their levels.
+    Check(jobs.Available(1, &why), "the classic is open once the sprint is done: " + why);
+    Check(jobs.Accept(2, &why), "job.accept:2 takes it: " + why);
+    {
+        const Json grid = Json::parse("{" + race.ReadoutJson().substr(1) + "}")["race"]["nextGrid"];
+        Check(grid["track"] == "" && grid["laps"] == 2 && grid["boats"] == 2, "its grid: the level's first course, two laps, two boats -- " + grid.dump());
+    }
+    jobs.Settle(result(true, 2, 300.0f, "small_yacht"));
+    Check(coins() == 120 + 126, "P2: 200 x 0.6 x 1.05 (hard and easy rivals) = 126");
+    Check(jobs.Accept(2, &why), "the race again");
+    jobs.Settle(result(true, 1, 290.0f, "small_yacht"));
+    Check(coins() == 246 + 210, "P1 again pays again: 200 x 1.0 x 1.05 = 210");
+    Check(jobs.Accept(2, &why), "and again");
+    jobs.Settle(result(false, 3, 0.0f, "small_yacht"));
+    Check(coins() == 456, "not finished: nothing");
+    jobs.CloseWindows();
+
+    // A race without a job pays nothing; nor does a job's race the player abandoned -- each settled while the same job is
+    // taken again (its ticket a new one), so only the ticket tells them apart. Both faster than the best: kept, were they paid.
+    Check(jobs.Accept(1, &why), "the sprint taken once more");
+    const game::RaceResult abandoned = result(true, 1, 40.0f, "fast_boat_13");
+    Check(jobs.Abandon("the check") && jobs.GetState() == game::JobSystem::State::None && !race.NextGridArmed(), "abandoned: no job, no grid");
+    Check(jobs.Accept(1, &why) && jobs.Ticket() != abandoned.job, "and taken again: a new ticket");
+    jobs.Settle(abandoned);
+    Check(coins() == 456 && record(0).best == 50.0f && jobs.GetState() == game::JobSystem::State::Taken, "the abandoned job's race: nothing paid, nothing kept");
+    game::RaceResult free = result(true, 1, 30.0f, "fast_boat_13");
+    free.job = 0;
+    jobs.Settle(free);
+    Check(coins() == 456 && record(0).best == 50.0f && jobs.GetState() == game::JobSystem::State::Taken, "a race without a job: nothing");
+    Check(jobs.Abandon("the check"), "dropped");
+
+    // ---- the session ends; the level's sprint is renamed (its id kept): its progress stays ----
+    jobs.End();
+    race.Forget();
+    profiles.End();
+    game::LevelGameData renamed = fromFile;
+    renamed.jobs[0].name = "Reef dash";
+    renamed.jobs[1].required = { "Reef dash" };
+    begin(renamed);
+    Check(coins() == 456, "the coins came back from the file");
+    const game::JobRecord kept = record(0);
+    Check(kept.done && kept.medal == game::Medal::Gold && kept.best == 50.0f && jobs.Available(1, &why), "renamed: its progress kept -- the key is the id's");
+    game::Job byName = jobs.Jobs()[0];
+    byName.id = 0;
+    Check(game::JobKeyOf(path, byName) == "jobs_check#Reef dash" && profile.Data().jobs.count(game::JobKeyOf(path, byName)) == 0,
+          "the trap: a key by name finds nothing for the renamed job");
+    jobs.End();
+    race.Forget();
+    profiles.End();
+
+    // §3.4's place table, alone: a race's fourth with the fleet's rivals (medium) earns 0.15 of it.
+    game::Job night = fromFile.jobs[2];
+    game::RaceResult fourth;
+    fourth.finished = true;
+    fourth.place = 4;
+    Check(game::PayFor(night, fourth, {}).coins == 8, "P4 of a race with the fleet's rivals: 50 x 0.15 x 1.0 = 7.5 -> 8");
 }
 
 // MCP's set_settings / reset_settings bookkeeping (core/settings/SettingsSeries; architecture plan R2.n review): a
@@ -8126,6 +8393,7 @@ int main(int argc, char** argv)
         TestTheFrameTableIsWhole(); // R8.2
         TestEditorRaceTracks(actionCtx);
         TestRaceCourseAndBot(actionCtx);
+        TestJobs(actionCtx); // gameplay plan J2
         TestNightLampsSwitch();
         {
             // Plan L: the palm document with two lamps beside it (the palm one has no environment).

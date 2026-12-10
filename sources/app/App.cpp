@@ -1,6 +1,7 @@
 #include "app/FrameRequests.h" // what a --set asks of the frame (R2.2)
 #include "app/game/PlayWorld.h" // R6.2a
 #include "app/game/Profile.h"   // J1: get_readouts' profile block
+#include "app/game/JobSystem.h" // J2: and its job block
 #include "app/App.h"
 #include "app/AppResources.h"
 #include "app/BuildVersion.h"
@@ -1229,6 +1230,7 @@ namespace
                 {
                     out += play->race.ReadoutJson();
                     out += game::ProfileReadoutJson(play->PlayerProfile()); // J1: the session's slot and path, what it holds
+                    out += play->Jobs().ReadoutJson();                     // J2: the job taken, the board, the last job's result
                 }
                 // The boats' spray (vfx/VesselSpray): boats with emitters, drops a second thrown now, slam bursts so far.
                 {

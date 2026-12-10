@@ -1,5 +1,6 @@
 #include "app/Systems.h"
 #include "app/game/PlayWorld.h" // R6.2a
+#include "app/game/JobSystem.h" // J2: job.*
 #include "app/game/PlayerStart.h"
 #include "app/game/Profile.h"
 #include "app/game/Race.h"
@@ -39,6 +40,33 @@ const SettingDesc kGameRows[] = {
                [](SettingContext&, float value) {
                    game::PlayWorld* play = game::ActivePlayWorld();
                    if (value != 0.0f && play) { play->race.CloseResults(); }
+                   return true;
+               },
+               nullptr),
+    // The level's jobs (game::JobSystem, docs/gameplay_activities_plan.md §3.7): the board's window, its n-th job taken
+    // (1-based, the board's order), the job taken dropped, the windows away. Outside a session each refuses.
+    TC_SETTING("job.board", Bool, SettingTransient | SettingAction,
+               [](SettingContext&, float value) {
+                   game::PlayWorld* play = game::ActivePlayWorld();
+                   return value == 0.0f || (play && play->Jobs().OpenBoard());
+               },
+               nullptr),
+    TC_SETTING_RANGE("job.accept", Int, SettingTransient | SettingAction, 0.0f, 99.0f,
+                     [](SettingContext&, float value) {
+                         game::PlayWorld* play = game::ActivePlayWorld();
+                         return value == 0.0f || (play && play->Jobs().Accept(static_cast<int>(value)));
+                     },
+                     nullptr),
+    TC_SETTING("job.abandon", Bool, SettingTransient | SettingAction,
+               [](SettingContext&, float value) {
+                   game::PlayWorld* play = game::ActivePlayWorld();
+                   return value == 0.0f || (play && play->Jobs().Abandon("job.abandon"));
+               },
+               nullptr),
+    TC_SETTING("job.close", Bool, SettingTransient | SettingAction,
+               [](SettingContext&, float value) {
+                   game::PlayWorld* play = game::ActivePlayWorld();
+                   if (value != 0.0f && play) { play->Jobs().CloseWindows(); }
                    return true;
                },
                nullptr),

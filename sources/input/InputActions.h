@@ -30,6 +30,7 @@ inline constexpr std::string_view kToggleView = "ToggleView";
 inline constexpr std::string_view kAnchor = "Anchor";
 inline constexpr std::string_view kAutopilot = "Autopilot";
 inline constexpr std::string_view kWatchNext = "WatchNext";
+inline constexpr std::string_view kAbandonJob = "AbandonJob"; // J, twice: the job taken (game::JobSystem)
 
 // Developer keys (AppController, ProfilerHud); a shipped build reads none of them (docs/distribution_build_plan.md §7).
 inline constexpr std::string_view kToggleDeveloperPanel = "ToggleDeveloperPanel";
@@ -67,7 +68,7 @@ inline constexpr std::string_view kScriptSprint = "ScriptSprint";
 // Every action a key binds: what the bindings file is checked against.
 inline constexpr std::string_view kAll[] = {
     kMoveX, kMoveY, kMoveZ, kLookX, kLookY, kLookToggle, kSprint, kJump, kCrouch,
-    kPlay, kStopPlay, kPossessEject, kFreeMouse, kKeepSimulation, kInteract, kToggleView, kAnchor, kAutopilot, kWatchNext,
+    kPlay, kStopPlay, kPossessEject, kFreeMouse, kKeepSimulation, kInteract, kToggleView, kAnchor, kAutopilot, kWatchNext, kAbandonJob,
     kToggleDeveloperPanel, kToggleInstancing, kToggleLOD, kToggleIndirectShadows, kToggleGiIndirectShadows,
     kToggleVsmPageRequest, kCycleReflectionSource, kToggleRTDebugView, kToggleOceanControls, kWireframe,
     kToggleTextureInspector, kToggleProfiler, kCaptureTrace,

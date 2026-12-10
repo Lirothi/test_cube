@@ -1,0 +1,281 @@
+#include "app/game/Job.h"
+#include "app/game/JobJson.h"
+
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <string_view>
+
+namespace game
+{
+namespace
+{
+constexpr unsigned kRaceJobs = JobKindBit(JobKind::Race) | JobKindBit(JobKind::TimeTrial);
+
+// The keys every level object has (the editor document keeps them apart from its properties), and the job's kind: not
+// the table's.
+constexpr const char* kObjectKeys[] = { "type", "name", "id", "enabled", "position", "rotationDeg", "scale", "kind" };
+
+std::string Problem(const char* key, const char* what)
+{
+    return std::string("'") + key + "' " + what;
+}
+
+// A number of the object, or `fallback` and a problem when it is there and is not one.
+float NumberOf(const nlohmann::json& object, const char* key, float fallback, Job& out)
+{
+    const auto it = object.find(key);
+    if (it == object.end()) { return fallback; }
+    if (!it->is_number())
+    {
+        out.problems.push_back(Problem(key, "is not a number"));
+        return fallback;
+    }
+    return it->get<float>();
+}
+
+std::string TextOf(const nlohmann::json& object, const char* key, Job& out)
+{
+    const auto it = object.find(key);
+    if (it == object.end()) { return {}; }
+    if (!it->is_string())
+    {
+        out.problems.push_back(Problem(key, "is not text"));
+        return {};
+    }
+    return it->get<std::string>();
+}
+
+int LevelOf(const nlohmann::json& level, Job& out)
+{
+    if (level.is_number()) { return std::clamp(static_cast<int>(std::lround(level.get<float>())), 0, 2); }
+    if (level.is_string())
+    {
+        const std::string name = level.get<std::string>();
+        if (name == "easy") { return 0; }
+        if (name == "medium") { return 1; }
+        if (name == "hard") { return 2; }
+        out.problems.push_back("a rival's level '" + name + "' is none of easy, medium, hard: medium");
+        return 1;
+    }
+    if (!level.is_null()) { out.problems.push_back("a rival's 'level' is neither a name nor a number: medium"); }
+    return 1;
+}
+} // namespace
+
+const char* JobKindName(JobKind kind)
+{
+    switch (kind)
+    {
+    case JobKind::Race: return "race";
+    case JobKind::TimeTrial: return "timeTrial";
+    default: return "unknown";
+    }
+}
+
+const char* JobKindTitle(JobKind kind)
+{
+    switch (kind)
+    {
+    case JobKind::Race: return "race";
+    case JobKind::TimeTrial: return "time trial";
+    default: return "not in this version";
+    }
+}
+
+JobKind JobKindFromName(std::string_view name)
+{
+    if (name == "race") { return JobKind::Race; }
+    if (name == "timeTrial") { return JobKind::TimeTrial; }
+    return JobKind::Unknown;
+}
+
+const std::vector<JobKey>& JobKeys()
+{
+    static const std::vector<JobKey> keys = {
+        { "title", JobKeyType::Text, kJobEveryKind, "the board's name of it; none = the object's name" },
+        { "reward", JobKeyType::Int, kJobEveryKind, "coins: a race pays them times its place and its rivals' level, a time trial by its medal" },
+        { "requires", JobKeyType::Names, kJobEveryKind, "the names of the jobs done before it can be taken" },
+        { "hours", JobKeyType::Hours, kJobEveryKind, "[from, to]: the clock it can be taken in (to under from: over midnight)" },
+        { "timeLimit", JobKeyType::Number, kJobEveryKind, "s of the world's time to do it in (not a race's: it has its own finish window)" },
+        { "track", JobKeyType::Text, kRaceJobs, "the course it runs on; none = the level's first" },
+        { "laps", JobKeyType::Int, kRaceJobs, "laps of the course, 1-20" },
+        { "rivals", JobKeyType::Rivals, JobKindBit(JobKind::Race), "the boats against the player: a kind of the fleet each, at a level (easy, medium, hard)" },
+        { "par", JobKeyType::Par, JobKindBit(JobKind::TimeTrial), "s a hard bot takes on the course, by boat" },
+        { "medals", JobKeyType::Medals, JobKindBit(JobKind::TimeTrial), "[gold, silver, bronze]: the time each asks, as times par" },
+    };
+    return keys;
+}
+
+const JobKey* FindJobKey(std::string_view key)
+{
+    for (const JobKey& entry : JobKeys())
+    {
+        if (key == entry.key) { return &entry; }
+    }
+    return nullptr;
+}
+
+std::string BoatKindOf(const std::string& asset)
+{
+    std::string name = asset;
+    const std::size_t slash = name.find_last_of("/\\");
+    if (slash != std::string::npos) { name = name.substr(slash + 1); }
+    const std::size_t dot = name.find('.');
+    if (dot != std::string::npos) { name = name.substr(0, dot); }
+    return name;
+}
+
+std::string JobKeyOf(const std::string& levelPath, const Job& job)
+{
+    return BoatKindOf(levelPath) + "#" + (job.id != 0 ? std::to_string(job.id) : job.name); // the stem, as a boat's kind is
+}
+
+void ReadJobKeys(const nlohmann::json& object, std::uint64_t id, const std::string& name, const Math::float3& position, Job& out)
+{
+    out = Job{};
+    out.id = id;
+    out.name = name;
+    out.position = position;
+    if (!object.is_object()) // its keys could not be walked (key() throws on anything else)
+    {
+        out.problems.push_back("is not an object");
+        return;
+    }
+    out.kindName = TextOf(object, "kind", out);
+    out.kind = JobKindFromName(out.kindName);
+    if (out.kind == JobKind::Unknown)
+    {
+        out.problems.push_back(out.kindName.empty() ? std::string("has no 'kind' (race, timeTrial)")
+                                                    : "'kind' " + out.kindName + " is not one this build knows (race, timeTrial)");
+    }
+
+    // A key this kind does not take is a problem, as one the table does not have (a later step's, a typing error).
+    for (auto it = object.begin(); it != object.end(); ++it)
+    {
+        if (std::find_if(std::begin(kObjectKeys), std::end(kObjectKeys), [&](const char* key) { return it.key() == key; }) != std::end(kObjectKeys)) { continue; }
+        const JobKey* key = FindJobKey(it.key());
+        if (!key)
+        {
+            out.problems.push_back("'" + it.key() + "' is no job's key");
+            continue;
+        }
+        if (out.kind != JobKind::Unknown && (key->kinds & JobKindBit(out.kind)) == 0)
+        {
+            out.problems.push_back("'" + it.key() + "' is not a key of a " + JobKindName(out.kind) + " job: not read");
+        }
+    }
+    const auto takes = [&](const char* key) {
+        const JobKey* entry = FindJobKey(key);
+        return entry && (out.kind == JobKind::Unknown || (entry->kinds & JobKindBit(out.kind)) != 0);
+    };
+
+    out.title = TextOf(object, "title", out);
+    const float reward = NumberOf(object, "reward", 0.0f, out);
+    if (reward < 0.0f) { out.problems.push_back(Problem("reward", "is under 0: 0")); }
+    out.reward = static_cast<int>(std::lround(std::clamp(reward, 0.0f, 1.0e7f)));
+    if (const auto it = object.find("requires"); it != object.end())
+    {
+        if (it->is_string()) { out.required.push_back(it->get<std::string>()); }
+        else if (it->is_array())
+        {
+            for (const nlohmann::json& one : *it)
+            {
+                if (one.is_string() && !one.get<std::string>().empty()) { out.required.push_back(one.get<std::string>()); }
+                else { out.problems.push_back(Problem("requires", "holds something that is not a name")); }
+            }
+        }
+        else { out.problems.push_back(Problem("requires", "is neither a name nor a list of names")); }
+    }
+    if (const auto it = object.find("hours"); it != object.end())
+    {
+        if (it->is_array() && it->size() == 2 && (*it)[0].is_number() && (*it)[1].is_number())
+        {
+            const float from = (*it)[0].get<float>();
+            const float to = (*it)[1].get<float>();
+            if (from >= 0.0f && from <= 24.0f && to >= 0.0f && to <= 24.0f)
+            {
+                out.hoursFrom = from;
+                out.hoursTo = to;
+            }
+            else { out.problems.push_back(Problem("hours", "are not two clock times 0-24: any time")); }
+        }
+        else { out.problems.push_back(Problem("hours", "is not [from, to]: any time")); }
+    }
+    out.timeLimit = std::max(NumberOf(object, "timeLimit", 0.0f, out), 0.0f);
+
+    if (takes("track")) { out.track = TextOf(object, "track", out); }
+    if (takes("laps"))
+    {
+        const float laps = NumberOf(object, "laps", 1.0f, out);
+        out.laps = std::clamp(static_cast<int>(std::lround(laps)), 1, 20);
+        if (laps < 1.0f || laps > 20.0f) { out.problems.push_back(Problem("laps", "is out of 1-20: clamped")); }
+    }
+    if (takes("rivals"))
+    {
+        if (const auto it = object.find("rivals"); it != object.end())
+        {
+            if (!it->is_array()) { out.problems.push_back(Problem("rivals", "is not a list")); }
+            else
+            {
+                for (const nlohmann::json& one : *it)
+                {
+                    if (out.rivals.size() >= kMaxJobRivals)
+                    {
+                        out.problems.push_back("more than " + std::to_string(kMaxJobRivals) + " rivals: the grid has four places");
+                        break;
+                    }
+                    JobRival rival;
+                    if (one.is_object())
+                    {
+                        const auto kind = one.find("kind");
+                        if (kind != one.end() && kind->is_string()) { rival.kind = kind->get<std::string>(); }
+                        else if (kind != one.end()) { out.problems.push_back("a rival's 'kind' is not text: the fleet's next"); }
+                        const auto level = one.find("level");
+                        rival.level = level != one.end() ? LevelOf(*level, out) : 1;
+                    }
+                    else if (one.is_string()) { rival.kind = one.get<std::string>(); } // a kind alone: medium
+                    else
+                    {
+                        out.problems.push_back("a rival is neither {kind, level} nor a kind");
+                        continue;
+                    }
+                    out.rivals.push_back(std::move(rival));
+                }
+            }
+        }
+    }
+    if (takes("par"))
+    {
+        if (const auto it = object.find("par"); it != object.end())
+        {
+            if (!it->is_object()) { out.problems.push_back(Problem("par", "is not { boat: seconds }")); }
+            else
+            {
+                for (auto one = it->begin(); one != it->end(); ++one)
+                {
+                    if (one->is_number() && one->get<float>() > 0.0f) { out.par[one.key()] = one->get<float>(); }
+                    else { out.problems.push_back("par of '" + one.key() + "' is not a time over 0"); }
+                }
+            }
+        }
+    }
+    if (takes("medals"))
+    {
+        if (const auto it = object.find("medals"); it != object.end())
+        {
+            const bool three = it->is_array() && it->size() == 3 && (*it)[0].is_number() && (*it)[1].is_number() && (*it)[2].is_number();
+            const float gold = three ? (*it)[0].get<float>() : 0.0f;
+            const float silver = three ? (*it)[1].get<float>() : 0.0f;
+            const float bronze = three ? (*it)[2].get<float>() : 0.0f;
+            if (three && gold > 0.0f && gold <= silver && silver <= bronze)
+            {
+                out.medals[0] = gold;
+                out.medals[1] = silver;
+                out.medals[2] = bronze;
+            }
+            else { out.problems.push_back(Problem("medals", "are not [gold, silver, bronze], each at least the one before: 1.0, 1.06, 1.15")); }
+        }
+    }
+}
+} // namespace game

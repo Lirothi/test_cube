@@ -3,6 +3,7 @@
 
 #include "app/App.h" // Boot().frame.hudHidden (--no-hud)
 #include "app/BuildVersion.h" // the Development build's mark
+#include "app/game/Job.h" // J2: the level's game data Play starts with
 #include "app/levels/LevelManager.h"
 #include "app/scene/Scene.h"
 #include "app/settings/Scalability.h" // the forced auto-detect holds the game's input back
@@ -362,12 +363,12 @@ void AppController::TickPlay(InputManager& input, Renderer& renderer, Scene& sce
         {
             game::PlayerStart start;
             const bool hasStart = !request.fromCamera && editorController_->FindPlayerStart(start);
-            game::RaceCourse course;
-            editorController_->FindRaceCourse(course);
-            course.level = std::string(playSession_.World().levelRaceCourse.level); // the document has no file of its own: the loaded level's
+            game::LevelGameData data;
+            editorController_->FindGameData(data);
+            data.course.level = std::string(playSession_.World().LevelData().course.level); // the document has no file of its own: the loaded level's
             editorOpenBeforePlay_ = editorController_->IsOpen();
             editorController_->SetOpen(false);
-            playSession_.Begin(renderer, scene, input, hasStart ? &start : nullptr, &course, request.takeMouse, !fromBoot);
+            playSession_.Begin(renderer, scene, input, hasStart ? &start : nullptr, &data, request.takeMouse, !fromBoot);
         }
     }
     else if (request.kind == PlayRequest::Kind::Stop || escape || editorKeyPressed || editorController_->IsOpen()) // open by F2 or Developer Controls' checkbox: opening it stops the session
@@ -405,7 +406,7 @@ void AppController::TickPlay(InputManager& input, Renderer& renderer, Scene& sce
             const bool freeByRule = Boot().editor.play && !eject && Boot().dist.playByLevelRule && !start;
             if (!freeByRule)
             {
-                playSession_.Begin(renderer, scene, input, (start && !fromCamera) ? &*start : nullptr, &playSession_.World().levelRaceCourse, eject, false);
+                playSession_.Begin(renderer, scene, input, (start && !fromCamera) ? &*start : nullptr, &playSession_.World().LevelData(), eject, false);
             }
             Boot().editor.play = false;
         }
@@ -492,7 +493,7 @@ void AppController::DrawGameMenu(Renderer& renderer, Scene& scene, LevelManager&
             if (ImGui::Button(start ? menu_text::kPlayFromStart : menu_text::kPlayFromCamera, button))
             {
                 gameMenuOpen_ = false;
-                playSession_.Begin(renderer, scene, input, start ? &*start : nullptr, &playSession_.World().levelRaceCourse, true, false);
+                playSession_.Begin(renderer, scene, input, start ? &*start : nullptr, &playSession_.World().LevelData(), true, false);
             }
         }
         else if (ImGui::Button(menu_text::kStopPlay, button))
@@ -583,10 +584,10 @@ void AppController::OnLevelLoaded(Renderer& renderer, Scene& scene, InputManager
 #if WITH_EDITOR
     game::PlayerStart start;
     const bool hasStart = editorController_->FindPlayerStart(start);
-    game::RaceCourse course;
-    editorController_->FindRaceCourse(course);
-    course.level = std::string(playSession_.World().levelRaceCourse.level);
-    if (!playSession_.OnLevelLoaded(renderer, scene, input, hasStart ? &start : nullptr, &course))
+    game::LevelGameData data;
+    editorController_->FindGameData(data);
+    data.course.level = std::string(playSession_.World().LevelData().course.level);
+    if (!playSession_.OnLevelLoaded(renderer, scene, input, hasStart ? &start : nullptr, &data))
     {
         editorController_->SetOpen(editorOpenBeforePlay_);
         editorController_->SetPlaying(false);
@@ -605,11 +606,11 @@ void AppController::OnLevelLoaded(Renderer& renderer, Scene& scene, InputManager
         }
         if (!playSession_.Playing())
         {
-            playSession_.Begin(renderer, scene, input, &*start, &playSession_.World().levelRaceCourse, true, false);
+            playSession_.Begin(renderer, scene, input, &*start, &playSession_.World().LevelData(), true, false);
             return;
         }
     }
-    playSession_.OnLevelLoaded(renderer, scene, input, start ? &*start : nullptr, &playSession_.World().levelRaceCourse);
+    playSession_.OnLevelLoaded(renderer, scene, input, start ? &*start : nullptr, &playSession_.World().LevelData());
 #endif
 }
 

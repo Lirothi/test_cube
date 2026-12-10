@@ -11,8 +11,8 @@
 // the order of their numbers and the last leads back to the first (gate 1 is the start and the finish). A boat that
 // carries "raceBot": true names a kind of boat the bots race in: a race spawns its own copies (game::Race), the boat itself
 // stays at the shore for the player. No object of its own: move a buoy and the course
-// moves. A build with the editor reads the keys off the document when Play starts (EditorController::FindRaceCourse),
-// one without it off the level's file (JsonLevel -> Scene::LevelRaceCourse).
+// moves. A build with the editor reads the keys off the document when Play starts (EditorController::FindGameData),
+// one without it off the level's file (JsonLevel -> PlayWorld::LevelObject); both by game::ReadGameKeys (JobJson.h).
 // A level may hold more than one course: a mark's "raceTrack": "<name>" says whose it is (absent = the level's first, the
 // unnamed one), and each course numbers its gates from 1 and has its own start zone (2026-11-11, owner: "make one more
 // course, harder than this one").

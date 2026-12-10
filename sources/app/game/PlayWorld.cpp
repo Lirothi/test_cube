@@ -8,6 +8,8 @@
 #include <vector>
 
 
+#include "app/game/JobJson.h"         // J2: ReadGameKeys -- the race's keys, a job, a board
+#include "app/game/JobSystem.h"
 #include "app/game/PlayerStartJson.h" // R6.2b: ReadPlayerKeys, kPlayerStartType
 #include "app/game/Profile.h"         // J1: the profile the world holds, its system
 #include "app/game/RaceBot.h"         // R13.2: the spectator's window switches the bots' vision (BotSettingsRef)
@@ -30,8 +32,31 @@ PlayWorld* g_activePlayWorld = nullptr;
 PlayWorld* ActivePlayWorld() { return g_activePlayWorld; }
 void SetActivePlayWorld(PlayWorld* world) { g_activePlayWorld = world; }
 
-PlayWorld::PlayWorld() : profile_(std::make_unique<Profile>()), profileSystem_(*profile_) {}
+PlayWorld::PlayWorld()
+    : profile_(std::make_unique<Profile>()), profileSystem_(*profile_), jobSystem_(std::make_unique<JobSystem>(*profile_, race)),
+      levelData_(std::make_unique<LevelGameData>()), loading_(std::make_unique<LevelGameData>())
+{
+}
 PlayWorld::~PlayWorld() = default;
+
+std::array<GameSystem*, PlayWorld::kSystems> PlayWorld::Systems()
+{
+    return { &profileSystem_, &raceSystem_, jobSystem_.get(), &helmCameraSystem_, &spectatorSystem_ };
+}
+
+std::array<const GameSystem*, PlayWorld::kSystems> PlayWorld::Systems() const
+{
+    return { &profileSystem_, &raceSystem_, jobSystem_.get(), &helmCameraSystem_, &spectatorSystem_ };
+}
+
+Interactable& PlayWorld::JobBoard() { return jobSystem_->Board(); }
+
+// The jobs' frame: here for the scene's clock (Scene.h reaches its limit of .cpp files; JobSystem.cpp holds the rest).
+void JobSystem::OnFrame(Scene& scene, float deltaTime)
+{
+    const TimeOfDay& clock = scene.GetTimeOfDay();
+    Tick(clock.Present() ? clock.Settings().timeHours : -1.0f, deltaTime);
+}
 
 void ProfileSystem::Begin()
 {
@@ -92,7 +117,7 @@ void SpectatorSystem::OnHandOver(Scene& scene, Renderer* /*renderer*/, RuntimeOb
     else { spectated_ = nullptr; }
 }
 
-void RaceSystem::OnSessionBegin(Scene& /*scene*/, const RaceCourse& course) { race_.Begin(course); }
+void RaceSystem::OnSessionBegin(Scene& /*scene*/, const LevelGameData& data) { race_.Begin(data.course); }
 void RaceSystem::OnSessionEnd(Scene& scene) { race_.End(scene.Vessels()); }
 
 void RaceSystem::OnFrame(Scene& scene, float deltaTime)
@@ -125,7 +150,7 @@ void PlayWorld::BeginLevel(const std::string& path)
 {
     // R6.2b: was JsonLevel's -- the Player Start reset on every load, the course built anew.
     levelPlayerStart.reset();
-    loadingCourse_ = RaceCourse{};
+    *loading_ = LevelGameData{};
     loadingPath_ = path;
 }
 
@@ -138,7 +163,18 @@ void PlayWorld::LevelObject(const nlohmann::json& o, bool enabled)
         if (!j.is_array() || j.size() < 3) { return Math::float3(0.0f, 0.0f, 0.0f); }
         return Math::float3(j[0].get<float>(), j[1].get<float>(), j[2].get<float>());
     };
-    if (enabled) { ReadRaceKeys(o, toFloat3(o.value("position", nlohmann::json::array())), loadingCourse_); }
+    // J2: and a job, a board -- by the one reader the editor's document goes through too (EditorController::FindGameData).
+    if (enabled)
+    {
+        const auto id = o.find("id");
+        const std::uint64_t objectId = id != o.end() && id->is_number_unsigned() ? id->get<std::uint64_t>()
+                                     : id != o.end() && id->is_number_integer() && id->get<std::int64_t>() > 0 ? static_cast<std::uint64_t>(id->get<std::int64_t>())
+                                                                                                              : 0;
+        const auto name = o.find("name");
+        const auto type = o.find("type");
+        ReadGameKeys(o, type != o.end() && type->is_string() ? type->get<std::string>() : std::string(), objectId,
+                     name != o.end() && name->is_string() ? name->get<std::string>() : std::string(), toFloat3(o.value("position", nlohmann::json::array())), *loading_);
+    }
     // The Player Start: the first enabled one of the level.
     if (enabled && o.value("type", std::string{}) == kPlayerStartType && !levelPlayerStart)
     {
@@ -154,9 +190,9 @@ void PlayWorld::LevelObject(const nlohmann::json& o, bool enabled)
 
 void PlayWorld::EndLevel()
 {
-    loadingCourse_.level = loadingPath_;
-    levelRaceCourse = std::move(loadingCourse_);
-    loadingCourse_ = RaceCourse{};
+    loading_->course.level = loadingPath_;
+    *levelData_ = std::move(*loading_);
+    *loading_ = LevelGameData{};
 }
 
 void PlayWorld::Forget()

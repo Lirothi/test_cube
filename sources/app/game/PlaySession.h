@@ -8,7 +8,6 @@
 #include "app/game/PlayerController.h"
 #include "app/game/PlayerStart.h"
 #include "app/game/PlayWorld.h" // R6.2a
-#include "app/game/RaceCourse.h"
 #include "app/game/VesselCamera.h" // ScriptCameraHold
 
 class DebugDrawSystem;
@@ -36,8 +35,8 @@ public:
     bool Playing() const { return playing_; }
     bool Possessed() const { return playing_ && possessed_; }
     // `start` null = from where the camera stands. `takeMouse` false: a script's Play (--play, MCP) leaves the owner's mouse alone until a click in the window.
-    // `course`: the level's race as it stands now (its gates, the boats a bot helms); null = none.
-    void Begin(Renderer& renderer, Scene& scene, InputManager& input, const game::PlayerStart* start, const game::RaceCourse* course, bool takeMouse,
+    // `data`: the level's game data as it stands now (its race's gates and the boats a bot helms, its jobs and boards); null = none.
+    void Begin(Renderer& renderer, Scene& scene, InputManager& input, const game::PlayerStart* start, const game::LevelGameData* data, bool takeMouse,
                bool stopOnLevelChange);
     void End(Renderer& renderer, Scene& scene, InputManager& input);
     // F8: UE's Possess / Eject. The body stands and lives; back in it the camera is where the body is.
@@ -51,7 +50,7 @@ public:
     // R13.5: the player controls something (a boat's helm): their body is out of the world meanwhile.
     bool Controlling() const { return playing_ && controlled_ != nullptr; }
     // After a level load: the session goes on from the new level's start, or ends if it was the editor's (returns false, nothing restored: the camera is the new level's).
-    bool OnLevelLoaded(Renderer& renderer, Scene& scene, InputManager& input, const game::PlayerStart* start, const game::RaceCourse* course);
+    bool OnLevelLoaded(Renderer& renderer, Scene& scene, InputManager& input, const game::PlayerStart* start, const game::LevelGameData* data);
     // After a level load, the session ends where the new level put the camera (nothing put back: the old level's pose
     // means nothing here) -- the editor's session, or Shipping's level rule on a level without a Player Start.
     void StopForLevel(Scene& scene, InputManager& input);
@@ -74,9 +73,10 @@ public:
 
 private:
     void PlaceAtStart(Renderer& renderer, Scene& scene, const game::PlayerStart* start);
-    // R13.5 (game/Control.h): what within reach the interact key hands the player to control -- a boat's helm today
-    // (docs/play_mode_plan.md: E within reach of its hull takes the helm, E leaves it over the side).
-    std::array<game::Interactable*, 1> Interactables() { return { &boatHelm_ }; }
+    // R13.5 (game/Control.h): what within reach the interact key does something with -- the job board (J2: it opens; a
+    // board by the boats wins over their hulls), a boat's helm (docs/play_mode_plan.md: E within reach of its hull takes
+    // the helm, E leaves it over the side).
+    std::array<game::Interactable*, 2> Interactables() { return { &world_.JobBoard(), &boatHelm_ }; }
     void Take(Scene& scene, game::Controllable& controllable, RenderableObject* target);
     // Let go of what the player controls; `overTheSide`: their body comes back where it says.
     void LetGo(Scene& scene, bool overTheSide);

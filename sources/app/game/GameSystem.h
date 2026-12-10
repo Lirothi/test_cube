@@ -6,13 +6,14 @@
 #include <string>
 
 class DebugDrawSystem;
+class InputManager;
 class Renderer;
 class RuntimeObjects;
 class Scene;
 
 namespace game
 {
-struct RaceCourse;
+struct LevelGameData;
 
 // What a system sees of the session on a frame of Play.
 struct SessionFrame
@@ -26,13 +27,17 @@ class GameSystem
 {
 public:
     virtual const char* Name() const = 0;
-    // Play starts, or the session goes on in a new level: the level's game data as it stands (its race course).
-    virtual void OnSessionBegin(Scene& /*scene*/, const RaceCourse& /*course*/) {}
+    // Play starts, or the session goes on in a new level: the level's game data as it stands (its race course, its jobs
+    // and boards -- app/game/Job.h).
+    virtual void OnSessionBegin(Scene& /*scene*/, const LevelGameData& /*data*/) {}
     // Stop (the player already off any helm, still in the world) -- or the session ended with its level
     // (PlaySession::StopForLevel: the old level's objects already went, OnLevelGone came first; the scene holds the new).
     virtual void OnSessionEnd(Scene& /*scene*/) {}
     // Every frame of a session, before the helm reads its keys (PlaySession::Tick).
     virtual void OnFrame(Scene& /*scene*/, float /*deltaTime*/) {}
+    // Right after the frames, at a helm or on foot: a key of its own (InputManager::TakeActionPress), counted only while the
+    // keys are the session's (no window of its takes them).
+    virtual void OnKeys(InputManager& /*input*/) {}
     // The game's part of the hand-over (Scene::Sync, the physics poses synced, the render half parked): objects in and out
     // by the hand-over's road (R13.1), cameras from the poses this frame draws -- before the render half takes the camera.
     virtual void OnHandOver(Scene& /*scene*/, Renderer* /*renderer*/, RuntimeObjects& /*objects*/) {}

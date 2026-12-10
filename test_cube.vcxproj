@@ -457,6 +457,9 @@
     <ClCompile Include="sources/app/dist/Cook.cpp" />
     <ClCompile Include="sources/app/game/BotMemory.cpp" />
     <ClCompile Include="sources/app/game/Profile.cpp" />
+    <ClCompile Include="sources/app/game/Job.cpp" />
+    <ClCompile Include="sources/app/game/JobSystem.cpp" />
+    <ClCompile Include="sources/app/ui/JobUi.cpp" />
     <ClCompile Include="sources/app/game/RaceBot.cpp" />
     <ClCompile Include="sources/app/game/RacePlanner.cpp" />
     <ClCompile Include="sources/app/game/RaceTrack.cpp" />
@@ -848,6 +851,9 @@
     <ClInclude Include="sources/app/dist/Cook.h" />
     <ClInclude Include="sources/app/game/BotMemory.h" />
     <ClInclude Include="sources/app/game/Profile.h" />
+    <ClInclude Include="sources/app/game/Job.h" />
+    <ClInclude Include="sources/app/game/JobJson.h" />
+    <ClInclude Include="sources/app/game/JobSystem.h" />
     <ClInclude Include="sources/app/game/RaceBot.h" />
     <ClInclude Include="sources/app/game/RacePlanner.h" />
     <ClInclude Include="sources/app/game/RaceCourse.h" />

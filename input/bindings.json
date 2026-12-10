@@ -36,6 +36,7 @@
     { "name": "Anchor", "keys": ["X"] },
     { "name": "Autopilot", "keys": ["B"] },
     { "name": "WatchNext", "keys": ["Tab"] },
+    { "name": "AbandonJob", "keys": ["J"] },
     { "name": "SetDlssQualityOff", "keys": ["Ctrl", "1"], "allKeys": true },
     { "name": "SetDlssQualityMaxPerformance", "keys": ["Ctrl", "2"], "allKeys": true },
     { "name": "SetDlssQualityBalanced", "keys": ["Ctrl", "3"], "allKeys": true },

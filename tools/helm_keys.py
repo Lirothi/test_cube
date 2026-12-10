@@ -14,11 +14,15 @@ their frame numbers. --expect:
   helm  -- "play: at the helm" and no "play: left the helm" after it (one E takes the helm and stays: R12.2's test);
   foot  -- the last helm line is "left the helm" (or there is none);
   none  -- no helm line at all (a key the UI took never reached the player).
+--expect-log <text> / --expect-no-log <text> (repeatable): an app line must / may not hold it -- a job's
+"job: the board is open", "abandoned (the J key)" (docs/gameplay_activities_plan.md J2; its `job:` lines are printed
+too). --level <file> plays another level (default wind_test).
 Exit code: 0 when the expectation holds and the session ended cleanly, 1 otherwise, 2 for a run that did not start.
 A step of --keys is
   a key or chord     E, F1, Escape, Space, W, ... or Shift+F1: pressed together, let go together;
   hold:<key>:<s>     a key held that long (D held 1 s walks right);
   wait:<s>           a longer wait;
+  until:<text>:<s>   a wait until a line of the session log holds <text> (at most <s>; a slow Debug run's race);
   click              a left click (WM_LBUTTONDOWN / UP) in the client area;
   set:<name>:<v>[;<name>:<v>]   with --mcp-port, MCP set_settings -- what a script says in place of the keys
                      (player.testInteract:1 = the action of E, through the keys' own channel since R12.3);
@@ -135,6 +139,9 @@ def main():
     ap.add_argument("--cam-pos", default="52.66,3.2,115.45", help="where Play starts (default: small_yacht 001's deck)")
     ap.add_argument("--cam-rot", default="0,0,0,1", help="the camera's quaternion there (yaw 90 deg = 0,0.7071068,0,0.7071068)")
     ap.add_argument("--timeout", type=float, default=120.0)
+    ap.add_argument("--level", default="data/levels/wind_test.json")
+    ap.add_argument("--expect-log", action="append", default=[], help="text an app line must hold (repeatable): a job's 'job: the board is open'")
+    ap.add_argument("--expect-no-log", action="append", default=[], help="text no app line may hold (repeatable)")
     ap.add_argument("game", nargs="*", help="more game arguments (after --)")
     a = ap.parse_args()
     a.exe = str(pathlib.Path(a.exe) if pathlib.Path(a.exe).is_absolute() else (REPO / a.exe).resolve())
@@ -146,7 +153,7 @@ def main():
             return 2
         if kind == "hold":
             step = step.split(":")[1]
-        elif kind in ("wait", "set", "read", "click"):
+        elif kind in ("wait", "set", "read", "click", "until"):
             continue
         unknown = [k for k in step.split("+") if k not in VK]
         if unknown:
@@ -158,7 +165,7 @@ def main():
                 print(f"helm_keys: port {a.mcp_port} is taken")
                 return 2
 
-    game = ["--level=data/levels/wind_test.json", "--play", f"--cam-pos={a.cam_pos}", f"--cam-rot={a.cam_rot}",
+    game = [f"--level={a.level}", "--play", f"--cam-pos={a.cam_pos}", f"--cam-rot={a.cam_rot}",
             "--wind-freeze=3", "--time=15:00", "--time-freeze"] + (["--editor", f"--mcp-port={a.mcp_port}"] if a.mcp_port else []) + a.game
     saved = {}
     for name in ("imgui.ini", "editor_state.json"):
@@ -173,19 +180,18 @@ def main():
     si.lpDesktop = "claude_helm_keys"
     pi = PROCESS_INFORMATION()
     line = ctypes.create_unicode_buffer('"%s" %s' % (a.exe, " ".join(game)))
-    latest = REPO / "logs" / "latest.txt"
-    before = latest.read_text().strip() if latest.exists() else ""
     if not kernel32.CreateProcessW(None, line, None, None, False, 0, None, str(REPO), ctypes.byref(si), ctypes.byref(pi)):
         print("helm_keys: CreateProcess failed", ctypes.get_last_error())
         return 2
     t0 = time.time()
     try:
-        # The run's own log (logs/latest.txt names it once the session opened), then its "play: the player at" line.
+        # The run's own log (found by its pid: logs/latest.txt names whichever run opened last, another one's when two
+        # run at once), then its "play: the player at" line.
         log = None
         while time.time() - t0 < a.timeout:
-            now = latest.read_text().strip() if latest.exists() else ""
-            if now and now != before and f"_{pi.dwProcessId}_" in now:
-                log = REPO / now
+            found = sorted((REPO / "logs").glob(f"session_*_{pi.dwProcessId}_*.log"))
+            if found:
+                log = found[-1]
                 if any("play: the player at" in l for l in log_lines(log)):
                     break
             if kernel32.WaitForSingleObject(wintypes.HANDLE(pi.hProcess), 0) == 0:
@@ -204,6 +210,16 @@ def main():
             kind, _, rest = step.partition(":")
             if kind == "wait":
                 time.sleep(float(rest))
+                continue
+            if kind == "until":
+                text, _, seconds = rest.rpartition(":")
+                t1 = time.time()
+                while time.time() - t1 < float(seconds) and not any(text in l for l in log_lines(log)):
+                    if kernel32.WaitForSingleObject(wintypes.HANDLE(pi.hProcess), 0) == 0:
+                        break
+                    time.sleep(1.0)
+                seen = any(text in l for l in log_lines(log))
+                print(f"helm_keys: {time.time() - t0:6.2f} s  until {text!r}: {'seen' if seen else 'NOT seen'} after {time.time() - t1:.0f} s")
                 continue
             if kind == "set":
                 answer = mcp(a.mcp_port, "set_settings", {"set": rest, "resetExposure": False})
@@ -251,11 +267,21 @@ def main():
             (REPO / name).write_bytes(data)
 
     lines = log_lines(log)
-    play = [l for l in lines if "][app][" in l and "play:" in l]
-    for l in play:
+    app = [l for l in lines if "][app][" in l]
+    play = [l for l in app if "play:" in l]
+    for l in [l for l in app if "play:" in l or "job:" in l]: # a job's lines too (docs/gameplay_activities_plan.md J2)
         m = re.match(r"\[([^\]]*)\]\[[^\]]*\]\[[^\]]*\]\[([^\]]*)\]\s*(.*)$", l)
         print(f"  frame {m.group(2):>6}  {m.group(3)[:110]}" if m else "  " + l[:140])
     clean = any("session end: clean shutdown" in l for l in lines)
+    logs_ok = True
+    for text in a.expect_log:
+        if not any(text in l for l in app):
+            print(f"helm_keys: no app line holds {text!r}")
+            logs_ok = False
+    for text in a.expect_no_log:
+        if any(text in l for l in app):
+            print(f"helm_keys: an app line holds {text!r}")
+            logs_ok = False
     helm = [l for l in play if "at the helm" in l or "left the helm" in l]
     if a.expect == "helm":
         ok = bool(helm) and "at the helm" in helm[-1] and not any("left the helm" in l for l in helm)
@@ -265,6 +291,7 @@ def main():
         ok = not helm
     else:
         ok = True
+    ok = ok and logs_ok
     print(f"helm_keys: {'PASS' if ok and clean else 'FAIL'} (expect {a.expect or 'nothing'}; "
           f"{'clean shutdown' if clean else 'NO clean shutdown'}) -- {log.relative_to(REPO).as_posix()}")
     return 0 if ok and clean else 1

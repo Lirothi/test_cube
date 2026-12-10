@@ -63,6 +63,8 @@ namespace
 // The level format's object type of the Player Start (game::kPlayerStartType): a place the play session starts from,
 // no runtime object -- the editor's document holds it, the game reads it (R6.2b).
 constexpr const char* kPlayerStartType = "playerStart";
+// And a job's (game::kJobType, app/game/Job.h): what the player is paid for, no runtime object (J2).
+constexpr const char* kJobType = "job";
 
 std::wstring Widen(const std::string& s)
 {
@@ -462,6 +464,20 @@ void JsonLevel::LoadFromSource_(const LevelLoadContext& ctx)
                 {
                     const Scene::SceneObjectId startId = ctx.editorDocument->LevelObjectId(o);
                     ctx.editorDocument->AddLevelObject(startId, o);
+                }
+#endif
+                continue;
+            }
+
+            // A job (docs/gameplay_activities_plan.md J2, game::kJobType): no runtime object either -- what the player is paid
+            // for, read by the game (LevelGameSink above) and held by the editor's document, as the Player Start is.
+            if (type == kJobType)
+            {
+#if WITH_EDITOR
+                if (ctx.editorDocument)
+                {
+                    const Scene::SceneObjectId jobId = ctx.editorDocument->LevelObjectId(o);
+                    ctx.editorDocument->AddLevelObject(jobId, o);
                 }
 #endif
                 continue;

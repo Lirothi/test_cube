@@ -73,6 +73,26 @@ namespace game
         int laps = 3;
         std::vector<RaceGridBoat> boats; // at most 4 race
         int watch = -1;                 // index into boats: whose chase camera; -1 = none
+        std::uint32_t job = 0;          // a job's grid (Race::SetNextGrid): its ticket, what the result names; 0 = the editor's
+    };
+
+    // What a race decided for the player (Race::PlayerResult, docs/gameplay_activities_plan.md J2): filled where the race is
+    // decided -- the player finished, or the finish window closed on them. A job reads it (game::JobSystem).
+    struct RaceResult
+    {
+        std::uint32_t serial = 0;   // races decided this session, this one's number (0 = none yet)
+        bool player = false;        // the player raced in it (else the bots alone: nothing below)
+        std::uint32_t job = 0;      // the ticket of the job whose grid it ran on (RaceGrid::job); 0 = none
+        bool finished = false;
+        int place = 0;              // 1 = first, among `of`
+        int of = 0;
+        float time = -1.0f;         // the finish with the penalties, s; < 0 = did not finish
+        int missed = 0;             // gates gone by outside their marks
+        float penalty = 0.0f;       // s in `time` for them and for being put back
+        std::string boat;           // the player's boat: its mesh's stem ("fast_boat_13")
+        std::string track;          // "" = the level's first
+        int laps = 0;
+        std::vector<float> splits;  // the race's clock at each gate the player crossed (gate 1 at the start first), s
     };
 
     // A race's bot boat to be made (Race asks, Scene::Sync makes it and answers Race::OnSpawned): a copy of `asset` where the
@@ -144,6 +164,24 @@ namespace game
         // the results away.
         void RequestStart() { startAsked_ = true; }
         void CloseResults();
+
+        // A job's race (docs/gameplay_activities_plan.md J2): the grid the player's next start takes -- driving into the zone of
+        // ITS course (the others wait unlit meanwhile), or race.start at a helm -- in place of the fleet's rule; a time trial's
+        // has no boats. It stays armed (a race called off is started again the same way) until ClearNextGrid.
+        void SetNextGrid(const RaceGrid& grid);
+        void ClearNextGrid();
+        bool NextGridArmed() const { return nextArmed_; }
+        // The job whose grid the race in progress runs on (RaceGrid::job); 0 = none, or no race.
+        std::uint32_t RaceJob() const { return phase_ == Phase::Free ? 0u : raceJob_; }
+        // The last race decided for the player (serial 0 = none this session), and the gates they crossed in the race in
+        // progress (the race's clock at each).
+        const RaceResult& PlayerResult() const { return result_; }
+        const std::vector<float>& PlayerSplits() const { return playerSplits_; }
+        // Whether the level has a course of that name ("" = its first), and the kinds of boat the bots race in.
+        bool HasCourse(const std::string& name) const { return CourseIndex(name) < courses_.size(); }
+        const std::vector<std::string>& Fleet() const { return fleet_; }
+        // The kind of the boat whose helm the player holds ("small_yacht"); "" = none.
+        std::string HelmBoat() const;
 
         // The HUD: the race's line, and the countdown's number or "GO!" in the middle of the screen.
         std::wstring HudLine() const;
@@ -245,6 +283,8 @@ namespace game
         void SelectCourse(std::size_t index);
         // The course whose start zone holds the point; courses_.size() = none.
         std::size_t ZoneAt(const Math::float2& point) const;
+        // The course of that name; courses_.size() = none.
+        std::size_t CourseIndex(const std::string& name) const;
 
         void Sound(VesselSystem& world, RaceBot& bot, const physics::VesselHull& hull) const;
         // Its boat's memory on this level (game::BotMemoryFor), what every bot at the helm of such a boat learns into.
@@ -311,5 +351,12 @@ namespace game
         int laps_ = 3;              // of the race being run
         int raceCount_ = 0;         // races started this session: the mixed levels turn by one each
         float lastDelta_ = 0.0f;
+        // A job's (SetNextGrid): the grid its start takes, the job the race in progress runs for, what was decided.
+        RaceGrid nextGrid_;
+        bool nextArmed_ = false;
+        std::uint32_t raceJob_ = 0;
+        std::vector<float> playerSplits_;
+        RaceResult result_;
+        std::uint32_t resultSerial_ = 0;
     };
 }

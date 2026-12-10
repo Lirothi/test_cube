@@ -27,7 +27,7 @@
 #include "editor/EditorFraming.h"
 #include "editor/EditorControllerInternal.h"
 #include "editor/scene/EditorPlayerStart.h"
-#include "app/game/RaceCourseJson.h"
+#include "app/game/JobJson.h" // J2: ReadGameKeys -- the race's keys, a job, a board
 #include "editor/commands/CompositeCommand.h"
 #include "editor/commands/PasteObjectCommand.h"
 #include "editor/commands/SetPhysicsCommand.h"
@@ -703,11 +703,12 @@ bool EditorController::FindPlayerStart(game::PlayerStart& out) const
     return true;
 }
 
-void EditorController::FindRaceCourse(game::RaceCourse& out) const
+void EditorController::FindGameData(game::LevelGameData& out) const
 {
+    // The level file's reader (PlayWorld::LevelObject), over the document: its id is the object's.
     for (const EditorObject& object : document_.Objects())
     {
-        if (object.enabled) { game::ReadRaceKeys(object.properties, object.transform.position, out); }
+        if (object.enabled) { game::ReadGameKeys(object.properties, object.type, object.id.value, object.name, object.transform.position, out); }
     }
 }
 

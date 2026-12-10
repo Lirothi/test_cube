@@ -28,10 +28,11 @@ public:
     Held Tick(InputManager& input, Scene& scene, bool controls, float deltaTime) override;
     std::wstring HudLine(const Scene& scene) const override;
 
-    // Interactable: a hull within kHelmReach of the feet.
-    RenderableObject* InReach(Scene& scene, const Math::float3& feet) const override;
+    // Interactable: a hull within kHelmReach of the feet. The key hands its helm over (Controls), it Uses nothing.
+    bool InReach(Scene& scene, const Math::float3& feet, RenderableObject*& vessel) const override;
     const wchar_t* Prompt() const override { return L"E TAKE THE HELM"; }
-    Controllable& Controls() override { return *this; }
+    Controllable* Controls() override { return this; }
+    bool Use(Scene& /*scene*/, RenderableObject* /*target*/) override { return false; }
 
     static constexpr float kHelmReach = 3.0f; // m: the way aboard
 

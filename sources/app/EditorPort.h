@@ -8,7 +8,7 @@ class LevelManager;
 class Renderer;
 class Scene;
 struct LevelChangeRequest;
-namespace game { struct PlayerStart; struct RaceCourse; }
+namespace game { struct PlayerStart; struct LevelGameData; }
 
 // The Level Editor as the app drives it (architecture plan R24): AppController owns one, App's boot and Developer
 // Controls ask it -- through this interface, which editor/EditorController implements, so app/ includes nothing of
@@ -59,8 +59,9 @@ public:
     virtual void SetPlaying(bool playing) = 0;
     // The level's Player Start as the document has it now. False = none: Play starts from the camera.
     virtual bool FindPlayerStart(game::PlayerStart& out) const = 0;
-    // The race course as the document has it now (the marks' "raceGate", the boats' "raceBot"): what Play starts with.
-    virtual void FindRaceCourse(game::RaceCourse& out) const = 0;
+    // The level's game data as the document has it now (the marks' "raceGate", the boats' "raceBot", the jobs, the
+    // boards -- game::ReadGameKeys, the level file's reader): what Play starts with. `out.course.level` is left alone.
+    virtual void FindGameData(game::LevelGameData& out) const = 0;
     // K in Play, UE's Keep Simulation Changes: the selection's bodies if any of them moved, else every body that moved, one undo entry. What happened, for the HUD.
     virtual std::string KeepSimulation(Renderer& renderer, Scene& scene, LevelManager& levelManager) = 0;
 };

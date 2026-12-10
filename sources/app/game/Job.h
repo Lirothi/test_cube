@@ -1,0 +1,102 @@
+#pragma once
+// The level's jobs (docs/gameplay_activities_plan.md §3.3, step J2): an object of type "job" -- no runtime object, as the
+// Player Start -- says what the player is paid for: a race against bots on a course, a time trial alone on it. The board
+// (any object with "jobBoard": true) lists them; one is taken at a time (game::JobSystem). What the level gives the game
+// to play -- the race course, the jobs, the boards -- is one LevelGameData, read by one function from the level's file
+// (PlayWorld::LevelObject) and from the editor's document (EditorController::FindGameData): app/game/JobJson.h.
+#include <cstdint>
+#include <map>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "app/game/RaceCourse.h"
+#include "core/math/Math.h"
+
+namespace game
+{
+inline constexpr const char* kJobType = "job";          // the level format's object type of a job
+inline constexpr const char* kJobBoardKey = "jobBoard"; // on any object: E within kJobBoardReach of it opens the board
+inline constexpr float kJobBoardReach = 3.0f;           // m from the board's position to the player's feet
+
+enum class JobKind : std::uint8_t
+{
+    Unknown, // a kind this build does not know (a later step's): on the board, never taken
+    Race,
+    TimeTrial,
+};
+const char* JobKindName(JobKind kind);       // the file's: "race", "timeTrial"; "unknown"
+const char* JobKindTitle(JobKind kind);      // the board's: "race", "time trial"
+JobKind JobKindFromName(std::string_view name);
+
+// A boat beside the player in a race job: a kind of boat of the level's fleet (the boats with "raceBot"), at a bot level.
+struct JobRival
+{
+    std::string kind; // its mesh's stem ("police_boat"); "" = the fleet's next kind
+    int level = 1;    // BotDifficulty: 0 easy, 1 medium, 2 hard
+};
+
+struct Job
+{
+    std::uint64_t id = 0;              // the object's id (the profile's key, §3.2); 0 = none in the file
+    std::string name;                  // the object's: what another job's `requires` names
+    std::string key;                   // the profile's: JobKeyOf -- made when a session begins (the level's file is known then)
+    JobKind kind = JobKind::Unknown;
+    std::string kindName;              // as the file says it
+    Math::float3 position;             // where it is seen in the world (its beacon)
+    std::string title;                 // the board's; "" = the name
+    int reward = 0;                    // coins (§3.4)
+    std::vector<std::string> required; // "requires": the names of jobs done first
+    float hoursFrom = -1.0f;           // "hours": [from, to] -- the clock it can be taken in (to < from: over midnight); < 0 = any
+    float hoursTo = -1.0f;
+    float timeLimit = 0.0f;            // world s (a later step's jobs); 0 = none
+    // race, timeTrial
+    std::string track;                 // the course ("" = the level's first)
+    int laps = 1;
+    std::vector<JobRival> rivals;      // race: at most kMaxJobRivals
+    std::map<std::string, float> par;  // timeTrial: a boat's kind -> its par, s
+    float medals[3] = { 1.0f, 1.06f, 1.15f }; // timeTrial: gold, silver, bronze -- the time they ask, as times par
+    std::vector<std::string> problems; // what the reader found wrong; each a Warning naming the job when a session begins
+
+    const std::string& Title() const { return title.empty() ? name : title; }
+};
+inline constexpr std::size_t kMaxJobRivals = 3; // the grid has four places, the player's one of them
+
+// The job's keys, one table (as game::PlayerKeys): the reader, the board, the Inspector and MCP (J3) go by it.
+enum class JobKeyType : std::uint8_t
+{
+    Int,    // a whole number
+    Number,
+    Text,
+    Names,  // a list of names
+    Hours,  // [from, to]
+    Rivals, // [{ "kind": "<boat>", "level": "easy|medium|hard" }]
+    Par,    // { "<boat>": seconds }
+    Medals, // [gold, silver, bronze] as times par
+};
+struct JobKey
+{
+    const char* key;
+    JobKeyType type;
+    unsigned kinds; // a bit per JobKind it is a key of (JobKindBit); kJobEveryKind: every one
+    const char* hint;
+};
+constexpr unsigned JobKindBit(JobKind kind) { return 1u << static_cast<unsigned>(kind); }
+inline constexpr unsigned kJobEveryKind = ~0u;
+const std::vector<JobKey>& JobKeys();
+const JobKey* FindJobKey(std::string_view key);
+
+// What the level gives the game to play.
+struct LevelGameData
+{
+    RaceCourse course;                // its gates, the bots' fleet, the level's file
+    std::vector<Job> jobs;            // in the level's order: the board's
+    std::vector<Math::float3> boards; // where an object with "jobBoard" stands
+};
+
+// The profile's key of a job (§3.2): the level file's stem and the object's id -- "wind_test#4012" -- its name when it has
+// no id (a level written by hand: a Warning says so when the session begins). Not the name alone: names are edited.
+std::string JobKeyOf(const std::string& levelPath, const Job& job);
+// "models/police_boat/police_boat.mesh.json" -> "police_boat": a boat's kind, what par and rivals name.
+std::string BoatKindOf(const std::string& asset);
+} // namespace game

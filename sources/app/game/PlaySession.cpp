@@ -12,6 +12,7 @@
 
 
 #include "rendering/view/Camera.h"
+#include "app/game/Job.h" // J2: the level's game data
 #include "app/game/Race.h"
 #include "app/game/RaceBot.h"
 #include "app/game/VesselCamera.h"
@@ -59,7 +60,7 @@ void PlaySession::PlaceAtStart(Renderer& renderer, Scene& scene, const game::Pla
     LOG_INFO(logging::LogCategory::App, "play: the player at {:.2f} {:.2f} {:.2f}, {}", feet.x, feet.y, feet.z, start ? "the level's Player Start" : "from the camera");
 }
 
-void PlaySession::Begin(Renderer& renderer, Scene& scene, InputManager& input, const game::PlayerStart* start, const game::RaceCourse* course, bool takeMouse,
+void PlaySession::Begin(Renderer& renderer, Scene& scene, InputManager& input, const game::PlayerStart* start, const game::LevelGameData* data, bool takeMouse,
                         bool stopOnLevelChange)
 {
     if (playing_) { return; }
@@ -78,8 +79,8 @@ void PlaySession::Begin(Renderer& renderer, Scene& scene, InputManager& input, c
     if (input.IsMouseCaptured()) { input.SetMouseCapture(false); }
     PlaceAtStart(renderer, scene, start);
     scene.OpenSessionJournal(); // R13.3: what the session makes is written down, and taken out after Stop if left
-    const game::RaceCourse none{};
-    for (game::GameSystem* system : world_.Systems()) { system->OnSessionBegin(scene, course ? *course : none); } // R13.2
+    const game::LevelGameData none{};
+    for (game::GameSystem* system : world_.Systems()) { system->OnSessionBegin(scene, data ? *data : none); } // R13.2
 }
 
 void PlaySession::End(Renderer& renderer, Scene& scene, InputManager& input)
@@ -169,6 +170,7 @@ void PlaySession::Tick(InputManager& input, Scene& scene, float deltaTime, bool 
     // R13.2: the systems' frame (the race: the bots' orders, and the helm's on autopilot -- before the helm reads its keys;
     // the boats put on the grid are a cut).
     for (game::GameSystem* system : world_.Systems()) { system->OnFrame(scene, deltaTime); }
+    for (game::GameSystem* system : world_.Systems()) { system->OnKeys(input); } // J2: the jobs' J -- at a helm or on foot
     if (controlled_)
     {
         TickControlled(input, scene, controls, deltaTime);
@@ -188,8 +190,8 @@ void PlaySession::Tick(InputManager& input, Scene& scene, float deltaTime, bool 
         camera.ResetHistory();
         SetStatus(std::string("Camera: ") + game::VesselCamera::ViewName(view.GetView()) + " (V: the next)", 3.0);
     }
-    // The way aboard (R13.5: whatever within reach the key hands the player to control -- a boat's helm, within a few
-    // metres of its hull, today).
+    // The way aboard (R13.5: whatever within reach the key does something with -- the job board opens, a boat's helm,
+    // within a few metres of its hull, is handed to the player to control).
     const physics::PlayerState onFoot = player.State();
     game::Interactable* reached = nullptr;
     RenderableObject* target = nullptr;
@@ -197,20 +199,27 @@ void PlaySession::Tick(InputManager& input, Scene& scene, float deltaTime, bool 
     {
         for (game::Interactable* interactable : Interactables())
         {
-            target = interactable->InReach(scene, onFoot.feet);
-            if (target) { reached = interactable; break; }
+            if (interactable->InReach(scene, onFoot.feet, target))
+            {
+                reached = interactable;
+                break;
+            }
         }
     }
     prompt_ = reached ? reached->Prompt() : nullptr;
     const bool interact = input.TakeActionPress(actions::kInteract); // taken on foot, something in reach or not
     if (reached && interact)
     {
-        Take(scene, reached->Controls(), target);
-        if (controlled_)
+        if (game::Controllable* controllable = reached->Controls())
         {
-            TickControlled(input, scene, controls, deltaTime);
-            return;
+            Take(scene, *controllable, target);
+            if (controlled_)
+            {
+                TickControlled(input, scene, controls, deltaTime);
+                return;
+            }
         }
+        else { reached->Use(scene, target); } // J2: the board opens (its window takes the mouse from the next frame)
     }
     // No body and none coming (an empty level has no world, physics.enabled:0): the camera flies, as ejected.
     const bool hasBody = possessed_ && (justSpawned_ || player.State().exists);
@@ -228,7 +237,7 @@ void PlaySession::Tick(InputManager& input, Scene& scene, float deltaTime, bool 
     }
 }
 
-bool PlaySession::OnLevelLoaded(Renderer& renderer, Scene& scene, InputManager& input, const game::PlayerStart* start, const game::RaceCourse* course)
+bool PlaySession::OnLevelLoaded(Renderer& renderer, Scene& scene, InputManager& input, const game::PlayerStart* start, const game::LevelGameData* data)
 {
     if (!playing_) { return true; }
     if (game::Controllable* controlled = std::exchange(controlled_, nullptr)) { controlled->Forget(scene); } // R13.5: it went with the level
@@ -240,8 +249,8 @@ bool PlaySession::OnLevelLoaded(Renderer& renderer, Scene& scene, InputManager& 
     }
     PlaceAtStart(renderer, scene, start);
     input.ClearInjected(); // the player starts again: a script's keys are let go, as PlaceAtStart reset its test* fields
-    const game::RaceCourse none{};
-    for (game::GameSystem* system : world_.Systems()) { system->OnSessionBegin(scene, course ? *course : none); } // R13.2
+    const game::LevelGameData none{};
+    for (game::GameSystem* system : world_.Systems()) { system->OnSessionBegin(scene, data ? *data : none); } // R13.2
     return true;
 }
 

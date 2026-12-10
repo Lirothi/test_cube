@@ -29,7 +29,11 @@ class Scene;
 
 namespace game
 {
-class Profile; // app/game/Profile.h: a name is enough here (the drag of App.h, tools/arch_reach_limits.txt)
+// Names are enough here (the drag of App.h, tools/arch_reach_limits.txt): app/game/Profile.h, Job.h, JobSystem.h, Control.h.
+class Profile;
+struct LevelGameData;
+class JobSystem;
+class Interactable;
 
 // J1 (docs/gameplay_activities_plan.md §3.2): the player's profile as a system -- opened when a session begins from the
 // slot profile.slot names, unless the session goes on in another level (a packaged build's level change, --play), which
@@ -39,7 +43,7 @@ class ProfileSystem final : public GameSystem
 public:
     explicit ProfileSystem(Profile& profile) : profile_(profile) {}
     const char* Name() const override { return "profile"; }
-    void OnSessionBegin(Scene& /*scene*/, const RaceCourse& /*course*/) override { Begin(); }
+    void OnSessionBegin(Scene& /*scene*/, const LevelGameData& /*data*/) override { Begin(); }
     void OnSessionEnd(Scene& /*scene*/) override { End(); }
     void Begin();
     void End();
@@ -55,7 +59,7 @@ class RaceSystem final : public GameSystem
 public:
     explicit RaceSystem(Race& race) : race_(race) {}
     const char* Name() const override { return "race"; }
-    void OnSessionBegin(Scene& scene, const RaceCourse& course) override;
+    void OnSessionBegin(Scene& scene, const LevelGameData& data) override;
     void OnSessionEnd(Scene& scene) override;
     void OnFrame(Scene& scene, float deltaTime) override;
     // The race's own boats made where its grid is or taken out after (Race::TakeSpawns / TakeDespawns).
@@ -113,14 +117,20 @@ struct PlayWorld final : LevelGameSink
     PlayWorld& operator=(const PlayWorld&) = delete;
 
     // R6.2b: what the level the world holds gives Play -- the Player Start it loaded with (for a build without the editor;
-    // with one, the document is its truth, it moves) and the race course as the level's file has it.
+    // with one, the document is its truth, it moves) and its game data as the level's file has it (J2: the race course,
+    // the jobs, the boards; `course.level` the file's path, the editor's Play takes it from here too).
     std::optional<PlayerStart> levelPlayerStart;
-    RaceCourse levelRaceCourse;
+    LevelGameData& LevelData() { return *levelData_; }
+    const LevelGameData& LevelData() const { return *levelData_; }
 
     // The player's progress (docs/gameplay_activities_plan.md §3.2): open while a session runs, from the slot profile.slot
     // named when it began.
     Profile& PlayerProfile() { return *profile_; }
     const Profile& PlayerProfile() const { return *profile_; }
+    // The level's jobs (J2): the system, and its board as the interact key sees it (the session's list, before the helm).
+    JobSystem& Jobs() { return *jobSystem_; }
+    const JobSystem& Jobs() const { return *jobSystem_; }
+    Interactable& JobBoard();
     Race race;
     VesselCamera vesselCamera;
     // race.watch: the same chase camera on a bot's boat, and the boat it is on now.
@@ -128,10 +138,12 @@ struct PlayWorld final : LevelGameSink
     RenderableObject* spectated = nullptr;
 
     // R13.2: the systems, in the order every call runs them: the profile first (opened before a system that reads it
-    // begins), then the race (its boats, the bots' orders before the helm reads its keys), then the cameras -- the
-    // helm's, else the spectator's.
-    std::array<GameSystem*, 4> Systems() { return { &profileSystem_, &raceSystem_, &helmCameraSystem_, &spectatorSystem_ }; }
-    std::array<const GameSystem*, 4> Systems() const { return { &profileSystem_, &raceSystem_, &helmCameraSystem_, &spectatorSystem_ }; }
+    // begins), then the race (its boats, the bots' orders before the helm reads its keys), the jobs (J2: after the race --
+    // its result is read the frame it is decided), then the cameras -- the helm's, else the spectator's. PlayWorld.cpp:
+    // the jobs' system is a name here.
+    static constexpr std::size_t kSystems = 5;
+    std::array<GameSystem*, kSystems> Systems();
+    std::array<const GameSystem*, kSystems> Systems() const;
 
     // The game's part of the hand-over (Scene::Sync, right after the physics poses are synced, the render half parked):
     // every system's (GameSystem::OnHandOver), objects by the hand-over's road (R13.1, `objects`).
@@ -148,9 +160,11 @@ private:
     std::unique_ptr<Profile> profile_;
     ProfileSystem profileSystem_; // made with the profile (PlayWorld.cpp)
     RaceSystem raceSystem_{ race };
+    std::unique_ptr<JobSystem> jobSystem_; // made with the profile (PlayWorld.cpp)
     HelmCameraSystem helmCameraSystem_{ vesselCamera };
     SpectatorSystem spectatorSystem_{ spectatorCamera, spectated, race, helmCameraSystem_ };
-    RaceCourse loadingCourse_; // the course the level being loaded builds, the level's once it was read to its end
+    std::unique_ptr<LevelGameData> levelData_;
+    std::unique_ptr<LevelGameData> loading_; // what the level being loaded builds, the level's once it was read to its end
     std::string loadingPath_;
 };
 

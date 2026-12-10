@@ -8,7 +8,7 @@
 #include <vector>
 
 #include "app/game/PlayerStart.h"
-#include "app/game/RaceCourse.h"
+#include "app/game/Job.h" // J2: game::LevelGameData (the race course in it)
 #include "app/EditorPort.h" // R24: what the app drives, this implements
 #include "editor/assets/AssetRegistry.h"
 #include "editor/assets/AssetThumbnailCache.h"
@@ -86,7 +86,7 @@ public:
     }
     void SetPlaying(bool playing) override { playing_ = playing; }
     bool FindPlayerStart(game::PlayerStart& out) const override;
-    void FindRaceCourse(game::RaceCourse& out) const override;
+    void FindGameData(game::LevelGameData& out) const override;
     std::string KeepSimulation(Renderer& renderer, Scene& scene, LevelManager& levelManager) override;
 
 private:

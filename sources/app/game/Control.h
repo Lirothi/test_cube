@@ -49,17 +49,21 @@ protected:
     ~Controllable() = default;
 };
 
-// What within the player's reach the interact key does something with: it hands the player something to control.
+// What within the player's reach the interact key does something with: it hands the player something to control (a
+// boat's helm), or it does a thing of its own (J2: the job board opens). Each does exactly one of the two: Controls() is
+// not null, or Use() is what the key does (TestJobs holds it).
 class Interactable
 {
 public:
     virtual const char* Name() const = 0;
-    // What is within reach of the player's feet now, or null.
-    virtual RenderableObject* InReach(Scene& scene, const Math::float3& feet) const = 0;
+    // Whether something is within reach of the player's feet now; `target` what (may stay null: a board is a place).
+    virtual bool InReach(Scene& scene, const Math::float3& feet, RenderableObject*& target) const = 0;
     // The HUD's prompt while something is within reach.
     virtual const wchar_t* Prompt() const = 0;
-    // What the key hands the player (Controllable::Take with what InReach found).
-    virtual Controllable& Controls() = 0;
+    // What the key hands the player (Controllable::Take with what InReach found); null: the key Uses it instead.
+    virtual Controllable* Controls() = 0;
+    // The key's own deed when Controls() is null. False: it does none (what has Controls).
+    virtual bool Use(Scene& scene, RenderableObject* target) = 0;
 
 protected:
     ~Interactable() = default;
