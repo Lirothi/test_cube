@@ -20,7 +20,7 @@ namespace shipping
     [[nodiscard]] std::filesystem::path ExeFolder();
     // %LOCALAPPDATA%\<product> -- by the known-folder API, wide: a Cyrillic user name survives.
     [[nodiscard]] std::filesystem::path DefaultUserFolder(const wchar_t* product);
-    // Makes the user's folder and its parts (settings, cache, logs, crashes, bot_memory) and makes it the current
+    // Makes the user's folder and its parts (settings, cache, logs, crashes, bot_memory, save) and makes it the current
     // directory, so what is written relative (logs/, imgui.ini, --shot) lands there. False (and why) when it cannot.
     bool PrepareUserFolder(const std::filesystem::path& folder, std::wstring& error);
 

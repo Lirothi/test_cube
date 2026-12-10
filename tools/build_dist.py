@@ -779,6 +779,7 @@ WHERE THINGS ARE
     crashes\\                          crash reports (minidumps) -- send one with the log if the game stops
     cache\\                            shader and pipeline caches (safe to delete)
     bot_memory\\                       what the race bots learned
+    save\\player.json                  your progress: coins, jobs done, best times, the lights bought
   --user-dir=<folder> puts them elsewhere (a portable copy).
 
 CREDITS

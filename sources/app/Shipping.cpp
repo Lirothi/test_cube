@@ -88,7 +88,7 @@ bool PrepareUserFolder(const std::filesystem::path& folder, std::wstring& error)
         return false;
     }
     std::error_code ec;
-    for (const wchar_t* part : { L"", L"settings", L"cache", L"logs", L"crashes", L"bot_memory" })
+    for (const wchar_t* part : { L"", L"settings", L"cache", L"logs", L"crashes", L"bot_memory", L"save" })
     {
         std::filesystem::create_directories(folder / part, ec); // vfs-ok: the user's writable folder
         if (ec)

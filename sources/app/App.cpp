@@ -1,5 +1,6 @@
 #include "app/FrameRequests.h" // what a --set asks of the frame (R2.2)
 #include "app/game/PlayWorld.h" // R6.2a
+#include "app/game/Profile.h"   // J1: get_readouts' profile block
 #include "app/App.h"
 #include "app/AppResources.h"
 #include "app/BuildVersion.h"
@@ -1224,7 +1225,11 @@ namespace
                     out += "]";
                 }
                 // The race (game::Race): the bots at their helms, the player's own laps.
-                if (game::PlayWorld* play = game::ActivePlayWorld()) { out += play->race.ReadoutJson(); } // R6.2a
+                if (game::PlayWorld* play = game::ActivePlayWorld()) // R6.2a
+                {
+                    out += play->race.ReadoutJson();
+                    out += game::ProfileReadoutJson(play->PlayerProfile()); // J1: the session's slot and path, what it holds
+                }
                 // The boats' spray (vfx/VesselSpray): boats with emitters, drops a second thrown now, slam bursts so far.
                 {
                     const vfx::VesselSpray& spray = scene_.VesselSprayRef();
@@ -2287,6 +2292,20 @@ void App::Run(HINSTANCE hInstance, int nCmdShow) {
             LOG_INFO(logging::LogCategory::App, "{} (R13.4; with a render thread its game half runs beside the frame it draws)", schedule);
         }
         harness::FrameContext beginFrameContext{ renderer, scene, levelManager, appController_.SettingsRef(), isRunning_ };
+        // --set's values a session takes when it begins (SettingBeforePlay: profile.slot), here first: --play's session
+        // begins in the first frame's game half, and afterFrame applies --set only after it (it applies them again then,
+        // the same value). The log of `--play --set=profile.slot:1` (2026-12-10, docs/gameplay_activities_plan.md J1):
+        // the session opened its slot before frame 0, afterFrame's "--set profile.slot = 1" came in frame 0 -- without
+        // this the session would have opened slot 0, the player's file.
+        for (const auto& kv : Boot().frame.fixedSettings)
+        {
+            const settings::SettingDesc* row = settings::Registry().Find(kv.first);
+            if (row && (row->flags & settings::SettingBeforePlay) != 0u &&
+                ApplySweepValue(scene, appController_.SettingsRef(), kv.first, kv.second))
+            {
+                LOG_INFO(logging::LogCategory::App, "--set {} = {} (before the boot's Play)", kv.first, kv.second);
+            }
+        }
         // The frames as one call: run bare, or inside --scene-stress's catch (below).
         const auto runFrames = [&]()
         {

@@ -99,6 +99,8 @@
 #include "app/game/RaceCourseJson.h"
 #include "editor/commands/SetVesselTuneCommand.h" // TestRaceCourseAndBot: a boat's own numbers
 #include "app/game/Race.h"                         // TestEditorRaceTracks: the bots' race grid
+#include "app/game/Profile.h"                      // TestPlayerProfile, TestProfileSlotIsTheSessions
+#include "app/game/PlayWorld.h"                    // TestProfileSlotIsTheSessions: game::ProfileSystem
 #include "editor/commands/SetRaceKeyCommand.h"    // TestEditorRaceTracks
 #include "editor/scene/EditorRaceTracks.h"        // TestEditorRaceTracks
 #include <algorithm>
@@ -3747,6 +3749,221 @@ void TestModelAnswersAreRead()
 // The code review of 2026-11-18 (docs/architecture_review_plan.md 10.13-10.17): nlohmann's value() returns its
 // fallback only when the key is ABSENT. A key that is there with another type throws -- out of a frame or a detached
 // thread that is std::terminate, the editor gone with the level in it. Each test below is one place where that was so.
+
+// docs/gameplay_activities_plan.md J1: the player's profile (game::Profile) in a folder of the check's own
+// (game::SetProfileFolder): its slot 0 is not the player's data/save/player.json. The folder (under the gitignored
+// data/save/) goes when the check ends, and profile.slot back to 0.
+struct ProfileCheckFolder
+{
+    std::string folder;
+
+    explicit ProfileCheckFolder(const char* name)
+        : folder("data/save/" + std::string(name) + "_" + std::to_string(::GetCurrentProcessId()) + "/")
+    {
+        game::SetProfileFolder(folder);
+        Clean();
+    }
+    ~ProfileCheckFolder()
+    {
+        Clean();
+        game::SetProfileFolder({});
+        game::RequestProfileSlot(0, nullptr);
+    }
+    void Clean() const
+    {
+        std::error_code ec;
+        std::filesystem::remove_all(Disk(folder), ec);
+    }
+    static std::filesystem::path Disk(const std::string& path) { return vfs::WritablePath(vfs::Writable::Saved, path); }
+    static std::string Bytes(const std::string& path) // "<none>" when there is no file
+    {
+        std::ifstream in(Disk(path), std::ios::binary);
+        if (!in) { return "<none>"; }
+        return std::string(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    }
+    static void Write(const std::string& path, const std::string& text)
+    {
+        std::error_code ec;
+        std::filesystem::create_directories(Disk(path).parent_path(), ec);
+        std::ofstream(Disk(path), std::ios::binary | std::ios::trunc) << text;
+    }
+};
+
+std::string JoinedProblems(const game::Profile& profile)
+{
+    std::string text;
+    for (const std::string& p : profile.Problems()) { text += (text.empty() ? "" : "; ") + p; }
+    return text;
+}
+
+// The file: written and read back the same; a field of another type, a file that is no object, one that does not parse
+// -- defaults and a Warning each, never a throw; a write an exception breaks between the temp and the rename leaves the
+// file as it was. Each with its trap shown first (the reader / writer it must not be).
+void TestPlayerProfile()
+{
+    const ProfileCheckFolder where("profile_check");
+    game::RequestProfileSlot(1, nullptr); // a check's slot, as a script names it
+    const auto throws = [](const auto& read)
+    {
+        try { read(); }
+        catch (const Json::exception&) { return true; }
+        return false;
+    };
+
+    // Written, read back: equal (times to the millisecond, as kept).
+    game::Profile saved;
+    saved.Open(1);
+    Check(saved.IsOpen() && saved.Slot() == 1 && saved.Path() == where.folder + "tmp_1.json" && saved.Data() == game::ProfileData{} &&
+              saved.Problems().empty(),
+          "slot 1 with no file yet: an empty profile kept at tmp_1.json -- " + saved.Path());
+    {
+        game::ProfileData& d = saved.Edit();
+        d.coins = 1234;
+        d.jobs["wind_test#4012"] = game::JobRecord{ true, 117.88f, game::Medal::Gold, { 10.5f, 31.125f, 117.88f } };
+        d.jobs["wind_test#4013"] = game::JobRecord{ false, 0.0f, game::Medal::None, {} };
+        d.jobs["reef#9"] = game::JobRecord{ true, 0.0f, game::Medal::Bronze, {} };
+        d.unlocked = { "north", "camp" };
+        d.collected = { "wind_test#123", "wind_test#77" };
+    }
+    Check(saved.Dirty() && saved.Save() && !saved.Dirty(), "written");
+    const game::ProfileData written = saved.Data();
+    saved.Close();
+    Check(!saved.IsOpen() && saved.Data() == game::ProfileData{} && saved.Path().empty(), "closed: nothing in memory");
+    game::Profile read;
+    read.Open(1);
+    Check(read.Data() == written && read.Problems().empty(), "read back the same: " + JoinedProblems(read));
+    read.Close();
+
+    // A field of another type: its default and a problem each (a Warning naming the file). The trap: value() throws here.
+    const std::string odd = R"({"version": 1, "coins": null, "jobs": {"a": {"done": 1, "best": "fast", "medal": "platinum", "splits": [1, "x"]}, "b": 7},
+                               "unlocked": "north", "collected": ["k", 3]})";
+    const Json oddJson = Json::parse(odd);
+    Check(throws([&] { (void)oddJson.value("coins", 0); }) && throws([&] { (void)oddJson["unlocked"].get<std::vector<std::string>>(); }),
+          "the trap: value() / get() throw on \"coins\": null and on a name where a list is");
+    where.Write(game::ProfilePath(2), odd);
+    game::Profile oddProfile;
+    oddProfile.Open(2);
+    const game::ProfileData& o = oddProfile.Data();
+    Check(o.coins == 0 && o.jobs.size() == 1 && o.jobs.count("a") == 1 && !o.jobs.at("a").done && o.jobs.at("a").best == 0.0f &&
+              o.jobs.at("a").medal == game::Medal::None && o.jobs.at("a").splits.empty() && o.unlocked.empty() &&
+              o.collected == std::set<std::string>{ "k" },
+          "every wrong field read as its default, the rest kept");
+    Check(oddProfile.Problems().size() == 8 && JoinedProblems(oddProfile).find("coins is null") != std::string::npos,
+          "eight problems, each its Warning: " + JoinedProblems(oddProfile));
+    oddProfile.Close();
+    Check(where.Bytes(game::ProfilePath(2)) == odd, "reading it wrote nothing");
+
+    // A file that is no object, one that does not parse: set aside (<name>.unreadable.json), the profile empty.
+    Check(throws([] { (void)Json::parse("[1, 2, 3]").value("coins", 0); }), "the trap: value() throws on what is not an object");
+    where.Write(game::ProfilePath(3), "[1, 2, 3]");
+    where.Write(game::ProfilePath(4), "{\"coins\": 5,");
+    for (const int slot : { 3, 4 })
+    {
+        const std::string text = slot == 3 ? "[1, 2, 3]" : "{\"coins\": 5,";
+        game::Profile bad;
+        bad.Open(slot);
+        const std::string aside = where.folder + "tmp_" + std::to_string(slot) + ".unreadable.json";
+        Check(bad.IsOpen() && bad.Data() == game::ProfileData{} && bad.Problems().size() == 1 && where.Bytes(game::ProfilePath(slot)) == "<none>" &&
+                  where.Bytes(aside) == text,
+              "slot " + std::to_string(slot) + ": an empty profile, the file set aside as it was -- " + JoinedProblems(bad));
+        bad.Close();
+    }
+
+    // A write an exception breaks between the temp and the rename: the old file stays, no temp is left. The exception is
+    // a real one -- a name that is not UTF-8: the dump throws once the temp is open. The trap: a writer in place (the file
+    // truncated, then the dump) loses the file to the same exception.
+    game::Profile keep;
+    keep.Open(1);
+    const std::string before = where.Bytes(game::ProfilePath(1));
+    {
+        where.Write(game::ProfilePath(5), before);
+        bool thrown = false;
+        try
+        {
+            std::ofstream inPlace(where.Disk(game::ProfilePath(5)), std::ios::binary | std::ios::trunc);
+            inPlace << Json{ { "unlocked", { "\xff\xfe" } } }.dump();
+        }
+        catch (const Json::exception&) { thrown = true; }
+        Check(thrown && where.Bytes(game::ProfilePath(5)).empty(), "the trap: the same exception in an in-place write leaves the file empty");
+    }
+    keep.Edit().unlocked.insert("\xff\xfe");
+    Check(!keep.Save(), "the write the exception broke says so");
+    Check(where.Bytes(game::ProfilePath(1)) == before && !std::filesystem::exists(std::filesystem::path(where.Disk(game::ProfilePath(1))).concat(L".tmp")),
+          "the file as it was, no temp left");
+    keep.Edit().unlocked.erase("\xff\xfe");
+    keep.Close(); // the same data: written again, the same bytes
+    Check(where.Bytes(game::ProfilePath(1)) == before, "written again whole: the same bytes");
+}
+
+// The slot is the session's (§3.2): the review's road -- a session on slot 1, a grant, profile.slot back to 0 (what
+// reset_settings does in the middle of one), another grant, a job's result, Stop: slot 0's file byte for byte as it was,
+// everything earned in slot 1's. profile.reset and profile.grant refuse on slot 0, twice in a row too. Each with its
+// trap: a profile that takes the slot at the write, a reset that does not ask the slot -- both change slot 0's file.
+void TestProfileSlotIsTheSessions()
+{
+    const ProfileCheckFolder where("profile_slot_check");
+    const std::string playerFile = game::ProfilePath(0);
+    Check(playerFile == where.folder + "player.json", "this check's slot 0 is its own file: " + playerFile);
+    where.Write(playerFile, "{\n \"coins\": 777,\n \"unlocked\": [\"north\"],\n \"version\": 1\n}\n");
+    const std::string player = where.Bytes(playerFile);
+
+    game::Profile profile;
+    game::ProfileSystem system{ profile };
+    game::RequestProfileSlot(1, nullptr);
+    Check(game::ResetProfile(nullptr) && where.Bytes(game::ProfilePath(1)) != "<none>", "profile.reset outside a session: slot 1's file written empty");
+    system.Begin();
+    Check(profile.IsOpen() && profile.Slot() == 1 && profile.Data().coins == 0, "the session opened slot 1");
+    Check(game::GrantProfileCoins(&profile, 30), "grant 30");
+    game::RequestProfileSlot(0, &profile); // reset_settings putting back the value before its series
+    Check(game::RequestedProfileSlot() == 0 && profile.Slot() == 1, "slot 0 waits for the next session; this one keeps slot 1");
+    Check(game::GrantProfileCoins(&profile, 20), "grant 20");
+    profile.Edit().jobs["wind_test#1"] = game::JobRecord{ true, 120.5f, game::Medal::Silver, {} }; // a job's result, as J2 writes it
+    Check(profile.Save(), "the job's result written");
+    system.Begin(); // the session goes on in another level
+    Check(profile.Slot() == 1, "a session going on in another level keeps its slot");
+    system.End();
+    Check(!profile.IsOpen(), "Stop: nothing in memory");
+    Check(where.Bytes(playerFile) == player, "slot 0's file byte for byte as it was");
+    {
+        game::Profile one;
+        one.Open(1);
+        Check(one.Data().coins == 50 && one.Data().jobs.count("wind_test#1") == 1, "everything earned is in slot 1's file: " + std::to_string(one.Data().coins));
+        one.Close();
+    }
+    {
+        // The trap: a write that takes profile.slot as it is now -- slot 0 -- changes slot 0's file.
+        game::Profile naive;
+        naive.Open(game::RequestedProfileSlot());
+        naive.Edit().coins += 20;
+        naive.Save();
+        naive.Close();
+        Check(where.Bytes(playerFile) != player, "the trap: a profile that follows profile.slot at the write changes slot 0's file");
+        where.Write(playerFile, player);
+    }
+
+    // The next session opens slot 0; reset and grant refuse there, twice too, and outside a session.
+    system.Begin();
+    Check(profile.Slot() == 0 && profile.Data().coins == 777, "the next session opens slot 0");
+    for (int i = 0; i < 2; ++i)
+    {
+        Check(!game::GrantProfileCoins(&profile, 50), "profile.grant refused on slot 0");
+        Check(!game::ResetProfile(&profile), "profile.reset refused on slot 0 in a session");
+    }
+    system.End();
+    Check(where.Bytes(playerFile) == player, "slot 0's file as it was after the refusals in a session");
+    for (int i = 0; i < 2; ++i) { Check(!game::ResetProfile(nullptr), "profile.reset refused on slot 0 outside a session"); }
+    Check(where.Bytes(playerFile) == player, "... and outside one, twice");
+    Check(!game::GrantProfileCoins(nullptr, 5), "profile.grant outside a session: refused");
+    {
+        // The trap: a reset that does not ask the slot empties slot 0's file.
+        game::Profile naive;
+        naive.Open(0);
+        naive.Clear();
+        naive.Save();
+        naive.Close();
+        Check(where.Bytes(playerFile) != player, "the trap: a reset that does not ask the slot changes slot 0's file");
+    }
+}
 
 // MCP's set_settings / reset_settings bookkeeping (core/settings/SettingsSeries; architecture plan R2.n review): a
 // fake app with one scalability group "sg.g" over two knobs (a level writes 10 x level into each unpinned one),
@@ -8008,6 +8225,8 @@ int main(int argc, char** argv)
         TestSunWindAndLampKeysReadAsBefore(); // R22.c
         TestJsonFieldsAreReadWithoutThrowing();
         TestALevelFieldReadsAsValueDid(); // R9.6a
+        TestPlayerProfile();              // gameplay plan J1
+        TestProfileSlotIsTheSessions();   // gameplay plan J1
         TestSettingsSeriesRestores();
         TestModelRepliesOfAnyShape();
         TestTheModelServersEndpointAnswerAndStop();

@@ -43,6 +43,9 @@ enum SettingFlags : std::uint32_t
     SettingCostCache = 1u << 8,      // C: a cache flushed
     SettingCostPipelines = 1u << 9,  // P: pipelines rebuilt
     SettingCostBoot = 1u << 10,      // B: only at boot
+    // --set applies it before the boot's Play begins as well (App::Run): a value a session takes when it begins
+    // (profile.slot) -- --play's session begins on the first frame, before the rest of --set is applied.
+    SettingBeforePlay = 1u << 11,
 };
 
 struct SettingDesc

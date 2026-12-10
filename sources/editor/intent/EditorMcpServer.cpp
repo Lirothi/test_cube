@@ -1368,7 +1368,10 @@ namespace editormcp
                 }
                 else
                 {
-                    unknown.push_back(key + " (unknown setting)");
+                    // A name the table has whose row said no (profile.reset on slot 0) is not an unknown one.
+                    const std::vector<std::string> named = g_runtimeHost->Names(key);
+                    const bool known = std::find(named.begin(), named.end(), key) != named.end();
+                    unknown.push_back(key + (known ? " (refused -- the session log says why)" : " (unknown setting)"));
                 }
             }
             if (!applied.empty() && arguments.value("resetExposure", true))

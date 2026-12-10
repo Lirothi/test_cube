@@ -9,6 +9,7 @@
 
 
 #include "app/game/PlayerStartJson.h" // R6.2b: ReadPlayerKeys, kPlayerStartType
+#include "app/game/Profile.h"         // J1: the profile the world holds, its system
 #include "app/game/RaceBot.h"         // R13.2: the spectator's window switches the bots' vision (BotSettingsRef)
 #include "app/game/RaceCourseJson.h"  // ReadRaceKeys
 #include "app/scene/Scene.h"
@@ -28,6 +29,22 @@ PlayWorld* g_activePlayWorld = nullptr;
 
 PlayWorld* ActivePlayWorld() { return g_activePlayWorld; }
 void SetActivePlayWorld(PlayWorld* world) { g_activePlayWorld = world; }
+
+PlayWorld::PlayWorld() : profile_(std::make_unique<Profile>()), profileSystem_(*profile_) {}
+PlayWorld::~PlayWorld() = default;
+
+void ProfileSystem::Begin()
+{
+    if (profile_.IsOpen())
+    {
+        // The session goes on in another level (PlaySession::OnLevelLoaded): its slot is its own (§3.2).
+        LOG_INFO(logging::LogCategory::App, "profile: the session goes on in another level; slot {} ({}) stays", profile_.Slot(), profile_.Path());
+        return;
+    }
+    profile_.Open(RequestedProfileSlot());
+}
+
+void ProfileSystem::End() { profile_.Close(); }
 
 void PlayWorld::HandOver(Scene& scene, Renderer* renderer, RuntimeObjects& objects)
 {

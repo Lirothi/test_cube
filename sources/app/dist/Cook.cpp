@@ -182,8 +182,10 @@ namespace
     // What is never content: the writable folders of a dev tree, and the shaders (their own package).
     bool NeverInBase(std::string_view path)
     {
+        // data/save/: the player's profile (game::Profile) -- a developer's own progress never ships; a record run's --play
+        // reads it, so the record names it.
         constexpr std::string_view kPrefixes[] = { "shaders/", "logs/", "shader_cache/", "editor_cache/", "traces/", "dist/",
-                                                   "dist_symbols/", "x64/", ".dist_tmp/", ".git/", ".vs/", ".claude/" };
+                                                   "dist_symbols/", "x64/", ".dist_tmp/", ".git/", ".vs/", ".claude/", "data/save/" };
         for (const std::string_view prefix : kPrefixes)
         {
             if (StartsWith(path, prefix)) { return true; }
@@ -598,8 +600,9 @@ namespace
             constexpr std::string_view kRoots[] = { "data/", "models/", "textures/", "fonts/", "input/", "import_staging/" };
             bool content = false;
             for (const std::string_view root : kRoots) { content = content || StartsWith(path, root); }
-            // Levels ship by the profile alone (code names demo.json as a default); bot memory with its level.
-            if (!content || StartsWith(path, "data/levels/") || StartsWith(path, "data/bot_memory/")) { return; }
+            // Levels ship by the profile alone (code names demo.json as a default); bot memory with its level; the player's
+            // profile never (a file the game writes, not content).
+            if (!content || StartsWith(path, "data/levels/") || StartsWith(path, "data/bot_memory/") || StartsWith(path, "data/save/")) { return; }
             const std::string where = file + ":" + std::to_string(line);
             std::string target = path;
             if (IsImage(path) && IsFileCached(StemOf(path) + ".dds")) { target = StemOf(path) + ".dds"; }

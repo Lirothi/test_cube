@@ -175,9 +175,11 @@ int PreparePackagedContent(const char* lpCmdLine, const std::vector<std::string>
         vfs::Config config;
         config.mode = vfs::Config::Mode::Packages;
         config.packageDir = shipping::ExeFolder() / L"content";
-        // What the player saved over what shipped: the bots' memory, and the ocean window's presets (Development's F7).
+        // What the player saved over what shipped: the bots' memory, the ocean window's presets (Development's F7), the
+        // player's profile (game::Profile: data/save/player.json -> <user>/save/player.json).
         config.overlays = { { "data/bot_memory/", shippingUserFolder / L"bot_memory" },
-                            { "data/ocean/", shippingUserFolder / L"ocean" } };
+                            { "data/ocean/", shippingUserFolder / L"ocean" },
+                            { "data/save/", shippingUserFolder / L"save" } };
 #if !TC_SHIPPING
         // Development takes a package key besides the one built in (an encrypted build made with another): --pak-key or
         // TC_PAK_KEY, as a dev build does.

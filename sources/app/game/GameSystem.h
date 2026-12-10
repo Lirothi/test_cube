@@ -28,7 +28,8 @@ public:
     virtual const char* Name() const = 0;
     // Play starts, or the session goes on in a new level: the level's game data as it stands (its race course).
     virtual void OnSessionBegin(Scene& /*scene*/, const RaceCourse& /*course*/) {}
-    // Stop (the player already off any helm, still in the world).
+    // Stop (the player already off any helm, still in the world) -- or the session ended with its level
+    // (PlaySession::StopForLevel: the old level's objects already went, OnLevelGone came first; the scene holds the new).
     virtual void OnSessionEnd(Scene& /*scene*/) {}
     // Every frame of a session, before the helm reads its keys (PlaySession::Tick).
     virtual void OnFrame(Scene& /*scene*/, float /*deltaTime*/) {}

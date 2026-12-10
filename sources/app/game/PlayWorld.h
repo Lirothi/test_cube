@@ -14,6 +14,8 @@
 #include <string>
 
 #include "app/game/GameSystem.h"
+#include <memory>
+
 #include "app/game/PlayerStart.h"
 #include "app/game/Race.h"
 #include "app/game/RaceCourse.h"
@@ -27,6 +29,25 @@ class Scene;
 
 namespace game
 {
+class Profile; // app/game/Profile.h: a name is enough here (the drag of App.h, tools/arch_reach_limits.txt)
+
+// J1 (docs/gameplay_activities_plan.md §3.2): the player's profile as a system -- opened when a session begins from the
+// slot profile.slot names, unless the session goes on in another level (a packaged build's level change, --play), which
+// keeps its own; written and closed when it ends. Begin and End are the hooks' bodies, for a check that has no scene.
+class ProfileSystem final : public GameSystem
+{
+public:
+    explicit ProfileSystem(Profile& profile) : profile_(profile) {}
+    const char* Name() const override { return "profile"; }
+    void OnSessionBegin(Scene& /*scene*/, const RaceCourse& /*course*/) override { Begin(); }
+    void OnSessionEnd(Scene& /*scene*/) override { End(); }
+    void Begin();
+    void End();
+
+private:
+    Profile& profile_;
+};
+
 // R13.2: the race as a system -- its own boats in and out at the hand-over, the bots' orders every frame, its windows,
 // labels, lines and HUD. The race itself is PlayWorld::race.
 class RaceSystem final : public GameSystem
@@ -86,7 +107,8 @@ private:
 
 struct PlayWorld final : LevelGameSink
 {
-    PlayWorld() = default;
+    PlayWorld();  // PlayWorld.cpp: the profile is made there (a name here)
+    ~PlayWorld() override;
     PlayWorld(const PlayWorld&) = delete; // its systems hold references into it
     PlayWorld& operator=(const PlayWorld&) = delete;
 
@@ -95,16 +117,21 @@ struct PlayWorld final : LevelGameSink
     std::optional<PlayerStart> levelPlayerStart;
     RaceCourse levelRaceCourse;
 
+    // The player's progress (docs/gameplay_activities_plan.md §3.2): open while a session runs, from the slot profile.slot
+    // named when it began.
+    Profile& PlayerProfile() { return *profile_; }
+    const Profile& PlayerProfile() const { return *profile_; }
     Race race;
     VesselCamera vesselCamera;
     // race.watch: the same chase camera on a bot's boat, and the boat it is on now.
     VesselCamera spectatorCamera;
     RenderableObject* spectated = nullptr;
 
-    // R13.2: the systems, in the order every call runs them: the race first (its boats, the bots' orders before the helm
-    // reads its keys), then the cameras -- the helm's, else the spectator's.
-    std::array<GameSystem*, 3> Systems() { return { &raceSystem_, &helmCameraSystem_, &spectatorSystem_ }; }
-    std::array<const GameSystem*, 3> Systems() const { return { &raceSystem_, &helmCameraSystem_, &spectatorSystem_ }; }
+    // R13.2: the systems, in the order every call runs them: the profile first (opened before a system that reads it
+    // begins), then the race (its boats, the bots' orders before the helm reads its keys), then the cameras -- the
+    // helm's, else the spectator's.
+    std::array<GameSystem*, 4> Systems() { return { &profileSystem_, &raceSystem_, &helmCameraSystem_, &spectatorSystem_ }; }
+    std::array<const GameSystem*, 4> Systems() const { return { &profileSystem_, &raceSystem_, &helmCameraSystem_, &spectatorSystem_ }; }
 
     // The game's part of the hand-over (Scene::Sync, right after the physics poses are synced, the render half parked):
     // every system's (GameSystem::OnHandOver), objects by the hand-over's road (R13.1, `objects`).
@@ -118,6 +145,8 @@ struct PlayWorld final : LevelGameSink
     void EndLevel() override;
 
 private:
+    std::unique_ptr<Profile> profile_;
+    ProfileSystem profileSystem_; // made with the profile (PlayWorld.cpp)
     RaceSystem raceSystem_{ race };
     HelmCameraSystem helmCameraSystem_{ vesselCamera };
     SpectatorSystem spectatorSystem_{ spectatorCamera, spectated, race, helmCameraSystem_ };

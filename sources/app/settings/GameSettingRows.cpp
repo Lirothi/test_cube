@@ -1,6 +1,7 @@
 #include "app/Systems.h"
 #include "app/game/PlayWorld.h" // R6.2a
 #include "app/game/PlayerStart.h"
+#include "app/game/Profile.h"
 #include "app/game/Race.h"
 #include "app/game/RaceBot.h"
 #include "app/game/VesselCamera.h"
@@ -41,6 +42,32 @@ const SettingDesc kGameRows[] = {
                    return true;
                },
                nullptr),
+    // The player's profile (game::Profile, docs/gameplay_activities_plan.md §3.7). profile.slot: the file the next session
+    // opens (0 = the player's data/save/player.json, 1-9 = a check's tmp_<n>.json); a session keeps the slot it began
+    // with, so reset_settings putting back 0 in the middle of one changes no file. reset / grant refuse on slot 0 (Error).
+    TC_SETTING_RANGE("profile.slot", Int, SettingTransient | SettingBeforePlay, 0.0f, 9.0f,
+                     [](SettingContext&, float value) {
+                         const game::PlayWorld* play = game::ActivePlayWorld();
+                         game::RequestProfileSlot(static_cast<int>(value), play ? &play->PlayerProfile() : nullptr);
+                         return true;
+                     },
+                     [](SettingContext&, float& out) { out = static_cast<float>(game::RequestedProfileSlot()); return true; }),
+    TC_SETTING("profile.reset", Bool, SettingTransient | SettingAction,
+               [](SettingContext&, float value) {
+                   if (value == 0.0f) { return true; }
+                   game::PlayWorld* play = game::ActivePlayWorld();
+                   return game::ResetProfile(play && play->PlayerProfile().IsOpen() ? &play->PlayerProfile() : nullptr);
+               },
+               nullptr),
+#if !TC_SHIPPING
+    // Coins for a check (J5's purchases without playing the jobs first): a session's, never on slot 0.
+    TC_SETTING_RANGE("profile.grant", Int, SettingTransient | SettingAction, -100000.0f, 100000.0f,
+                     [](SettingContext&, float value) {
+                         game::PlayWorld* play = game::ActivePlayWorld();
+                         return game::GrantProfileCoins(play && play->PlayerProfile().IsOpen() ? &play->PlayerProfile() : nullptr, static_cast<std::int64_t>(value));
+                     },
+                     nullptr),
+#endif
     // What a script says in place of the keys goes into the keys' own channel (architecture plan R12.3): a press is the
     // next frame's press, held / axis values stay until 0. testMoveX / Z are the WORLD's axes (actions::kMoveWorldX / Z);
     // testThrottle / testRudder / testSprint have actions of their own that only the helm and the player read

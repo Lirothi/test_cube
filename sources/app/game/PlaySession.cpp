@@ -252,6 +252,9 @@ void PlaySession::StopForLevel(Scene& scene, InputManager& input)
     prompt_ = nullptr;
     playing_ = false;
     possessed_ = false;
+    // The systems are told the session ended (J1: the profile is written and closed -- else the next session would take
+    // it for one going on and keep its slot); the level's objects already went (OnLevelGone), the race has none to end.
+    for (game::GameSystem* system : world_.Systems()) { system->OnSessionEnd(scene); }
     scene.CloseSessionJournal(); // R13.3: the level took what the session made with it; nothing is left to write down
     scene.Player().Remove();
     physics::GameSettings().player = settingsBefore_;

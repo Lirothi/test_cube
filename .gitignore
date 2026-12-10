@@ -411,6 +411,8 @@ bckp/
 /videos/
 # the race bots' turn maps (game::BotMemory): learned in Play, rewritten after every race
 /data/bot_memory/
+# the player's profile (game::Profile): player.json is the owner's progress, tmp_<n>.json the checks'
+/data/save/
 
 # The package key a Shipping build embeds (docs/distribution_build_plan.md section 4): never committed
 sources/core/vfs/generated/
