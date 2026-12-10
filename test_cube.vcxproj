@@ -32,6 +32,11 @@
     <ProjectGuid>{af3246bc-2dbd-4e03-a7e9-7b10e6f4ee1f}</ProjectGuid>
     <RootNamespace>testcube</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <!-- The 64-bit compiler and linker for every caller (a shell's MSBuild, build_dist.py, the IDE). MSBuild from a shell
+         picks the 32-bit host: its linker cannot map Cook's test_cube.iobj, restarts as the 64-bit one with the
+         incremental state thrown away, and that one dies on the .ipdb the 32-bit parent still holds (C1083, LNK1257:
+         check_gate.py's Cook build, 2026-12-10). Two hosts also rebuild every file each time one follows the other. -->
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">

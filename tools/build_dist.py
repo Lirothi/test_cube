@@ -209,10 +209,18 @@ def msbuild(config, progress, logs, generated=None):
         cmd.append(f"/p:TcGeneratedRoot={generated}")
     code = run(cmd, progress, log_path=log, env=env)
     if code != 0:
-        tail = log.read_text(encoding="utf-8", errors="replace").splitlines()[-15:]
-        for line in tail:
-            if " error " in line or "error " in line:
-                progress.emit(line.strip()[:300], level="error")
+        # The whole log, not its tail: the link's cause comes before its LNK line (C1002 "out of heap space", the 32-bit
+        # linker's "going to restart", C1083 on the .ipdb), and the log goes when the caller's staging folder does
+        # (check_gate.py removes its own) -- these lines are what is left of it.
+        told = []
+        for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+            text = line.strip()
+            if ("error" in text or "out of heap" in text or "going to restart" in text) and text[:300] not in told:
+                told.append(text[:300])
+        for text in told[:12]:
+            progress.emit(text, level="error")
+        if len(told) > 12:
+            progress.emit(f"... {len(told) - 12} more such line(s) in the log", level="error")
         raise BuildError(f"MSBuild {config} failed (exit {code}); the log: {log}")
 
 

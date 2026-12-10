@@ -61,7 +61,8 @@ def main():
         code, done, errors = check("test", work / "out1")
         ok = code == 0 and done is not None and done.get("errors") == 0
         print(f"check gate: test profile -- exit {code}, errors {done.get('errors') if done else '?'}: {'PASS' if ok else 'FAIL'}")
-        for e in errors[:5]:
+        # Up to 16: a failed Cook build says its cause in several lines before its LNK one, and its log goes with `work`.
+        for e in errors[:16]:
             print(f"    {e}")
         failed += 0 if ok else 1
 

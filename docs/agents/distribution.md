@@ -206,6 +206,15 @@ distribution: packages, our file system over packages and direct paths, encrypti
   object names a missing mesh (the error names the level and the object), a level under `logs/` (`lies in a folder no
   package carries` -- such a level shipped as nothing, silently, until 2026-11-16). Its files go to `out/check_gate/`
   (gitignored) and are removed.
+- **The build host is x64 in the projects** (2026-12-10): `test_cube.vcxproj` and the three `third_party/*.vcxproj` set
+  `PreferredToolArchitecture` x64. Before, MSBuild from a shell -- `build_dist.py`'s call included -- took the 32-bit
+  host. Its linker cannot map Cook's `test_cube.iobj` and restarts as the 64-bit one, the incremental state thrown away.
+  When the 32-bit parent still held the `.ipdb`, the new one died on C1083, LNK1257: `check_gate.py` failed twice in a
+  row that way. And a build with `/p:PreferredToolArchitecture=x64` and one without recompiled each other's files every
+  time (625 for test_cube, then 218 in the third_party libraries, which a `/p:` reaches and the project's own property
+  does not). A failed MSBuild now tells its cause: `build_dist.msbuild` emits every error / "out of heap" / "going to
+  restart" line of the log (12 at most), and `check_gate.py` prints 16 for its first arm -- the log itself goes with the
+  gate's temp folder.
 - **Measuring a distribution**: parity harness `parity_shots.py` with `PARITY_EXTRA="--vfs=packages --pak-dir=<dir>"`
   (scratchpad-style), Release on packages over the record arms (0 `not cooked` is the gate). Compare Shipping with dev
   Release only at the SAME settings: dev reads the developer's own graphics section of `user_settings.json`, Shipping the

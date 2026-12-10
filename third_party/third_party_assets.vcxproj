@@ -14,6 +14,9 @@
     <ProjectGuid>{913f84e5-d17e-4f0b-b284-cc8f2a60b5b4}</ProjectGuid>
     <RootNamespace>third_party_assets</RootNamespace>
     <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+    <!-- The 64-bit host, as test_cube.vcxproj has it: a referenced project does not inherit that property, and a
+         build with another host recompiles every file here. -->
+    <PreferredToolArchitecture>x64</PreferredToolArchitecture>
   </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
   <PropertyGroup Condition="'$(Configuration)'=='Debug'" Label="Configuration">
