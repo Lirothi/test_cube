@@ -813,6 +813,12 @@
     <ClCompile Include="sources/editor/scene/EditorPlayerStart.cpp">
       <Filter>sources\editor\scene</Filter>
     </ClCompile>
+    <ClCompile Include="sources/editor/scene/EditorJob.cpp">
+      <Filter>sources\editor\scene</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/editor/ui/JobPropertyDrawer.cpp">
+      <Filter>sources\editor\ui</Filter>
+    </ClCompile>
     <ClCompile Include="sources/app/camera/CameraController.cpp">
       <Filter>sources\app\camera</Filter>
     </ClCompile>
@@ -1882,6 +1888,12 @@
     </ClInclude>
     <ClInclude Include="sources/editor/scene/EditorPlayerStart.h">
       <Filter>sources\editor\scene</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/editor/scene/EditorJob.h">
+      <Filter>sources\editor\scene</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/editor/ui/JobPropertyDrawer.h">
+      <Filter>sources\editor\ui</Filter>
     </ClInclude>
     <ClInclude Include="sources/app/game/PlayerStartJson.h">
       <Filter>sources\app\game</Filter>

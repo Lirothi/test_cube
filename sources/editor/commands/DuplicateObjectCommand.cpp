@@ -38,7 +38,7 @@ namespace
 
     bool IsDocumentOnlyObject(const EditorObject& object)
     {
-        return object.type == "freeCameraStart" || object.type == "playerStart";
+        return object.type == "freeCameraStart" || object.type == "playerStart" || object.type == "job"; // J3: game::kJobType
     }
 }
 

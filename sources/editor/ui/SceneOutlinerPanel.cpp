@@ -33,6 +33,7 @@ namespace
         Skybox,
         Ocean,
         Wind,
+        Jobs,
         Other
     };
 
@@ -56,6 +57,7 @@ namespace
         // from Environment keeps a list that only grows (P7 fog, P8 bloom, P9 GI are all coming)
         // from burying the objects that DO sit somewhere.
         PostProcess,
+        Jobs, // J3: what the player is paid for (game::kJobType)
         Other
     };
 
@@ -76,6 +78,7 @@ namespace
         { "Skybox",           OutlinerTypeFilter::Skybox },
         { "Ocean",            OutlinerTypeFilter::Ocean },
         { "Wind",             OutlinerTypeFilter::Wind },
+        { "Jobs",             OutlinerTypeFilter::Jobs },
         { "Other",            OutlinerTypeFilter::Other },
     };
 
@@ -172,7 +175,7 @@ namespace
     {
         return IsMeshType(type) || IsLightType(type) || IsCameraType(type) ||
             type == "skybox" || type == "ocean" || type == "wind" || type == "skyAtmosphere" ||
-            type == "volumetricCloud";
+            type == "volumetricCloud" || type == "job";
     }
 
     OutlinerGroup GroupForObject(const EditorObject& object)
@@ -199,6 +202,10 @@ namespace
             object.type == "bloom" || object.type == "postProcess")
         {
             return OutlinerGroup::PostProcess;
+        }
+        if (object.type == "job")
+        {
+            return OutlinerGroup::Jobs;
         }
         return OutlinerGroup::Other;
     }
@@ -238,6 +245,7 @@ namespace
         case OutlinerTypeFilter::Skybox:          return type == "skybox";
         case OutlinerTypeFilter::Ocean:           return type == "ocean";
         case OutlinerTypeFilter::Wind:            return type == "wind";
+        case OutlinerTypeFilter::Jobs:            return type == "job";
         case OutlinerTypeFilter::Other:           return !IsKnownType(type);
         }
         return true;
@@ -382,17 +390,17 @@ public:
         std::vector<OutlinerRowRef>& badAssetsIn, std::vector<OutlinerRowRef>& meshesIn,
         std::map<std::string, std::vector<OutlinerRowRef>>& namedGroupsIn, std::vector<OutlinerRowRef>& lightsIn,
         std::vector<OutlinerRowRef>& camerasIn, std::vector<OutlinerRowRef>& environmentRowsIn,
-        std::vector<OutlinerRowRef>& postProcessRowsIn, std::vector<OutlinerRowRef>& otherIn,
+        std::vector<OutlinerRowRef>& postProcessRowsIn, std::vector<OutlinerRowRef>& otherIn, std::vector<OutlinerRowRef>& jobsIn,
         std::map<std::string, std::map<int, std::vector<OutlinerRowRef>>>& raceIn)
         : document(documentIn), selection(selectionIn), action(actionIn), primarySelection(primarySelectionIn),
         scrollToPrimary(scrollToPrimaryIn), primaryRowOnScreen(primaryRowOnScreenIn), totalRows(totalRowsIn),
         visibleRows(visibleRowsIn), bucketsDirty(bucketsDirtyIn), badAssets(badAssetsIn), meshes(meshesIn),
         namedGroups(namedGroupsIn), lights(lightsIn), cameras(camerasIn), environmentRows(environmentRowsIn),
-        postProcessRows(postProcessRowsIn), other(otherIn), race(raceIn), displayedOrder(panel.scratchDisplayedOrder_),
+        postProcessRows(postProcessRowsIn), other(otherIn), jobs(jobsIn), race(raceIn), displayedOrder(panel.scratchDisplayedOrder_),
         badAssetsGroupOpen_(panel.badAssetsGroupOpen_), meshesGroupOpen_(panel.meshesGroupOpen_),
         lightsGroupOpen_(panel.lightsGroupOpen_), camerasGroupOpen_(panel.camerasGroupOpen_),
         environmentGroupOpen_(panel.environmentGroupOpen_), postProcessGroupOpen_(panel.postProcessGroupOpen_),
-        otherGroupOpen_(panel.otherGroupOpen_), rangeAnchor_(panel.rangeAnchor_),
+        otherGroupOpen_(panel.otherGroupOpen_), jobsGroupOpen_(panel.jobsGroupOpen_), rangeAnchor_(panel.rangeAnchor_),
         renamingObject_(panel.renamingObject_), renameBuffer_(panel.renameBuffer_),
         groupNameBuffer_(panel.groupNameBuffer_), renameFocusRequested_(panel.renameFocusRequested_),
         namedGroupOpen_(panel.namedGroupOpen_), raceGroupOpen_(panel.raceGroupOpen_), raceNodeOpen_(panel.raceNodeOpen_)
@@ -436,6 +444,7 @@ private:
     std::vector<OutlinerRowRef>& environmentRows;
     std::vector<OutlinerRowRef>& postProcessRows;
     std::vector<OutlinerRowRef>& other;
+    std::vector<OutlinerRowRef>& jobs;
     std::map<std::string, std::map<int, std::vector<OutlinerRowRef>>>& race;
     std::vector<EditorObjectId>& displayedOrder; // the panel's scratchDisplayedOrder_, as Draw bound it
 
@@ -447,6 +456,7 @@ private:
     bool& environmentGroupOpen_;
     bool& postProcessGroupOpen_;
     bool& otherGroupOpen_;
+    bool& jobsGroupOpen_;
     EditorObjectId& rangeAnchor_;
     EditorObjectId& renamingObject_;
     char (&renameBuffer_)[256];
@@ -541,6 +551,7 @@ OutlinerAction SceneOutlinerPanel::Draw(EditorSceneDocument& document, EditorSel
         case OutlinerGroup::Cameras:     camerasGroupOpen_ = true; break;
         case OutlinerGroup::Environment: environmentGroupOpen_ = true; break;
         case OutlinerGroup::PostProcess: postProcessGroupOpen_ = true; break;
+        case OutlinerGroup::Jobs:        jobsGroupOpen_ = true; break;
         case OutlinerGroup::Other:       otherGroupOpen_ = true; break;
         }
         // A race mark is listed under its course and gate: open the way to it.
@@ -565,6 +576,7 @@ OutlinerAction SceneOutlinerPanel::Draw(EditorSceneDocument& document, EditorSel
     std::vector<OutlinerRowRef>& environmentRows = scratchEnvironment_;
     std::vector<OutlinerRowRef>& postProcessRows = scratchPostProcess_;
     std::vector<OutlinerRowRef>& other = scratchOther_;
+    std::vector<OutlinerRowRef>& jobs = scratchJobs_;
     std::map<std::string, std::map<int, std::vector<OutlinerRowRef>>>& race = scratchRace_;
 
     // Rebuild the filtered row buckets only when something they depend on changed.
@@ -598,6 +610,7 @@ OutlinerAction SceneOutlinerPanel::Draw(EditorSceneDocument& document, EditorSel
         environmentRows.clear();
         postProcessRows.clear();
         other.clear();
+        jobs.clear();
         race.clear();
         const auto addVisibleRow = [&](EditorObject& object, bool environment)
         {
@@ -622,6 +635,7 @@ OutlinerAction SceneOutlinerPanel::Draw(EditorSceneDocument& document, EditorSel
             case OutlinerGroup::Cameras:     group = &cameras; break;
             case OutlinerGroup::Environment: group = &environmentRows; break;
             case OutlinerGroup::PostProcess: group = &postProcessRows; break;
+            case OutlinerGroup::Jobs:        group = &jobs; break;
             case OutlinerGroup::Other:       group = &other; break;
             }
             // A NAMED GROUP OVERRIDES THE MESHES AND THE LIGHTS BUCKETS, and only those. The
@@ -698,6 +712,7 @@ OutlinerAction SceneOutlinerPanel::Draw(EditorSceneDocument& document, EditorSel
         cameras.size() +
         environmentRows.size() +
         postProcessRows.size() +
+        jobs.size() +
         other.size());
     ImGui::Text("Showing %d of %d rows", visibleRows, totalRows);
     if (selectedExists)
@@ -723,7 +738,7 @@ OutlinerAction SceneOutlinerPanel::Draw(EditorSceneDocument& document, EditorSel
         // R25: the table's body is OutlinerTable's (Draw's locals and the panel's members by reference).
         OutlinerTable table(*this, document, selection, action, primarySelection, scrollToPrimary, primaryRowOnScreen,
             totalRows, visibleRows, bucketsDirty, badAssets, meshes, namedGroups, lights, cameras, environmentRows,
-            postProcessRows, other, race);
+            postProcessRows, other, jobs, race);
         table.SetupAndSort();
         table.BuildDisplayedOrder();
         table.EmptyMessage();
@@ -815,6 +830,7 @@ void SceneOutlinerPanel::OutlinerTable::SetupAndSort()
         SortRows(cameras, sortSpecs);
         SortRows(environmentRows, sortSpecs);
         SortRows(postProcessRows, sortSpecs);
+        SortRows(jobs, sortSpecs);
         SortRows(other, sortSpecs);
         if (sortSpecs)
         {
@@ -852,6 +868,7 @@ void SceneOutlinerPanel::OutlinerTable::BuildDisplayedOrder()
     appendDisplayedRows(cameras, camerasGroupOpen_);
     appendDisplayedRows(environmentRows, environmentGroupOpen_);
     appendDisplayedRows(postProcessRows, postProcessGroupOpen_);
+    appendDisplayedRows(jobs, jobsGroupOpen_);
     appendDisplayedRows(other, otherGroupOpen_);
 }
 
@@ -1033,6 +1050,8 @@ void SceneOutlinerPanel::OutlinerTable::Rows()
         "Level-wide look settings, applied to the whole frame rather than placed anywhere: "
         "camera exposure, the display transform, ambient occlusion. One of each per level, "
         "always in effect. Saved with the level like any other object."); // P6B+
+    drawGroup("##jobsGroup", "Jobs", jobs, jobsGroupOpen_,
+        "What the player is paid for: a race, a time trial. Taken at a job board in Play; Create > Job adds one.");
     drawGroup("##otherGroup", "Other", other, otherGroupOpen_);
 }
 

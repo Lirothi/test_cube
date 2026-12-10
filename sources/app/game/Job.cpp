@@ -94,17 +94,217 @@ const std::vector<JobKey>& JobKeys()
 {
     static const std::vector<JobKey> keys = {
         { "title", JobKeyType::Text, kJobEveryKind, "the board's name of it; none = the object's name" },
-        { "reward", JobKeyType::Int, kJobEveryKind, "coins: a race pays them times its place and its rivals' level, a time trial by its medal" },
+        { "reward", JobKeyType::Int, kJobEveryKind, "coins: a race pays them times its place and its rivals' level, a time trial by its medal", 0.0f, 1.0e6f },
         { "requires", JobKeyType::Names, kJobEveryKind, "the names of the jobs done before it can be taken" },
-        { "hours", JobKeyType::Hours, kJobEveryKind, "[from, to]: the clock it can be taken in (to under from: over midnight)" },
-        { "timeLimit", JobKeyType::Number, kJobEveryKind, "s of the world's time to do it in (not a race's: it has its own finish window)" },
-        { "track", JobKeyType::Text, kRaceJobs, "the course it runs on; none = the level's first" },
-        { "laps", JobKeyType::Int, kRaceJobs, "laps of the course, 1-20" },
+        { "hours", JobKeyType::Hours, kJobEveryKind, "[from, to]: the clock it can be taken in (to under from: over midnight)", 0.0f, 24.0f },
+        { "timeLimit", JobKeyType::Number, kJobEveryKind, "s of the world's time to do it in (not a race's: it has its own finish window)", 0.0f, 86400.0f },
+        { "track", JobKeyType::Text, kRaceJobs, "the course it runs on (its marks' raceTrack); none = the unnamed one, classic" },
+        { "laps", JobKeyType::Int, kRaceJobs, "laps of the course, 1-20", 1.0f, 20.0f },
         { "rivals", JobKeyType::Rivals, JobKindBit(JobKind::Race), "the boats against the player: a kind of the fleet each, at a level (easy, medium, hard)" },
-        { "par", JobKeyType::Par, JobKindBit(JobKind::TimeTrial), "s a hard bot takes on the course, by boat" },
-        { "medals", JobKeyType::Medals, JobKindBit(JobKind::TimeTrial), "[gold, silver, bronze]: the time each asks, as times par" },
+        { "par", JobKeyType::Par, JobKindBit(JobKind::TimeTrial), "s a hard bot takes on the course, by boat", 1.0f, 3600.0f },
+        { "medals", JobKeyType::Medals, JobKindBit(JobKind::TimeTrial), "[gold, silver, bronze]: the time each asks, as times par", 1.0f, 3.0f },
     };
     return keys;
+}
+
+const std::vector<GameObjectKey>& GameObjectKeys()
+{
+    static const std::vector<GameObjectKey> keys = {
+        { kJobBoardKey, "Job board", "In Play, E within 3 m of it opens the job board: the level's jobs, their pay, the one taken." },
+    };
+    return keys;
+}
+
+const GameObjectKey* FindGameObjectKey(std::string_view key)
+{
+    for (const GameObjectKey& entry : GameObjectKeys())
+    {
+        if (key == entry.key) { return &entry; }
+    }
+    return nullptr;
+}
+
+bool JobKeyValue(const JobKey& key, const nlohmann::json& value, nlohmann::json& out, std::string& why, std::string* note)
+{
+    out = nlohmann::json();
+    const std::string name = key.key;
+    const auto clamped = [&](float v) {
+        const float c = std::clamp(v, key.lo, key.hi);
+        if (c != v && note)
+        {
+            char text[96];
+            std::snprintf(text, sizeof(text), "%g clamped to %g (%s is %g-%g)", static_cast<double>(v), static_cast<double>(c), key.key,
+                          static_cast<double>(key.lo), static_cast<double>(key.hi));
+            *note += (note->empty() ? "" : "; ") + std::string(text);
+        }
+        return c;
+    };
+    if (value.is_null()) { return true; }
+    switch (key.type)
+    {
+    case JobKeyType::Int:
+    case JobKeyType::Number:
+        if (!value.is_number())
+        {
+            why = "'" + name + "' takes a number";
+            return false;
+        }
+        if (key.type == JobKeyType::Int) { out = static_cast<int>(std::lround(clamped(value.get<float>()))); }
+        else { out = clamped(value.get<float>()); }
+        return true;
+    case JobKeyType::Text:
+        if (!value.is_string())
+        {
+            why = "'" + name + "' takes text";
+            return false;
+        }
+        if (!value.get<std::string>().empty()) { out = value; }
+        return true;
+    case JobKeyType::Names:
+    {
+        nlohmann::json names = nlohmann::json::array();
+        if (value.is_string())
+        {
+            if (!value.get<std::string>().empty()) { names.push_back(value); }
+        }
+        else if (value.is_array())
+        {
+            for (const nlohmann::json& one : value)
+            {
+                if (!one.is_string())
+                {
+                    why = "'" + name + "' takes names";
+                    return false;
+                }
+                if (!one.get<std::string>().empty()) { names.push_back(one); }
+            }
+        }
+        else
+        {
+            why = "'" + name + "' takes a name or a list of names";
+            return false;
+        }
+        if (!names.empty()) { out = std::move(names); }
+        return true;
+    }
+    case JobKeyType::Hours:
+        if (!value.is_array() || value.size() != 2 || !value[0].is_number() || !value[1].is_number())
+        {
+            why = "'" + name + "' takes [from, to], two clock times 0-24";
+            return false;
+        }
+        {
+            const float from = clamped(value[0].get<float>());
+            const float to = clamped(value[1].get<float>());
+            if (from == to)
+            {
+                why = "'" + name + "' from and to are the same time: never; null takes the key away (any time)";
+                return false;
+            }
+            out = nlohmann::json::array({ from, to });
+        }
+        return true;
+    case JobKeyType::Rivals:
+    {
+        if (!value.is_array())
+        {
+            why = "'" + name + "' takes a list of {kind, level}";
+            return false;
+        }
+        if (value.size() > kMaxJobRivals)
+        {
+            why = "'" + name + "' takes at most " + std::to_string(kMaxJobRivals) + " rivals: the grid has four places";
+            return false;
+        }
+        static const char* const kLevels[] = { "easy", "medium", "hard" };
+        nlohmann::json rivals = nlohmann::json::array();
+        for (const nlohmann::json& one : value)
+        {
+            std::string kind;
+            int level = 1;
+            if (one.is_string()) { kind = one.get<std::string>(); }
+            else if (one.is_object())
+            {
+                const auto k = one.find("kind");
+                if (k != one.end() && !k->is_string() && !k->is_null())
+                {
+                    why = "a rival's kind is a boat's name (its mesh's stem: police_boat)";
+                    return false;
+                }
+                if (k != one.end() && k->is_string()) { kind = k->get<std::string>(); }
+                const auto l = one.find("level");
+                if (l != one.end() && l->is_number()) { level = std::clamp(static_cast<int>(std::lround(l->get<float>())), 0, 2); }
+                else if (l != one.end() && l->is_string())
+                {
+                    const std::string text = l->get<std::string>();
+                    const auto it = std::find_if(std::begin(kLevels), std::end(kLevels), [&](const char* n) { return text == n; });
+                    if (it == std::end(kLevels))
+                    {
+                        why = "a rival's level is easy, medium or hard, not '" + text + "'";
+                        return false;
+                    }
+                    level = static_cast<int>(it - std::begin(kLevels));
+                }
+                else if (l != one.end() && !l->is_null())
+                {
+                    why = "a rival's level is easy, medium or hard";
+                    return false;
+                }
+            }
+            else
+            {
+                why = "a rival is {kind, level} or a boat's name";
+                return false;
+            }
+            nlohmann::json rival = nlohmann::json::object();
+            if (!kind.empty()) { rival["kind"] = kind; }
+            rival["level"] = kLevels[level];
+            rivals.push_back(std::move(rival));
+        }
+        if (!rivals.empty()) { out = std::move(rivals); }
+        return true;
+    }
+    case JobKeyType::Par:
+    {
+        if (!value.is_object())
+        {
+            why = "'" + name + "' takes { boat: seconds }";
+            return false;
+        }
+        nlohmann::json par = nlohmann::json::object();
+        for (auto it = value.begin(); it != value.end(); ++it)
+        {
+            if (it.key().empty() || !it->is_number())
+            {
+                why = "par of '" + it.key() + "' is not a time in seconds";
+                return false;
+            }
+            par[it.key()] = clamped(it->get<float>());
+        }
+        if (!par.empty()) { out = std::move(par); }
+        return true;
+    }
+    case JobKeyType::Medals:
+        if (!value.is_array() || value.size() != 3 || !value[0].is_number() || !value[1].is_number() || !value[2].is_number())
+        {
+            why = "'" + name + "' takes [gold, silver, bronze] as times par";
+            return false;
+        }
+        {
+            const float gold = clamped(value[0].get<float>());
+            const float silver = clamped(value[1].get<float>());
+            const float bronze = clamped(value[2].get<float>());
+            if (!(gold <= silver && silver <= bronze))
+            {
+                why = "'" + name + "' are [gold, silver, bronze], each at least the one before";
+                return false;
+            }
+            out = nlohmann::json::array({ gold, silver, bronze });
+        }
+        return true;
+    }
+    why = "'" + name + "' is of no type this build writes";
+    return false;
 }
 
 const JobKey* FindJobKey(std::string_view key)
@@ -173,7 +373,8 @@ void ReadJobKeys(const nlohmann::json& object, std::uint64_t id, const std::stri
     out.title = TextOf(object, "title", out);
     const float reward = NumberOf(object, "reward", 0.0f, out);
     if (reward < 0.0f) { out.problems.push_back(Problem("reward", "is under 0: 0")); }
-    out.reward = static_cast<int>(std::lround(std::clamp(reward, 0.0f, 1.0e7f)));
+    const JobKey& rewardKey = *FindJobKey("reward");
+    out.reward = static_cast<int>(std::lround(std::clamp(reward, rewardKey.lo, rewardKey.hi)));
     if (const auto it = object.find("requires"); it != object.end())
     {
         if (it->is_string()) { out.required.push_back(it->get<std::string>()); }
@@ -207,9 +408,10 @@ void ReadJobKeys(const nlohmann::json& object, std::uint64_t id, const std::stri
     if (takes("track")) { out.track = TextOf(object, "track", out); }
     if (takes("laps"))
     {
+        const JobKey& lapsKey = *FindJobKey("laps");
         const float laps = NumberOf(object, "laps", 1.0f, out);
-        out.laps = std::clamp(static_cast<int>(std::lround(laps)), 1, 20);
-        if (laps < 1.0f || laps > 20.0f) { out.problems.push_back(Problem("laps", "is out of 1-20: clamped")); }
+        out.laps = static_cast<int>(std::lround(std::clamp(laps, lapsKey.lo, lapsKey.hi)));
+        if (laps < lapsKey.lo || laps > lapsKey.hi) { out.problems.push_back(Problem("laps", "is out of 1-20: clamped")); }
     }
     if (takes("rivals"))
     {

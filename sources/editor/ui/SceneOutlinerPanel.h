@@ -93,6 +93,7 @@ private:
     bool environmentGroupOpen_ = true;
     bool postProcessGroupOpen_ = true;
     bool otherGroupOpen_ = true;
+    bool jobsGroupOpen_ = true; // J3: the level's jobs (game::kJobType), open by default as Race Tracks is
     bool trackSelection_ = true;
     int typeFilterIndex_ = 0;
     EditorObjectId lastTrackedPrimary_{};
@@ -118,6 +119,7 @@ private:
     std::vector<OutlinerRowRef> scratchEnvironment_;
     std::vector<OutlinerRowRef> scratchPostProcess_;
     std::vector<OutlinerRowRef> scratchOther_;
+    std::vector<OutlinerRowRef> scratchJobs_;
     std::vector<EditorObjectId> scratchDisplayedOrder_;
     // Race marks ("raceGate" > 0) are listed under "Race Tracks", by course and gate (EditorRaceTracks.h), not in their
     // named group: a course is a thing of its own, and a gate a pair of its marks. Course name -> gate -> its marks' rows.

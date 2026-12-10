@@ -7,6 +7,7 @@
 #include "app/scene/VolumetricCloudSettingsJson.h"
 #include "app/scene/TimeOfDaySettingsJson.h"
 
+#include <cctype>
 #include <cstdio>
 #include <memory>
 #include <string>
@@ -19,6 +20,8 @@
 #include "editor/commands/CreateDocumentObjectCommand.h"
 #include "editor/scene/EditorZone.h"
 #include "editor/scene/EditorPlayerStart.h"
+#include "editor/scene/EditorJob.h" // J3: Create > Job
+#include "editor/EditorFraming.h"   // J3: a job where the camera looks
 #include "editor/commands/CreateEnvironmentCommand.h"
 #include "editor/commands/SpawnMeshCommand.h"
 #include "editor/intent/EditorActionRegistry.h"
@@ -300,6 +303,27 @@ void EditorController::DrawMenuCreate(DrawFrame& f)
         if (ImGui::IsItemHovered())
         {
             ImGui::SetTooltip("Where Play starts: its feet where the camera looks, facing as it faces. Without one Play starts from the camera.");
+        }
+        if (ImGui::BeginMenu("Job"))
+        {
+            // J3: what the player is paid for, taken at a job board; its beacon where the camera looks.
+            for (const game::JobKind kind : game::kJobKindsPlayed)
+            {
+                std::string label = game::JobKindTitle(kind);
+                label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
+                if (ImGui::MenuItem(label.c_str()))
+                {
+                    commandStack_.Execute(ctx, std::make_unique<CreateDocumentObjectCommand>(
+                        editorjob::BuildObject(document_, kind, editorframing::WhereTheCameraLooks(scene))));
+                }
+            }
+            ImGui::EndMenu();
+        }
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("A job: what the player is paid for, taken at a job board (an object marked Job board, Inspector > Game).\n"
+                              "Race: against the level's race bots on a course. Time trial: alone, against the clock.\n"
+                              "Its beacon stands where the camera looks; its keys are the Inspector's Job section.");
         }
         if (ImGui::BeginMenu("Camera"))
         {

@@ -15,6 +15,12 @@ namespace game
 // A job object's keys. `id`, `name`, `position` are the object's (the file's "id", the document's EditorObject id).
 void ReadJobKeys(const nlohmann::json& object, std::uint64_t id, const std::string& name, const Math::float3& position, Job& out);
 
+// A value for one key of the table as the level file holds it (J3: the Inspector and setJob write through this): a
+// number rounded or clamped to the key's range, one name as a list of one, a rival's level by its name. Null, an empty
+// text or an empty list = the key goes (`out` null). False with `why` when the value is not of the key's shape; `note`
+// (when given) says what was clamped.
+bool JobKeyValue(const JobKey& key, const nlohmann::json& value, nlohmann::json& out, std::string& why, std::string* note = nullptr);
+
 // Every game key of one enabled object of the level.
 inline void ReadGameKeys(const nlohmann::json& object, const std::string& type, std::uint64_t id, const std::string& name, const Math::float3& position,
                          LevelGameData& out)

@@ -36,7 +36,7 @@ namespace
 
     bool IsDocumentOnlyObject(std::string_view type)
     {
-        return type == "freeCameraStart" || type == "playerStart";
+        return type == "freeCameraStart" || type == "playerStart" || type == "job"; // J3: game::kJobType
     }
 
     std::string CopyName(const std::string& name, std::string_view type)

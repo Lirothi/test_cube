@@ -1,5 +1,7 @@
 #include "editor/commands/EditObjectPropertiesCommand.h"
 #include "editor/scene/EditorPlayerStart.h"
+#include "editor/ui/JobPropertyDrawer.h" // J3: the Inspector's Job section
+#include "editor/scene/EditorJob.h"       // J3: game::GameObjectKeys, editorjob::TakesGameKeys -- the Game section
 #include "editor/EditorExtensionRegistry.h"
 #include "core/JsonField.h" // R9.6: jsonfield::Value -- value()'s conversions, no throw outside the loader
 #if WITH_EDITOR
@@ -622,11 +624,42 @@ namespace
             DrawPhysics(ctx, commandStack, obj);
             DrawBuoyancy(ctx, commandStack, obj, runtime);
             DrawRace(ctx, commandStack, obj);
+            DrawGame(ctx, commandStack, obj);
             DrawBoat(ctx, commandStack, obj, runtime);
             DrawGlowOnAt(ctx, commandStack, obj, gb);
         }
 
     private:
+        // The keys the game reads off any object (game::GameObjectKeys, J3): a job board. Every selected mesh takes it,
+        // one undo entry -- the road setGameKey takes.
+        static void DrawGame(EditorContext& ctx, EditorCommandStack& commandStack, const EditorObject& obj)
+        {
+            ImGui::SeparatorText("Game");
+            for (const game::GameObjectKey& key : game::GameObjectKeys())
+            {
+                const auto it = obj.properties.find(key.key);
+                bool on = it != obj.properties.end() && it->is_boolean() && it->get<bool>();
+                if (ImGui::Checkbox(key.label, &on))
+                {
+                    auto composite = std::make_unique<CompositeCommand>(std::string(on ? "Set " : "Clear ") + key.label);
+                    for (const EditorObjectId id : ctx.selection.Ordered())
+                    {
+                        const EditorObject* selected = ctx.document.Find(id);
+                        if (!selected || !editorjob::TakesGameKeys(*selected)) { continue; }
+                        nlohmann::json after = selected->properties;
+                        if (on) { after[key.key] = true; }
+                        else { after.erase(key.key); }
+                        if (after != selected->properties)
+                        {
+                            composite->Add(std::make_unique<EditObjectPropertiesCommand>(id, selected->properties, std::move(after), std::string(composite->HistoryLabel())));
+                        }
+                    }
+                    if (!composite->Empty()) { commandStack.Execute(ctx, std::move(composite)); }
+                }
+                if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s\nMCP: setGameKey {key: \"%s\", value: true|false}.", key.hint, key.key); }
+            }
+        }
+
         // A boat's own numbers -- how it races (physics::VesselGroupPerCopy) -- over its asset's (Mesh Editor > Vessel):
         // the level object's "vessel" block (SetVesselTuneCommand). On top what the boat does by game::StatsOf, the model
         // its card in Play and a race bot count on, against its asset's; it follows a drag before the drag is let go.
@@ -1653,6 +1686,7 @@ void EditorExtensionRegistry::RegisterBuiltins(EditorExtensionRegistry& registry
     registry.RegisterPropertyDrawer(std::make_unique<ParticleEmitterPropertyDrawer>());
     registry.RegisterPropertyDrawer(std::make_unique<FreeCameraStartPropertyDrawer>());
     registry.RegisterPropertyDrawer(std::make_unique<PlayerStartPropertyDrawer>());
+    registry.RegisterPropertyDrawer(MakeJobPropertyDrawer());
 }
 
 #endif // WITH_EDITOR

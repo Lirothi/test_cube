@@ -173,6 +173,18 @@ namespace editoractions
         const std::vector<EditorObjectId>& targets,
         const EditorIntent& intent,
         std::string& outStatus);
+    std::unique_ptr<EditorCommand> BuildPlaceJob(const EditorActionContext& actionCtx,
+        const std::vector<EditorObjectId>& targets,
+        const EditorIntent& intent,
+        std::string& outStatus);
+    std::unique_ptr<EditorCommand> BuildSetJob(const EditorActionContext& actionCtx,
+        const std::vector<EditorObjectId>& targets,
+        const EditorIntent& intent,
+        std::string& outStatus);
+    std::unique_ptr<EditorCommand> BuildSetGameKey(const EditorActionContext& actionCtx,
+        const std::vector<EditorObjectId>& targets,
+        const EditorIntent& intent,
+        std::string& outStatus);
 
     // EditorActionsLights.cpp
     std::unique_ptr<EditorCommand> BuildSetOnAt(const EditorActionContext& actionCtx,

@@ -104,6 +104,9 @@
 #include "app/game/BoatHelm.h"                     // TestJobs: the helm's interact key
 #include "app/game/JobJson.h"                      // TestJobs
 #include "app/game/JobSystem.h"                    // TestJobs
+#include "app/levels/JsonLevel.h"                  // TestJobsInTheEditor: a saved level read back by the loader
+#include "editor/scene/EditorJob.h"                // TestJobsInTheEditor, TestMcpDrivesTheSameRoad: placeJob
+#include "rendering/core/UploadBatch.h"            // TestJobsInTheEditor: the loader's (never begun) batch
 #include "editor/commands/SetRaceKeyCommand.h"    // TestEditorRaceTracks
 #include "editor/scene/EditorRaceTracks.h"        // TestEditorRaceTracks
 #include <algorithm>
@@ -1029,6 +1032,26 @@ void TestPhysicsRoad(const EditorActionContext& actionCtx)
         call(22, "undo", json::object());
         call(23, "undo", json::object());
         Check(editorplayerstart::Find(ctx.document) == nullptr, "two undos and it is gone");
+    }
+
+    // A job (gameplay plan J3): placeJob puts one, setJob changes a key, one undo entry each, gone again by undo.
+    {
+        const json place = { { "action", "placeJob" }, { "params", { { "kind", "race" }, { "at", { 5.0, 0.0, 7.0 } }, { "name", "Mcp race" }, { "reward", 150 } } } };
+        const std::optional<json> placedJob = call(901, "run_action", { { "command", place } });
+        Check(!(*placedJob)["result"]["isError"].get<bool>() && text(placedJob).find("Mcp race") != std::string::npos, "placeJob runs: " + text(placedJob));
+        const std::size_t appliedAfterPlace = stack.AppliedCount(); // the applied entries: HistorySize counts the redo tail too
+        const EditorObject* job = editorjob::FindByName(ctx.document, "Mcp race");
+        Check(job && job->transform.position.x == 5.0f && job->properties["reward"] == 150 && job->properties["kind"] == "race",
+              "and the document has the job where it was told, its keys");
+        const json rivals = json::array({ { { "kind", "police_boat" }, { "level", "hard" } } });
+        const json change = { { "action", "setJob" }, { "target", { { "filter", { "Mcp race" } } } }, { "params", { { "key", "rivals" }, { "value", rivals } } } };
+        const std::optional<json> changedJob = call(902, "run_action", { { "command", change } });
+        Check(!(*changedJob)["result"]["isError"].get<bool>() && stack.AppliedCount() == appliedAfterPlace + 1, "setJob runs, one more entry: " + text(changedJob));
+        job = editorjob::FindByName(ctx.document, "Mcp race");
+        Check(job && job->properties["rivals"] == rivals, "and its rivals are what the file will hold");
+        call(903, "undo", json::object());
+        call(904, "undo", json::object());
+        Check(editorjob::FindByName(ctx.document, "Mcp race") == nullptr, "two undos and it is gone");
     }
 
     // play and stop, and what a session forbids.
@@ -3972,6 +3995,171 @@ void TestProfileSlotIsTheSessions()
         naive.Close();
         Check(where.Bytes(playerFile) != player, "the trap: a reset that does not ask the slot changes slot 0's file");
     }
+}
+
+// docs/gameplay_activities_plan.md J3: a job made in the editor -- placeJob, setJob, setGameKey, the roads the Create menu,
+// the Inspector's Job section and its Game section take -- changed, undone, saved, and read back by the level's loader
+// (JsonLevel, into a document as the editor opens a level) and by the game (PlayWorld) without a key lost. The arm: a
+// JsonLevel.cpp with no branch for the type -- a Debug run stops on "Unknown object type", and a Release one loses the job.
+void TestJobsInTheEditor(const EditorActionContext& actionCtx)
+{
+    EditorContext& ctx = actionCtx.editor;
+    for (const char* id : { "placeJob", "setJob", "setGameKey" })
+    {
+        Check(EditorActionRegistry::Builtin().Find(id) != nullptr, std::string(id) + " is a registered action");
+    }
+    EditorCommandStack stack;
+    const auto run = [&](const std::string& answer, std::string& status)
+    {
+        std::string error;
+        EditorIntent intent;
+        if (!intentschema::ParseAnswer(answer, intent, error))
+        {
+            status = "does not parse: " + error;
+            return false;
+        }
+        const EditorIntentPreview preview = BuildIntentPreview(actionCtx, intent);
+        if (!preview.executable)
+        {
+            status = preview.problem;
+            return false;
+        }
+        return ExecuteIntent(actionCtx, stack, preview, status);
+    };
+    const auto setJob = [](const char* job, const std::string& params)
+    {
+        return std::string(R"({"kind":"command","action":"setJob","target":{"filter":[")") + job + R"("]},"params":)" + params + "}";
+    };
+    std::string status;
+    bool ok = false; // a Check's message reads `status` after the call: the call goes first, on its own
+    const std::size_t objectsBefore = ctx.document.Objects().size();
+
+    // ---- made: one undo entry each, the race named by its kind's next number ----
+    ok = run(R"({"kind":"command","action":"placeJob","target":{},"params":{"kind":"timeTrial","at":[100,0,500],"name":"Reef sprint","track":"reef","reward":120}})",
+              status);
+    Check(ok, "placeJob places a time trial: " + status);
+    ok = run(R"({"kind":"command","action":"placeJob","target":{},"params":{"kind":"race","at":[3,0,4],"title":"The classic","laps":30}})", status) &&
+              status.find("clamped") != std::string::npos;
+    Check(ok, "placeJob places a race, the laps it was given clamped and said: " + status);
+    Check(stack.AppliedCount() == 2 && ctx.document.Objects().size() == objectsBefore + 2, "two jobs, two undo entries");
+    const EditorObject* sprint = editorjob::FindByName(ctx.document, "Reef sprint");
+    const EditorObject* race = editorjob::FindByName(ctx.document, "Race 1");
+    Check(sprint && race && sprint->transform.position.z == 500.0f && race->properties["laps"] == 20 && race->properties["title"] == "The classic" &&
+              race->properties["reward"] == 100 && sprint->properties["reward"] == 120 && sprint->properties["track"] == "reef",
+          "the document has both, their keys as the file will hold them");
+    ok = !run(R"({"kind":"command","action":"placeJob","target":{},"params":{"kind":"race","name":"Reef sprint"}})", status) &&
+              status.find("already") != std::string::npos;
+    Check(ok, "a second job of one name is refused (a requires could not tell them apart): " + status);
+
+    // ---- changed: one key, through the table, all or none ----
+    ok = run(setJob("Reef sprint", R"({"key":"par","value":{"small_yacht":172.5,"police_boat":5000}})"), status) &&
+              status.find("clamped") != std::string::npos;
+    Check(ok, "setJob writes par, a time over its range clamped and said: " + status);
+    ok = run(setJob("Reef sprint", R"({"key":"medals","value":[1.0,1.05,1.2]})"), status);
+    Check(ok, "setJob writes medals: " + status);
+    ok = run(setJob("Race 1", R"({"key":"requires","value":"Reef sprint"})"), status);
+    Check(ok, "setJob writes requires: " + status);
+    ok = run(setJob("Race 1", R"({"key":"rivals","value":[{"kind":"police_boat","level":"hard"},"small_yacht"]})"), status);
+    Check(ok, "setJob writes rivals: " + status);
+    ok = run(setJob("Race 1", R"({"key":"hours","value":[20,5]})"), status);
+    Check(ok, "setJob writes hours: " + status);
+    sprint = editorjob::FindByName(ctx.document, "Reef sprint");
+    race = editorjob::FindByName(ctx.document, "Race 1");
+    Check(sprint->properties["par"] == Json{ { "small_yacht", 172.5f }, { "police_boat", 3600.0f } } &&
+              sprint->properties["medals"] == Json::array({ 1.0f, 1.05f, 1.2f }),
+          "par and medals as the file holds them: " + sprint->properties.dump());
+    Check(race->properties["requires"] == Json::array({ "Reef sprint" }) && race->properties["hours"] == Json::array({ 20.0f, 5.0f }) &&
+              race->properties["rivals"] == Json::parse(R"([{"kind":"police_boat","level":"hard"},{"kind":"small_yacht","level":"medium"}])"),
+          "one name a list of one, a rival by its boat alone at medium: " + race->properties.dump());
+    const std::size_t entries = stack.AppliedCount();
+    ok = !run(setJob("Race 1", R"({"key":"par","value":{"small_yacht":100}})"), status) && status.find("not a key of a race job") != std::string::npos;
+    Check(ok, "a key the job's kind does not take is refused: " + status);
+    ok = !run(setJob("Reef sprint", R"({"key":"medals","value":[1.2,1.1,1.0]})"), status) && status.find("each at least") != std::string::npos;
+    Check(ok, "medals out of order are refused: " + status);
+    ok = !run(setJob("Race 1", R"({"key":"rivals","value":["a","b","c","d"]})"), status) && status.find("at most 3") != std::string::npos;
+    Check(ok, "a fourth rival is refused (the grid has four places): " + status);
+    ok = !run(setJob("Race 1", R"({"key":"reward","value":"lots"})"), status) && status.find("takes a number") != std::string::npos;
+    Check(ok, "a reward that is not a number is refused: " + status);
+    Check(stack.AppliedCount() == entries, "and a refusal leaves no undo entry");
+    // The kind: the keys the new kind does not take go with it, one entry, back by undo.
+    ok = run(setJob("Reef sprint", R"({"key":"kind","value":"race"})"), status) && status.find("par, medals") != std::string::npos;
+    Check(ok, "a time trial made a race loses par and medals, and says so: " + status);
+    sprint = editorjob::FindByName(ctx.document, "Reef sprint");
+    Check(sprint->properties["kind"] == "race" && !sprint->properties.contains("par") && !sprint->properties.contains("medals") &&
+              sprint->properties["track"] == "reef",
+          "and keeps what a race takes");
+    stack.Undo(ctx);
+    sprint = editorjob::FindByName(ctx.document, "Reef sprint");
+    Check(sprint->properties["kind"] == "timeTrial" && sprint->properties.contains("par") && sprint->properties.contains("medals"), "undo puts them back");
+    ok = run(setJob("Race 1", R"({"key":"hours","reset":true})"), status) && !editorjob::FindByName(ctx.document, "Race 1")->properties.contains("hours");
+    Check(ok, "reset takes the key away (any time): " + status);
+    stack.Undo(ctx);
+    Check(editorjob::FindByName(ctx.document, "Race 1")->properties.contains("hours"), "and undo puts it back");
+
+    // ---- a game key on the selection's things, never on a job ----
+    ok = !run(R"({"kind":"command","action":"setGameKey","target":{"filter":["Reef sprint"]},"params":{"key":"jobBoard"}})", status) &&
+              status.find("Nothing to mark") != std::string::npos;
+    Check(ok, "a job is no board: " + status);
+    const std::size_t beforeBoards = stack.AppliedCount();
+    ok = run(R"({"kind":"command","action":"setGameKey","target":{"filter":["palm"]},"params":{"key":"jobBoard","value":true}})", status) &&
+         stack.AppliedCount() == beforeBoards + 1;
+    Check(ok, "setGameKey marks the palms, one entry: " + status);
+    game::LevelGameData boards;
+    for (const EditorObject& object : ctx.document.Objects())
+    {
+        if (object.enabled) { game::ReadGameKeys(object.properties, object.type, object.id.value, object.name, object.transform.position, boards); }
+    }
+    Check(boards.boards.size() == 3 && boards.jobs.size() == 2, "the game reads three boards and the two jobs off the document");
+    stack.Undo(ctx);
+    for (const EditorObject& object : ctx.document.Objects())
+    {
+        Check(!object.properties.contains(game::kJobBoardKey), "undo takes the key away -- the level saves as before");
+    }
+
+    // ---- saved, and read back by the level's loader and by the game ----
+    const std::string path = "data/levels/tmp_j3_jobs.json";
+    {
+        EditorSceneDocument saved;
+        saved.ResetFromLevelJson(path, Json{ { "objects", Json::array() } });
+        for (const EditorObject* job : { editorjob::FindByName(ctx.document, "Reef sprint"), editorjob::FindByName(ctx.document, "Race 1") })
+        {
+            saved.Objects().push_back(*job);
+        }
+        Check(LevelDocumentSerializer::SaveToFile(saved, path), "the level with the two jobs saves");
+    }
+    EditorSceneDocument loaded;
+    game::PlayWorld world;
+    {
+        auto scene = std::make_unique<Scene>();
+        UploadBatch uploads; // never begun: a level of jobs alone has nothing to upload
+        JsonLevel level(path);
+        level.Load(LevelLoadContext{ uploads, ctx.renderer, *scene, &world, &loaded });
+    }
+    std::error_code ignored;
+    std::filesystem::remove(path, ignored);
+    for (const char* name : { "Reef sprint", "Race 1" })
+    {
+        const EditorObject* before = editorjob::FindByName(ctx.document, name);
+        const EditorObject* after = editorjob::FindByName(loaded, name);
+        Check(after && after->id.value == before->id.value && after->properties == before->properties &&
+                  after->transform.position.x == before->transform.position.x && after->transform.position.z == before->transform.position.z,
+              std::string("'") + name + "' comes back from the file into the editor's document, every key: " +
+                  (after ? after->properties.dump() : std::string("missing")));
+    }
+    const std::vector<game::Job>& played = world.LevelData().jobs;
+    Check(played.size() == 2, "and the game reads both jobs off the file");
+    for (const game::Job& job : played)
+    {
+        const game::Job doc = editorjob::Read(*editorjob::FindByName(ctx.document, job.name));
+        Check(job.kind == doc.kind && job.reward == doc.reward && job.track == doc.track && job.laps == doc.laps && job.par == doc.par &&
+                  job.medals[1] == doc.medals[1] && job.required == doc.required && job.hoursFrom == doc.hoursFrom && job.title == doc.title &&
+                  job.rivals.size() == doc.rivals.size() && job.id == doc.id && job.problems.empty(),
+              "'" + job.name + "' reads the same from the file as from the editor");
+    }
+
+    // ---- undone: every entry, and the document as it was ----
+    while (stack.CanUndo()) { stack.Undo(ctx); }
+    Check(ctx.document.Objects().size() == objectsBefore && !editorjob::FindByName(ctx.document, "Reef sprint"), "undo takes both jobs away again");
 }
 
 // docs/gameplay_activities_plan.md J2: the level's jobs. A level with two courses, two bot boats, a board and six jobs
@@ -8394,6 +8582,7 @@ int main(int argc, char** argv)
         TestEditorRaceTracks(actionCtx);
         TestRaceCourseAndBot(actionCtx);
         TestJobs(actionCtx); // gameplay plan J2
+        TestJobsInTheEditor(actionCtx); // gameplay plan J3
         TestNightLampsSwitch();
         {
             // Plan L: the palm document with two lamps beside it (the palm one has no environment).

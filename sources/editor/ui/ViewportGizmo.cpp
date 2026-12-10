@@ -40,6 +40,7 @@
 #include "rendering/core/UploadBatch.h"
 #include "editor/scene/EditorZone.h"
 #include "editor/scene/EditorPlayerStart.h"
+#include "editor/scene/EditorJob.h" // J3: a job's beacon, its course, the jobs it requires
 #include "editor/scene/EditorRaceTracks.h"
 #include "rendering/debug/DebugDraw.h"
 #include "rendering/renderables/RenderableObject.h"
@@ -694,9 +695,9 @@ void ViewportGizmo::DrawWorldIcons(EditorContext& ctx, std::vector<IconHit>& ico
             {
                 ImVec2 mn, mx;
                 if (!beginWorldIcon(pos, id, mn, mx)) { return; }
-                // 2 columns x 3 rows, 256 px per cell. Keep in sync with build_editor_icons.py.
-                const ImVec2 uv0(float(column) / 2.0f, float(row) / 3.0f);
-                const ImVec2 uv1(float(column + 1) / 2.0f, float(row + 1) / 3.0f);
+                // 2 columns x 4 rows, 256 px per cell. Keep in sync with build_editor_icons.py.
+                const ImVec2 uv0(float(column) / 2.0f, float(row) / 4.0f);
+                const ImVec2 uv1(float(column + 1) / 2.0f, float(row + 1) / 4.0f);
                 dl->AddImage(iconTex, mn, mx, uv0, uv1, tint);
             };
 
@@ -750,6 +751,15 @@ void ViewportGizmo::DrawWorldIcons(EditorContext& ctx, std::vector<IconHit>& ico
                         : ctx.selection.Contains(obj.id) ? IM_COL32(255, 200, 40, 255)
                                                        : IM_COL32(90, 255, 115, 255);
                     drawWorldIcon(Math::float3(feet.x, feet.y + 1.0f, feet.z), obj.id, 1, 2, tint); // inside the capsule the debug draw puts round it
+                    continue;
+                }
+                if (obj.type == game::kJobType)
+                {
+                    const auto& foot = obj.transform.position;
+                    const ImU32 tint = !obj.enabled ? IM_COL32(150, 150, 150, 170)
+                        : ctx.selection.Contains(obj.id) ? IM_COL32(255, 200, 40, 255)
+                                                       : IM_COL32(255, 140, 64, 255);
+                    drawWorldIcon(Math::float3(foot.x, foot.y + editorjob::kMastHeight + 1.0f, foot.z), obj.id, 0, 3, tint); // on its mast's top
                     continue;
                 }
                 if (obj.type != "freeCameraStart")
@@ -897,6 +907,33 @@ void ViewportGizmo::DrawZonesAndRaceCourses(EditorContext& ctx, const Math::mat4
                 editorplayerstart::Draw(*dd, object, ctx.selection.Contains(object.id));
                 continue;
             }
+            if (object.type == game::kJobType)
+            {
+                const bool selected = ctx.selection.Contains(object.id);
+                editorjob::Draw(*dd, object, selected);
+                // A selected job's chain: a line down to each job it requires, from mast top to mast top.
+                if (!selected) { continue; }
+                const auto required = object.properties.find("requires");
+                if (required == object.properties.end()) { continue; }
+                std::vector<std::string> names;
+                if (required->is_string()) { names.push_back(required->get<std::string>()); }
+                else if (required->is_array())
+                {
+                    for (const nlohmann::json& one : *required)
+                    {
+                        if (one.is_string()) { names.push_back(one.get<std::string>()); }
+                    }
+                }
+                const Math::float3 up(0.0f, editorjob::kMastHeight, 0.0f);
+                for (const std::string& name : names)
+                {
+                    if (const EditorObject* before = editorjob::FindByName(ctx.document, name))
+                    {
+                        dd->AddLine(object.transform.position + up, before->transform.position + up, Math::float4(1.0f, 0.55f, 0.25f, 0.6f));
+                    }
+                }
+                continue;
+            }
             if (object.type != editorzone::kTypeName)
             {
                 continue;
@@ -956,6 +993,7 @@ void ViewportGizmo::DrawZonesAndRaceCourses(EditorContext& ctx, const Math::mat4
         bool raceSelected = false;
         bool everyCourse = false;
         std::vector<std::string> shownTracks;
+        std::vector<std::pair<Math::float3, std::string>> jobStarts; // J3: a selected race job's beacon and its course
         for (const EditorObjectId id : ctx.selection.Ordered())
         {
             const EditorObject* selected = ctx.document.Find(id);
@@ -968,6 +1006,16 @@ void ViewportGizmo::DrawZonesAndRaceCourses(EditorContext& ctx, const Math::mat4
                 if (std::find(shownTracks.begin(), shownTracks.end(), name) == shownTracks.end()) { shownTracks.push_back(name); }
             }
             if (selected->properties.contains(game::kRaceBotKey)) { raceSelected = everyCourse = true; }
+            if (editorjob::IsJob(*selected))
+            {
+                const game::Job job = editorjob::Read(*selected);
+                if (job.kind == game::JobKind::Race || job.kind == game::JobKind::TimeTrial)
+                {
+                    raceSelected = true;
+                    if (std::find(shownTracks.begin(), shownTracks.end(), job.track) == shownTracks.end()) { shownTracks.push_back(job.track); }
+                    jobStarts.emplace_back(selected->transform.position, job.track);
+                }
+            }
         }
         if (raceSelected)
         {
@@ -1052,6 +1100,13 @@ void ViewportGizmo::DrawZonesAndRaceCourses(EditorContext& ctx, const Math::mat4
                         const Math::float2 bow = slot + start.along * 5.0f;
                         const Math::float2 stern = slot - start.along * 5.0f;
                         dd->AddLine(Math::float3(bow.x, y, bow.y), Math::float3(stern.x, y, stern.y), Math::float4(1.0f, 1.0f, 1.0f, 1.0f));
+                    }
+                    // A selected job on this course: its beacon to the start zone's middle.
+                    for (const auto& [beacon, jobTrack] : jobStarts)
+                    {
+                        if (jobTrack != shownTrack) { continue; }
+                        dd->AddLine(Math::float3(beacon.x, beacon.y + editorjob::kMastHeight, beacon.z), Math::float3(start.center.x, y, start.center.y),
+                                    Math::float4(1.0f, 0.55f, 0.25f, 1.0f));
                     }
                 }
             }

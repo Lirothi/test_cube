@@ -8,6 +8,7 @@
 
 #include "rendering/view/Camera.h"
 #include "app/scene/Scene.h"
+#include "ocean/OceanRenderable.h" // WhereTheCameraLooks: the water's level
 #include "rendering/renderables/RenderableObjectBase.h"
 
 namespace
@@ -222,6 +223,25 @@ namespace editorframing
             }
         }
         return FrameObjects(renderer, scene, document, visibleObjects);
+    }
+
+    Math::float3 WhereTheCameraLooks(Scene& scene)
+    {
+        const Camera& camera = scene.CameraRef();
+        const Math::float3 eye = camera.GetPosition();
+        const Math::float3 direction = camera.GetDirection();
+        constexpr float kReach = 300.0f;
+        physics::RayHit hit;
+        if (scene.Physics().RayCast(eye, direction, kReach, hit)) { return hit.point; }
+        // The water has no body: the plane of its level, ahead and below.
+        const OceanRenderable* ocean = scene.FindOceanRenderable();
+        const float water = ocean ? ocean->GetWaterLevel() : 0.0f;
+        if (direction.y < -0.01f)
+        {
+            const float t = (water - eye.y) / direction.y;
+            if (t > 0.0f && t < 1000.0f) { return eye + direction * t; }
+        }
+        return eye + direction * 30.0f;
     }
 }
 

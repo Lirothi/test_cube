@@ -28,6 +28,7 @@
 #include "editor/intent/EditorActionRegistry.h"
 #include "editor/intent/McpUiDriver.h"
 #include "editor/scene/EnvironmentRuntime.h"
+#include "app/game/Job.h" // TestTheJobSection: game::JobKeys
 #include "rendering/core/Renderer.h"
 #include "rendering/renderables/StaticMesh.h"
 #include "vfx/ParticleEmitterObject.h"
@@ -1036,6 +1037,125 @@ void TestTheInspectorDrawsFieldsOfAnotherType(Renderer& renderer, Scene& scene, 
     Check(targets >= 100 && environment >= 20 && draws >= 4000, "the levels' objects and environment objects were drawn");
 }
 
+// Gameplay plan J3: the Inspector's Job section, driven as a person drives it (MCP `ui`). It draws a job's kind and the
+// keys of that kind; an edit goes the road setJob takes -- one undo entry each -- and a kind changed takes the keys the
+// new kind does not; a key of another type in the level draws without a throw.
+void TestTheJobSection(Renderer& renderer, Scene& scene, LevelManager& levels)
+{
+    using nlohmann::json;
+    mcpui::Install();
+    EditorSceneDocument doc;
+    doc.SetLevelPath("data/levels/job_section.json");
+    EditorObject markA = MakeObject(1, "staticMesh", { { "raceGate", 1 } });
+    EditorObject markB = MakeObject(2, "staticMesh", { { "raceGate", 1 } });
+    markB.transform.position = Math::float3(20.0f, 0.0f, 0.0f);
+    doc.Add(markA);
+    doc.Add(markB);
+    doc.Add(MakeObject(3, "staticMesh", { { "mesh", "models/police_boat/police_boat.mesh.json" }, { "raceBot", true } }));
+    EditorObject job = MakeObject(10, "job", { { "kind", "race" }, { "reward", 100 }, { "requires", json::array({ "Ghost" }) } });
+    job.name = "Race 1";
+    doc.Add(job);
+    EditorSelection selection;
+    selection.Replace({ 10 });
+    EditorContext ctx{ renderer, scene, levels, doc, selection };
+    InspectorPanel panel;
+    EditorCommandStack history;
+    AssetRegistry registry;
+    EditorExtensionRegistry extensions;
+    EditorExtensionRegistry::RegisterBuiltins(extensions);
+    bool open = true;
+    std::string thrown;
+    const auto frame = [&]
+    {
+        mcpui::BeforeNewFrame();
+        ImGui::NewFrame();
+        ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+        ImGui::SetNextWindowSize(ImVec2(900, 2000), ImGuiCond_Always);
+        ImGuiErrorRecoveryState state;
+        ImGui::ErrorRecoveryStoreState(&state);
+        try
+        {
+            panel.Draw(ctx, history, registry, extensions, &open);
+        }
+        catch (const std::exception& e)
+        {
+            ImGui::ErrorRecoveryTryToRecoverState(&state);
+            if (thrown.empty()) { thrown = e.what(); }
+        }
+        mcpui::BeforeRender();
+        ImGui::Render();
+    };
+    const auto drive = [&](const json& arguments)
+    {
+        std::future<editormcp::ToolResult> answer = mcpui::Submit(arguments);
+        for (int i = 0; i < 300 && answer.wait_for(std::chrono::seconds(0)) != std::future_status::ready; ++i) { frame(); }
+        Check(answer.wait_for(std::chrono::seconds(0)) == std::future_status::ready, "a ui call finishes within 300 frames");
+        frame();
+        return answer.get();
+    };
+    const auto property = [&](const char* key) { return doc.Find({ 10 })->properties.value(key, json()); };
+    frame();
+    frame();
+
+    // `items` lists no combo (Kind, Requires, Course, Add par for): ImGui reports one without its label. They are clicked below.
+    const editormcp::ToolResult race = drive({ { "action", "items" }, { "window", "Inspector" } });
+    for (const char* label : { "Title", "Reward", "Any time", "Laps", "Add a rival", "Where the camera looks" })
+    {
+        Check(!race.isError && race.text.find(label) != std::string::npos, std::string("a race job's section shows ") + label + ": " + race.text.substr(0, 400));
+    }
+    Check(race.text.find("Medals") == std::string::npos, "and none of a time trial's keys");
+
+    const editormcp::ToolResult reward = drive({ { "action", "click" }, { "label", "Reward" }, { "mods", "ctrl" } });
+    drive({ { "action", "type" }, { "text", "250" } });
+    drive({ { "action", "key" }, { "keys", "enter" } });
+    Check(!reward.isError && property("reward") == 250 && history.HistorySize() == 1,
+          "a reward typed in is the job's, one undo entry: " + property("reward").dump() + " " + reward.text.substr(0, 160));
+    const editormcp::ToolResult rival = drive({ { "action", "click" }, { "label", "Add a rival" } });
+    Check(!rival.isError && property("rivals") == json::parse(R"([{"level":"medium"}])") && history.HistorySize() == 2,
+          "Add a rival adds the fleet's next at medium: " + property("rivals").dump());
+
+    const editormcp::ToolResult kind = drive({ { "action", "click" }, { "label", "Kind" } });
+    Check(!kind.isError && json::parse(kind.text)["popupItems"].dump().find("time trial") != std::string::npos,
+          "the Kind list offers the kinds this build plays: " + kind.text.substr(0, 300));
+    const editormcp::ToolResult trial = drive({ { "action", "click" }, { "label", "time trial" }, { "window", "popup" } });
+    Check(!trial.isError && property("kind") == "timeTrial" && property("rivals").is_null() && property("reward") == 250 && history.HistorySize() == 3,
+          "a race made a time trial loses its rivals and keeps the rest, one entry: " + doc.Find({ 10 })->properties.dump());
+    const editormcp::ToolResult timeTrial = drive({ { "action", "items" }, { "window", "Inspector" } });
+    // Medals is a DragFloat3: three unlabelled drags, no item by its label; its row is proved by the par row's combo below.
+    Check(timeTrial.text.find("Add a rival") == std::string::npos && timeTrial.text.find("Laps") != std::string::npos,
+          "and the section shows a time trial's keys now: " + timeTrial.text.substr(0, 400));
+    const editormcp::ToolResult addPar = drive({ { "action", "click" }, { "label", "Add par for" } });
+    drive({ { "action", "click" }, { "label", "police_boat" }, { "window", "popup" } });
+    Check(!addPar.isError && property("par") == json{ { "police_boat", 120.0f } }, "Add par for offers the fleet's boats: " + property("par").dump());
+    history.Undo(ctx);
+    history.Undo(ctx);
+    Check(property("kind") == "race" && property("rivals") == json::parse(R"([{"level":"medium"}])") && property("par").is_null(),
+          "undo puts the race back as it was, its rival too");
+
+    // A key of another type, as a person or a tool might write it: drawn, never thrown.
+    const json original = doc.Find({ 10 })->properties;
+    const json wrong[] = { json("x"), json(true), json::array({ 1, "y" }), json::object({ { "a", "b" } }), json(5) };
+    int draws = 0;
+    for (const char* kindName : { "race", "timeTrial", "delivery" })
+    {
+        for (const game::JobKey& key : game::JobKeys())
+        {
+            for (const json& value : wrong)
+            {
+                doc.Find({ 10 })->properties = original;
+                doc.Find({ 10 })->properties["kind"] = kindName;
+                doc.Find({ 10 })->properties[key.key] = value;
+                frame();
+                ++draws;
+            }
+        }
+    }
+    doc.Find({ 10 })->properties = original;
+    frame();
+    Check(thrown.empty() && draws >= 150, "the section draws every key of another type in every kind without a throw (" + std::to_string(draws) + "): " + thrown);
+    std::puts("PASS: the Job section draws its kind's keys and edits them, one entry each");
+}
+
 // The "Water Type" knob (ocean/OceanWaterType.h) is tools/water_color.py in C++. Its colours are the tool's
 // (`python tools/water_color.py --keys 0.1`, `--keys 1`: six decimals, the gradient's keys at 0, 0.2, 0.666 and 1
 // over 10 m), the compiled water is Chl 1's, a colour changed by hand is no longer the type's ("custom" on the knob),
@@ -1173,6 +1293,7 @@ int main()
         TestCollisionTab();
         TestMcpUiDrivesImGui(); // R21.3
         TestTheInspectorDrawsFieldsOfAnotherType(*renderer, *scene, levels); // R9.6c
+        TestTheJobSection(*renderer, *scene, levels); // gameplay plan J3
         selection.Replace(post->id);
 #if INSPECTOR_BASELINE
         std::printf("Post Process BEFORE: %.3f ms/draw (Debug, 5 expanded categories)\n",

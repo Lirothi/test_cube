@@ -51,7 +51,7 @@ struct Job
     float hoursTo = -1.0f;
     float timeLimit = 0.0f;            // world s (a later step's jobs); 0 = none
     // race, timeTrial
-    std::string track;                 // the course ("" = the level's first)
+    std::string track;                 // the course: its marks' raceTrack ("" = the unnamed one, "classic")
     int laps = 1;
     std::vector<JobRival> rivals;      // race: at most kMaxJobRivals
     std::map<std::string, float> par;  // timeTrial: a boat's kind -> its par, s
@@ -80,11 +80,28 @@ struct JobKey
     JobKeyType type;
     unsigned kinds; // a bit per JobKind it is a key of (JobKindBit); kJobEveryKind: every one
     const char* hint;
+    // Int, Number, Hours, Par, Medals: the range a number of it is clamped to -- the reader's, the Inspector's, setJob's.
+    float lo = 0.0f;
+    float hi = 0.0f;
 };
 constexpr unsigned JobKindBit(JobKind kind) { return 1u << static_cast<unsigned>(kind); }
 inline constexpr unsigned kJobEveryKind = ~0u;
 const std::vector<JobKey>& JobKeys();
 const JobKey* FindJobKey(std::string_view key);
+// The kinds this build plays: what the editor offers (Create > Job, the Inspector's Kind, placeJob).
+inline constexpr JobKind kJobKindsPlayed[] = { JobKind::Race, JobKind::TimeTrial };
+
+// A key the game reads off ANY level object, not a job's (J3: setGameKey, the Inspector's Game section): true, or the
+// key is not there. A later step adds its row with its reader -- the tent's "sleep" and the lamps' "unlock" (J5), a
+// find's "collect" (J8) -- so that no row here marks an object with a key nothing reads.
+struct GameObjectKey
+{
+    const char* key;
+    const char* label; // the Inspector's
+    const char* hint;
+};
+const std::vector<GameObjectKey>& GameObjectKeys();
+const GameObjectKey* FindGameObjectKey(std::string_view key);
 
 // What the level gives the game to play.
 struct LevelGameData

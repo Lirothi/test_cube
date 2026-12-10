@@ -47,6 +47,9 @@ namespace editorframing
 
     // Everything enabled and visible in the level.
     bool FrameVisibleScene(Renderer& renderer, Scene& scene, const EditorSceneDocument& document);
+    // Where the camera looks: the surface it hits within 300 m, else the water ahead (the ocean's level), else 30 m
+    // ahead. Where Create > Job puts a job, and the Inspector's "Where the camera looks".
+    Math::float3 WhereTheCameraLooks(Scene& scene);
 }
 
 #endif // WITH_EDITOR

@@ -470,6 +470,8 @@
     <ClCompile Include="sources/app/game/RaceTrack.cpp" />
     <ClCompile Include="sources/app/game/VesselStats.cpp" />
     <ClCompile Include="sources/editor/scene/EditorPlayerStart.cpp" />
+    <ClCompile Include="sources/editor/scene/EditorJob.cpp" />
+    <ClCompile Include="sources/editor/ui/JobPropertyDrawer.cpp" />
     <ClCompile Include="sources/app/camera/CameraController.cpp" />
     <ClCompile Include="sources/rendering/view/Camera.cpp" />
     <ClCompile Include="sources/rendering/lighting/DirectionalLight.cpp" />
@@ -866,6 +868,8 @@
     <ClInclude Include="sources/app/game/RaceTrack.h" />
     <ClInclude Include="sources/app/game/VesselStats.h" />
     <ClInclude Include="sources/editor/scene/EditorPlayerStart.h" />
+    <ClInclude Include="sources/editor/scene/EditorJob.h" />
+    <ClInclude Include="sources/editor/ui/JobPropertyDrawer.h" />
     <ClInclude Include="sources/app/game/PlayerStartJson.h" />
     <ClInclude Include="sources/app/camera/CameraController.h" />
     <ClInclude Include="sources/rendering/view/Camera.h" />

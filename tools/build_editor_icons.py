@@ -1,7 +1,8 @@
 """Rasterize the viewport icons' SVGs and rebuild the atlas without resampling the icons it already has.
 
-Layout (256 px cells): [dirlight | point], [spot | camera], [zone | player_start].
+Layout (256 px cells): [dirlight | point], [spot | camera], [zone | player_start], [job | -].
 An SVG whose icon_<name>.png exists is not rasterized again (the browser's rendering may move); delete the PNG to redo it.
+Every cell the atlas had comes back pixel-identical (a new row is added under them), or nothing is written.
 Run from any working directory: python tools/build_editor_icons.py
 """
 from pathlib import Path
@@ -17,7 +18,8 @@ OUTPUT_DIR = ROOT / "textures" / "editor"
 SOURCES = ROOT / "art" / "editor" / "viewport_icons"
 CELL = 256
 LEGACY = ("dirlight", "point", "spot", "camera")
-VECTOR = ("zone", "player_start")  # the cells after the legacy ones, in order
+VECTOR = ("zone", "player_start", "job")  # the cells after the legacy ones, in order
+ROWS = (len(LEGACY) + len(VECTOR) + 1) // 2  # two cells a row; ViewportGizmo's UVs divide by this
 
 
 def main():
@@ -26,7 +28,7 @@ def main():
     args = parser.parse_args()
     # Reuse the project's SVG renderer; existing PNG cells remain untouched.
     svg_rasterizer.CELL_SIZE = CELL
-    atlas = Image.new("RGBA", (CELL * 2, CELL * 3), (0, 0, 0, 0))
+    atlas = Image.new("RGBA", (CELL * 2, CELL * ROWS), (0, 0, 0, 0))
     for index, name in enumerate(LEGACY):
         with Image.open(OUTPUT_DIR / f"icon_{name}.png") as source:
             cell = source.convert("RGBA")
@@ -37,6 +39,10 @@ def main():
     previous_path = OUTPUT_DIR / "editor_icons.png"
     with Image.open(previous_path) as previous:
         legacy_pixels = previous.convert("RGBA").crop((0, 0, 512, 512)).tobytes()
+        previous_height = previous.height
+        previous_pixels = previous.convert("RGBA").tobytes()
+    if previous_height > CELL * ROWS:
+        raise RuntimeError(f"The atlas has {previous_height // CELL} rows, the layout {ROWS}: a cell would be lost")
     if atlas.crop((0, 0, 512, 512)).tobytes() != legacy_pixels:
         raise RuntimeError("Legacy cells differ from the current atlas; refusing to replace it")
 
@@ -61,11 +67,14 @@ def main():
                     raise RuntimeError(f"Unexpected dimensions for icon_{name}.png: {cell.size}")
                 atlas.paste(cell, ((index % 2) * CELL, (index // 2) * CELL))
 
+    # Every cell the old atlas had, as it was: a re-rasterized SVG (its PNG deleted) that moved a pixel is refused here.
+    if atlas.crop((0, 0, 512, previous_height)).tobytes() != previous_pixels:
+        raise RuntimeError("A cell the atlas had would change; refusing to replace it (restore its icon_<name>.png)")
     atlas.save(previous_path, compress_level=9)
     with Image.open(previous_path) as saved:
-        if saved.convert("RGBA").crop((0, 0, 512, 512)).tobytes() != legacy_pixels:
-            raise RuntimeError("Saved atlas changed a legacy cell")
-    print("Wrote editor_icons.png (512x768); all four legacy cells are pixel-identical")
+        if saved.convert("RGBA").crop((0, 0, 512, previous_height)).tobytes() != previous_pixels:
+            raise RuntimeError("Saved atlas changed a cell it had")
+    print(f"Wrote editor_icons.png (512x{CELL * ROWS}); the {previous_height // CELL * 2} cells it had are pixel-identical")
 
 
 if __name__ == "__main__":

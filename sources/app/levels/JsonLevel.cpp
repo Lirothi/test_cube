@@ -508,6 +508,10 @@ void JsonLevel::LoadFromSource_(const LevelLoadContext& ctx)
             const bool objectTypeRegistered = objectRegistry.Has(type);
             if (!objectTypeRegistered)
             {
+                // Said first: a build without the assert dropped it with no word -- gone from the world and, in the editor,
+                // from the document and so from the next save.
+                LOG_ERROR(logging::LogCategory::Scene, "level '{}': an object of type '{}' that nothing reads is not loaded (nor kept by the editor)",
+                          sourcePath_, type);
                 assert(false && "Unknown object type in level JSON");
                 continue;
             }
