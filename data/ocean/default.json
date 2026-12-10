@@ -331,6 +331,7 @@
     "macroNormalMipBiasDlss": 0.0,
     "macroNormalMipBiasNative": 2.0,
     "minMeshScale": 15.0,
+    "normalScale": 1.0,
     "reflectionNormalStrength": 0.10000000149011612,
     "reflectionSkyHorizonPull": 1.0,
     "roughnessDistance": 150.0,

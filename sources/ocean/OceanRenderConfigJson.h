@@ -90,6 +90,7 @@ namespace OceanRenderConfigJson
         render.sssHeightBias = ReadFloat(object, "sssHeightBias", render.sssHeightBias);
         render.horizonFogDistanceScale = std::max(
             0.0f, ReadFloat(object, "horizonFogDistanceScale", render.horizonFogDistanceScale));
+        render.normalScale = Math::Clamp(ReadFloat(object, "normalScale", render.normalScale), 0.25f, 2.5f);
         render.reflectionNormalStrength = Math::Saturate(
             ReadFloat(object, "reflectionNormalStrength", render.reflectionNormalStrength));
         render.reflectionSkyHorizonPull = Math::Clamp(
@@ -634,6 +635,7 @@ namespace OceanRenderConfigJson
 
         out["sssHeightBias"] = render.sssHeightBias;
         out["horizonFogDistanceScale"] = render.horizonFogDistanceScale;
+        out["normalScale"] = render.normalScale;
         out["reflectionNormalStrength"] = render.reflectionNormalStrength;
         out["reflectionSkyHorizonPull"] = render.reflectionSkyHorizonPull;
         out["lowSunBodyLight"] = render.lowSunBodyLight;

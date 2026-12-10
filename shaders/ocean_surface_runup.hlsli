@@ -83,7 +83,7 @@ cbuffer OceanCB : TC_REGISTER(b, OCEAN_B_OCEAN)
     float4 deepScatterColor;           // xyz: deep scatter tint, w: unused
     float4 sssColor;                   // xyz: subsurface scattering tint, w: unused
     float4 diffuseColor;               // xyz: diffuse tint, w: unused
-    float4 absorptionGradientParams;   // x: color count, y: gradient type (0 = linear, 1 = curved)
+    float4 absorptionGradientParams;   // x: color count, y: gradient type (0 = linear, 1 = curved), z: the shading normal's slope scale (OceanNormalScale)
     float4 absorptionColors[8];        // gradient color keys (rgb) and position in w
     float4 windParams0;                // x: wind speed, y: waves scale, z: alignment, w: uv warp strength
     float4 windParams1;                // xy: wind direction, z: reference wave height, w: the sun glint's roughness smear (OceanSunSpecular)

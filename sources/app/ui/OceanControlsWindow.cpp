@@ -1149,6 +1149,13 @@ namespace
                               "keeps its own roughness). 1 = smeared through GGX's long tails into a broad patch.");
         }
         drag("Roughness distance", render.roughnessDistance, 1.0f, 1.0f, 5000.0f, "%.1f");
+        drag("Normal scale", render.normalScale, 0.005f, 0.25f, 2.5f);
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("The shading normal's slopes over the ones the simulation makes. 1 = as simulated, the default.\n"
+                              "1.5 = the look before this knob: sparkles all over the sea, dark faces between them.\n"
+                              "About 0.6 = a real sea's slope variance at this wind, but smoother than its waves.");
+        }
         drag("Reflection normal flattening", render.reflectionNormalStrength, 0.005f, 0.0f, 1.0f);
         drag("Horizon fog strength", render.horizonFogStrength, 0.005f, 0.01f, 5.0f);
         drag("Horizon fog distance scale", render.horizonFogDistanceScale, 0.01f, 0.0f, 20.0f);

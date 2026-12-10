@@ -258,6 +258,11 @@ const SettingDesc kOceanRows[] = {
     TC_SETTING_RANGE("ocean.faceGlow", Float, SettingLevelOwned, 0.0f, 10.0f,
                      [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.faceGlowStrength = value; }); },
                      [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->faceGlowStrength); return true; }),
+    // The shading normal's slopes over the simulation's (OceanRenderConfig::normalScale): 1 = as simulated, the
+    // default; 1.5 = the look until 2026-12-10; about 0.6 = a real sea's slope variance at wind_test's wind.
+    TC_SETTING_RANGE("ocean.normalScale", Float, SettingLevelOwned, 0.25f, 2.5f,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.normalScale = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->normalScale); return true; }),
     // The sea state live (the level's ocean.windForce, 0..1 across the preset's keys -- what the Inspector's "Wind
     // Force" slider sets), to pick it on a view; `--ocean-wind=<v>` is the boot-time override.
     TC_SETTING("ocean.windForce", Float, SettingTransient,

@@ -55,6 +55,14 @@ struct OceanRenderConfig
 
     float sssHeightBias = 0.0f;
     float horizonFogDistanceScale = 2.5f;
+    // The shading normal's slopes over the ones the simulation makes (ocean_surface_common.hlsli OceanNormalScale,
+    // `ocean.normalScale`). 1 = the cascades' own slopes, the default since 2026-12-10. Until then the shader held a
+    // constant 1.5: the cascades already make 2-3 times a real sea's slope variance at their wind and 1.5 made the
+    // shading's 6.6 times it, so the faces between the sparkles turned to the eye and mirrored the dark upper sky, and
+    // the sun's glitter covered the whole sea instead of a path -- the owner's "isn't the ocean a little dark?".
+    // Below 1 the shading is smoother than the waves it lies on: at 0.6 (Cox and Munk's variance at wind_test's wind)
+    // the water under a deck reads as oil (docs/agents/lighting.md "Is the Sea Too Dark").
+    float normalScale = 1.0f;
     // How far the water's reflection normal is pulled toward +Y (1 = a flat mirror). ONE normal for both
     // halves of the reflection: the sky sample and, since the ocean G-buffer plan's S3, the screen-space
     // trace (GB1). Owner's call (2026-10-10): one knob, 0.1. Measured on wind_test's lagoon: higher

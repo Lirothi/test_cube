@@ -2537,7 +2537,8 @@ Math::float4 OceanRenderable::GetAbsorptionGradientParams() const
 {
     const OceanRenderConfig& render = GetRenderConfig();
     const float colorCount = static_cast<float>(std::min<size_t>(render.absorptionColors.size(), 8u));
-    return Math::float4(colorCount, render.absorptionGradientType, 0.0f, 0.0f);
+    // z: the shading normal's slope scale (OceanNormalScale) -- the slot's spare, no gradient's.
+    return Math::float4(colorCount, render.absorptionGradientType, render.normalScale, 0.0f);
 }
 
 Math::float4 OceanRenderable::GetAbsorptionColor(uint32_t index) const

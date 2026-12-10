@@ -305,13 +305,23 @@ float4 CombineDerivatives(DerivativesSet derivatives, float4 weights)
     return combined;
 }
 
-static const float kNormalScale = 1.5f;
+// The shading normal's slopes over the ones the simulation makes (absorptionGradientParams.z: the level's
+// normalScale, `ocean.normalScale`). 1 = the cascades' own slopes, the default. It was a constant 1.5 here. The
+// cascades' mean square slope at wind_test's wind (4.5 m/s) is 0.076, Cox and Munk's sea has 0.026 there, and 1.5
+// made the shading's 0.171 -- 6.6 times a real sea's. Such faces turn to the eye and mirror the dark upper sky at
+// 4-13 % where a real sea's mirror the bright low sky at 20-45 %, and the sun's glitter covers the whole sea instead
+// of a path: the water between the sparkles reads dark (owner, 2026-12-10, of a 15:00 view toward the sun: "isn't
+// the ocean a little dark?"; docs/agents/lighting.md "Is the Sea Too Dark").
+float OceanNormalScale()
+{
+    return max(absorptionGradientParams.z, 1.0e-3f);
+}
 
 float3 NormalFromCombinedDerivatives(float4 derivatives)
 {
     float denomX = max(1e-3f, 1.0f + derivatives.z);
     float denomZ = max(1e-3f, 1.0f + derivatives.w);
-    float2 slope = float2(derivatives.x / denomX, derivatives.y / denomZ) * kNormalScale;
+    float2 slope = float2(derivatives.x / denomX, derivatives.y / denomZ) * OceanNormalScale();
     return normalize(float3(-slope.x, 1.0f, -slope.y));
 }
 
@@ -323,7 +333,8 @@ float3 NormalFromDerivatives(DerivativesSet derivatives, float4 normalWeights)
 
 // A shading normal that faces away from the eye is mirrored back to it about the view direction (Ocean-URP's
 // Ocean.shader: `if (backface) li.normal = reflect(li.normal, li.viewDir)`; the port had left it out). The normal map
-// is finer than the mesh and kNormalScale steepens it, so at a grazing view the far faces of a visible point's ripples
+// is finer than the mesh and the level's normalScale may steepen it, so at a grazing view the far faces of a visible
+// point's ripples
 // turn away from the eye. Unmirrored, the mean Fresnel raised 1 - N.V above 1 -- such a face reflected more than the
 // water at the horizon does -- and its reflected ray went down into the water.
 float3 OceanFaceViewer(float3 normal, float3 viewDir)

@@ -967,7 +967,8 @@ commit `47db0cd` of 2023-11-04; owner: "see how exactly our water is carried ove
   reference bakes a 128-texel ramp, half a texel off). The surface: the clipmap's vertex and morph, the cascades'
   fade weights, the UV warp, the displacement and the derivatives, the foam's coverage, trail texture, detail and
   under-water layer, the mean Fresnel, the slope variance by distance, the refraction's coordinates.
-- **Ours, on purpose.** `kNormalScale` 1.5 on the slopes (2025-10-28); the sun's glint (GGX and a sphere light where
+- **Ours, on purpose.** The level's `normalScale` on the slopes (the shader's `kNormalScale` 1.5 from 2025-10-28,
+  1 by default since 2026-12-10, "Is the Sea Too Dark" below); the sun's glint (GGX and a sphere light where
   the reference has Bruneton's) and the sky's reflection (the prefiltered cube by the slope variance's roughness
   where it has a mean sky radiance over a sky map); the specular under foam, `(1 - coverage)^5` (2026-09-14); the
   body, the crest term and the colour through water (the two sections above); the engine's fog for the horizon
@@ -977,7 +978,8 @@ commit `47db0cd` of 2023-11-04; owner: "see how exactly our water is carried ove
 - **The one thing the port had lost: a shading normal that faces away from the eye is mirrored back** about the
   view direction (`OceanFaceViewer`, `ocean_surface_common.hlsli`; the reference's `if (backface) li.normal =
   reflect(li.normal, li.viewDir)`), the normal and the reflection's normal, in both surfaces. The normal map is
-  finer than the mesh and `kNormalScale` steepens it: at a grazing view the far faces of a visible point's ripples
+  finer than the mesh and the level's `normalScale` steepens it: at a grazing view the far faces of a visible
+  point's ripples
   turn away. Unmirrored, the mean Fresnel's `1 - N.V` went above 1 -- such a face reflected MORE than the water at
   the horizon does (|N.V| 0.2 at a slope deviation of 0.14: a weight of 0.85 where the mirrored normal gives 0.23)
   -- and its reflected ray pointed into the water (the `abs` on its height covered that). Measured in one editor
@@ -1008,13 +1010,86 @@ commit `47db0cd` of 2023-11-04; owner: "see how exactly our water is carried ove
   `textures.anisotropy`, the foam is always simulated, the initial spectrum is rebuilt when its inputs change. A
   preset's old keys are ignored and leave the file at its next save.
 - **The slopes the spectrum makes** (`data/ocean/default.json`: 256 x 4 cascades of 600 / 56 / 5.3 / 0.49 m; the
-  mean square slope the cascades resolve, before `kNormalScale`): 0.013 at a wind of 1.5 m/s (force 0.2), 0.051 at
-  2.5, 0.076 at 4.5 (wind_test's force 0.6), 0.097 at 7, 0.111 at 9.2; the rms height 0.02 / 0.08 / 0.30 / 0.75 /
-  1.24 m. Cox and Munk's sea has 0.003 + 0.00512 U: 0.026 at 4.5 m/s. From 2.5 m/s up the preset's sea is 2-3 times a
-  real one's slope variance at its wind, and `kNormalScale` multiplies the shading's by 2.25 more -- a look, to be
-  known as one. The initial spectrum drops an amplitude under 1e-6 (the reference keeps every cell): 57-71 % of the
-  cells, 0.02-0.13 % of the slope variance, nothing of the height.
+  mean square slope the cascades resolve, before the level's `normalScale`): 0.013 at a wind of 1.5 m/s (force
+  0.2), 0.051 at 2.5, 0.076 at 4.5 (wind_test's force 0.6), 0.097 at 7, 0.111 at 9.2; the rms height 0.02 / 0.08 /
+  0.30 / 0.75 / 1.24 m. Cox and Munk's sea has 0.003 + 0.00512 U: 0.026 at 4.5 m/s. From 2.5 m/s up the preset's
+  sea is 2-3 times a real one's slope variance at its wind, and the shader's `kNormalScale` 1.5 multiplied the
+  shading's by 2.25 more until 2026-12-10 -- what made the sea read dark between its sparkles; it is the level's
+  `normalScale` now, 1 by default ("Is the Sea Too Dark", below). The initial spectrum drops an amplitude under
+  1e-6 (the reference keeps every cell): 57-71 % of the cells, 0.02-0.13 % of the slope variance, nothing of the
+  height.
 - **Gates.** `check_shaders.py` 336 / 336; Debug, Release_Editor, Release; the Ocean window read through MCP `ui`.
+
+## Is the Sea Too Dark -- the Slopes, Not the Colour
+
+Owner, 2026-12-10, of wind_test at 15:00 looking into the sun (`--cam-pos=126.11,9.46,199.89
+--cam-rot=0.0223,0.9512,0.0707,-0.2994`: yaw 214.9, 8.5 degrees up; the sun 33.6 degrees up at yaw 211.6): "isn't the
+ocean a little dark at these settings and this view? look at the references and the papers again."
+
+- **By its energy it is not.** Measured by the pixel probe (pre-exposed linear, the exposure pinned at the view's
+  metered EV100 15.01, `wind.freezeAt:30`, clouds off) looking away from the sun (yaw 35), the mean of five discs
+  across the frame at each depression angle of the view, against what a real sea returns under OUR sky: Fresnel
+  (n 1.34) over Cox and Munk's Gaussian slopes at wind_test's 4.5 m/s (mean square slope 0.003 + 0.00512 U = 0.026),
+  the facets weighted by the area the eye sees, the sky's radiance by elevation as the probe read it at that azimuth
+  (0.19 at the horizon, 0.095 at the zenith). The body is read apart by doubling its line in the shader:
+
+  | depression | the water | its body | the rest | a real sea's reflection | the rest / real |
+  |---|---|---|---|---|---|
+  | 2 degrees | 0.115 | 0.005 | 0.110 | 0.072 | 1.5 |
+  | 4 | 0.090 | 0.006 | 0.084 | 0.064 | 1.3 |
+  | 7 | 0.075 | 0.007 | 0.068 | 0.053 | 1.3 |
+  | 10 | 0.073 | 0.007 | 0.065 | 0.043 | 1.5 |
+  | 15 | 0.055 | 0.009 | 0.046 | 0.029 | 1.6 |
+  | 20 | 0.043 | 0.009 | 0.033 | 0.019 | 1.8 |
+  | 30 | 0.034 | 0.010 | 0.024 | 0.008 | 3.1 |
+  | 45 | 0.020 | 0.011 | 0.009 | 0.003 | 3.2 |
+
+  Across the sun (yaw 305) the same: 0.112 at 2 degrees, 0.070 at 10, 0.017 at 45. The surface returns 1.3-1.8
+  times a real sea's reflection up to 20 degrees and three times it below (stray glints and foam, where the sky's
+  mirror alone is a few thousandths). The body is `deepScatterColor` x 2.0 in these units, the light on a white card
+  (`waterLight`): 0.54 % of that card at Chl 1, 0.49 % at Chl 0.1 -- the water type moves the hue, not the brightness.
+  A deep sea looked into steeply IS that dark: 2-3 % of the upper sky by Fresnel and half a percent of a white card
+  from the body.
+- **What reads dark is the faces between the sparkles, and that is the slopes.** The cascades make a mean square
+  slope of 0.076 at this wind ("The slopes the spectrum makes", above) and the shader multiplied the shading's by
+  1.5 (`kNormalScale`): 0.171, 6.6 times Cox and Munk's. The same sum with those slopes returns 0.033 at 2 degrees
+  where the real sea returns 0.079: faces that steep turn to the eye and mirror the dark upper sky at 4-13 % where a
+  real sea's mirror the bright low sky at 20-45 %. The far water does not fall that low only because its normals are
+  mip-filtered flat with distance. And the sun's glitter, which a real sea of this wind holds in a path, covers
+  the frame: sparkles everywhere, dark faces between them. Swapped in the owner's view (the shot's water decoded
+  from sRGB; mid = 50-130 m beside the path, near = the bottom of the frame beside it):
+
+  | scale | mid: quartile | mid: median | near: quartile | near: median |
+  |---|---|---|---|---|
+  | 1.5 | 0.071 | 0.153 | 0.018 | 0.046 |
+  | 1.0 | 0.094 | 0.172 | 0.023 | 0.046 |
+  | 0.585 (Cox and Munk's variance) | 0.131 | 0.199 | 0.032 | 0.051 |
+
+  The probe's means move less, as they must (the same light, spread otherwise): the water at the horizon 0.239 ->
+  0.264 -> 0.289, 50-130 m 0.143 -> 0.148 -> 0.164, near 0.123 -> 0.120 -> 0.124. Across the sun: 0.112 -> 0.126 ->
+  0.142 at 2 degrees, 0.079 -> 0.086 -> 0.096 at 7, and 0.054 -> 0.042 -> 0.032 at 30 (the stray glints go).
+- **The scale is the level's, and 1 by default**: `OceanRenderConfig::normalScale`, key `normalScale`,
+  `ocean.normalScale` (0.25-2.5; "Normal scale" in the Ocean window, "Normal Scale" in the Inspector, both under
+  "Specular and reflection"), `OceanCB.absorptionGradientParams.z` -> `OceanNormalScale()`. 1 = the slopes the
+  cascades make. The owner, shown the cause: "set it right at once" -- the compiled default,
+  `data/ocean/default.json` and wind_test hold 1.0; atoll, demo and occlusion_test name that preset and hold no
+  key of their own, so they follow it. Picked from sheets of the owner's view, a deck 2.6 m over the water across
+  the sun, 30 degrees down and the sun at 8 degrees, at 1.5 / 1.0 / 0.8 / 0.7 / 0.6: at 1.0 the water beside the
+  path lightens and the glitter gathers into the path; from 0.8 down the shading is smoother than the waves it
+  lies on and the water under a deck reads as oil, its reflection in patches -- so not Cox and Munk's 0.6, whose
+  slopes the spectrum itself would have to make. A boat's wake is divided by the scale, so `wakeNormal` 1 stays the
+  field's true slope. The unresolved variance of the sun's glint and the sky's blur (`roughnessScale`) does not
+  follow it. The crest's light at 1.0, strength 1.5 against 0 toward a sun 8 degrees up: 21.7 % of the water
+  (27.2 % at 1.5), 35 degrees off it 16.3 % (20.7 %) -- the strength stays.
+- **Gates.** The knob read through MCP gives the hot-reloaded arms' numbers (at 1.0: 0.277 / 0.241 / 0.155 / 0.126
+  at that session's EV 14.94, the arms' x 1.05 by the EV; back at 1.5 the first reading). `inspector_regression`
+  `TestTheNormalScaleIsTheLevels` (the default, a level without the key, a saved value, the span's ends): FAILS
+  with the default changed under it. `check_shaders.py` 336 / 336, the six configurations, `--settings-selftest`
+  (387 ranged rows).
+- **The references.** Cox and Munk 1954 for the slopes; Mobley 1999 / 2015 for the surface's reflectance factor
+  (the Ocean Optics Web Book's "Surface Reflectance Factors": 0.028 of the sky at 40 degrees from the nadir under a
+  light wind, a table by wind, sun and view) -- the sum above is that factor under our sky. An image search for the
+  view (the sun ahead and high, an island, from a deck) returned sunsets and generated pictures: nothing to measure.
 
 ## The World Light Grid -- the Ray Hits' Lamps
 

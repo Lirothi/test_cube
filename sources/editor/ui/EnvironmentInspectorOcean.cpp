@@ -314,6 +314,11 @@ void EnvironmentInspector::OceanSections::SpecularAndReflection()
         renderDrag("Specular Strength", render.specularStrength, 0.01f, 0.0f, 10.0f);
         renderDrag("Roughness Scale", render.roughnessScale, 0.005f, 0.0f, 1.0f);
         renderDrag("Roughness Distance", render.roughnessDistance, 1.0f, 1.0f, 5000.0f, "%.1f");
+        renderDrag("Normal Scale", render.normalScale, 0.005f, 0.25f, 2.5f);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("The shading normal's slopes over the ones the simulation makes. 1 = as simulated, the default.\n"
+                              "1.5 = the look before this knob: sparkles all over the sea, dark faces between them.\n"
+                              "About 0.6 = a real sea's slope variance at this wind, but smoother than its waves.");
         renderDrag("Reflection Normal Flattening", render.reflectionNormalStrength, 0.005f, 0.0f, 1.0f);
         if (ImGui::IsItemHovered())
             ImGui::SetTooltip("Pulls the reflection normal toward +Y (1 = a flat mirror) for BOTH the sky\n"

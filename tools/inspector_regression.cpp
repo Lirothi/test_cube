@@ -1101,6 +1101,29 @@ void TestAWaterTypeIsTheToolsColours()
         "a chlorophyll past the span is the span's end");
 }
 
+// The shading normal's slope scale is the level's (OceanRenderConfig::normalScale; a constant 1.5 in the shader until
+// 2026-12-10): the default is 1, the cascades' own slopes, and a level without the key takes it; a saved one reads
+// back, a file's value past the span is the span's end.
+void TestTheNormalScaleIsTheLevels()
+{
+    const OceanRenderConfig compiled;
+    Check(compiled.normalScale == 1.0f, "the compiled normal scale is 1, the cascades' own slopes");
+    OceanRenderConfig untouched;
+    OceanRenderConfigJson::ApplyOverrides(Json{ { "waterChlorophyll", 1.0 } }, untouched);
+    Check(untouched.normalScale == 1.0f, "a level without normalScale takes the default");
+    OceanRenderConfig gentle;
+    gentle.normalScale = 0.75f;
+    OceanRenderConfig read;
+    OceanRenderConfigJson::ApplyOverrides(OceanRenderConfigJson::ToJson(gentle), read);
+    Check(read.normalScale == 0.75f, "a saved normal scale reads back");
+    OceanRenderConfig beyond;
+    OceanRenderConfigJson::ApplyOverrides(Json{ { "normalScale", 9.0 } }, beyond);
+    OceanRenderConfig below;
+    OceanRenderConfigJson::ApplyOverrides(Json{ { "normalScale", 0.0 } }, below);
+    Check(beyond.normalScale == 2.5f && below.normalScale == 0.25f,
+        "a normal scale past the span is the span's end");
+}
+
 int main()
 {
     std::setvbuf(stdout, nullptr, _IONBF, 0);
@@ -1116,6 +1139,7 @@ int main()
     {
         TestComponents();
         TestAWaterTypeIsTheToolsColours();
+        TestTheNormalScaleIsTheLevels();
         TestPanelRegistryIsTheList(); // R10.1
         std::puts("Inspector regression: construct CPU context");
         auto renderer = std::make_unique<Renderer>();

@@ -77,7 +77,7 @@ cbuffer OceanCB : TC_REGISTER(b, OCEAN_B_OCEAN)
     float4 deepScatterColor;           // xyz: deep scatter tint, w: unused
     float4 sssColor;                   // xyz: subsurface scattering tint, w: unused
     float4 diffuseColor;               // xyz: diffuse tint, w: unused
-    float4 absorptionGradientParams;   // x: color count, y: gradient type (0 = linear, 1 = curved)
+    float4 absorptionGradientParams;   // x: color count, y: gradient type (0 = linear, 1 = curved), z: the shading normal's slope scale (OceanNormalScale)
     float4 absorptionColors[8];        // gradient color keys (rgb) and position in w
     float4 windParams0;                // x: wind speed, y: waves scale, z: alignment, w: uv warp strength
     float4 windParams1;                // xy: wind direction, z: reference wave height, w: the sun glint's roughness smear (OceanSunSpecular)
@@ -1362,10 +1362,10 @@ PSOut PSMain(VSOutput input)
     DerivativesSet deriv = SampleDerivatives(input.baseXZ, weights, cascadesCount, normalSamplingParams.y);
     float4 activeCascades = ActiveCascadesMask(cascadesCount);
     float4 combinedDerivatives = CombineDerivatives(deriv, normalWeights);
-    // A boat's wake: its slope joins the FFT's, which NormalFromCombinedDerivatives scales by kNormalScale -- divided out
+    // A boat's wake: its slope joins the FFT's, which NormalFromCombinedDerivatives scales by the level's normalScale -- divided out
     // here, so wakeNormal 1 is the field's true slope. Faded on the beach as its height is in the VS.
     const float2 wakeSlope = WakeSlope(input.baseXZ) * saturate(max(shorePixelDepth, 0.0f) / 0.15f);
-    combinedDerivatives.xy += wakeSlope / kNormalScale;
+    combinedDerivatives.xy += wakeSlope / OceanNormalScale();
     float3 normal = NormalFromCombinedDerivatives(combinedDerivatives);
     //return float4(normal, 1);
     // The REFLECTION's normal (LightingInput::reflectionNormal): the same derivatives `w` mips coarser
@@ -1379,7 +1379,7 @@ PSOut PSMain(VSOutput input)
                                             normalSamplingParams.y + normalSamplingParams.w);
     }
     const float3 reflectionNormal = NormalFromCombinedDerivatives(
-        CombineDerivatives(reflectionDeriv, normalWeights) + float4(wakeSlope / kNormalScale, 0.0f, 0.0f));
+        CombineDerivatives(reflectionDeriv, normalWeights) + float4(wakeSlope / OceanNormalScale(), 0.0f, 0.0f));
 
     float3 viewDir = normalize(clipMapViewer.xyz - input.worldPos);
     float3 lightDir = normalize(sunDirAmbient.xyz);
