@@ -49,6 +49,8 @@ namespace game
         float planSwitch = 0.0f;    // s a new plan must save to replace the last one (0 = the cheapest every time)
         float turnPower = 0.6f;     // hard over under its grip speed, the throttle never under this (the wash past the rudder); 0 = it coasts (before)
         float turnPowerOver = 3.0f; // ... while no more than this over the speed it wants (m/s)
+        float backPlan = 1.0f;      // 1 = pointing the wrong way (or knocked) with a plan, its plan brings it round, the coming-round
+                                    // rule only by its line; 0 = the rule overrides the plan (before: its aim inside its circle, it circled)
         float steerByRudder = 0.0f; // its rudder's order a share of what the rudder turns it (1), of its grip's circle (0), between in log: no winner over 3 boats, 0 kept
         float planLead = 0.5f;      // its throttle's spool time counted ahead of the plan's limits (1 = half its swing; 0 = half a second on): fewer misses for a few s a lap
         float planTurns = 0.0f;     // 1 = the plan chooses its way through each gate too; 0 = only where it crosses (the default: A/B on reef, 6 races, the turns missed more)

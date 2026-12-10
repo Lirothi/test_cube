@@ -86,9 +86,10 @@ namespace game
             { "track", "Course (race.start)", "Which of the level's courses a race started by a script runs: 0 = the first (the unnamed one), then the named ones by name. A boat driven into a course's start zone picks that course itself.", &S::track, 1.0f, 0.0f, 15.0f, "%.0f" },
             { "watch", "Watch a bot", "The camera chases this racer -- its place on the grid, 1 to 4 (outside a race the N-th boat with a bot). 0 = off. Not while you hold a helm.", &S::watch, 1.0f, 0.0f, 4.0f, "%.0f" },
             { "drill", "Corner drill: gate", "A gate's number: in a race every bot is put 'Drill run-in' metres before that gate, at rest, runs through 'Drill gates' gates and is put back, again and again -- one corner measured a hundred times (the readout's drill: passages, clean ones, misses at each gate, buoy contacts, the time). 0 = off.", &S::drill, 1.0f, 0.0f, 64.0f, "%.0f" },
-            { "drillRun", "Drill run-in (m)", "How far along its line before the drill's gate a bot starts, at rest.", &S::drillRun, 5.0f, 20.0f, 1000.0f, "%.0f" },
+            { "drillRun", "Drill run-in (m)", "How far along its line before the drill's gate a bot starts, at rest (a few metres: knocked round at the gate, with 'Drill: turned').", &S::drillRun, 5.0f, 2.0f, 1000.0f, "%.0f" },
             { "drillGates", "Drill gates", "How many gates a drill passage runs through.", &S::drillGates, 1.0f, 1.0f, 8.0f, "%.0f" },
             { "drillTimeout", "Drill timeout (s)", "A passage taking longer counts as lost and starts again.", &S::drillTimeout, 1.0f, 5.0f, 600.0f, "%.0f" },
+            { "drillTurn", "Drill: turned (deg)", "How far off its line's way a bot starts a passage, to starboard (-: to port). 0 = along it; 150-180 = knocked round, as off a buoy: it comes round first.", &S::drillTurn, 1.0f, -180.0f, 180.0f, "%.0f" },
             { "solo", "Time trial: one boat", "1 to 4: the next race puts only that boat with a bot on the grid (fastest first, as the grid would have them) -- a time trial, its laps with no rivals in its way; the others go back where the level has them. 0 = everyone.", &S::solo, 1.0f, 0.0f, 4.0f, "%.0f" },
         };
         return keys;
@@ -581,6 +582,11 @@ namespace game
                     ++stats.passages;
                     stats.contacts += racer.drillContacts;
                     stats.resets += resets;
+                    stats.lastSeconds = seconds;
+                    stats.lastDone = done;
+                    stats.lastResets = resets;
+                    stats.lastMisses = racer.drillMisses;
+                    stats.lastPenalty = settings.missPenalty * (s.missedWidths - racer.drillWidthsAt) + settings.resetPenalty * static_cast<float>(resets);
                     if (done)
                     {
                         ++stats.finished;
@@ -615,7 +621,8 @@ namespace game
             }
             const RaceLine::Sample at = line.At(station);
             const float draft = hull->settings ? hull->settings->draft * hull->scale.y : 0.4f;
-            if (!world.PlaceVessel(racer.vessel, Math::float3(at.point.x, seaLevel_ - draft, at.point.y), std::atan2(at.tangent.x, at.tangent.y))) { continue; }
+            const float turned = settings.drillTurn * 0.0174532925f;
+            if (!world.PlaceVessel(racer.vessel, Math::float3(at.point.x, seaLevel_ - draft, at.point.y), std::atan2(at.tangent.x, at.tangent.y) + turned)) { continue; }
             bot->PutBack(station, ahead);
             racer.drillStart = clock_;
             racer.drillPrevGate = gates[ahead].number;
@@ -625,6 +632,7 @@ namespace game
             racer.drillSpeedAvg = 0.0f;
             racer.drillContactAt = -10.0f;
             racer.drillResetsAt = racer.resets;
+            racer.drillWidthsAt = s.missedWidths;
             moved = true;
         }
         if (moved) { world.CollectHulls(hulls_); }
@@ -1149,8 +1157,8 @@ namespace game
         out += "]";
         if (RaceSettingsRef().drill >= 1.0f)
         {
-            std::snprintf(item, sizeof(item), ",\"drill\":{\"gate\":%d,\"run\":%.0f,\"gates\":%d,\"boats\":[", static_cast<int>(std::lround(RaceSettingsRef().drill)),
-                          RaceSettingsRef().drillRun, static_cast<int>(std::lround(RaceSettingsRef().drillGates)));
+            std::snprintf(item, sizeof(item), ",\"drill\":{\"gate\":%d,\"run\":%.0f,\"gates\":%d,\"turn\":%.0f,\"boats\":[", static_cast<int>(std::lround(RaceSettingsRef().drill)),
+                          RaceSettingsRef().drillRun, static_cast<int>(std::lround(RaceSettingsRef().drillGates)), RaceSettingsRef().drillTurn);
             out += item;
             for (std::size_t i = 0; i < drillStats_.size(); ++i)
             {
@@ -1160,9 +1168,10 @@ namespace game
                 const double sd = std::sqrt(std::max(d.seconds2 / n - mean * mean, 0.0));
                 std::snprintf(item, sizeof(item),
                               "%s{\"vessel\":\"%s\",\"passages\":%d,\"finished\":%d,\"clean\":%d,\"contacts\":%d,\"timeouts\":%d,\"resets\":%d,\"meanSeconds\":%.2f,\"sdSeconds\":%.2f,"
-                              "\"meanEntry\":%.2f,\"missed\":[%d,%d,%d,%d,%d,%d,%d,%d]}",
+                              "\"meanEntry\":%.2f,\"missed\":[%d,%d,%d,%d,%d,%d,%d,%d],\"last\":{\"seconds\":%.2f,\"done\":%s,\"resets\":%d,\"missed\":%d,\"penalty\":%.2f}}",
                               i > 0 ? "," : "", d.vessel.c_str(), d.passages, d.finished, d.clean, d.contacts, d.timeouts, d.resets, mean, sd, d.entry / n, d.missed[0], d.missed[1],
-                              d.missed[2], d.missed[3], d.missed[4], d.missed[5], d.missed[6], d.missed[7]);
+                              d.missed[2], d.missed[3], d.missed[4], d.missed[5], d.missed[6], d.missed[7], d.lastSeconds, d.lastDone ? "true" : "false", d.lastResets,
+                              d.lastMisses, d.lastPenalty);
                 out += item;
             }
             out += "]}";

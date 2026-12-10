@@ -52,6 +52,8 @@ namespace game
         float drillRun = 220.0f;    // m along its line before the drill's first gate it starts at (from rest: room to reach its speed)
         float drillGates = 3.0f;    // gates a passage runs through
         float drillTimeout = 60.0f; // s a passage may take before it counts as lost and starts again
+        float drillTurn = 0.0f;     // degrees off its line's way a passage starts at (+ to starboard): a knock that left the bow round
+                                    // (2026-12-10: a bot coming round off a buoy circled 30-80 m off for 20 s, 1 race in 5)
         float solo = 0.0f;          // 1-4: the next race puts only that boat with a bot on the grid (fastest first, as the grid would): a time
                                     // trial, no rivals; the others go back where the level has them. 0 = everyone (owner, 2026-11-12: "build the time trial")
     };
@@ -249,6 +251,7 @@ namespace game
             int drillMisses = 0;
             int drillContacts = 0;
             int drillResetsAt = 0;
+            float drillWidthsAt = 0.0f;      // its bot's missed widths when the passage started: what the passage cost in penalties
             float drillEntry = 0.0f;         // m/s across the drill's first gate
             float drillSpeedAvg = 0.0f;      // over the last half second: a contact is the speed falling far under it next to a mark
             float drillContactAt = -10.0f;
@@ -267,6 +270,12 @@ namespace game
             double seconds2 = 0.0;
             double entry = 0.0;
             int missed[8] = {};    // at each drill gate
+            // The last passage: a script reads each one as `passages` moves (its tail -- a knock's circle -- is what a mean hides).
+            float lastSeconds = 0.0f;
+            bool lastDone = false;
+            int lastResets = 0;
+            int lastMisses = 0;
+            float lastPenalty = 0.0f; // s: its misses (any gate) and its being put back, as the race counts them
         };
         std::vector<DrillStats> drillStats_;
         DrillStats& DrillOf(const std::string& vessel);

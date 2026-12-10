@@ -591,6 +591,26 @@ not learn each course", then "make the bot on sight of the gates, knowledge of i
   in a hairpin that lies 60-90 degrees off by design) or knocked (its speed 4 m/s under its half-second average) -> it aims at
   the gate ahead itself (where its plan crosses it; 25 m before it if it is past it), at `recoverSpeed_`, power 0.5 and over
   with the rudder hard over (the wash turns a crawling boat), out under 57 degrees to the course and 34 to that point.
+  SINCE 2026-12-10 ONLY A BOT THAT FOLLOWS ITS LINE: with a plan the plan brings it round (`bot.backPlan` 1; 0 = the rule
+  overrides the plan, before). The rule aims at a POINT, and a boat knocked round at its gate had that point -- the gate, or
+  25 m before it with the boat a few metres from it -- inside its own circle: fast_boat_13 circled classic's gate 11, 30-80 m
+  off the course, till it was put back, about one race in five. Its circle there, measured (open water, hard over, a throttle
+  held, from the grid): throttle 0.4 / 0.5 -> 5.3-5.4 m/s, r 21-24 m, 14-17 deg/s; 0.6 / 0.8 -> 8.7-10 m/s, the grip lets
+  go, r 43-54 m; its numbers (`CanTurn`) say 12-15 m at 3.5-5 m/s. A reversal through a gate costs ~4.5-5 of those circles
+  of path whatever steers it. The corner drill knocked round (`race.drillRun:3;race.drillTurn:150` and -150, gate 11, hard,
+  16 passages an arm and boat, arms alternated in blocks; the passage's time with its penalties, mean): fast_boat_13 46.4 ->
+  37.7 s (no passage over 47 s; before 4 of 16 over 59), small_yacht 55.4 -> 46.7, police_boat 55.5 -> 51.7. The plan
+  takes the gate it was knocked round at less often (fast_boat_13 missed gate 11 in 11 of 16; it takes the penalty and goes
+  on). Whole races (classic, 1 lap, the three boats hard together, 14 an arm alternated, the time at the line with its
+  penalties): medians 123.0 / 128.0 / 131.4 -> 123.7 / 129.2 / 131.6 s (fast_boat_13 / small_yacht / police_boat), the worst
+  186.7 / 171.8 / 186.8 -> 149.6 / 142.9 / 138.4, misses 14 -> 7, penalties 82 -> 28 s, put back 1 -> 0. TRIED and dropped:
+  holding the point 25 m before the gate till near it (the gate then 25 m behind, inside a circle of 20-26 m: it circled the
+  gate); backing and filling (full ahead / full astern, the rudder reversed with the water past it: 10-25 degrees a 4 s
+  cycle -- the throttle's and the rudder's swings eat it); its own shortest path round (Dubins, re-laid every frame, the aim
+  half its circle along it, the circle its numbers' or the one it was seen to make x 1.2): 47.6 / 58.5 / 59.5 s, slower than
+  both -- at the rule's crawl, and a path laid tighter than the boat turns is re-laid into a new loop. `intent_regression`
+  checks who drives a boat knocked round at gate 1 (a toy hull at a constant speed has neither the plan's speeds nor its
+  turn map: on one the plan came round slower than the rule): the plan; the rule with `bot.backPlan 0` and with `bot.plan 0`.
 - **Readouts**: `get_readouts` race bots[] `planned`, `recovering`, `slowedBy` (c cap, p plan, l line, a the turn it needs
   now, r coming round, j joining), `planSeconds`, `planPenalty`, `planOffset`; `bot.debug:1` draws every bot's plan (cyan,
   lighter where fast). Knobs (`--set bot.*`, Developer Controls > Physics "Race bots"): plan (1; 0 = its line, the A/B),
@@ -671,7 +691,10 @@ not learn each course", then "make the bot on sight of the gates, knowledge of i
   boats are put at rest `race.drillRun` (220) m before gate N, run `race.drillGates` (3) gates and are put back, again and
   again (`race.drillTimeout` 60 s a passage). Readout `race.drill` {gate, boats [{passages, clean, contacts, timeouts, resets,
   meanSeconds, sdSeconds, meanEntry (m/s across gate N), missed[]}]}. Scratchpad-style `drill_ab.py`: arms alternated in blocks
-  of 20 passages, 40 an arm and boat -- one corner in ~15 minutes at x12.
+  of 20 passages, 40 an arm and boat -- one corner in ~15 minutes at x12. Knocked round (2026-12-10): `race.drillTurn`
+  (degrees off the line's way a passage starts at, + to starboard; 150-180 = knocked round) with `race.drillRun` down to 2 m;
+  readout `drill.turn` and each boat's `last` {seconds, done, resets, missed, penalty (missPenalty x the widths missed at any
+  gate + resetPenalty x put back)}: a script reads every passage as `passages` moves -- a knock's tail is what a mean hides.
 - **Tried on it**: `bot.turnWash` (the least throttle whose wash brings the rudder's turn to the grip, held in a hard turn) --
   whole laps at x12 2.0 misses a lap for the yacht and police_boat against 0.83 / 0.33; `bot.planSwitch` (a warm plan kept
   unless a new one is cheaper by that many seconds) -- no gain; both 0. `bot.planBrakeBend` on the drill: T1 (gate 3) misses a

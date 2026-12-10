@@ -2836,6 +2836,54 @@ void TestRaceCourseAndBot(const EditorActionContext& actionCtx)
         settings = before;
     }
 
+    // ---- coming round (2026-12-10): knocked round at its gate, a bot with a plan is brought round by its plan
+    // (bot.backPlan); the coming-round rule drives only a bot that follows its line. That rule aims at a point -- the gate, or
+    // 25 m before it -- which lay inside the boat's own circle: fast_boat_13 circled classic's gate 11, 30-80 m off the course,
+    // till it was put back. What the plan saves is measured on the corner drill (docs/agents/race.md): a toy hull at a constant
+    // speed has neither the plan's speeds nor its turn map, so this checks who drives. The arms: bot.backPlan 0 (as it was)
+    // and bot.plan 0 (a bot by its line keeps the rule) ----
+    {
+        game::BotSettings& settings = game::BotSettingsRef();
+        const game::BotSettings before = settings;
+        const game::RaceGate& g = track.Gates()[0];
+        struct Who { bool planned = false; bool recovering = false; };
+        const auto knocked = [&track, &g, &settings](float backPlan, float plan)
+        {
+            settings = game::BotSettings{};
+            settings.backPlan = backPlan;
+            settings.plan = plan;
+            physics::VesselSettings boat;
+            physics::VesselHull hull;
+            hull.settings = &boat;
+            hull.halfLength = 5.1f;
+            hull.halfBeam = 1.2f;
+            hull.up = Math::float3(0.0f, 1.0f, 0.0f);
+            game::RaceBot bot;
+            bot.Start(); // on the course, gate 1 ahead
+            // At rest, 1.5 m before gate 1, the bow back along the course: knocked round at it.
+            const Math::float2 at = g.center - g.along * 1.5f;
+            Who who;
+            for (int frame = 0; frame < 30; ++frame)
+            {
+                hull.position = Math::float3(at.x, 0.0f, at.y);
+                hull.forward = Math::float3(-g.along.x, 0.0f, -g.along.y);
+                hull.speed = 0.0f;
+                hull.velocity = Math::float3(0.0f, 0.0f, 0.0f);
+                bot.Tick(track, hull, 1.0f / 30.0f, true);
+                who.planned = bot.GetStatus().planned;
+                who.recovering = bot.GetStatus().recovering;
+            }
+            return who;
+        };
+        const Who byPlan = knocked(1.0f, 1.0f);
+        const Who ruled = knocked(0.0f, 1.0f);
+        const Who byLine = knocked(1.0f, 0.0f);
+        Check(byPlan.planned && !byPlan.recovering, "knocked round at its gate, a bot with a plan is brought round by its plan, not the coming-round rule");
+        Check(ruled.planned && ruled.recovering, "the control arm (bot.backPlan 0): the coming-round rule overrides its plan");
+        Check(!byLine.planned && byLine.recovering, "a bot that follows its line (bot.plan 0) still comes round by the rule");
+        settings = before;
+    }
+
     // ---- the lead line: too little water where the bow will be turns it to the deeper side; none on either: astern ----
     {
         game::BotSettings& settings = game::BotSettingsRef();

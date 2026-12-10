@@ -73,6 +73,7 @@ namespace game
             { "planEvery", "Plan every (s)", "Seconds between plans.", &S::planEvery, 0.01f, 0.02f, 1.0f, "%.2f" },
             { "turnPower", "Power in a hard turn", "Hard over under its grip speed, its throttle is never under this while it is no more than 'Power over its speed' past the speed it wants: these boats turn by the propeller's wash past the rudder, and coasting hard over at 6-9 m/s the yacht made circles of 55-180 m where with the power on it makes 27-44 m. 0 = it coasts down to the speed it wants (before).", &S::turnPower, 0.05f, 0.0f, 1.0f, "%.2f" },
             { "turnPowerOver", "Power over its speed (m/s)", "How far over the speed it wants a boat hard over still keeps 'Power in a hard turn' on; past it it coasts to slow down first.", &S::turnPowerOver, 0.1f, 0.0f, 10.0f, "%.1f" },
+            { "backPlan", "Come round by its plan", "1 = a bot with a plan that points the wrong way against the course, or was just knocked, is brought round by its plan -- laid from how the boat moves, at the speeds its turn map gives; the slow coming-round rule (toward its gate, or 25 m before it) drives only a bot that follows its line. 0 = that rule overrides the plan (before): knocked round at a gate, its aim lay inside its own circle and it circled 30-80 m off the course till it was put back.", &S::backPlan, 1.0f, 0.0f, 1.0f, "%.0f" },
             { "markRule", "Buoys: last moment only", "1 = with a plan (which keeps clear of the buoys itself) the helm steers round a buoy only when a contact is about to happen: within its half beam and 1.5 m, 1.2 s ahead. 0 = it keeps its line's room ('Room at a mark') from every buoy ahead, fighting a plan that crosses a narrow gate near a mark on purpose.", &S::markRule, 1.0f, 0.0f, 1.0f, "%.0f" },
             { "stepSteer", "Steer in the physics steps", "1 = its steering law (a pure pursuit of its aim, damped by the hull's turn) is evaluated in every physics step from the hull as that step has it: the same helm at any frame rate and time scale. 0 = once a frame, the rudder standing for every step the frame holds (4 at 60 fps and x4).", &S::stepSteer, 1.0f, 0.0f, 1.0f, "%.0f" },
             { "turnWash", "Wash to the grip", "1 = with its rudder hard over its throttle is never under the share whose propeller wash takes the rudder to what the boat's grip holds at that speed (coasting, a rudder without wash turned the yacht on an 86 m circle where its grip allows 35). 0 = it may coast hard over (before).", &S::turnWash, 1.0f, 0.0f, 1.0f, "%.0f" },
@@ -742,10 +743,11 @@ namespace game
             speedBefore_ += (speed - speedBefore_) * (1.0f - std::exp(-deltaTime / 0.5f));
             knockSeconds_ = std::max(knockSeconds_ - deltaTime, 0.0f);
         }
-        // Coming round it aims at the gate ahead itself, not along its plan: a plan leaves along the way the boat moves, so
-        // pointing the wrong way it is a wide loop (the light boat circled 9 s at 4 m/s on one). Before the gate: where its
-        // plan crosses it; past it without having crossed: 25 m before it, to come at it the right way. Out when its bow is
-        // on that point and the knock is over.
+        // Coming round by this rule (a bot that follows its line; with a plan, bot.backPlan below) it aims at the gate ahead
+        // itself. Before the gate: where its plan crosses it; past it without having crossed: 25 m before it, to come at it the
+        // right way. Out when its bow is on that point and the knock is over. (It was made to override the plan too: a plan
+        // leaves along the way the boat moves, so pointing the wrong way it is a loop -- the light boat circled 9 s at 4 m/s on
+        // one. Measured against it, the plan's loop is the shorter: below.)
         float2 back = status_.aim;
         if (joined_ && !gates.empty())
         {
@@ -758,7 +760,17 @@ namespace game
         // The wrong way is against the COURSE where the boat is (its line's way there), not against its aim: in a hairpin the
         // aim lies 60-90 degrees off the bow by design, and coming round at a crawl there cost 14-32 % of a lap.
         const float againstCourse = std::fabs(WrapAngle(Heading(here.tangent) - heading));
-        recovering_ = joined_ && (againstCourse > 1.3f || knockSeconds_ > 0.0f || (recovering_ && (againstCourse > 1.0f || std::fabs(backError) > 0.6f)));
+        // With a plan the PLAN brings it round (bot.backPlan): laid from how the boat moves, at the speeds its turn map gives.
+        // This rule aims at a point, and a boat knocked round at its gate had that point -- the gate, or 25 m before it with
+        // the boat a few metres from it -- inside its own circle of 20-26 m: fast_boat_13 circled classic's gate 11, 30-80 m
+        // off the course, till it was put back, about one race in five (2026-12-10). The corner drill, knocked round 150
+        // degrees 3 m before gate 11, 16 passages an arm and boat, the time with its penalties: fast_boat_13 46.4 -> 37.7 s,
+        // small_yacht 55.4 -> 46.7, police_boat 55.5 -> 51.7, no passage of fast_boat_13 over 47 s (before: 4 of 16 over 59).
+        // Its own shortest path round (Dubins, laid with the circle it was seen to make) came round slower than either,
+        // 47.6 / 58.5 / 59.5 s, at this rule's crawl. The plan takes the gate it was knocked round at less often (it takes
+        // the miss and goes on); the rule stays for a bot that drives by its line.
+        recovering_ = joined_ && (settings.backPlan < 0.5f || !planned) &&
+                      (againstCourse > 1.3f || knockSeconds_ > 0.0f || (recovering_ && (againstCourse > 1.0f || std::fabs(backError) > 0.6f)));
         status_.recovering = recovering_;
         if (recovering_)
         {
