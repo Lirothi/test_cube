@@ -17,6 +17,9 @@
 #include "editor/scene/EditorJob.h"                       // J3: placeJob, setJob, setGameKey
 #include "editor/EditorFraming.h"                         // J3: placeJob without `at` -- where the camera looks
 #include "editor/commands/EditObjectPropertiesCommand.h"  // J3: a job's keys, a game key -- the document's alone
+#include "editor/commands/EditEnvironmentCommand.h"       // J5: unlock on a light
+#include "editor/commands/SetLampSwitchCommand.h"         // J5: SetLampUnlockCommand -- unlock on a glowing mesh
+#include "rendering/renderables/GBufferRenderable.h"      // J5: only a mesh that glows is a lamp to sell
 #include "editor/commands/SetBuoyantCommand.h"
 #include "editor/commands/SetRaceKeyCommand.h"
 #include "editor/commands/SetVesselTuneCommand.h"
@@ -342,7 +345,7 @@ namespace editoractions
         const game::JobKind kind = game::JobKindFromName(kindName);
         if (kind == game::JobKind::Unknown)
         {
-            outStatus = "a job's kind is race or timeTrial, not '" + kindName + "'";
+            outStatus = "a job's kind is race, timeTrial or purchase, not '" + kindName + "'";
             return nullptr;
         }
         const Math::float3 at = intent.params.contains("at") ? Vec3Or(intent.params, "at", Math::float3(0.0f, 0.0f, 0.0f))
@@ -359,10 +362,16 @@ namespace editoractions
             job.name = name;
         }
         std::string notes;
-        for (const char* key : { "title", "reward", "track", "laps" })
+        const bool purchase = kind == game::JobKind::Purchase;
+        for (const char* key : { "title", "reward", "track", "laps", "unlock", "price" })
         {
             const auto it = intent.params.find(key);
             if (it == intent.params.end()) { continue; }
+            if (purchase != (std::string_view(key) == "unlock" || std::string_view(key) == "price") && std::string_view(key) != "title")
+            {
+                outStatus = std::string("a ") + game::JobKindName(kind) + " job takes no " + key; // a purchase pays nothing, a race sells nothing
+                return nullptr;
+            }
             std::string why;
             std::string note;
             if (!editorjob::SetKey(job.properties, key, *it, why, note))
@@ -373,15 +382,32 @@ namespace editoractions
             if (!note.empty()) { notes += "; " + note; }
         }
         const game::Job read = editorjob::Read(job);
-        const std::vector<std::string> tracks = editorjob::TrackNames(ctx.document);
-        if (std::find(tracks.begin(), tracks.end(), read.track) == tracks.end())
+        if (purchase)
         {
-            notes += "; the level has no course '" + game::TrackDisplayName(read.track) + "' yet";
+            // J5: the lamps it sells -- carried by the level's lights and glowing meshes (setGameKey unlock).
+            std::size_t lamps = 0;
+            const auto carries = [&](const EditorObject& object) {
+                const auto it = object.properties.find(game::kUnlockKey);
+                return !read.unlock.empty() && it != object.properties.end() && it->is_string() && it->get<std::string>() == read.unlock;
+            };
+            for (const EditorObject& object : ctx.document.Objects()) { lamps += carries(object) ? 1u : 0u; }
+            for (const EditorObject& object : ctx.document.Environment()) { lamps += carries(object) ? 1u : 0u; }
+            if (read.unlock.empty()) { notes += "; it sells no lamp yet (setJob unlock)"; }
+            else if (lamps == 0) { notes += "; no lamp of the level carries '" + read.unlock + "' yet (setGameKey unlock)"; }
+            else { notes += "; " + std::to_string(lamps) + " lamp(s) carry '" + read.unlock + "'"; }
+        }
+        else
+        {
+            const std::vector<std::string> tracks = editorjob::TrackNames(ctx.document);
+            if (std::find(tracks.begin(), tracks.end(), read.track) == tracks.end())
+            {
+                notes += "; the level has no course '" + game::TrackDisplayName(read.track) + "' yet";
+            }
         }
         char where[96];
         std::snprintf(where, sizeof(where), "at %.2f %.2f %.2f", at.x, at.y, at.z);
-        outStatus = std::string("Placed the ") + game::JobKindTitle(kind) + " job '" + job.name + "' " + where + ", paying " +
-                    std::to_string(read.reward) + " coins" + notes;
+        outStatus = std::string("Placed the ") + game::JobKindTitle(kind) + " job '" + job.name + "' " + where +
+                    (purchase ? ", costing " + std::to_string(read.price) : ", paying " + std::to_string(read.reward)) + " coins" + notes;
         return std::make_unique<CreateDocumentObjectCommand>(std::move(job));
     }
 
@@ -401,7 +427,7 @@ namespace editoractions
         }
         if (reset && key == "kind")
         {
-            outStatus = "a job always has a kind: set the other one (race, timeTrial)";
+            outStatus = "a job always has a kind: set another one (race, timeTrial, purchase)";
             return nullptr;
         }
         const nlohmann::json value = reset ? nlohmann::json() : *valueIt;
@@ -446,6 +472,80 @@ namespace editoractions
         return FoldIntoOneEntry(std::move(commands), "Job: " + key);
     }
 
+    // J5: a label key (unlock) -- on the lamps it sells: a point or spot light (its environment properties; the runtime
+    // light is rebuilt from them) and a mesh that glows (the document and its runtime label). A value "" / null / false
+    // takes the label away. Anything else has no light to sell: skipped, as setOnAt skips it.
+    static std::unique_ptr<EditorCommand> BuildSetLampUnlock(const EditorActionContext& actionCtx,
+        const std::vector<EditorObjectId>& targets,
+        const EditorIntent& intent,
+        const game::GameObjectKey& entry,
+        std::string& outStatus)
+    {
+        const auto valueIt = intent.params.find("value");
+        std::string label;
+        if (valueIt == intent.params.end() || valueIt->is_null() || (valueIt->is_boolean() && !valueIt->get<bool>())) {}
+        else if (valueIt->is_string()) { label = valueIt->get<std::string>(); }
+        else
+        {
+            outStatus = std::string(entry.key) + " takes a label (\"harbour\"), or \"\" / false to take it away -- not " + valueIt->dump();
+            return nullptr;
+        }
+        const EditorSceneDocument& document = actionCtx.editor.document;
+        std::vector<std::unique_ptr<EditorCommand>> commands;
+        std::size_t lights = 0, meshes = 0, skipped = 0, unchanged = 0;
+        const auto labelOf = [&](const EditorObject& object) {
+            const auto it = object.properties.find(entry.key);
+            return it != object.properties.end() && it->is_string() ? it->get<std::string>() : std::string();
+        };
+        for (const EditorObjectId id : targets)
+        {
+            if (const EditorObject* environment = FindEnvironmentObject(document, id))
+            {
+                if (environment->type != "pointLight" && environment->type != "spotLight") { ++skipped; continue; }
+                if (labelOf(*environment) == label) { ++unchanged; continue; }
+                nlohmann::json after = environment->properties;
+                if (!label.empty()) { after[entry.key] = label; }
+                else { after.erase(entry.key); }
+                commands.push_back(std::make_unique<EditEnvironmentCommand>(id, environment->properties, std::move(after), std::string("Set ") + entry.label));
+                ++lights;
+                continue;
+            }
+            const EditorObject* obj = document.Find(id);
+            RenderableObjectBase* runtime = obj ? actionCtx.editor.scene.FindEditorObject(id.value) : nullptr;
+            const GBufferRenderable* gb = runtime ? runtime->As<GBufferRenderable>() : nullptr;
+            if (!obj || obj->type != "staticMesh" || !gb || !gb->HasEmissive())
+            {
+                ++skipped; // a mesh that does not glow, a job, a zone: no lamp to sell
+                continue;
+            }
+            if (labelOf(*obj) == label) { ++unchanged; continue; }
+            commands.push_back(std::make_unique<SetLampUnlockCommand>(id, label));
+            ++meshes;
+        }
+        if (commands.empty())
+        {
+            outStatus = unchanged > 0 ? "Nothing changes: " + CountedObjects(unchanged) + (label.empty() ? " carry no label" : " carry '" + label + "' already")
+                                      : std::string("Nothing to sell: ") + entry.key + " is for point and spot lights and for meshes that glow (emissive)";
+            return nullptr;
+        }
+        outStatus = (label.empty() ? std::string("No longer for sale") : "Sold as '" + label + "'") + ": " + std::to_string(lights) + " light(s), " +
+                    std::to_string(meshes) + " glowing mesh(es)";
+        if (unchanged > 0) { outStatus += ", " + CountedObjects(unchanged) + " unchanged"; }
+        if (skipped > 0) { outStatus += " (" + CountedObjects(skipped) + " skipped: not lights, no glow)"; }
+        if (!label.empty())
+        {
+            bool sold = false;
+            for (const EditorObject& object : document.Objects())
+            {
+                if (!editorjob::IsJob(object)) { continue; }
+                const game::Job job = editorjob::Read(object);
+                sold = sold || (job.kind == game::JobKind::Purchase && job.unlock == label);
+            }
+            if (!sold) { outStatus += "; no purchase job sells '" + label + "' yet: in Play they stay dark (placeJob kind purchase, unlock '" + label + "')"; }
+        }
+        return FoldIntoOneEntry(std::move(commands), std::string(label.empty() ? "Clear " : "Set ") + entry.label);
+    }
+
     std::unique_ptr<EditorCommand> BuildSetGameKey(const EditorActionContext& actionCtx,
         const std::vector<EditorObjectId>& targets,
         const EditorIntent& intent,
@@ -457,6 +557,13 @@ namespace editoractions
         {
             outStatus = "'" + key + "' is no key the game reads off an object:";
             for (const game::GameObjectKey& one : game::GameObjectKeys()) { outStatus += std::string(" ") + one.key; }
+            return nullptr;
+        }
+        if (entry->type == game::GameObjectKeyType::Label) { return BuildSetLampUnlock(actionCtx, targets, intent, *entry, outStatus); }
+        const auto valueIt = intent.params.find("value");
+        if (valueIt != intent.params.end() && !valueIt->is_boolean() && !valueIt->is_null())
+        {
+            outStatus = std::string(entry->key) + " takes true or false, not " + valueIt->dump();
             return nullptr;
         }
         const bool on = BoolOr(intent.params, "value", true);

@@ -7,8 +7,51 @@
 #include "app/game/RaceText.h" // LapText
 #include "imgui.h"
 
+#include <cmath>
+
 namespace game
 {
+// J5: the board's Lights tab -- each purchase, its lamps, its price, Buy or why not.
+void JobSystem::DrawLightsForSale()
+{
+    if (!ImGui::BeginTable("lights", 5, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit)) { return; }
+    ImGui::TableSetupColumn("#");
+    ImGui::TableSetupColumn("Lights");
+    ImGui::TableSetupColumn("Lamps");
+    ImGui::TableSetupColumn("Price");
+    ImGui::TableSetupColumn("");
+    ImGui::TableHeadersRow();
+    for (std::size_t i = 0; i < jobs_.size(); ++i)
+    {
+        const Job& job = jobs_[i];
+        if (job.kind != JobKind::Purchase) { continue; }
+        std::string why;
+        const bool available = Available(i, &why);
+        const bool bought = Bought(job);
+        ImGui::PushID(static_cast<int>(i));
+        ImGui::TableNextRow();
+        if (bought) { ImGui::TableSetBgColor(ImGuiTableBgTarget_RowBg0, ImGui::GetColorU32(ImVec4(0.45f, 0.38f, 0.15f, 0.55f))); }
+        ImGui::TableNextColumn();
+        ImGui::Text("%zu", i + 1);
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(job.Title().c_str());
+        ImGui::TableNextColumn();
+        if (LampsOf(i) >= 0) { ImGui::Text("%d", LampsOf(i)); }
+        else { ImGui::TextDisabled("-"); }
+        ImGui::TableNextColumn();
+        ImGui::Text("%d", job.price);
+        ImGui::TableNextColumn();
+        if (bought) { ImGui::TextUnformatted("lit"); }
+        else if (available)
+        {
+            if (ImGui::Button("Buy")) { Accept(static_cast<int>(i) + 1); }
+        }
+        else { ImGui::TextDisabled("%s", why.c_str()); }
+        ImGui::PopID();
+    }
+    ImGui::EndTable();
+}
+
 void JobSystem::OnDrawUi(const SessionFrame& /*frame*/)
 {
     if (!inSession_) { return; }
@@ -35,9 +78,31 @@ void JobSystem::OnDrawUi(const SessionFrame& /*frame*/)
                 ImGui::SameLine();
                 ImGui::TextDisabled("   taken: %s", taken->Title().c_str());
             }
+            if (!bought_.empty())
+            {
+                ImGui::SameLine();
+                ImGui::TextDisabled("   bought: %s", bought_.c_str());
+            }
             ImGui::Separator();
-            if (jobs_.empty()) { ImGui::TextDisabled("No jobs on this level."); }
-            else if (ImGui::BeginTable("jobs", 7, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
+            std::size_t sales = 0;
+            for (const Job& job : jobs_) { sales += job.kind == JobKind::Purchase ? 1u : 0u; }
+            const std::size_t errands = jobs_.size() - sales;
+            // J5: the jobs, and the lights for sale on a tab of their own -- tabs only when the board has both (a board
+            // that only sells shows its lights).
+            bool showJobs = errands > 0 || sales == 0;
+            bool showLights = !showJobs;
+            const bool tabs = sales > 0 && errands > 0 && ImGui::BeginTabBar("board");
+            if (tabs)
+            {
+                showJobs = ImGui::BeginTabItem("Jobs");
+                if (showJobs) { ImGui::EndTabItem(); }
+                showLights = ImGui::BeginTabItem("Lights");
+                if (showLights) { ImGui::EndTabItem(); }
+                ImGui::EndTabBar();
+            }
+            if (showLights) { DrawLightsForSale(); }
+            if (showJobs && errands == 0) { ImGui::TextDisabled("No jobs on this level."); }
+            else if (showJobs && ImGui::BeginTable("jobs", 7, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingFixedFit))
             {
                 ImGui::TableSetupColumn("#");
                 ImGui::TableSetupColumn("Job");
@@ -50,6 +115,7 @@ void JobSystem::OnDrawUi(const SessionFrame& /*frame*/)
                 for (std::size_t i = 0; i < jobs_.size(); ++i)
                 {
                     const Job& job = jobs_[i];
+                    if (job.kind == JobKind::Purchase) { continue; } // the Lights tab's
                     const JobRecord record = RecordOf(job);
                     std::string why;
                     const bool available = Available(i, &why);
@@ -59,7 +125,14 @@ void JobSystem::OnDrawUi(const SessionFrame& /*frame*/)
                     ImGui::TableNextColumn();
                     ImGui::Text("%zu", i + 1);
                     ImGui::TableNextColumn();
-                    ImGui::TextUnformatted(job.Title().c_str());
+                    // One that cannot be taken now -- its hours, a job before it -- grey, the reason in its last column.
+                    if (available || taken == &job) { ImGui::TextUnformatted(job.Title().c_str()); }
+                    else { ImGui::TextDisabled("%s", job.Title().c_str()); }
+                    if (job.hoursFrom >= 0.0f)
+                    {
+                        ImGui::SameLine();
+                        ImGui::TextDisabled("%s-%s", ClockText(job.hoursFrom).c_str(), ClockText(job.hoursTo).c_str());
+                    }
                     if (record.done)
                     {
                         ImGui::SameLine();
@@ -94,7 +167,8 @@ void JobSystem::OnDrawUi(const SessionFrame& /*frame*/)
             ImGui::Separator();
             close = ImGui::Button("Close") || enter;
             ImGui::SameLine();
-            ImGui::TextDisabled("Enter. A race or a time trial runs from its course's start zone, at a boat's helm. J twice drops the job taken.");
+            ImGui::TextDisabled(showLights ? "Enter. Bought lights burn from now on, every time you play."
+                                           : "Enter. A race or a time trial runs from its course's start zone, at a boat's helm. J twice drops the job taken.");
         }
         ImGui::End();
         if (close) { boardOpen_ = false; }

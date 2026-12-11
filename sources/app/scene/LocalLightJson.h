@@ -54,6 +54,19 @@ void WriteOnAt(nlohmann::json& j, const S& s)
 {
     j["onAt"] = LampSwitchName(s.onAt);
 }
+
+// J5: the label the player buys the lamp by; absent, empty or not text = none -- not what the light had.
+template <class S>
+void ReadUnlock(const nlohmann::json& j, S& s)
+{
+    s.unlock = LampLabelOf(jsonfield::Value(j, "unlock", std::string()));
+}
+template <class S>
+void WriteUnlock(nlohmann::json& j, const S& s)
+{
+    if (s.unlock != 0) { j["unlock"] = LampLabelName(s.unlock); }
+    else { j.erase("unlock"); }
+}
 } // namespace detail
 
 inline const schema::Table<SpotLightDesc>& SpotKeys()
@@ -95,6 +108,7 @@ inline const schema::Table<SpotLightDesc>& SpotKeys()
         schema::Field("shadowDepthBias", &S::shadowDepthBias),
         schema::Field("shadowsEnabled", &S::shadowsEnabled),
         schema::Custom<S>("onAt", &detail::ReadOnAt<S>, &detail::WriteOnAt<S>), // plan L
+        schema::Custom<S>("unlock", &detail::ReadUnlock<S>, &detail::WriteUnlock<S>), // J5
         schema::Field("dayBrightness", &S::dayBrightness).AtLeast(0.0f),
         schema::Field("shadowBias", &S::shadowBias), // local-light shadows S1 (UE's)
         schema::Field("shadowSlopeBias", &S::shadowSlopeBias),
@@ -147,6 +161,7 @@ inline const schema::Table<PointLightDesc>& PointKeys()
                                                { "seed", s.flicker.seed } };
                           }),
         schema::Custom<S>("onAt", &detail::ReadOnAt<S>, &detail::WriteOnAt<S>), // plan L
+        schema::Custom<S>("unlock", &detail::ReadUnlock<S>, &detail::WriteUnlock<S>), // J5
         schema::Field("dayBrightness", &S::dayBrightness).AtLeast(0.0f),
         schema::Field("shadowBias", &S::shadowBias), // local-light shadows S1 (UE's)
         schema::Field("shadowSlopeBias", &S::shadowSlopeBias),

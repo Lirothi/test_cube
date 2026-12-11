@@ -74,9 +74,9 @@ public:
 private:
     void PlaceAtStart(Renderer& renderer, Scene& scene, const game::PlayerStart* start);
     // R13.5 (game/Control.h): what within reach the interact key does something with -- the job board (J2: it opens; a
-    // board by the boats wins over their hulls), a boat's helm (docs/play_mode_plan.md: E within reach of its hull takes
-    // the helm, E leaves it over the side).
-    std::array<game::Interactable*, 2> Interactables() { return { &world_.JobBoard(), &boatHelm_ }; }
+    // board by the boats wins over their hulls), a tent (J5: "Sleep until"; after the board, before the boats), a boat's
+    // helm (docs/play_mode_plan.md: E within reach of its hull takes the helm, E leaves it over the side).
+    std::array<game::Interactable*, 3> Interactables() { return { &world_.JobBoard(), &world_.Tent(), &boatHelm_ }; }
     void Take(Scene& scene, game::Controllable& controllable, RenderableObject* target);
     // Let go of what the player controls; `overTheSide`: their body comes back where it says.
     void LetGo(Scene& scene, bool overTheSide);

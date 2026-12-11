@@ -624,19 +624,45 @@ namespace
             DrawPhysics(ctx, commandStack, obj);
             DrawBuoyancy(ctx, commandStack, obj, runtime);
             DrawRace(ctx, commandStack, obj);
-            DrawGame(ctx, commandStack, obj);
+            DrawGame(ctx, commandStack, obj, gb);
             DrawBoat(ctx, commandStack, obj, runtime);
             DrawGlowOnAt(ctx, commandStack, obj, gb);
         }
 
     private:
-        // The keys the game reads off any object (game::GameObjectKeys, J3): a job board. Every selected mesh takes it,
-        // one undo entry -- the road setGameKey takes.
-        static void DrawGame(EditorContext& ctx, EditorCommandStack& commandStack, const EditorObject& obj)
+        // The keys the game reads off any object (game::GameObjectKeys, J3): a job board, a tent (J5). Every selected mesh
+        // takes it, one undo entry -- the road setGameKey takes. A label (J5: unlock) only on a mesh that glows: the lamps a
+        // purchase job sells.
+        static void DrawGame(EditorContext& ctx, EditorCommandStack& commandStack, const EditorObject& obj, const GBufferRenderable* gb)
         {
             ImGui::SeparatorText("Game");
             for (const game::GameObjectKey& key : game::GameObjectKeys())
             {
+                if (key.type == game::GameObjectKeyType::Label)
+                {
+                    if (!gb || !gb->HasEmissive()) { continue; }
+                    const auto it = obj.properties.find(key.key);
+                    const std::string label = it != obj.properties.end() && it->is_string() ? it->get<std::string>() : std::string();
+                    char text[96];
+                    std::snprintf(text, sizeof(text), "%s", label.c_str());
+                    ImGui::PushID(key.key);
+                    if ((ImGui::InputText(key.label, text, sizeof(text), ImGuiInputTextFlags_EnterReturnsTrue) || ImGui::IsItemDeactivatedAfterEdit()) && text != label)
+                    {
+                        auto composite = std::make_unique<CompositeCommand>(std::string(text[0] ? "Set " : "Clear ") + key.label);
+                        for (const EditorObjectId id : ctx.selection.Ordered())
+                        {
+                            const EditorObject* selected = ctx.document.Find(id);
+                            RenderableObjectBase* base = selected ? ctx.scene.FindEditorObject(id.value) : nullptr;
+                            const GBufferRenderable* glow = base ? base->As<GBufferRenderable>() : nullptr;
+                            if (!selected || selected->type != "staticMesh" || !glow || !glow->HasEmissive()) { continue; }
+                            composite->Add(std::make_unique<SetLampUnlockCommand>(id, std::string(text)));
+                        }
+                        if (!composite->Empty()) { commandStack.Execute(ctx, std::move(composite)); }
+                    }
+                    ImGui::PopID();
+                    if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s\nMCP: setGameKey {key: \"%s\", value: \"<label>\"}.", key.hint, key.key); }
+                    continue;
+                }
                 const auto it = obj.properties.find(key.key);
                 bool on = it != obj.properties.end() && it->is_boolean() && it->get<bool>();
                 if (ImGui::Checkbox(key.label, &on))

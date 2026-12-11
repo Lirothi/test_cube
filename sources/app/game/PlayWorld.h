@@ -33,6 +33,7 @@ namespace game
 class Profile;
 struct LevelGameData;
 class JobSystem;
+class SleepSystem; // J5: app/game/Sleep.h
 class Interactable;
 
 // J1 (docs/gameplay_activities_plan.md §3.2): the player's profile as a system -- opened when a session begins from the
@@ -131,6 +132,10 @@ struct PlayWorld final : LevelGameSink
     JobSystem& Jobs() { return *jobSystem_; }
     const JobSystem& Jobs() const { return *jobSystem_; }
     Interactable& JobBoard();
+    // J5: sleeping in a tent (the clock set to dawn, noon, dusk, midnight), and the tent as the interact key sees it.
+    SleepSystem& Sleeping() { return *sleepSystem_; } // not Sleep: Win32's
+    const SleepSystem& Sleeping() const { return *sleepSystem_; }
+    Interactable& Tent();
     Race race;
     VesselCamera vesselCamera;
     // race.watch: the same chase camera on a bot's boat, and the boat it is on now.
@@ -139,9 +144,9 @@ struct PlayWorld final : LevelGameSink
 
     // R13.2: the systems, in the order every call runs them: the profile first (opened before a system that reads it
     // begins), then the race (its boats, the bots' orders before the helm reads its keys), the jobs (J2: after the race --
-    // its result is read the frame it is decided), then the cameras -- the helm's, else the spectator's. PlayWorld.cpp:
-    // the jobs' system is a name here.
-    static constexpr std::size_t kSystems = 5;
+    // its result is read the frame it is decided), the tent's sleep (J5), then the cameras -- the helm's, else the
+    // spectator's. PlayWorld.cpp: the jobs' and the sleep's systems are names here.
+    static constexpr std::size_t kSystems = 6;
     std::array<GameSystem*, kSystems> Systems();
     std::array<const GameSystem*, kSystems> Systems() const;
 
@@ -161,6 +166,7 @@ private:
     ProfileSystem profileSystem_; // made with the profile (PlayWorld.cpp)
     RaceSystem raceSystem_{ race };
     std::unique_ptr<JobSystem> jobSystem_; // made with the profile (PlayWorld.cpp)
+    std::unique_ptr<SleepSystem> sleepSystem_;
     HelmCameraSystem helmCameraSystem_{ vesselCamera };
     SpectatorSystem spectatorSystem_{ spectatorCamera, spectated, race, helmCameraSystem_ };
     std::unique_ptr<LevelGameData> levelData_;

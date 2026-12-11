@@ -175,6 +175,14 @@ Brightness for an always-on lamp; without a time of day it is always day. Checke
 their range in ~600 px (`dragF`: ImGui moves a log drag's 0..1 parameter by speed x px / (max - min), and a "%.0f"
 row rounded the flux back to 0 or 1 every frame).
 
+Lamps for sale (docs/gameplay_activities_plan.md J5, 2026-12-11): `"unlock": "<label>"` on a light or a glowing mesh is
+one more multiplier, `NightLamps::LabelLevel`, applied in `World::TickNightLamps` -- 1 outside a play session (the
+editor shows the level), in one 0 until the profile has bought the label (a label bought then warms up as the evening's
+switch-on; one bought before is 1 at once). It dims an ENABLED lamp only: a lamp sold with `enabled: false` stays dark
+(Warning at load). The label is an interned number in the desc (`LampLabelOf`), never a string -- the descs cross to
+the render half every frame. The tent's sleep writes `timeHours` like a hand: the lamps switch at once; Stop puts the
+session's starting clock back.
+
 ## Ultra Dynamic Sky -- What It Does to the Fog and the Sky (2026-11-04)
 
 The owner's UE WindTest carries UDS (actor `CLAUDE_TEST_UDS`, editor layer `CLAUDE_UDS`; our env sun / sky / skylight / fog

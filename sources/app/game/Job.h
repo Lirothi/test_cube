@@ -18,15 +18,19 @@ namespace game
 inline constexpr const char* kJobType = "job";          // the level format's object type of a job
 inline constexpr const char* kJobBoardKey = "jobBoard"; // on any object: E within kJobBoardReach of it opens the board
 inline constexpr float kJobBoardReach = 3.0f;           // m from the board's position to the player's feet
+inline constexpr const char* kSleepKey = "sleep";       // J5, on any object (a tent): E within kSleepReach of it -- "Sleep until"
+inline constexpr float kSleepReach = 3.0f;
+inline constexpr const char* kUnlockKey = "unlock";     // J5, on a light or a glowing mesh: the label the board sells it by
 
 enum class JobKind : std::uint8_t
 {
     Unknown, // a kind this build does not know (a later step's): on the board, never taken
     Race,
     TimeTrial,
+    Purchase, // J5: lights bought on the board -- every lamp with its `unlock` label; taken once, nothing to run
 };
-const char* JobKindName(JobKind kind);       // the file's: "race", "timeTrial"; "unknown"
-const char* JobKindTitle(JobKind kind);      // the board's: "race", "time trial"
+const char* JobKindName(JobKind kind);       // the file's: "race", "timeTrial", "purchase"; "unknown"
+const char* JobKindTitle(JobKind kind);      // the board's: "race", "time trial", "lights"
 JobKind JobKindFromName(std::string_view name);
 
 // A boat beside the player in a race job: a kind of boat of the level's fleet (the boats with "raceBot"), at a bot level.
@@ -56,6 +60,9 @@ struct Job
     std::vector<JobRival> rivals;      // race: at most kMaxJobRivals
     std::map<std::string, float> par;  // timeTrial: a boat's kind -> its par, s
     float medals[3] = { 1.0f, 1.06f, 1.15f }; // timeTrial: gold, silver, bronze -- the time they ask, as times par
+    // purchase (J5)
+    std::string unlock;                // the label it lights: every light and glowing mesh of the level with "unlock" so
+    int price = 0;                     // coins
     std::vector<std::string> problems; // what the reader found wrong; each a Warning naming the job when a session begins
 
     const std::string& Title() const { return title.empty() ? name : title; }
@@ -89,16 +96,21 @@ inline constexpr unsigned kJobEveryKind = ~0u;
 const std::vector<JobKey>& JobKeys();
 const JobKey* FindJobKey(std::string_view key);
 // The kinds this build plays: what the editor offers (Create > Job, the Inspector's Kind, placeJob).
-inline constexpr JobKind kJobKindsPlayed[] = { JobKind::Race, JobKind::TimeTrial };
+inline constexpr JobKind kJobKindsPlayed[] = { JobKind::Race, JobKind::TimeTrial, JobKind::Purchase };
 
-// A key the game reads off ANY level object, not a job's (J3: setGameKey, the Inspector's Game section): true, or the
-// key is not there. A later step adds its row with its reader -- the tent's "sleep" and the lamps' "unlock" (J5), a
-// find's "collect" (J8) -- so that no row here marks an object with a key nothing reads.
+// A key the game reads off ANY level object, not a job's (J3: setGameKey, the Inspector's Game section). A later step
+// adds its row with its reader -- a find's "collect" (J8) -- so that no row here marks an object with a key nothing reads.
+enum class GameObjectKeyType : std::uint8_t
+{
+    Flag,  // true, or the key is not there: a mesh (jobBoard, sleep)
+    Label, // a name, or the key is not there: a light or a glowing mesh (unlock) -- the scene reads it, its runtime with it
+};
 struct GameObjectKey
 {
     const char* key;
     const char* label; // the Inspector's
     const char* hint;
+    GameObjectKeyType type = GameObjectKeyType::Flag;
 };
 const std::vector<GameObjectKey>& GameObjectKeys();
 const GameObjectKey* FindGameObjectKey(std::string_view key);
@@ -109,7 +121,15 @@ struct LevelGameData
     RaceCourse course;                // its gates, the bots' fleet, the level's file
     std::vector<Job> jobs;            // in the level's order: the board's
     std::vector<Math::float3> boards; // where an object with "jobBoard" stands
+    std::vector<Math::float3> tents;  // J5: where an object with "sleep" stands
 };
+
+// "07:25": hours (0-24, wrapping) to the clock's text, rounded to the minute -- the board's, the tent's, the log's.
+std::string ClockText(float hours);
+
+// The profile's key of a bought label (§3.2, J5): the level file's stem and the label -- "wind_test:harbour" -- so one
+// island's lights are not another's that happens to use the same word.
+std::string UnlockKeyOf(const std::string& levelPath, const std::string& label);
 
 // The profile's key of a job (§3.2): the level file's stem and the object's id -- "wind_test#4012" -- its name when it has
 // no id (a level written by hand: a Warning says so when the session begins). Not the name alone: names are edited.

@@ -30,14 +30,6 @@ double SteadySeconds()
 
 std::wstring Wide(const std::string& text) { return vfs::Widen(text); }
 
-std::string ClockText(float hours)
-{
-    char text[16];
-    const int minutes = static_cast<int>(std::lround(hours * 60.0f)) % (24 * 60);
-    std::snprintf(text, sizeof(text), "%02d:%02d", minutes / 60, minutes % 60);
-    return text;
-}
-
 bool InHours(float hours, float from, float to)
 {
     return from <= to ? hours >= from && hours < to : hours >= from || hours < to; // to < from: over midnight
@@ -174,6 +166,9 @@ void JobSystem::Begin(const LevelGameData& data)
     splitsSeen_ = 0;
     splitUntil_ = 0.0;
     abandonAskedAt_ = -1.0e9;
+    lampsOf_.assign(jobs_.size(), -1);
+    lampOrders_.clear();
+    bought_.clear();
     for (Job& job : jobs_)
     {
         job.key = JobKeyOf(level_, job);
@@ -212,6 +207,7 @@ void JobSystem::End()
     ticket_ = 0;
     boardOpen_ = resultOpen_ = false;
     splitUntil_ = 0.0;
+    lampOrders_.clear(); // the scene's labels are released whole (OnSessionEnd)
 }
 
 void JobSystem::OnLevelGone()
@@ -246,7 +242,32 @@ JobRecord JobSystem::RecordOf(const Job& job) const
     return it != profile_.Data().jobs.end() ? it->second : JobRecord{};
 }
 
-bool JobSystem::Done(const Job& job) const { return RecordOf(job).done; }
+bool JobSystem::Done(const Job& job) const { return RecordOf(job).done || (job.kind == JobKind::Purchase && Bought(job)); }
+
+bool JobSystem::Bought(const Job& job) const
+{
+    if (!profile_.IsOpen() || job.unlock.empty()) { return false; }
+    return profile_.Data().unlocked.count(UnlockKeyOf(level_, job.unlock)) != 0;
+}
+
+std::vector<std::string> JobSystem::BoughtLabels() const
+{
+    std::vector<std::string> labels;
+    if (!profile_.IsOpen()) { return labels; }
+    const std::string prefix = UnlockKeyOf(level_, std::string());
+    for (const std::string& key : profile_.Data().unlocked)
+    {
+        if (key.size() > prefix.size() && key.compare(0, prefix.size(), prefix) == 0) { labels.push_back(key.substr(prefix.size())); }
+    }
+    return labels;
+}
+
+std::vector<JobSystem::LampOrder> JobSystem::TakeLampOrders()
+{
+    std::vector<LampOrder> orders;
+    orders.swap(lampOrders_);
+    return orders;
+}
 
 bool JobSystem::RivalsOf(const Job& job, std::vector<RaceGridBoat>& out, std::string* why) const
 {
@@ -301,6 +322,15 @@ bool JobSystem::Available(std::size_t index, std::string* why) const
     {
         return refuse("from " + ClockText(job.hoursFrom) + " to " + ClockText(job.hoursTo));
     }
+    if (job.kind == JobKind::Purchase)
+    {
+        if (job.unlock.empty()) { return refuse("sells no lamp (no 'unlock')"); }
+        if (Bought(job)) { return refuse("bought"); }
+        if (LampsOf(index) == 0) { return refuse("no lamp of the level carries '" + job.unlock + "'"); }
+        const std::int64_t coins = profile_.Data().coins;
+        if (coins < job.price) { return refuse("costs " + std::to_string(job.price) + ", " + std::to_string(coins) + " in hand"); }
+        return true;
+    }
     if (!race_.HasCourse(job.track)) { return refuse("the level has no course '" + TrackDisplayName(job.track) + "'"); }
     if (job.kind == JobKind::Race)
     {
@@ -337,8 +367,13 @@ bool JobSystem::Accept(int n, std::string* why)
     };
     if (!inSession_) { return refuse("no play session"); }
     if (n < 1 || n > static_cast<int>(jobs_.size())) { return refuse("the board has " + std::to_string(jobs_.size()) + " job(s)"); }
-    if (const Job* taken = Active()) { return refuse("'" + taken->Title() + "' is taken: abandon it first (one job at a time)"); }
     const std::size_t index = static_cast<std::size_t>(n - 1);
+    if (jobs_[index].kind == JobKind::Purchase) // bought at once: nothing is taken, the job in hand (if any) goes on
+    {
+        if (!Available(index, &because)) { return refuse("'" + jobs_[index].Title() + "' " + because); }
+        return Buy(index, why);
+    }
+    if (const Job* taken = Active()) { return refuse("'" + taken->Title() + "' is taken: abandon it first (one job at a time)"); }
     if (!Available(index, &because)) { return refuse("'" + jobs_[index].Title() + "' " + because); }
     const Job& job = jobs_[index];
     RaceGrid grid;
@@ -355,6 +390,26 @@ bool JobSystem::Accept(int n, std::string* why)
     splitsSeen_ = 0;
     abandonAskedAt_ = -1.0e9;
     LOG_INFO(logging::LogCategory::App, "job: taken '{}' ({}, {} coin(s), key {}), ticket #{}", job.Title(), JobKindName(job.kind), job.reward, job.key, ticket_);
+    return true;
+}
+
+bool JobSystem::Buy(std::size_t index, std::string* why)
+{
+    const Job& job = jobs_[index];
+    if (!profile_.IsOpen())
+    {
+        if (why) { *why = "no profile is open"; }
+        return false;
+    }
+    ProfileData& data = profile_.Edit();
+    data.coins = std::max<std::int64_t>(data.coins - job.price, 0);
+    data.unlocked.insert(UnlockKeyOf(level_, job.unlock));
+    data.jobs[job.key].done = true; // what a `requires` naming it reads
+    const bool saved = profile_.Save();
+    lampOrders_.push_back(LampOrder{ job.unlock, true, false }); // they warm up as at dusk
+    bought_ = job.Title();
+    LOG_INFO(logging::LogCategory::App, "job: bought '{}' -- lamps '{}' ({} in the level) come on; -{} coin(s), {} now{}", job.Title(), job.unlock, LampsOf(index),
+             job.price, data.coins, saved ? "" : " (the profile was NOT written)");
     return true;
 }
 
@@ -512,7 +567,7 @@ void JobSystem::OnDebugDraw(DebugDrawSystem& draw) const
     const Job* taken = Active();
     for (const Job& job : jobs_)
     {
-        if (taken && taken != &job) { continue; }
+        if ((taken && taken != &job) || job.kind == JobKind::Purchase) { continue; } // a purchase is the board's: no beacon
         const Math::float4 colour = job.kind == JobKind::TimeTrial ? Math::float4(1.0f, 0.8f, 0.2f, taken ? 0.45f : 0.25f) : Math::float4(0.25f, 0.8f, 1.0f, taken ? 0.45f : 0.25f);
         draw.AddBox(Math::float3(job.position.x, job.position.y + 12.0f, job.position.z), Math::float3(0.5f, 12.0f, 0.5f), Math::quat(), colour, false);
     }
@@ -541,11 +596,22 @@ std::string JobSystem::ReadoutJson() const
         const bool available = Available(i, &why);
         const JobRecord record = RecordOf(one);
         std::snprintf(item, sizeof(item), "%s{\"n\":%zu,\"name\":\"%s\",\"key\":\"%s\",\"kind\":\"%s\",\"reward\":%d,\"available\":%s,\"why\":\"%s\",\"done\":%s,\"best\":%.3f,"
-                                          "\"medal\":\"%s\",\"splits\":%zu,\"problems\":%zu}",
+                                          "\"medal\":\"%s\",\"splits\":%zu,\"problems\":%zu",
                       i > 0 ? "," : "", i + 1, Escaped(one.name).c_str(), Escaped(one.key).c_str(), JobKindName(one.kind), one.reward, available ? "true" : "false",
                       Escaped(why).c_str(), record.done ? "true" : "false", record.best, MedalName(record.medal), record.splits.size(), one.problems.size());
         out += item;
+        if (one.kind == JobKind::Purchase)
+        {
+            std::snprintf(item, sizeof(item), ",\"unlock\":\"%s\",\"price\":%d,\"lamps\":%d,\"bought\":%s", Escaped(one.unlock).c_str(), one.price, LampsOf(i),
+                          Bought(one) ? "true" : "false");
+            out += item;
+        }
+        out += "}";
     }
+    out += "]";
+    out += ",\"lampsHeld\":" + std::string(lampsHeld_ ? "true" : "false") + ",\"boughtLabels\":[";
+    const std::vector<std::string> labels = BoughtLabels();
+    for (std::size_t i = 0; i < labels.size(); ++i) { out += (i > 0 ? ",\"" : "\"") + Escaped(labels[i]) + "\""; }
     out += "]";
     if (outcome_.valid)
     {

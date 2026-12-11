@@ -626,23 +626,29 @@ void World::TickNightLamps(float deltaTime)
         if (dayBrightness == 1.0f || dayShare <= 0.0f) { return 1.0f; }
         return dayBrightness <= 0.0f ? 0.0f : std::pow(dayBrightness, dayShare);
     };
+    // J5: a lamp the player buys burns, in a play session, only once its label is bought (NightLamps::LabelLevel: 1 outside
+    // one, and for a lamp without a label).
     std::size_t lights = 0;
     for (PointLight& light : lightManager_.PointLights())
     {
         const PointLightDesc& desc = light.GetDesc();
         if (desc.onAt != LampSwitch::Always) { ++lights; }
-        light.SetLampLevel(scaleOf(desc.onAt, desc.position) * dayOf(desc.dayBrightness));
+        light.SetLampLevel(scaleOf(desc.onAt, desc.position) * dayOf(desc.dayBrightness) * nightLamps_.LabelLevel(desc.unlock, desc.position));
     }
     for (SpotLight& light : lightManager_.SpotLights())
     {
         const SpotLightDesc& desc = light.GetDesc();
         if (desc.onAt != LampSwitch::Always) { ++lights; }
-        light.SetLampLevel(scaleOf(desc.onAt, desc.position) * dayOf(desc.dayBrightness));
+        light.SetLampLevel(scaleOf(desc.onAt, desc.position) * dayOf(desc.dayBrightness) * nightLamps_.LabelLevel(desc.unlock, desc.position));
     }
     const std::vector<GBufferRenderable*>& glowing = NightLamps::Registered();
     for (GBufferRenderable* object : glowing)
     {
-        object->SetEmissiveScale(scaleOf(object->GetLampSwitch(), object->GetPosition()));
+        // A mesh is here for its switch, its label or both: an always-on glow with a label keeps its authored emissive
+        // (an unregistered one is never scaled), times the label.
+        const LampSwitch lampSwitch = object->GetLampSwitch();
+        const float level = lampSwitch != LampSwitch::Always ? scaleOf(lampSwitch, object->GetPosition()) : 1.0f;
+        object->SetEmissiveScale(level * nightLamps_.LabelLevel(object->GetLampLabel(), object->GetPosition()));
     }
     if (switched && (lights > 0 || !glowing.empty()))
     {
@@ -650,6 +656,17 @@ void World::TickNightLamps(float deltaTime)
                  nightLamps_.Night() ? "night" : "day", sunElevationDeg, lights, glowing.size(),
                  clockSetByHand ? " at once (clock set)" : "");
     }
+}
+
+std::size_t World::CountLampsLabelled(std::string_view label) const
+{
+    const LampLabel wanted = LampLabelOf(label);
+    if (wanted == 0) { return 0; }
+    std::size_t count = 0;
+    for (const PointLight& light : lightManager_.PointLights()) { count += light.GetDesc().unlock == wanted ? 1u : 0u; }
+    for (const SpotLight& light : lightManager_.SpotLights()) { count += light.GetDesc().unlock == wanted ? 1u : 0u; }
+    for (const GBufferRenderable* object : NightLamps::Registered()) { count += object->GetLampLabel() == wanted ? 1u : 0u; }
+    return count;
 }
 
 AABB World::ComputeStaticBounds() const

@@ -2,6 +2,7 @@
 #include "app/game/PlayWorld.h" // R6.2a
 #include "app/game/Profile.h"   // J1: get_readouts' profile block
 #include "app/game/JobSystem.h" // J2: and its job block
+#include "app/game/Sleep.h"     // J5: and the tent's sleep block
 #include "app/App.h"
 #include "app/AppResources.h"
 #include "app/BuildVersion.h"
@@ -1231,6 +1232,12 @@ namespace
                     out += play->race.ReadoutJson();
                     out += game::ProfileReadoutJson(play->PlayerProfile()); // J1: the session's slot and path, what it holds
                     out += play->Jobs().ReadoutJson();                     // J2: the job taken, the board, the last job's result
+                    out += play->Sleeping().ReadoutJson();                 // J5: the tents, the clock slept to
+                }
+                // J5: the scene's lamp labels as the frame multiplies by them (the truth the job block's orders went to).
+                {
+                    const NightLamps& lamps = scene_.GetNightLamps();
+                    out += std::string(",\"lampLabels\":{\"held\":") + (lamps.LabelsHeld() ? "true" : "false") + "}";
                 }
                 // The boats' spray (vfx/VesselSpray): boats with emitters, drops a second thrown now, slam bursts so far.
                 {

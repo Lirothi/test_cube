@@ -205,17 +205,21 @@ void EditorActionRegistry::AddQueryAndSwitchActions()
         "placeJob",
         "Put a job in the level: what the player is paid for in Play, taken at a job board. kind race = against the "
         "level's race bots on a course, paid by the place; timeTrial = alone on a course against the clock, paid by a new "
-        "medal. Its beacon stands at `at` -- over its course's start, usually. Each call adds one; setJob changes its keys.",
+        "medal; purchase = lights the player buys on the board's Lights tab, once: every lamp carrying its unlock label "
+        "(setGameKey unlock) burns in Play from then on. Its beacon stands at `at` -- over its course's start, usually. Each "
+        "call adds one; setJob changes its keys.",
         EditorActionEffect::DocumentEdit,
         EditorTargetKind::None,
         {
-            { "kind", EditorParamKind::Enum, true, "race or timeTrial", { "race", "timeTrial" } },
+            { "kind", EditorParamKind::Enum, true, "race, timeTrial or purchase", { "race", "timeTrial", "purchase" } },
             { "at", EditorParamKind::Vec3, false, "where its beacon stands. Omit to use where the camera looks" },
             { "name", EditorParamKind::String, false, "its name: what another job's requires names. Omit for 'Race 3' and the like" },
             { "title", EditorParamKind::String, false, "the board's name of it. Omit to show the name" },
-            { "reward", EditorParamKind::Number, false, "coins. Omit for 100" },
+            { "reward", EditorParamKind::Number, false, "coins (race, timeTrial). Omit for 100" },
             { "track", EditorParamKind::String, false, "the course: its marks' raceTrack. Omit (or \"classic\") for the unnamed one" },
             { "laps", EditorParamKind::Number, false, "laps of the course, 1-20. Omit for 1" },
+            { "unlock", EditorParamKind::String, false, "purchase: the label of the lamps it sells" },
+            { "price", EditorParamKind::Number, false, "purchase: coins it costs. Omit for 100" },
         },
         &BuildPlaceJob,
     });
@@ -225,11 +229,11 @@ void EditorActionRegistry::AddQueryAndSwitchActions()
         for (const game::JobKey& key : game::JobKeys()) { jobKeys.push_back(key.key); }
         actions_.push_back({
             "setJob",
-            "Change one key of the matching jobs (one undo entry for all): kind (race, timeTrial -- the keys the new kind does "
-            "not take go), title, reward (coins), requires (names of jobs done first), hours ([from, to] it can be taken in), "
-            "timeLimit (s), track (the course), laps; a race's rivals ([{kind: <boat>, level: easy|medium|hard}], at most 3); a "
-            "time trial's par ({<boat>: s}) and medals ([gold, silver, bronze] as times par). reset: true = the key goes, its "
-            "default back.",
+            "Change one key of the matching jobs (one undo entry for all): kind (race, timeTrial, purchase -- the keys the new "
+            "kind does not take go), title, reward (coins), requires (names of jobs done first), hours ([from, to] it can be "
+            "taken in), timeLimit (s), track (the course), laps; a race's rivals ([{kind: <boat>, level: easy|medium|hard}], at "
+            "most 3); a time trial's par ({<boat>: s}) and medals ([gold, silver, bronze] as times par); a purchase's unlock "
+            "(the lamps' label) and price (coins). reset: true = the key goes, its default back.",
             EditorActionEffect::DocumentEdit,
             EditorTargetKind::Objects,
             { { "key", EditorParamKind::Enum, true, "which key", jobKeys },
@@ -245,11 +249,13 @@ void EditorActionRegistry::AddQueryAndSwitchActions()
         actions_.push_back({
             "setGameKey",
             "Mark the matching objects with a key the game reads off them: jobBoard -- a job board: in Play, E within 3 m of it "
-            "opens the board with the level's jobs. value false takes the key away. One undo entry for all.",
+            "opens the board with the level's jobs; sleep -- a tent: E within 3 m sleeps until dawn, noon, dusk or midnight; "
+            "unlock -- a label on point and spot lights and glowing meshes: in Play they burn only once a purchase job selling "
+            "that label was bought. value false (or \"\" for unlock) takes the key away. One undo entry for all.",
             EditorActionEffect::DocumentEdit,
             EditorTargetKind::Objects,
             { { "key", EditorParamKind::Enum, true, "which key", gameKeys },
-              { "value", EditorParamKind::Bool, false, "true marks them (the default), false takes it away" } },
+              { "value", EditorParamKind::Any, false, "jobBoard, sleep: true marks them (the default), false takes it away; unlock: the label, \"\" takes it away" } },
             &BuildSetGameKey,
         });
     }

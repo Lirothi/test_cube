@@ -267,23 +267,38 @@ std::uint64_t GBufferRenderable::InstanceSlotsCompatibilityKey() const
 
 GBufferRenderable::~GBufferRenderable()
 {
-    if (lampSwitch_ != LampSwitch::Always) { NightLamps::Unregister(this); }
+    if (SwitchesLamp()) { NightLamps::Unregister(this); }
 }
 
 void GBufferRenderable::DetachFromWorld()
 {
     RenderableObject::DetachFromWorld();
-    // As the destructor, now; Always so it does not again (no SetEmissiveScale: the object is leaving).
-    if (lampSwitch_ != LampSwitch::Always) { NightLamps::Unregister(this); lampSwitch_ = LampSwitch::Always; }
+    // As the destructor, now; Always and no label so it does not again (no SetEmissiveScale: the object is leaving).
+    if (SwitchesLamp()) { NightLamps::Unregister(this); lampSwitch_ = LampSwitch::Always; lampLabel_ = 0; }
 }
 
 void GBufferRenderable::SetLampSwitch(LampSwitch lampSwitch)
 {
     if (lampSwitch == lampSwitch_) { return; }
-    if (lampSwitch_ != LampSwitch::Always) { NightLamps::Unregister(this); }
+    const bool before = SwitchesLamp();
     lampSwitch_ = lampSwitch;
-    if (lampSwitch_ != LampSwitch::Always) { NightLamps::Register(this); }
-    else { SetEmissiveScale(1.0f); } // back to as authored at once; nobody sets it from here on
+    ReRegisterLamp(before);
+}
+
+void GBufferRenderable::SetLampLabel(LampLabel label)
+{
+    if (label == lampLabel_) { return; }
+    const bool before = SwitchesLamp();
+    lampLabel_ = label;
+    ReRegisterLamp(before);
+}
+
+void GBufferRenderable::ReRegisterLamp(bool wasRegistered)
+{
+    const bool now = SwitchesLamp();
+    if (wasRegistered && !now) { NightLamps::Unregister(this); }
+    if (!wasRegistered && now) { NightLamps::Register(this); }
+    if (!now) { SetEmissiveScale(1.0f); } // back to as authored at once; nobody sets it from here on
 }
 
 void GBufferRenderable::SetEmissiveScale(float scale)

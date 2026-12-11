@@ -118,6 +118,10 @@ public:
     // (NightLamps.h). Anything but Always registers it with NightLamps, which sets the emissive scale each frame.
     void SetLampSwitch(LampSwitch lampSwitch);
     LampSwitch GetLampSwitch() const { return lampSwitch_; }
+    // J5: the label the player buys its glow by (the level object's "unlock", NightLamps.h); 0 = none. A label registers
+    // it with NightLamps too, whatever its switch.
+    void SetLampLabel(LampLabel label);
+    LampLabel GetLampLabel() const { return lampLabel_; }
     // Every slot's emissive times this (1 = as authored). A change bumps the material version (the GPU instance
     // mirror re-uploads) and the slot identity (a multi-slot batch shares its lead's slot params), so the
     // frames it does not change cost nothing.
@@ -413,6 +417,9 @@ private:
     uint32_t currentDrawSlot_ = 0;
     uint32_t materialParamOverrideMask_ = 0;
     LampSwitch lampSwitch_ = LampSwitch::Always; // plan L
+    LampLabel lampLabel_ = 0;                    // J5
+    bool SwitchesLamp() const { return lampSwitch_ != LampSwitch::Always || lampLabel_ != 0; } // registered with NightLamps
+    void ReRegisterLamp(bool wasRegistered);
     std::atomic<float> emissiveScale_{ 1.0f };   // plan L, NightLamps' level (atomic: the recording workers read it)
     float windStrength_ = 0.0f; // W3: per-object sway strength, applied to every slot at Init
     float windTrunkStiffness_ = 1.0f;       // per-object; divides the main bend

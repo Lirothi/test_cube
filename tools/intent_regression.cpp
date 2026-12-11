@@ -104,6 +104,7 @@
 #include "app/game/BoatHelm.h"                     // TestJobs: the helm's interact key
 #include "app/game/JobJson.h"                      // TestJobs
 #include "app/game/JobSystem.h"                    // TestJobs
+#include "app/game/Sleep.h"                        // TestTentSleep (J5)
 #include "app/levels/JsonLevel.h"                  // TestJobsInTheEditor: a saved level read back by the loader
 #include "editor/scene/EditorJob.h"                // TestJobsInTheEditor, TestMcpDrivesTheSameRoad: placeJob
 #include "rendering/core/UploadBatch.h"            // TestJobsInTheEditor: the loader's (never begun) batch
@@ -4475,6 +4476,306 @@ void TestJobs(const EditorActionContext& actionCtx)
     Check(game::PayFor(night, fourth, {}).coins == 8, "P4 of a race with the fleet's rivals: 50 x 0.15 x 1.0 = 7.5 -> 8");
 }
 
+// docs/gameplay_activities_plan.md J5: NightLamps' label table, the one a play session holds (§3.6). Released, every lamp
+// burns as the level says (1); held, a label not switched on is dark and a lamp without one untouched; a label on at once
+// is 1, one bought warms up as the evening's switch-on does (0.5^exponent half-way through Turn On); released again, all 1;
+// held again, the table forgotten (the next session starts from the profile).
+void TestNightLampLabels()
+{
+    const LampLabel a = LampLabelOf("t5_a");
+    const LampLabel b = LampLabelOf("t5_b");
+    Check(LampLabelOf("") == 0 && a != 0 && a == LampLabelOf("t5_a") && a != b && LampLabelName(a) == "t5_a" && LampLabelName(0).empty() &&
+              LampLabelName(0xfffe).empty(),
+          "a label is interned: one number a name, 0 for none, \"\" for a number never given out");
+    NightLamps lamps;
+    NightLamps::Params p;
+    p.randomDelaySec = 0.0f;
+    p.turnOnFlicker = 0.0f;
+    const Math::float3 here(3.0f, 1.0f, -7.0f);
+    lamps.Tick(0.016, 20.0f, false, p);
+    Check(!lamps.LabelsHeld() && lamps.LabelLevel(a, here) == 1.0f && lamps.LabelLevel(0, here) == 1.0f, "outside a session a labelled lamp burns as the level says");
+    lamps.HoldLabels(true);
+    Check(lamps.LabelsHeld() && lamps.LabelLevel(a, here) == 0.0f && lamps.LabelLevel(b, here) == 0.0f && lamps.LabelLevel(0, here) == 1.0f,
+          "held: a label not bought is dark, a lamp without one untouched");
+    lamps.SetLabel(a, true, true);
+    Check(lamps.LabelOn(a) && lamps.LabelLevel(a, here) == 1.0f && lamps.LabelLevel(b, here) == 0.0f, "a label bought before, as the session begins: lit at once");
+    lamps.SetLabel(b, true, false);
+    Check(lamps.LabelLevel(b, here) == 0.0f, "bought now: it warms up from 0");
+    lamps.Tick(0.75, 20.0f, false, p);
+    const float half = lamps.LabelLevel(b, here);
+    Check(std::fabs(half - std::pow(0.5f, p.turnOnExponent)) < 1.0e-4f, "half-way through Turn On: 0.5^exponent, as the evening's switch-on: " + std::to_string(half));
+    lamps.Tick(1.0, 20.0f, false, p);
+    Check(lamps.LabelLevel(b, here) == 1.0f && lamps.LabelLevel(a, here) == 1.0f, "and full once Turn On has passed");
+    lamps.HoldLabels(false);
+    Check(!lamps.LabelsHeld() && lamps.LabelLevel(LampLabelOf("t5_c"), here) == 1.0f, "released (Stop): every lamp as the level says");
+    lamps.HoldLabels(true);
+    Check(!lamps.LabelOn(a) && lamps.LabelLevel(a, here) == 0.0f, "held again: the table forgotten -- the next session starts from the profile");
+}
+
+// J5: lights bought on the board. A purchase reads its unlock and price (a reward is not its key: a problem); one without an
+// unlock sells nothing; without the coins refused, nothing taken; bought -- while a job is taken -- the price out, the
+// label in the profile (on disk at once), done (a requires names it), its lamps ordered on with the warm-up; a second time
+// refused. Stop -> Play by the session's hooks on a scene: still bought, its lamps held and the bought label lit, the
+// level's lamps counted (a label no lamp carries is not for sale); Stop releases them.
+void TestLightsForSale(const EditorActionContext& actionCtx)
+{
+    Scene& scene = actionCtx.editor.scene;
+    const ProfileCheckFolder where("lights_check");
+    game::RequestProfileSlot(1, nullptr);
+    const std::string path = "data/levels/lights_check.json";
+    Json level = Json::array();
+    std::uint64_t nextId = 100;
+    for (int i = 0; i < 3; ++i)
+    {
+        for (const float z : { -10.0f, 10.0f })
+        {
+            level.push_back({ { "id", nextId++ }, { "name", "buoy" }, { "type", "staticMesh" }, { "mesh", "models/box/box.mesh.json" },
+                              { "position", { 100.0f * static_cast<float>(i), 0.0f, z } }, { "raceGate", i + 1 } });
+        }
+    }
+    level.push_back({ { "id", 300 }, { "name", "Board" }, { "type", "staticMesh" }, { "mesh", "models/box/box.mesh.json" }, { "position", { 35.0f, 1.1f, 84.0f } },
+                      { "jobBoard", true } });
+    level.push_back({ { "id", 310 }, { "name", "Tent" }, { "type", "staticMesh" }, { "mesh", "models/box/box.mesh.json" }, { "position", { 10.0f, 0.5f, 20.0f } },
+                      { "sleep", true } });
+    for (const char* job : {
+             R"({"id": 501, "name": "Harbour lights", "type": "job", "kind": "purchase", "position": [0, 0, 0], "unlock": "harbour", "price": 150})",
+             R"({"id": 502, "name": "Pier lights", "type": "job", "kind": "purchase", "position": [0, 0, 0], "unlock": "pier", "price": 40, "requires": "Harbour lights"})",
+             R"({"id": 503, "name": "Nothing", "type": "job", "kind": "purchase", "position": [0, 0, 0], "price": 10})",
+             R"({"id": 504, "name": "Paid", "type": "job", "kind": "purchase", "position": [0, 0, 0], "unlock": "x", "reward": 50})",
+             R"({"id": 505, "name": "Sprint", "type": "job", "kind": "timeTrial", "position": [0, 0, 0], "reward": 10})" })
+    {
+        level.push_back(Json::parse(job));
+    }
+    game::PlayWorld world;
+    world.BeginLevel(path);
+    for (const Json& o : level) { world.LevelObject(o, o.value("enabled", true)); }
+    world.EndLevel();
+    const game::LevelGameData& data = world.LevelData();
+    Check(data.tents.size() == 1 && data.tents[0].z == 20.0f && data.boards.size() == 1, "the level's tent (\"sleep\": true) and board, where they stand");
+    Check(data.jobs.size() == 5, "five jobs");
+    const game::Job& harbour = data.jobs[0];
+    Check(harbour.kind == game::JobKind::Purchase && harbour.Title() == "Harbour lights" && harbour.unlock == "harbour" && harbour.price == 150 && harbour.reward == 0 &&
+              harbour.problems.empty(),
+          "a purchase's keys: unlock, price -- no reward");
+    {
+        std::string problems;
+        for (const std::string& one : data.jobs[2].problems) { problems += one + "; "; }
+        for (const std::string& one : data.jobs[3].problems) { problems += one + "; "; }
+        Check(problems.find("has no 'unlock'") != std::string::npos && problems.find("'reward' is not a key of a purchase job") != std::string::npos,
+              "a purchase without an unlock, one with a reward: problems, not a throw -- " + problems);
+    }
+
+    game::Profile profile;
+    game::ProfileSystem profiles{ profile };
+    game::Race race;
+    game::JobSystem jobs{ profile, race };
+    const auto coins = [&] { return profile.Data().coins; };
+    profiles.Begin();
+    race.Begin(data.course);
+    jobs.Begin(data);
+    jobs.Tick(12.0f, 0.0f);
+    std::string why;
+    Check(!jobs.Accept(1, &why) && why.find("costs 150, 0 in hand") != std::string::npos && coins() == 0 && !jobs.Bought(jobs.Jobs()[0]) && jobs.TakeLampOrders().empty(),
+          "without the coins: refused, nothing taken, no lamp ordered -- " + why);
+    Check(!jobs.Available(1, &why) && why.find("Harbour lights") != std::string::npos, "the pier's lights need the harbour's bought first: " + why);
+    Check(!jobs.Available(2, &why) && why.find("sells no lamp") != std::string::npos, "one without an unlock is not for sale: " + why);
+    Check(game::GrantProfileCoins(&profile, 200) && coins() == 200, "200 coins granted");
+    Check(jobs.Accept(5, &why) && jobs.GetState() == game::JobSystem::State::Taken, "the sprint taken: " + why);
+    Check(jobs.Accept(1, &why) && coins() == 50 && profile.Data().unlocked.count("lights_check:harbour") == 1 && jobs.RecordOf(jobs.Jobs()[0]).done &&
+              jobs.GetState() == game::JobSystem::State::Taken && jobs.Active() == &jobs.Jobs()[4],
+          "bought while the sprint is taken: 150 out, the label in the profile, done; the sprint goes on -- " + why);
+    {
+        const std::vector<game::JobSystem::LampOrder> orders = jobs.TakeLampOrders();
+        Check(orders.size() == 1 && orders[0].label == "harbour" && orders[0].on && !orders[0].instant && jobs.TakeLampOrders().empty(),
+              "its lamps ordered on, warming up -- once");
+    }
+    Check(ProfileCheckFolder::Bytes(profile.Path()).find("lights_check:harbour") != std::string::npos, "on disk at once: " + profile.Path());
+    const bool again = jobs.Accept(1, &why); // apart: a Check's message is built in any order with its condition
+    Check(!again && why == "'Harbour lights' bought" && coins() == 50, "a second time: refused, nothing taken -- " + why);
+    Check(jobs.Available(1, &why), "the pier's lights for sale now: " + why);
+    {
+        const Json block = Json::parse("{" + jobs.ReadoutJson().substr(1) + "}")["job"];
+        Check(block["jobs"][0]["bought"] == true && block["jobs"][0]["price"] == 150 && block["jobs"][0]["lamps"] == -1 && block["boughtLabels"] == Json::array({ "harbour" }) &&
+                  block["lampsHeld"] == false,
+              "get_readouts' job block: bought, its price, its lamps not counted (no scene), the labels bought -- " + block.dump());
+    }
+    Check(jobs.Abandon("the check"), "the sprint dropped");
+    jobs.End();
+    race.Forget();
+    profiles.End();
+
+    // ---- Stop -> Play, by the session's hooks on a scene with a lamp sold as "harbour" ----
+    LightManager& lm = scene.GetLightManager();
+    PointLightDesc lamp;
+    lamp.luminousFluxLm = 800.0f;
+    lamp.unlock = LampLabelOf("harbour");
+    lm.PointLights().push_back({});
+    lm.PointLights().back().SetDesc(lamp);
+    profiles.Begin();
+    race.Begin(data.course);
+    jobs.OnSessionBegin(scene, data);
+    jobs.Tick(12.0f, 0.0f);
+    const NightLamps& lamps = scene.GetNightLamps();
+    Check(coins() == 50 && jobs.Bought(jobs.Jobs()[0]) && jobs.BoughtLabels() == std::vector<std::string>{ "harbour" }, "Play again: still bought, the coins as they were");
+    Check(lamps.LabelsHeld() && lamps.LabelOn(LampLabelOf("harbour")) && !lamps.LabelOn(LampLabelOf("pier")) &&
+              lamps.LabelLevel(LampLabelOf("harbour"), lamp.position) == 1.0f && lamps.LabelLevel(LampLabelOf("pier"), lamp.position) == 0.0f,
+          "the session's lamps: held, the bought label lit at once, the other dark");
+    Check(jobs.LampsOf(0) == 1 && scene.CountLampsLabelled("harbour") == 1 && jobs.LampsOf(1) == 0, "the level's lamps counted: one sold as harbour, none as pier");
+    Check(!jobs.Available(1, &why) && why.find("no lamp of the level carries 'pier'") != std::string::npos, "a label no lamp carries is not for sale: " + why);
+    jobs.OnSessionEnd(scene);
+    Check(!lamps.LabelsHeld() && lamps.LabelLevel(LampLabelOf("pier"), lamp.position) == 1.0f, "Stop: every lamp as the level says");
+    race.Forget();
+    profiles.End();
+    lm.PointLights().pop_back();
+}
+
+// J5: the tent. Dawn and dusk where the sun crosses the lamps' switch on the level's day (the minute before on the other
+// side), noon and midnight; the tent within 3 m, not 4.5, only in a session; its key opens the window; a sleep is the clock
+// the next frame sets, once; the session's end puts the level's time back -- only when slept; a level without a time of
+// day refuses.
+void TestTentSleep(const EditorActionContext& actionCtx)
+{
+    Scene& scene = actionCtx.editor.scene;
+    TimeOfDaySettings s;
+    s.present = true;
+    s.timeHours = 23.0f;
+    const float dawn = game::SleepHours(s, game::SleepUntil::Dawn);
+    const float dusk = game::SleepHours(s, game::SleepUntil::Dusk);
+    const double minute = 1.0 / 60.0;
+    const double edge = s.lampSunElevationDeg;
+    Check(dawn > 2.0f && dawn < 11.0f && dusk > 13.0f && dusk < 22.0f, "dawn " + std::to_string(dawn) + " and dusk " + std::to_string(dusk) + " on the level's day");
+    Check(SunElevationAtHours(s, dawn) >= edge && SunElevationAtHours(s, dawn - minute) < edge && SunElevationAtHours(s, dusk) < edge &&
+              SunElevationAtHours(s, dusk - minute) >= edge,
+          "each the first minute past the lamps' switch: woken at dawn they are out, at dusk they burn");
+    Check(game::SleepHours(s, game::SleepUntil::Noon) == 12.0f && game::SleepHours(s, game::SleepUntil::Midnight) == 0.0f, "noon 12:00, midnight 0:00");
+
+    game::LevelGameData data;
+    data.tents = { Math::float3(10.0f, 0.5f, 20.0f) };
+    game::SleepSystem sleep;
+    game::Interactable& tent = sleep.TentRef();
+    RenderableObject* target = nullptr;
+    Check(!tent.InReach(scene, Math::float3(11.0f, 0.5f, 21.0f), target) && !sleep.OpenWindow() && !sleep.Sleep(game::SleepUntil::Noon), "outside a session: no tent, no sleep");
+    sleep.Begin(data, &s);
+    Check(tent.InReach(scene, Math::float3(11.5f, 0.5f, 22.0f), target) && !tent.InReach(scene, Math::float3(14.5f, 0.5f, 20.0f), target), "the tent within 3 m, not 4.5");
+    Check(tent.Controls() == nullptr && tent.Use(scene, nullptr) && sleep.WindowOpen() && sleep.WantsCursor(), "its key opens the window, which takes the mouse");
+    Check(sleep.ChoiceHours(game::SleepUntil::Dawn) == dawn && sleep.Sleep(game::SleepUntil::Dawn) && !sleep.WindowOpen(), "sleep until dawn: the window closes");
+    Check(sleep.TakeWanted() == dawn && sleep.TakeWanted() < 0.0f, "the clock the next frame sets is dawn's -- once");
+    {
+        const Json block = Json::parse("{" + sleep.ReadoutJson().substr(1) + "}")["sleep"];
+        Check(block["slept"] == true && block["tents"] == 1 && std::fabs(block["hours"].get<float>() - dawn) < 1.0e-3f && block["levelHours"].get<float>() == 23.0f,
+              "get_readouts' sleep block: slept, the clock now dawn's, the level's 23:00 -- " + block.dump());
+    }
+    Check(sleep.End() == 23.0f, "the session's end: the level's 23:00 back");
+    sleep.Begin(data, &s);
+    Check(sleep.End() < 0.0f, "not slept: nothing put back");
+    sleep.Begin(data, nullptr);
+    std::string why;
+    Check(!sleep.Sleep(game::SleepUntil::Dawn, &why) && why.find("no time of day") != std::string::npos && sleep.End() < 0.0f, "a level without a time of day: " + why);
+}
+
+// J5 in the editor: lights for sale -- setGameKey unlock on the two lights (their environment properties; the runtime light
+// rebuilt from them carries the label the scene counts), refused on what does not glow and for a value that is no label;
+// sleep on a palm (a tent), refused for a value that is no flag; a purchase job placed, counting the lamps it sells; a key
+// of another kind refused at placeJob; kind race drops unlock and price. Undo takes it all away.
+void TestLightsForSaleInTheEditor(const EditorActionContext& actionCtx)
+{
+    EditorContext& ctx = actionCtx.editor;
+    EditorCommandStack stack;
+    const auto run = [&](const std::string& answer, std::string& status)
+    {
+        std::string error;
+        EditorIntent intent;
+        if (!intentschema::ParseAnswer(answer, intent, error))
+        {
+            status = "does not parse: " + error;
+            return false;
+        }
+        const EditorIntentPreview preview = BuildIntentPreview(actionCtx, intent);
+        if (!preview.executable)
+        {
+            status = preview.problem;
+            return false;
+        }
+        return ExecuteIntent(actionCtx, stack, preview, status);
+    };
+    const auto lightLabel = [&](std::uint64_t id) {
+        for (const EditorObject& light : ctx.document.Environment())
+        {
+            if (light.id.value == id) { return jsonfield::Value(light.properties, "unlock", std::string("<none>")); }
+        }
+        return std::string("<no light>");
+    };
+    std::string status;
+    bool ok = false;
+    // The two lights' runtime, as a level load makes it (EnvironmentRuntime: a point light, a spot light, in the
+    // document's order) -- the lamp document was put together by hand.
+    LightManager& lm = ctx.scene.GetLightManager();
+    Check(lm.PointLights().empty() && lm.SpotLights().empty(), "the lamp document's scene holds no runtime light yet");
+    lm.PointLights().push_back({});
+    lm.SpotLights().push_back({});
+    // And its ids past the hand-made ones (a level load's road, EditorSceneDocument::Insert): a job placed here took the
+    // first palm's id 1, and setJob reached the palm.
+    while (ctx.document.AllocateId().value <= 921) {}
+    ctx.selection.SetOrdered({ EditorObjectId{ 920 }, EditorObjectId{ 921 } }, EditorObjectId{ 920 });
+    ok = run(R"({"kind":"command","action":"setGameKey","target":{"scope":"selected"},"params":{"key":"unlock","value":"t5_harbour"}})", status) &&
+         status.find("2 light") != std::string::npos && status.find("no purchase job sells") != std::string::npos;
+    Check(ok, "setGameKey unlock sells the two lights, one entry, and says no purchase sells them yet: " + status);
+    Check(stack.AppliedCount() == 1 && lightLabel(920) == "t5_harbour" && lightLabel(921) == "t5_harbour", "both lights carry it in the document");
+    const std::size_t runtimeSold = ctx.scene.CountLampsLabelled("t5_harbour");
+    Check(runtimeSold == 2 && lm.PointLights()[0].GetDesc().unlock == LampLabelOf("t5_harbour"),
+          "the runtime lights rebuilt from the document carry the label: " + std::to_string(runtimeSold));
+    ctx.selection.Clear();
+    ok = !run(R"({"kind":"command","action":"setGameKey","target":{"filter":["palm"]},"params":{"key":"unlock","value":"t5_harbour"}})", status) &&
+         status.find("glow") != std::string::npos;
+    Check(ok, "palms that do not glow are no lamps to sell: " + status);
+    ok = !run(R"({"kind":"command","action":"setGameKey","target":{"filter":["palm"]},"params":{"key":"unlock","value":5}})", status) &&
+         status.find("takes a label") != std::string::npos;
+    Check(ok, "a number is no label: " + status);
+    ok = !run(R"({"kind":"command","action":"setGameKey","target":{"filter":["palm"]},"params":{"key":"sleep","value":"yes"}})", status) &&
+         status.find("true or false") != std::string::npos;
+    Check(ok, "sleep takes a flag, not a word: " + status);
+    ok = run(R"({"kind":"command","action":"setGameKey","target":{"filter":["palm"]},"params":{"key":"sleep"}})", status);
+    Check(ok, "setGameKey sleep makes the palms tents: " + status);
+    {
+        game::LevelGameData tents;
+        for (const EditorObject& object : ctx.document.Objects())
+        {
+            if (object.enabled) { game::ReadGameKeys(object.properties, object.type, object.id.value, object.name, object.transform.position, tents); }
+        }
+        Check(tents.tents.size() == 3, "the game reads three tents off the document: " + std::to_string(tents.tents.size()));
+    }
+    ok = run(R"({"kind":"command","action":"placeJob","target":{},"params":{"kind":"purchase","at":[1,0,1],"name":"T5 Harbour","unlock":"t5_harbour","price":150}})", status) &&
+         status.find("costing 150") != std::string::npos && status.find("2 lamp(s) carry 't5_harbour'") != std::string::npos;
+    Check(ok, "placeJob places a purchase, counting the lamps it sells: " + status);
+    const EditorObject* sale = editorjob::FindByName(ctx.document, "T5 Harbour");
+    Check(sale && sale->properties["price"] == 150 && sale->properties["unlock"] == "t5_harbour" && !sale->properties.contains("reward") &&
+              editorjob::Read(*sale).problems.empty(),
+          "its keys as the file will hold them: " + (sale ? sale->properties.dump() : std::string("missing")));
+    ok = !run(R"({"kind":"command","action":"placeJob","target":{},"params":{"kind":"race","price":10}})", status) && status.find("takes no price") != std::string::npos;
+    Check(ok, "a race takes no price: " + status);
+    ok = !run(R"({"kind":"command","action":"placeJob","target":{},"params":{"kind":"purchase","reward":10}})", status) && status.find("takes no reward") != std::string::npos;
+    Check(ok, "a purchase pays no reward: " + status);
+    ok = run(R"({"kind":"command","action":"placeJob","target":{},"params":{"kind":"purchase"}})", status) && status.find("sells no lamp yet") != std::string::npos;
+    Check(ok, "a purchase without an unlock is placed, and says it sells nothing yet: " + status);
+    Check(editorjob::FindByName(ctx.document, "Lights 1") != nullptr && editorjob::FindByName(ctx.document, "Lights 1")->properties["price"] == 100,
+          "named Lights 1 (its kind's first number), costing 100");
+    ok = run(R"({"kind":"command","action":"setJob","target":{"filter":["T5 Harbour"]},"params":{"key":"kind","value":"race"}})", status) &&
+         status.find("unlock") != std::string::npos && status.find("price") != std::string::npos;
+    Check(ok, "made a race, it loses unlock and price, and says so: " + status);
+    stack.Undo(ctx);
+    sale = editorjob::FindByName(ctx.document, "T5 Harbour");
+    Check(sale && sale->properties["kind"] == "purchase" && sale->properties["unlock"] == "t5_harbour", "undo puts them back");
+    while (stack.CanUndo()) { stack.Undo(ctx); }
+    Check(lightLabel(920) == "<none>" && lightLabel(921) == "<none>" && ctx.scene.CountLampsLabelled("t5_harbour") == 0 && !editorjob::FindByName(ctx.document, "T5 Harbour"),
+          "undo takes it all away: the lights not for sale, the runtime's labels gone, the jobs gone");
+    for (const EditorObject& object : ctx.document.Objects())
+    {
+        Check(!object.properties.contains(game::kSleepKey), "no tent left -- the level saves as before");
+    }
+    lm.PointLights().clear();
+    lm.SpotLights().clear();
+}
+
 // MCP's set_settings / reset_settings bookkeeping (core/settings/SettingsSeries; architecture plan R2.n review): a
 // fake app with one scalability group "sg.g" over two knobs (a level writes 10 x level into each unpinned one),
 // sg.unpin (drops every pin and puts the levels back), a boot --set pin, and an ocean colour readable only while
@@ -8638,6 +8939,9 @@ int main(int argc, char** argv)
         TestRaceCourseAndBot(actionCtx);
         TestJobs(actionCtx); // gameplay plan J2
         TestJobsInTheEditor(actionCtx); // gameplay plan J3
+        TestNightLampLabels();          // gameplay plan J5: the lamps a player buys, the tent
+        TestLightsForSale(actionCtx);
+        TestTentSleep(actionCtx);
         TestNightLampsSwitch();
         {
             // Plan L: the palm document with two lamps beside it (the palm one has no environment).
@@ -8660,6 +8964,7 @@ int main(int argc, char** argv)
             EditorContext lampCtx{ *renderer, *scene, levels, lampDocument, lampSelection };
             const EditorActionContext lampActionCtx{ lampCtx, assets, extensions };
             TestLampsComeOnAtNight(lampActionCtx);
+            TestLightsForSaleInTheEditor(lampActionCtx); // gameplay plan J5
             TestMoveReachesLights(lampActionCtx);
             TestSetLightRetunes(lampActionCtx);
             TestAddLightsIsExact(lampActionCtx);

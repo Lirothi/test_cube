@@ -16,7 +16,7 @@ namespace editorjob
     {
         const char* NameStem(game::JobKind kind)
         {
-            return kind == game::JobKind::TimeTrial ? "Time trial" : "Race";
+            return kind == game::JobKind::TimeTrial ? "Time trial" : kind == game::JobKind::Purchase ? "Lights" : "Race";
         }
 
         game::RaceCourse CourseOf(const EditorSceneDocument& document)
@@ -51,7 +51,7 @@ namespace editorjob
         object.transform.scale = Math::float3(1.0f, 1.0f, 1.0f);
         object.properties = nlohmann::json::object();
         object.properties["kind"] = game::JobKindName(kind);
-        object.properties["reward"] = 100;
+        object.properties[kind == game::JobKind::Purchase ? "price" : "reward"] = 100; // J5: lights cost, the others pay
         return object;
     }
 
@@ -70,7 +70,7 @@ namespace editorjob
             const game::JobKind kind = value.is_string() ? game::JobKindFromName(value.get<std::string>()) : game::JobKind::Unknown;
             if (kind == game::JobKind::Unknown)
             {
-                why = "a job's kind is race or timeTrial";
+                why = "a job's kind is race, timeTrial or purchase";
                 return false;
             }
             properties["kind"] = game::JobKindName(kind);

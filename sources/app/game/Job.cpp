@@ -12,6 +12,8 @@ namespace game
 namespace
 {
 constexpr unsigned kRaceJobs = JobKindBit(JobKind::Race) | JobKindBit(JobKind::TimeTrial);
+// The jobs that are done somewhere and pay (every kind but a purchase: it is the board's, at once, and costs).
+constexpr unsigned kPaidJobs = kJobEveryKind & ~JobKindBit(JobKind::Purchase);
 
 // The keys every level object has (the editor document keeps them apart from its properties), and the job's kind: not
 // the table's.
@@ -70,6 +72,7 @@ const char* JobKindName(JobKind kind)
     {
     case JobKind::Race: return "race";
     case JobKind::TimeTrial: return "timeTrial";
+    case JobKind::Purchase: return "purchase";
     default: return "unknown";
     }
 }
@@ -80,6 +83,7 @@ const char* JobKindTitle(JobKind kind)
     {
     case JobKind::Race: return "race";
     case JobKind::TimeTrial: return "time trial";
+    case JobKind::Purchase: return "lights";
     default: return "not in this version";
     }
 }
@@ -88,6 +92,7 @@ JobKind JobKindFromName(std::string_view name)
 {
     if (name == "race") { return JobKind::Race; }
     if (name == "timeTrial") { return JobKind::TimeTrial; }
+    if (name == "purchase") { return JobKind::Purchase; }
     return JobKind::Unknown;
 }
 
@@ -95,10 +100,13 @@ const std::vector<JobKey>& JobKeys()
 {
     static const std::vector<JobKey> keys = {
         { "title", JobKeyType::Text, kJobEveryKind, "the board's name of it; none = the object's name" },
-        { "reward", JobKeyType::Int, kJobEveryKind, "coins: a race pays them times its place and its rivals' level, a time trial by its medal", 0.0f, 1.0e6f },
-        { "requires", JobKeyType::Names, kJobEveryKind, "the names of the jobs done before it can be taken" },
-        { "hours", JobKeyType::Hours, kJobEveryKind, "[from, to]: the clock it can be taken in (to under from: over midnight)", 0.0f, 24.0f },
-        { "timeLimit", JobKeyType::Number, kJobEveryKind, "s of the world's time to do it in (not a race's: it has its own finish window)", 0.0f, 86400.0f },
+        { "reward", JobKeyType::Int, kPaidJobs, "coins: a race pays them times its place and its rivals' level, a time trial by its medal", 0.0f, 1.0e6f },
+        { "requires", JobKeyType::Names, kJobEveryKind, "the names of the jobs done (or lights bought) before it can be taken" },
+        { "hours", JobKeyType::Hours, kPaidJobs, "[from, to]: the clock it can be taken in (to under from: over midnight)", 0.0f, 24.0f },
+        { "timeLimit", JobKeyType::Number, kPaidJobs, "s of the world's time to do it in (not a race's: it has its own finish window)", 0.0f, 86400.0f },
+        { kUnlockKey, JobKeyType::Text, JobKindBit(JobKind::Purchase),
+          "the label it lights: in Play every light and glowing mesh of the level with this \"unlock\" burns once it is bought" },
+        { "price", JobKeyType::Int, JobKindBit(JobKind::Purchase), "coins it costs, taken once", 0.0f, 1.0e6f },
         { "track", JobKeyType::Text, kRaceJobs, "the course it runs on (its marks' raceTrack); none or \"classic\" = the unnamed one" },
         { "laps", JobKeyType::Int, kRaceJobs, "laps of the course, 1-20", 1.0f, 20.0f },
         { "rivals", JobKeyType::Rivals, JobKindBit(JobKind::Race), "the boats against the player: a kind of the fleet each, at a level (easy, medium, hard)" },
@@ -112,8 +120,27 @@ const std::vector<GameObjectKey>& GameObjectKeys()
 {
     static const std::vector<GameObjectKey> keys = {
         { kJobBoardKey, "Job board", "In Play, E within 3 m of it opens the job board: the level's jobs, their pay, the one taken." },
+        { kSleepKey, "Sleep here", "A tent: in Play, E within 3 m of it -- sleep until dawn, noon, dusk or midnight (the clock is set; Stop puts "
+                                   "the level's time back)." },
+        { kUnlockKey, "Unlock", "On a light or a glowing mesh: the label the job board sells it by (a purchase job's 'unlock'). In Play it "
+                                "burns only once the player bought it; outside Play as the level says.",
+          GameObjectKeyType::Label },
     };
     return keys;
+}
+
+std::string ClockText(float hours)
+{
+    char text[16];
+    int minutes = static_cast<int>(std::lround(hours * 60.0f)) % (24 * 60);
+    if (minutes < 0) { minutes += 24 * 60; }
+    std::snprintf(text, sizeof(text), "%02d:%02d", minutes / 60, minutes % 60);
+    return text;
+}
+
+std::string UnlockKeyOf(const std::string& levelPath, const std::string& label)
+{
+    return BoatKindOf(levelPath) + ":" + label; // the stem, as a job's key
 }
 
 const GameObjectKey* FindGameObjectKey(std::string_view key)
@@ -351,8 +378,8 @@ void ReadJobKeys(const nlohmann::json& object, std::uint64_t id, const std::stri
     out.kind = JobKindFromName(out.kindName);
     if (out.kind == JobKind::Unknown)
     {
-        out.problems.push_back(out.kindName.empty() ? std::string("has no 'kind' (race, timeTrial)")
-                                                    : "'kind' " + out.kindName + " is not one this build knows (race, timeTrial)");
+        out.problems.push_back(out.kindName.empty() ? std::string("has no 'kind' (race, timeTrial, purchase)")
+                                                    : "'kind' " + out.kindName + " is not one this build knows (race, timeTrial, purchase)");
     }
 
     // A key this kind does not take is a problem, as one the table does not have (a later step's, a typing error).
@@ -376,10 +403,13 @@ void ReadJobKeys(const nlohmann::json& object, std::uint64_t id, const std::stri
     };
 
     out.title = TextOf(object, "title", out);
-    const float reward = NumberOf(object, "reward", 0.0f, out);
-    if (reward < 0.0f) { out.problems.push_back(Problem("reward", "is under 0: 0")); }
-    const JobKey& rewardKey = *FindJobKey("reward");
-    out.reward = static_cast<int>(std::lround(std::clamp(reward, rewardKey.lo, rewardKey.hi)));
+    if (takes("reward"))
+    {
+        const float reward = NumberOf(object, "reward", 0.0f, out);
+        if (reward < 0.0f) { out.problems.push_back(Problem("reward", "is under 0: 0")); }
+        const JobKey& rewardKey = *FindJobKey("reward");
+        out.reward = static_cast<int>(std::lround(std::clamp(reward, rewardKey.lo, rewardKey.hi)));
+    }
     if (const auto it = object.find("requires"); it != object.end())
     {
         if (it->is_string()) { out.required.push_back(it->get<std::string>()); }
@@ -393,7 +423,7 @@ void ReadJobKeys(const nlohmann::json& object, std::uint64_t id, const std::stri
         }
         else { out.problems.push_back(Problem("requires", "is neither a name nor a list of names")); }
     }
-    if (const auto it = object.find("hours"); it != object.end())
+    if (const auto it = object.find("hours"); it != object.end() && takes("hours"))
     {
         if (it->is_array() && it->size() == 2 && (*it)[0].is_number() && (*it)[1].is_number())
         {
@@ -408,7 +438,16 @@ void ReadJobKeys(const nlohmann::json& object, std::uint64_t id, const std::stri
         }
         else { out.problems.push_back(Problem("hours", "is not [from, to]: any time")); }
     }
-    out.timeLimit = std::max(NumberOf(object, "timeLimit", 0.0f, out), 0.0f);
+    if (takes("timeLimit")) { out.timeLimit = std::max(NumberOf(object, "timeLimit", 0.0f, out), 0.0f); }
+    if (takes(kUnlockKey))
+    {
+        out.unlock = TextOf(object, kUnlockKey, out);
+        if (out.unlock.empty() && out.kind == JobKind::Purchase) { out.problems.push_back("has no 'unlock': it sells no lamp"); }
+        const JobKey& priceKey = *FindJobKey("price");
+        const float price = NumberOf(object, "price", 0.0f, out);
+        if (price < priceKey.lo || price > priceKey.hi) { out.problems.push_back(Problem("price", "is out of 0-1000000: clamped")); }
+        out.price = static_cast<int>(std::lround(std::clamp(price, priceKey.lo, priceKey.hi)));
+    }
 
     if (takes("track")) { out.track = TrackKey(TextOf(object, "track", out)); }
     if (takes("laps"))

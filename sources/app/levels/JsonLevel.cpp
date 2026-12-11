@@ -92,6 +92,17 @@ bool IsFreeCameraStart(const json& o)
     return o.value("type", std::string()) == "freeCameraStart";
 }
 
+// J5 (docs/gameplay_activities_plan.md §3.6): a lamp the player buys ("unlock") is only switched by its label -- one the
+// level has disabled does not burn when bought. Said at the load, by its name, so the level is fixed, not the purchase.
+void WarnDisabledLampForSale(const json& o, const char* what)
+{
+    const auto unlock = o.find("unlock");
+    if (unlock == o.end() || !unlock->is_string() || unlock->get<std::string>().empty()) { return; }
+    const auto name = o.find("name");
+    LOG_WARNING(logging::LogCategory::Scene, "{} '{}' is sold as '{}' (unlock) but is disabled in the level: bought, it will not burn", what,
+                name != o.end() && name->is_string() ? name->get<std::string>() : std::string("(no name)"), unlock->get<std::string>());
+}
+
 void ApplyFreeCameraStart(const json& o, Camera& camera)
 {
     camera.SetPosition(ToFloat3(o.value("position", json::array()), camera.GetPosition()));
@@ -306,6 +317,7 @@ void JsonLevel::LoadFromSource_(const LevelLoadContext& ctx)
         {
             if (!sl.value("enabled", true))
             {
+                WarnDisabledLampForSale(sl, "spot light");
                 continue;
             }
             SpotLightDesc desc{};
@@ -321,6 +333,7 @@ void JsonLevel::LoadFromSource_(const LevelLoadContext& ctx)
         {
             if (!pl.value("enabled", true))
             {
+                WarnDisabledLampForSale(pl, "point light");
                 continue;
             }
 
@@ -427,6 +440,7 @@ void JsonLevel::LoadFromSource_(const LevelLoadContext& ctx)
             }
 
             const bool enabled = o.value("enabled", true);
+            if (!enabled) { WarnDisabledLampForSale(o, "glowing mesh"); }
 #if !WITH_EDITOR
             if (!enabled)
             {

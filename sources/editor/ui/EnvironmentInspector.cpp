@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdint>
+#include <cstdio>
 #include <memory>
 #include <optional>
 #include <string>
@@ -332,6 +333,21 @@ void EnvironmentInspector::onAtCombo()
         const float level = lamps.Level(current, JsonFloat3(tgt(), "position", Math::float3(0.0f, 0.0f, 0.0f)));
         ImGui::TextDisabled("Now: %s, at %.0f %%", lamps.Night() ? "night" : "day", level * 100.0f);
     }
+    // J5 (docs/gameplay_activities_plan.md §3.6): the label a purchase job sells this lamp under; absent = not for sale.
+    const std::string label = jsonfield::Value(tgt(), "unlock", std::string());
+    char text[96];
+    std::snprintf(text, sizeof(text), "%s", label.c_str());
+    if ((ImGui::InputText("Unlock", text, sizeof(text), ImGuiInputTextFlags_EnterReturnsTrue) || ImGui::IsItemDeactivatedAfterEdit()) && text != label)
+    {
+        nlohmann::json after = props;
+        if (text[0] == '\0') { after.erase("unlock"); }
+        else { after["unlock"] = std::string(text); }
+        executeChange(std::move(after), "Set Light Unlock");
+    }
+    InspectorHelp("A label the player buys on the job board (a purchase job with this unlock): in Play the lamp burns "
+                  "only once it is bought, and from then on every time. Empty = not for sale, it burns as the level "
+                  "says. The editor shows the level: outside Play the label changes nothing. MCP: setGameKey "
+                  "{key: \"unlock\", value: \"<label>\"}.");
 }
 
 void EnvironmentInspector::Draw()

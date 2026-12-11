@@ -1,6 +1,7 @@
 #include "app/Systems.h"
 #include "app/game/PlayWorld.h" // R6.2a
 #include "app/game/JobSystem.h" // J2: job.*
+#include "app/game/Sleep.h"     // J5: job.tent, job.sleep
 #include "app/game/PlayerStart.h"
 #include "app/game/Profile.h"
 #include "app/game/Race.h"
@@ -66,10 +67,30 @@ const SettingDesc kGameRows[] = {
     TC_SETTING("job.close", Bool, SettingTransient | SettingAction,
                [](SettingContext&, float value) {
                    game::PlayWorld* play = game::ActivePlayWorld();
-                   if (value != 0.0f && play) { play->Jobs().CloseWindows(); }
+                   if (value != 0.0f && play)
+                   {
+                       play->Jobs().CloseWindows();
+                       play->Sleeping().CloseWindow();
+                   }
                    return true;
                },
                nullptr),
+    // J5 (game::SleepSystem): the tent's window, and a sleep as its buttons give it -- 1 dawn, 2 noon, 3 dusk, 4 midnight
+    // (the clock set on the next frame; Stop puts the level's back). Outside a session, or a level without a time of day,
+    // each refuses.
+    TC_SETTING("job.tent", Bool, SettingTransient | SettingAction,
+               [](SettingContext&, float value) {
+                   game::PlayWorld* play = game::ActivePlayWorld();
+                   return value == 0.0f || (play && play->Sleeping().OpenWindow());
+               },
+               nullptr),
+    TC_SETTING_RANGE("job.sleep", Int, SettingTransient | SettingAction, 0.0f, 4.0f,
+                     [](SettingContext&, float value) {
+                         game::PlayWorld* play = game::ActivePlayWorld();
+                         const int choice = static_cast<int>(value);
+                         return choice == 0 || (play && choice >= 1 && choice <= 4 && play->Sleeping().Sleep(game::kSleepChoices[choice - 1]));
+                     },
+                     nullptr),
     // The player's profile (game::Profile, docs/gameplay_activities_plan.md §3.7). profile.slot: the file the next session
     // opens (0 = the player's data/save/player.json, 1-9 = a check's tmp_<n>.json); a session keeps the slot it began
     // with, so reset_settings putting back 0 in the middle of one changes no file. reset / grant refuse on slot 0 (Error).

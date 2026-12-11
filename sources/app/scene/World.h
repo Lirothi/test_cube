@@ -87,6 +87,14 @@ public:
     const TimeOfDay& GetTimeOfDay() const { return timeOfDay_; }
     // Plan L: the night lamps' switch (NightLamps.h) -- Night(), and an item's Level -- for the Inspector's read-out.
     const NightLamps& GetNightLamps() const { return nightLamps_; }
+    // J5 (docs/gameplay_activities_plan.md §3.6): the lamps the player buys -- a light or glowing mesh with "unlock". The
+    // game writes the table (game::JobSystem), the frame multiplies by it (TickNightLamps). Held (a play session): a
+    // labelled lamp burns only while its label is on; released: every lamp as the level says. Both at once.
+    void HoldLampUnlocks(bool held) { nightLamps_.HoldLabels(held); }
+    // A label on, warming up as a night lamp does unless `instant` (a session's start: the profile's lamps already lit).
+    void SetLampUnlock(std::string_view label, bool on, bool instant) { nightLamps_.SetLabel(LampLabelOf(label), on, instant); }
+    // How many of the level's lights and glowing meshes carry `label` (a job that sells one nobody carries says so).
+    std::size_t CountLampsLabelled(std::string_view label) const;
     // P1: the level's photographic camera settings. Dormant by default (enabled = false), so this
     // is pure state until P2 schedules the metering passes that read it.
     const render::CameraExposureSettings& GetCameraExposure() const { return cameraExposure_; }

@@ -570,6 +570,12 @@ namespace SceneObjectFactory
                     mesh.SetLampSwitch(LampSwitchFromName(o["onAt"].get<std::string>()));
                 }
             }, nullptr).Label("On at", 0.0f, "\"night\" or \"day\": its emissive comes on with the night lamps; absent = always."),
+            // J5 (docs/gameplay_activities_plan.md §3.6): "unlock": "<label>" -- in Play its glow burns only once the player
+            // has bought the label on the job board (NightLamps.h); outside Play as the level says.
+            schema::Custom<S>("unlock", [](const json& o, S& mesh) {
+                const auto it = o.find("unlock");
+                mesh.SetLampLabel(it != o.end() && it->is_string() ? LampLabelOf(it->get<std::string>()) : LampLabel{ 0 });
+            }, nullptr).Label("Unlock", 0.0f, "A label the player buys on the job board: in Play its glow burns only once bought."),
         } };
         return table;
     }

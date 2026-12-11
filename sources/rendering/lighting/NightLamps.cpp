@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <mutex>
 
 namespace
 {
@@ -9,6 +10,18 @@ namespace
     {
         static std::vector<GBufferRenderable*> objects;
         return objects;
+    }
+
+    // The labels' names (J5), by LampLabel - 1. A level load and the editor's apply intern them; the readouts name them.
+    std::vector<std::string>& LabelNames()
+    {
+        static std::vector<std::string> names;
+        return names;
+    }
+    std::mutex& LabelMutex()
+    {
+        static std::mutex mutex;
+        return mutex;
     }
 
     std::uint32_t Hash(std::uint32_t v)
@@ -102,14 +115,72 @@ bool NightLamps::Tick(double deltaSeconds, float sunElevationDeg, bool clockSetB
     return true;
 }
 
+LampLabel LampLabelOf(std::string_view name)
+{
+    if (name.empty()) { return 0; }
+    std::lock_guard<std::mutex> lock(LabelMutex());
+    std::vector<std::string>& names = LabelNames();
+    for (std::size_t i = 0; i < names.size(); ++i)
+    {
+        if (names[i] == name) { return static_cast<LampLabel>(i + 1); }
+    }
+    if (names.size() >= 0xfffeu) { return 0; } // never: a level names a handful
+    names.emplace_back(name);
+    return static_cast<LampLabel>(names.size());
+}
+
+std::string LampLabelName(LampLabel label)
+{
+    if (label == 0) { return {}; }
+    std::lock_guard<std::mutex> lock(LabelMutex());
+    const std::vector<std::string>& names = LabelNames();
+    return label <= names.size() ? names[label - 1u] : std::string();
+}
+
+void NightLamps::HoldLabels(bool held)
+{
+    labelsHeld_ = held;
+    labels_.clear(); // held: all dark until switched on; released: none read
+}
+
+void NightLamps::SetLabel(LampLabel label, bool on, bool instant)
+{
+    if (label == 0) { return; }
+    if (labels_.size() <= label) { labels_.resize(static_cast<std::size_t>(label) + 1u); }
+    LabelState& state = labels_[label];
+    if (state.on == on) { return; }
+    state.on = on;
+    state.switchedAt = on && !instant ? clock_ : -1.0e30;
+}
+
+bool NightLamps::LabelOn(LampLabel label) const
+{
+    if (!labelsHeld_ || label == 0) { return true; }
+    return label < labels_.size() && labels_[label].on;
+}
+
+float NightLamps::LabelLevel(LampLabel label, const Math::float3& position) const
+{
+    if (!labelsHeld_ || label == 0) { return 1.0f; }
+    if (label >= labels_.size() || !labels_[label].on) { return 0.0f; } // goes out at once, as a night lamp at sunrise
+    return WarmUp(clock_ - labels_[label].switchedAt, position);
+}
+
 float NightLamps::Level(LampSwitch lampSwitch, const Math::float3& position) const
 {
     if (lampSwitch == LampSwitch::Always) { return 1.0f; }
     const bool on = (lampSwitch == LampSwitch::Night) == night_;
+    if (on) { return WarmUp(clock_ - switchedAt_, position); }
     const float delay = std::max(params_.randomDelaySec, 0.0f) *
                         ValueNoise3(position.x / kDelayCellMetres, position.y / kDelayCellMetres, position.z / kDelayCellMetres);
-    const double t = clock_ - switchedAt_ - delay;
-    if (!on) { return t < 0.0 ? 1.0f : 0.0f; }
+    return clock_ - switchedAt_ - delay < 0.0 ? 1.0f : 0.0f;
+}
+
+float NightLamps::WarmUp(double sinceSwitch, const Math::float3& position) const
+{
+    const float delay = std::max(params_.randomDelaySec, 0.0f) *
+                        ValueNoise3(position.x / kDelayCellMetres, position.y / kDelayCellMetres, position.z / kDelayCellMetres);
+    const double t = sinceSwitch - delay;
     if (t < 0.0) { return 0.0f; }
     if (params_.turnOnSec <= 0.0f || t >= params_.turnOnSec) { return 1.0f; }
     const float a = static_cast<float>(t / params_.turnOnSec);

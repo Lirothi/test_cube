@@ -7,6 +7,10 @@
 //
 // A race without a job pays nothing; a job's race the player abandoned pays nothing either (its result names a ticket the
 // system no longer holds).
+//
+// J5: a purchase on the board -- its price out of the coins, its `unlock` label into the profile, and every lamp of the
+// level with that label comes on (warming up as at dusk). While a session runs the scene's lamp labels are held: a lamp
+// with a label burns only when bought (World::HoldLampUnlocks); Stop releases them, every lamp as the level says.
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -71,9 +75,11 @@ public:
     JobSystem& operator=(const JobSystem&) = delete;
 
     const char* Name() const override { return "jobs"; }
-    void OnSessionBegin(Scene& /*scene*/, const LevelGameData& data) override { Begin(data); }
-    void OnSessionEnd(Scene& /*scene*/) override { End(); }
-    void OnFrame(Scene& scene, float deltaTime) override; // PlayWorld.cpp: the scene's clock (Scene.h's reach)
+    // PlayWorld.cpp (Scene.h's reach): Begin, then the scene's lamp labels held and the profile's bought ones lit at once,
+    // each purchase's lamps counted; End, then every lamp as the level says.
+    void OnSessionBegin(Scene& scene, const LevelGameData& data) override;
+    void OnSessionEnd(Scene& scene) override;
+    void OnFrame(Scene& scene, float deltaTime) override; // PlayWorld.cpp: the scene's clock, the lamps bought since
     void OnKeys(InputManager& input) override;
     void OnLevelGone() override;
     void OnDrawUi(const SessionFrame& frame) override; // app/ui/JobUi.cpp
@@ -91,7 +97,8 @@ public:
     void Settle(const RaceResult& result);
 
     Interactable& Board() { return board_; }
-    // job.board, job.accept:<n> (the board's n-th, 1-based), job.abandon, job.close (§3.7). False: refused, and why.
+    // job.board, job.accept:<n> (the board's n-th, 1-based; a purchase is bought at once), job.abandon, job.close (§3.7).
+    // False: refused, and why.
     bool OpenBoard();
     bool Accept(int n, std::string* why = nullptr);
     bool Abandon(const char* how);
@@ -108,10 +115,26 @@ public:
     bool Available(std::size_t index, std::string* why) const;
     // The profile's record of a job (an empty one when it has none).
     JobRecord RecordOf(const Job& job) const;
+    // J5: whether the profile holds a purchase's label (for this level); the labels it holds for this level.
+    bool Bought(const Job& job) const;
+    std::vector<std::string> BoughtLabels() const;
+    // How many of the level's lamps carry the board's job `index`'s label: -1 = not counted (no scene: a check's Begin).
+    int LampsOf(std::size_t index) const { return index < lampsOf_.size() ? lampsOf_[index] : -1; }
+    // What the frame hands the scene's lamp labels (a purchase made from the board or a row has no scene at hand), taken.
+    struct LampOrder
+    {
+        std::string label;
+        bool on = true;
+        bool instant = false;
+    };
+    std::vector<LampOrder> TakeLampOrders();
     // get_readouts' "job" block.
     std::string ReadoutJson() const;
 
 private:
+    // A purchase: the price out of the coins, the label into the profile (written at once), its lamps ordered on.
+    bool Buy(std::size_t index, std::string* why);
+    void DrawLightsForSale(); // app/ui/JobUi.cpp: the board's Lights tab
     // The boats against the player in a race job: a kind of the race's fleet each (§3.3).
     bool RivalsOf(const Job& job, std::vector<RaceGridBoat>& out, std::string* why) const;
     const Job* FindByName(const std::string& name) const;
@@ -159,5 +182,9 @@ private:
                                      // session's statuses (frame.timeScale x4 showed it 0.5 s)
     std::wstring splitText_;
     double abandonAskedAt_ = -1.0e9; // the steady clock's s at the first J
+    std::vector<int> lampsOf_;       // by jobs_: the lamps its label lights (-1 = not counted)
+    std::vector<LampOrder> lampOrders_;
+    bool lampsHeld_ = false;         // this session holds the scene's lamp labels
+    std::string bought_;             // the last purchase's title, for the board's line ("" = none this session)
 };
 } // namespace game

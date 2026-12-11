@@ -798,6 +798,12 @@
     <ClCompile Include="sources/app/ui/JobUi.cpp">
       <Filter>sources\app\ui</Filter>
     </ClCompile>
+    <ClCompile Include="sources/app/game/Sleep.cpp">
+      <Filter>sources\app\game</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/app/ui/SleepUi.cpp">
+      <Filter>sources\app\ui</Filter>
+    </ClCompile>
     <ClCompile Include="sources/app/game/RacePlanner.cpp">
       <Filter>sources\app\game</Filter>
     </ClCompile>
@@ -1866,6 +1872,9 @@
       <Filter>sources\app\game</Filter>
     </ClInclude>
     <ClInclude Include="sources/app/game/JobSystem.h">
+      <Filter>sources\app\game</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/app/game/Sleep.h">
       <Filter>sources\app\game</Filter>
     </ClInclude>
     <ClInclude Include="sources/app/game/RacePlanner.h">

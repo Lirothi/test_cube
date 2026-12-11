@@ -14,6 +14,7 @@
 #include "app/game/Profile.h"         // J1: the profile the world holds, its system
 #include "app/game/RaceBot.h"         // R13.2: the spectator's window switches the bots' vision (BotSettingsRef)
 #include "app/game/RaceCourseJson.h"  // ReadRaceKeys
+#include "app/game/Sleep.h"           // J5: the tent
 #include "app/scene/Scene.h"
 #include "app/scene/SceneObjectRegistry.h"
 #include "core/logging/Log.h"
@@ -34,28 +35,90 @@ void SetActivePlayWorld(PlayWorld* world) { g_activePlayWorld = world; }
 
 PlayWorld::PlayWorld()
     : profile_(std::make_unique<Profile>()), profileSystem_(*profile_), jobSystem_(std::make_unique<JobSystem>(*profile_, race)),
-      levelData_(std::make_unique<LevelGameData>()), loading_(std::make_unique<LevelGameData>())
+      sleepSystem_(std::make_unique<SleepSystem>()), levelData_(std::make_unique<LevelGameData>()), loading_(std::make_unique<LevelGameData>())
 {
 }
 PlayWorld::~PlayWorld() = default;
 
 std::array<GameSystem*, PlayWorld::kSystems> PlayWorld::Systems()
 {
-    return { &profileSystem_, &raceSystem_, jobSystem_.get(), &helmCameraSystem_, &spectatorSystem_ };
+    return { &profileSystem_, &raceSystem_, jobSystem_.get(), sleepSystem_.get(), &helmCameraSystem_, &spectatorSystem_ };
 }
 
 std::array<const GameSystem*, PlayWorld::kSystems> PlayWorld::Systems() const
 {
-    return { &profileSystem_, &raceSystem_, jobSystem_.get(), &helmCameraSystem_, &spectatorSystem_ };
+    return { &profileSystem_, &raceSystem_, jobSystem_.get(), sleepSystem_.get(), &helmCameraSystem_, &spectatorSystem_ };
 }
 
 Interactable& PlayWorld::JobBoard() { return jobSystem_->Board(); }
+Interactable& PlayWorld::Tent() { return sleepSystem_->TentRef(); }
 
-// The jobs' frame: here for the scene's clock (Scene.h reaches its limit of .cpp files; JobSystem.cpp holds the rest).
+// The sleep's hooks that reach the scene's clock (Sleep.cpp holds the rest): the clock as the session begins, a sleep
+// set as the clock, the level's time put back at the end. A write of timeHours is a clock set by hand (TimeOfDay): the
+// night lamps switch at once.
+void SleepSystem::OnSessionBegin(Scene& scene, const LevelGameData& data)
+{
+    const TimeOfDay& clock = scene.GetTimeOfDay();
+    Begin(data, clock.Present() ? &clock.Settings() : nullptr);
+}
+
+void SleepSystem::OnFrame(Scene& scene, float /*deltaTime*/)
+{
+    TimeOfDay& clock = scene.TimeOfDayRef();
+    if (!clock.Present()) { return; }
+    const float wanted = TakeWanted();
+    if (wanted >= 0.0f) { clock.SettingsRef().timeHours = wanted; }
+    hoursNow_ = clock.Settings().timeHours;
+}
+
+void SleepSystem::OnSessionEnd(Scene& scene)
+{
+    const float back = End();
+    TimeOfDay& clock = scene.TimeOfDayRef();
+    if (back >= 0.0f && clock.Present()) { clock.SettingsRef().timeHours = back; }
+}
+
+// The jobs' hooks that reach the scene: here for its clock and its lamps (Scene.h reaches its limit of .cpp files;
+// JobSystem.cpp holds the rest).
+void JobSystem::OnSessionBegin(Scene& scene, const LevelGameData& data)
+{
+    Begin(data);
+    // J5: the lamps as the profile has them -- a labelled lamp dark unless its label was bought, the bought ones lit at
+    // once (the island as the player left it, not a dusk). Each purchase's lamps counted: one that lights nothing says so.
+    scene.HoldLampUnlocks(true);
+    lampsHeld_ = true;
+    const std::vector<std::string> bought = BoughtLabels();
+    for (const std::string& label : bought) { scene.SetLampUnlock(label, true, true); }
+    std::size_t sold = 0;
+    for (std::size_t i = 0; i < jobs_.size(); ++i)
+    {
+        const Job& job = jobs_[i];
+        if (job.kind != JobKind::Purchase || job.unlock.empty()) { continue; }
+        ++sold;
+        lampsOf_[i] = static_cast<int>(scene.CountLampsLabelled(job.unlock));
+        if (lampsOf_[i] == 0)
+        {
+            LOG_WARNING(logging::LogCategory::App, "job: '{}' sells the lamps '{}', but no light or glowing mesh of the level carries that unlock", job.Title(), job.unlock);
+        }
+    }
+    if (sold > 0 || !bought.empty())
+    {
+        LOG_INFO(logging::LogCategory::App, "jobs: {} lamp label(s) on sale, {} bought (lit at once), the others' lamps dark", sold, bought.size());
+    }
+}
+
+void JobSystem::OnSessionEnd(Scene& scene)
+{
+    End();
+    scene.HoldLampUnlocks(false); // every lamp as the level says, at once: the editor shows the level, not a profile
+    lampsHeld_ = false;
+}
+
 void JobSystem::OnFrame(Scene& scene, float deltaTime)
 {
     const TimeOfDay& clock = scene.GetTimeOfDay();
     Tick(clock.Present() ? clock.Settings().timeHours : -1.0f, deltaTime);
+    for (const LampOrder& order : TakeLampOrders()) { scene.SetLampUnlock(order.label, order.on, order.instant); }
 }
 
 void ProfileSystem::Begin()

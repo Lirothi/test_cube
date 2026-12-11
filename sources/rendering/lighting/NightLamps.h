@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -41,6 +42,15 @@ LampSwitch LampSwitchFromName(std::string_view name);
 // "always" / "night" / "day".
 const char* LampSwitchName(LampSwitch lampSwitch);
 
+// A lamp's LABEL (docs/gameplay_activities_plan.md §3.6, J5): `"unlock": "<label>"` on a light or a glowing mesh -- lights
+// the player buys on the island. Outside a play session every lamp burns as the level says (the editor shows the level,
+// not a profile); in one (NightLamps::HoldLabels) a labelled lamp burns only while its label is switched on. A label is
+// a small number in the desc (the render half copies the desc every frame: no string there), the name interned here
+// once for the process -- labels are few, never forgotten. 0 = no label; "" is none.
+using LampLabel = std::uint16_t;
+LampLabel LampLabelOf(std::string_view name);
+std::string LampLabelName(LampLabel label); // "" for 0 and for a number never given out
+
 class NightLamps
 {
 public:
@@ -61,16 +71,37 @@ public:
     // What an item's light (a lamp's flux, a mesh's emissive) is multiplied by now, 0..1; Always = 1.
     float Level(LampSwitch lampSwitch, const Math::float3& position) const;
 
-    // The meshes whose emissive switches (GBufferRenderable::SetLampSwitch registers them), so the frame walks a
-    // list of the few instead of the scene.
+    // The labels (J5). Held: a label not switched on is dark, one switched on burns -- coming on with the night's warm-up
+    // (its delay by the position, its flicker) unless `instant`; released: every label burns. Hold and release are instant
+    // (a session's start and end: the lamps as the profile has them, then as the level has them, both at once).
+    void HoldLabels(bool held);
+    bool LabelsHeld() const { return labelsHeld_; }
+    void SetLabel(LampLabel label, bool on, bool instant);
+    bool LabelOn(LampLabel label) const;
+    // What a labelled item is multiplied by now, 0..1 (on top of Level); label 0 = 1.
+    float LabelLevel(LampLabel label, const Math::float3& position) const;
+
+    // The meshes whose emissive switches -- by the night or by a label (GBufferRenderable::SetLampSwitch / SetLampLabel
+    // register them) --, so the frame walks a list of the few instead of the scene.
     static void Register(GBufferRenderable* object);
     static void Unregister(GBufferRenderable* object);
     static const std::vector<GBufferRenderable*>& Registered();
 
 private:
+    // An item coming on `sinceSwitch` s after its switch: its delay by the position, then t^exponent with the flicker.
+    float WarmUp(double sinceSwitch, const Math::float3& position) const;
+
+    struct LabelState
+    {
+        bool on = false;
+        double switchedAt = -1.0e30; // the clock when it came on; far past = settled
+    };
+
     Params params_{};
     double clock_ = 0.0;          // real seconds since the first Tick
     double switchedAt_ = -1.0e30; // when the night last switched by itself; far past = settled
     bool night_ = false;
     bool started_ = false;
+    bool labelsHeld_ = false;
+    std::vector<LabelState> labels_; // by LampLabel
 };

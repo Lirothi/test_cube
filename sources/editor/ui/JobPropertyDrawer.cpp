@@ -115,6 +115,7 @@ namespace
             {
                 ImGui::SetTooltip("race: against the level's race bots on a course, paid by the place.\n"
                                   "time trial: alone on a course against the clock, paid by a new medal.\n"
+                                  "lights: bought on the board, once -- every lamp with its Unlock label burns in Play from then on.\n"
                                   "A key the new kind does not take goes with the change (one undo entry).");
             }
 
@@ -140,6 +141,31 @@ namespace
                     const bool edited = ImGui::DragInt("Reward", &reward, 1.0f, static_cast<int>(key.lo), static_cast<int>(key.hi), "%d coins", ImGuiSliderFlags_AlwaysClamp);
                     dragged(edited, "reward", reward);
                     hint(key);
+                }
+                else if (name == "price") // J5: a purchase's
+                {
+                    int price = job.price;
+                    const bool edited = ImGui::DragInt("Price", &price, 1.0f, static_cast<int>(key.lo), static_cast<int>(key.hi), "%d coins", ImGuiSliderFlags_AlwaysClamp);
+                    dragged(edited, "price", price);
+                    hint(key);
+                }
+                else if (name == game::kUnlockKey) // J5: the label of the lamps it sells (the lamps' Unlock, the Game section's)
+                {
+                    char text[96];
+                    std::snprintf(text, sizeof(text), "%s", job.unlock.c_str());
+                    if (ImGui::InputText("Unlock", text, sizeof(text), ImGuiInputTextFlags_EnterReturnsTrue) || ImGui::IsItemDeactivatedAfterEdit())
+                    {
+                        if (text != job.unlock) { set(game::kUnlockKey, std::string(text)); }
+                    }
+                    hint(key);
+                    std::size_t lamps = 0;
+                    const auto carries = [&](const EditorObject& other) {
+                        const auto it = other.properties.find(game::kUnlockKey);
+                        return !job.unlock.empty() && it != other.properties.end() && it->is_string() && it->get<std::string>() == job.unlock;
+                    };
+                    for (const EditorObject& other : ctx.document.Objects()) { lamps += carries(other) ? 1u : 0u; }      // glowing meshes
+                    for (const EditorObject& other : ctx.document.Environment()) { lamps += carries(other) ? 1u : 0u; } // lights
+                    ImGui::TextDisabled("%zu lamp(s) of the level carry it", lamps);
                 }
                 else if (name == "requires")
                 {
@@ -357,6 +383,20 @@ namespace
                     problems.push_back(job.track.empty() ? std::string("the level has no unnamed course (marks with raceGate and no raceTrack)")
                                                          : "no course '" + job.track + "' in the level");
                 }
+            }
+            if (job.kind == game::JobKind::Purchase && !job.unlock.empty())
+            {
+                // J5: lamps it sells -- a label nothing carries buys darkness (Play warns too, and the board refuses it).
+                std::size_t lamps = 0;
+                for (const std::vector<EditorObject>* list : { &ctx.document.Objects(), &ctx.document.Environment() })
+                {
+                    for (const EditorObject& other : *list)
+                    {
+                        const auto it = other.properties.find(game::kUnlockKey);
+                        lamps += it != other.properties.end() && it->is_string() && it->get<std::string>() == job.unlock ? 1u : 0u;
+                    }
+                }
+                if (lamps == 0) { problems.push_back("no light or glowing mesh carries the unlock '" + job.unlock + "': the board will not sell it"); }
             }
             if (job.kind == game::JobKind::Race && fleet.empty()) { problems.push_back("no boat in the level races as a bot (raceBot): a race has no rivals"); }
             if (!problems.empty())

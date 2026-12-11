@@ -34,5 +34,7 @@ inline void ReadGameKeys(const nlohmann::json& object, const std::string& type, 
     }
     const auto board = object.find(kJobBoardKey);
     if (board != object.end() && board->is_boolean() && board->get<bool>()) { out.boards.push_back(position); }
+    const auto tent = object.find(kSleepKey);
+    if (tent != object.end() && tent->is_boolean() && tent->get<bool>()) { out.tents.push_back(position); }
 }
 } // namespace game
