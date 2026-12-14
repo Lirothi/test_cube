@@ -14,11 +14,13 @@
 #include "app/game/Profile.h"         // J1: the profile the world holds, its system
 #include "app/game/RaceBot.h"         // R13.2: the spectator's window switches the bots' vision (BotSettingsRef)
 #include "app/game/RaceCourseJson.h"  // ReadRaceKeys
+#include "app/game/Cargo.h"           // J6: the cargo
 #include "app/game/Sleep.h"           // J5: the tent
 #include "app/scene/Scene.h"
 #include "app/scene/SceneObjectRegistry.h"
 #include "core/logging/Log.h"
 #include "ocean/OceanRenderable.h"
+#include "physics/PhysicsWorld.h"           // J6: a shed box's body
 #include "rendering/renderables/RenderableObject.h"
 #include "rendering/renderables/RuntimeObjects.h" // R13.1
 #include "third_party/json/json.hpp"
@@ -34,24 +36,162 @@ PlayWorld* ActivePlayWorld() { return g_activePlayWorld; }
 void SetActivePlayWorld(PlayWorld* world) { g_activePlayWorld = world; }
 
 PlayWorld::PlayWorld()
-    : profile_(std::make_unique<Profile>()), profileSystem_(*profile_), jobSystem_(std::make_unique<JobSystem>(*profile_, race)),
-      sleepSystem_(std::make_unique<SleepSystem>()), levelData_(std::make_unique<LevelGameData>()), loading_(std::make_unique<LevelGameData>())
+    : profile_(std::make_unique<Profile>()), profileSystem_(*profile_), cargoSystem_(std::make_unique<CargoSystem>()),
+      jobSystem_(std::make_unique<JobSystem>(*profile_, race, *cargoSystem_)), sleepSystem_(std::make_unique<SleepSystem>()), levelData_(std::make_unique<LevelGameData>()), loading_(std::make_unique<LevelGameData>())
 {
 }
 PlayWorld::~PlayWorld() = default;
 
 std::array<GameSystem*, PlayWorld::kSystems> PlayWorld::Systems()
 {
-    return { &profileSystem_, &raceSystem_, jobSystem_.get(), sleepSystem_.get(), &helmCameraSystem_, &spectatorSystem_ };
+    return { &profileSystem_, &raceSystem_, cargoSystem_.get(), jobSystem_.get(), sleepSystem_.get(), &helmCameraSystem_, &spectatorSystem_ };
 }
 
 std::array<const GameSystem*, PlayWorld::kSystems> PlayWorld::Systems() const
 {
-    return { &profileSystem_, &raceSystem_, jobSystem_.get(), sleepSystem_.get(), &helmCameraSystem_, &spectatorSystem_ };
+    return { &profileSystem_, &raceSystem_, cargoSystem_.get(), jobSystem_.get(), sleepSystem_.get(), &helmCameraSystem_, &spectatorSystem_ };
 }
 
 Interactable& PlayWorld::JobBoard() { return jobSystem_->Board(); }
 Interactable& PlayWorld::Tent() { return sleepSystem_->TentRef(); }
+
+// The cargo's hooks that reach the scene (Cargo.cpp holds the rest): the hull at the helm into the trace, a delivery's
+// boxes -- made, stood in their slots, shed, picked up, taken out -- at the hand-over.
+namespace
+{
+// Where a box afloat is this frame: its body's pose is its render offset over where it was put.
+Math::float3 WorldCentre(const RenderableObject& box)
+{
+    const Math::mat4 model = box.HasRenderOffset() ? box.GetAuthoredModelMatrix() * box.GetRenderOffset() : box.GetAuthoredModelMatrix();
+    return Math::float3(model.m._41, model.m._42, model.m._43);
+}
+} // namespace
+
+void CargoSystem::OnSessionBegin(Scene& /*scene*/, const LevelGameData& /*data*/)
+{
+    inSession_ = true;
+    seconds_ = 0.0f;
+    trace_.Clear();
+    Reset();
+    remove_.clear(); // the last session's went at its Stop (its systems' hand-over, else the journal)
+}
+
+void CargoSystem::OnSessionEnd(Scene& /*scene*/)
+{
+    inSession_ = false;
+    Disarm(); // its boxes out at the next hand-over, before the journal looks
+}
+
+void CargoSystem::OnLevelGone()
+{
+    // The level's objects went, the boxes with them: nothing to take out.
+    Reset();
+    remove_.clear();
+}
+
+void CargoSystem::OnFrame(Scene& scene, float deltaTime)
+{
+    std::vector<physics::VesselHull> hulls;
+    scene.Vessels().CollectHulls(hulls);
+    std::vector<Math::float3> afloatAt(boxes_.size(), Math::float3(0.0f, 0.0f, 0.0f));
+    physics::World& world = scene.Physics();
+    for (std::size_t i = 0; i < boxes_.size(); ++i)
+    {
+        Box& box = boxes_[i];
+        if (!box.object) { continue; }
+        afloatAt[i] = WorldCentre(*box.object);
+        // A box shed at the hand-over has a body once the world built it (its Tick): then it goes at the hull's speed there.
+        if (box.launch)
+        {
+            const physics::BodyKey key = world.BodyOf(box.object);
+            if (key != physics::kNoBody && world.SetBodyVelocity(key, box.velocity, Math::float3(0.0f, 0.0f, 0.0f))) { box.launch = false; }
+        }
+    }
+    Step(hulls, afloatAt, deltaTime);
+}
+
+void CargoSystem::OnDrawUi(const SessionFrame& frame) { DrawArrow(frame.scene.CameraRef()); }
+
+void CargoSystem::OnHandOver(Scene& scene, Renderer* renderer, RuntimeObjects& objects)
+{
+    if (!remove_.empty())
+    {
+        const std::size_t removed = objects.Despawn(std::exchange(remove_, {}));
+        LOG_INFO(logging::LogCategory::Scene, "cargo: {} box(es) taken out of the world", removed);
+    }
+    if (boxes_.empty()) { Refresh(); return; }
+    // The carrying boat as this frame draws it (the poses were just synced): the boxes in their slots stand on it.
+    std::vector<physics::VesselHull> hulls;
+    scene.Vessels().CollectHulls(hulls);
+    const physics::VesselHull* carrier = nullptr;
+    for (const physics::VesselHull& hull : hulls)
+    {
+        if (hull.object == boat_ && hull.settings) { carrier = &hull; }
+    }
+    if (makeBoxes_ && carrier && renderer)
+    {
+        makeBoxes_ = false;
+        SceneObjectRegistry registry = SceneObjectRegistry::CreateWithBuiltins();
+        for (Box& box : boxes_)
+        {
+            // A box mesh with no body while it rides (its pose the slot's, a render offset), its kilograms for when it floats.
+            const Math::mat4 at = SlotMatrix(*carrier, slots_[static_cast<std::size_t>(std::max(box.slot, 0))]);
+            const nlohmann::json object = {
+                { "type", "staticMesh" },
+                { "name", "cargo box" },
+                { "mesh", kCargoBoxMesh },
+                { "position", { at.m._41, at.m._42, at.m._43 } },
+                { "rotationDeg", { 0.0f, 0.0f, 0.0f } },
+                { "scale", { kCargoBox, kCargoBox, kCargoBox } },
+                { "mass", kCargoBoxMass },
+                { "physics", "none" },
+            };
+            SceneObjectRegistry::CreationContext creation{ scene };
+            for (std::unique_ptr<RenderableObjectBase>& one : registry.Create("staticMesh", creation, object))
+            {
+                if (!one) { continue; }
+                RenderableObject* renderable = one->As<RenderableObject>();
+                if (objects.Spawn(std::move(one), RuntimeObjects::Lifetime::Session) && !box.object) { box.object = renderable; }
+            }
+        }
+        std::size_t made = 0;
+        for (const Box& box : boxes_) { made += box.object ? 1 : 0; }
+        LOG_INFO(logging::LogCategory::Scene, "cargo: {} of {} box(es) made aboard", made, boxes_.size());
+    }
+    for (Box& box : boxes_)
+    {
+        if (!box.object || !carrier) { continue; }
+        RenderableObject& object = *box.object;
+        if (box.shedNow)
+        {
+            // Over the side, outside the hull's box, a body from now: the world builds it at this pose next Tick, OnFrame gives
+            // it the hull point's speed.
+            box.shedNow = false;
+            const CargoDrop drop = DropPlace(*carrier, slots_[static_cast<std::size_t>(std::max(box.shedFrom, 0))], box.side);
+            object.ClearRenderOffset();
+            object.SetPosition(drop.position);
+            object.SetRotationEulerRad(drop.euler);
+            object.RequestMotionHistoryReset();
+            physics::SetBuoyant(object, true);
+            physics::SetMotion(object, physics::Motion::Dynamic);
+            box.velocity = drop.velocity;
+            box.launch = true;
+            continue;
+        }
+        if (box.pickNow)
+        {
+            box.pickNow = false;
+            physics::SetMotion(object, physics::Motion::None); // its body goes; the slot's pose below
+            physics::SetBuoyant(object, false);
+            object.RequestMotionHistoryReset();
+        }
+        if (box.slot < 0) { continue; }
+        // In its slot: where the slot is on the hull this frame, over the pose the object was put at.
+        const Math::mat4 at = SlotMatrix(*carrier, slots_[static_cast<std::size_t>(box.slot)]);
+        object.SetRenderOffset(Math::mat4::Inverse(object.GetAuthoredModelMatrix()) * at);
+    }
+    Refresh();
+}
 
 // The sleep's hooks that reach the scene's clock (Sleep.cpp holds the rest): the clock as the session begins, a sleep
 // set as the clock, the level's time put back at the end. A write of timeHours is a clock set by hand (TimeOfDay): the
@@ -235,8 +375,13 @@ void PlayWorld::LevelObject(const nlohmann::json& o, bool enabled)
                                                                                                               : 0;
         const auto name = o.find("name");
         const auto type = o.find("type");
+        const auto scale = o.find("scale");
+        ObjectPlace place;
+        place.position = toFloat3(o.value("position", nlohmann::json::array()));
+        place.yawDeg = toFloat3(o.value("rotationDeg", nlohmann::json::array())).y;
+        if (scale != o.end() && scale->is_array() && scale->size() >= 3) { place.scale = toFloat3(*scale); }
         ReadGameKeys(o, type != o.end() && type->is_string() ? type->get<std::string>() : std::string(), objectId,
-                     name != o.end() && name->is_string() ? name->get<std::string>() : std::string(), toFloat3(o.value("position", nlohmann::json::array())), *loading_);
+                     name != o.end() && name->is_string() ? name->get<std::string>() : std::string(), place, *loading_);
     }
     // The Player Start: the first enabled one of the level.
     if (enabled && o.value("type", std::string{}) == kPlayerStartType && !levelPlayerStart)

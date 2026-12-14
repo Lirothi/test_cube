@@ -36,6 +36,11 @@
   "vessel": {
     "anchorDamping": 2100.0,
     "anchorStiffness": 2800.0,
+    "cargoCount": 4,
+    "cargoSpacing": 0.5,
+    "cargoX": -0.8,
+    "cargoY": 0.3,
+    "cargoZ": 0.3,
     "sprayScale": 0.6,
     "cameraDistance": 8.0,
     "cameraHeight": 1.6,

@@ -406,10 +406,10 @@ bool SceneRenderer::WaterDrawsThisFrame() const
 }
 
 // R4.4: the sun's shadow for the direct draws, which lack frame access (the glass panes and slots, the water), into
-// Renderer::DirectInputs. Called by Pass_Transparent and Pass_Translucent before their draws.
+// Renderer::DirectInputs. Called by PublishDirectInputs (the two passes' builders).
 void SceneRenderer::PublishShadowInputs(Renderer* renderer)
 {
-    render::DirectPassInputs& in = renderer->DirectInputs();
+    render::DirectPassInputs& in = renderer->DirectInputsToPublish();
     // Both stand-ins exist from here on (Renderer::EnsureVsmDummySrvs), whatever is substituted below.
     const D3D12_CPU_DESCRIPTOR_HANDLE dummyBuffer = renderer->VsmDummyBufferSrv();
     const D3D12_CPU_DESCRIPTOR_HANDLE dummyTexture = renderer->VsmDummyTexSrv();
@@ -432,6 +432,27 @@ void SceneRenderer::PublishShadowInputs(Renderer* renderer)
     in.sdsmMoments = (decisions_.sdsmEvsm && frame_->sdsm) ? frame_->sdsm->MomentsSrv() : D3D12_CPU_DESCRIPTOR_HANDLE{};
 }
 
+// The direct draws' transports (R4.4: the sun's shadow; L2/L7: the light grid and the lamps' buffers) and, for
+// Main_Translucent, glass.hlsl's per-pass table -- gathered ONCE for every glass draw of the pass (the panes and the glass
+// material slots alike), after the transports, which it reads. Called by the two passes' BUILDERS, which run one after
+// another before any pass records: in the bodies they raced. Main_Translucent's recording is not ordered after
+// Main_Transparent's (its edge is a prereq, the GPU's order), the light grid's publish cleared the lamps' handles before
+// setting them again, and the ocean's table read a handle it had just found non-zero: zero, and the driver died copying
+// it (nvwgf2umx reading 0x0 in StageDescriptorRange under OceanRenderable::RecordGraphics, 2026-12-11, J6's measurement).
+// The light buffers and the shadows' resources were made before the graph (SceneRenderer::Render's prepare); the glass
+// gather may still make a lamp buffer of one -- here, on the render thread, before anything records.
+void SceneRenderer::PublishDirectInputs(Renderer* renderer, bool glass)
+{
+    PublishShadowInputs(renderer);
+    PublishLightGridInputs(renderer);
+    if (!glass) { return; }
+    render::GlassPassSrvs glassSrvs{};
+    const bool glassReady = frame_->lightManager && render::GatherGlassPassSrvs(renderer, *frame_->lightManager, frame_->skybox, glassSrvs);
+    render::DirectPassInputs& in = renderer->DirectInputsToPublish();
+    in.glassValid = glassReady;
+    if (glassReady) { in.glass = glassSrvs; }
+}
+
 // ---- Pass_Transparent (+ its inner graph) ----
 void SceneRenderer::Pass_Transparent(Renderer* renderer, RenderGraphPassContext ctx,
     const Camera& camera, const SceneView& mainView, const TransparentPoints& pts)
@@ -442,9 +463,8 @@ void SceneRenderer::Pass_Transparent(Renderer* renderer, RenderGraphPassContext 
     WriteLightGridReader(lightGridFields);
     const D3D12_GPU_VIRTUAL_ADDRESS viewCB = BuildGlassViewCB(renderer, camera, *frame_, decisions_.fogVolumeParams, decisions_.fogVolumeZParams, decisions_.glassRefl, SkyVisShaderParams(), lightGridFields);
 
-    PublishShadowInputs(renderer); // R4.4: the VSM, SDSM and local-pool transports for the glass and water draws
-    PublishLightGridInputs(renderer); // L7: the grid and the lamps' buffers the water walks (its t31-t34)
-
+    // The VSM, SDSM and local-pool transports and the light grid with the lamps' buffers the water walks (its t22-t25,
+    // t31-t34) were published by this pass's builder (PublishDirectInputs): here they are only read.
     RenderGraph<kTransparentRenderGraphPassCount> rgTr(ctx.batchIndex);
 
     // Driver: RTV=SceneColor, DSV=GBuffer. No clear. Do NOT close the driver list.
@@ -521,19 +541,8 @@ void SceneRenderer::Pass_Translucent(Renderer* renderer, RenderGraphPassContext 
     WriteLightGridReader(lightGridFields);
     const D3D12_GPU_VIRTUAL_ADDRESS viewCB = BuildGlassViewCB(renderer, camera, *frame_, decisions_.fogVolumeParams, decisions_.fogVolumeZParams, decisions_.glassRefl, SkyVisShaderParams(), lightGridFields);
 
-    PublishShadowInputs(renderer); // R4.4: the same transports -- see Pass_Transparent
-    PublishLightGridInputs(renderer); // L2: the grid glass walks its lamps by (t15 / t16)
-    // glass.hlsl's per-pass table, gathered ONCE for every glass draw of the pass (the panes and the
-    // glass material slots alike) -- after the transports above, which it reads.
-    {
-        render::GlassPassSrvs glassSrvs{};
-        const bool glassReady = frame_->lightManager &&
-            render::GatherGlassPassSrvs(renderer, *frame_->lightManager, frame_->skybox, glassSrvs);
-        render::DirectPassInputs& in = renderer->DirectInputs();
-        in.glassValid = glassReady;
-        if (glassReady) { in.glass = glassSrvs; }
-    }
-
+    // The transports and glass.hlsl's per-pass table were published by this pass's builder (PublishDirectInputs), before
+    // any pass records: here they are only read.
     RenderGraph<kTranslucentRenderGraphPassCount> rgTl(ctx.batchIndex);
 
     // The driver owns this pass single barrier point and re-binds the forward targets; the fan-out
@@ -1252,6 +1261,8 @@ void SceneRenderer::BuildForward(Renderer* renderer, GraphBuild& gb)
                 frame_->ocean->SetCloudShadow(mat4{}, float4(0.0f, 0.0f, 0.0f, 0.0f), {});
             }
         }
+        // The transports the water's table reads (R4.4, L7), published here: a builder runs before any pass records.
+        PublishDirectInputs(p.renderer, /*glass=*/false);
         // 3. Rebind the forward targets. The fan-out chunks re-apply the velocity/objectID
         // pair per chunk; same states, so one registration covers them.
         p.NextPoint();
@@ -1447,7 +1458,7 @@ void SceneRenderer::BuildForward(Renderer* renderer, GraphBuild& gb)
         // The point is emitted every frame, the copy only when it is wanted.
         const bool copyWater = g_particleSoftWater && WaterDrawsThisFrame() && DT.depthWater.Get() != nullptr &&
                                DT.depthWaterSRV.ptr != 0;
-        p.renderer->DirectInputs().particleDepthWater = copyWater ? DT.depthWaterSRV : D3D12_CPU_DESCRIPTOR_HANDLE{};
+        p.renderer->DirectInputsToPublish().particleDepthWater = copyWater ? DT.depthWaterSRV : D3D12_CPU_DESCRIPTOR_HANDLE{};
         const std::uint32_t copyWaterPoint = p.usePoint ? *p.usePoint : 0u;
         if (copyWater)
         {
@@ -1488,6 +1499,8 @@ void SceneRenderer::BuildForward(Renderer* renderer, GraphBuild& gb)
                 obj->PrepareRender(p);
             }
         }
+        // The transports and glass.hlsl's per-pass table (R4.4, L2), published here: a builder runs before any pass records.
+        PublishDirectInputs(p.renderer, /*glass=*/true);
         return [this, renderer, rebind, copyWaterPoint, copyWater](RenderGraphPassContext c) {
             CPU_SCOPE(ProfilerScopes::kPassTransparent);
             Pass_Translucent(renderer, c, *frame_->camera, *frame_->mainView, rebind, copyWaterPoint, copyWater);

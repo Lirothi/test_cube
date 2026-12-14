@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+#include "app/levels/LevelZone.h"
 #include "core/math/Math.h"
 #include "editor/scene/EditorSceneDocument.h"
 
@@ -25,18 +26,13 @@ namespace editorzone
 {
     // The type string an object carries to be a zone. Nothing renders it, exactly as
     // nothing renders a freeCameraStart.
-    inline constexpr const char* kTypeName = "zone";
+    inline constexpr const char* kTypeName = levelzone::kTypeName;
 
-    enum class Shape
-    {
-        Circle,
-        Rect,
-        // A band of constant width following a polyline. This is the shape "поставь пальмы
-        // вдоль берега" wants and neither of the others can express: a coastline is not a
-        // disc and not a box, and answering it with either is why that phrase used to come
-        // back as a 15 m circle around the camera.
-        Spline,
-    };
+    // Circle, Rect and Spline: the world's (app/levels/LevelZone.h), whose reader and test of a circle and a rectangle
+    // this layer goes through, as the game's jobs do (docs/gameplay_activities_plan.md J6). The spline -- a band of
+    // constant width following a polyline, the shape "поставь пальмы вдоль берега" wants and neither of the others can
+    // express -- is this layer's alone: its curve, its outline, its points.
+    using Shape = levelzone::Shape;
 
     // What a SPLINE zone covers. A coastline and a meadow are both splines and they are not
     // the same region: one is a ribbon along the line, the other is everything the line

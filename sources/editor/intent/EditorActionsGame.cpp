@@ -345,7 +345,7 @@ namespace editoractions
         const game::JobKind kind = game::JobKindFromName(kindName);
         if (kind == game::JobKind::Unknown)
         {
-            outStatus = "a job's kind is race, timeTrial or purchase, not '" + kindName + "'";
+            outStatus = "a job's kind is race, timeTrial, purchase or delivery, not '" + kindName + "'";
             return nullptr;
         }
         const Math::float3 at = intent.params.contains("at") ? Vec3Or(intent.params, "at", Math::float3(0.0f, 0.0f, 0.0f))
@@ -363,11 +363,13 @@ namespace editoractions
         }
         std::string notes;
         const bool purchase = kind == game::JobKind::Purchase;
-        for (const char* key : { "title", "reward", "track", "laps", "unlock", "price" })
+        const bool delivery = kind == game::JobKind::Delivery;
+        for (const char* key : { "title", "reward", "track", "laps", "unlock", "price", "from", "to", "cargo", "timeLimit" })
         {
             const auto it = intent.params.find(key);
             if (it == intent.params.end()) { continue; }
-            if (purchase != (std::string_view(key) == "unlock" || std::string_view(key) == "price") && std::string_view(key) != "title")
+            const game::JobKey* entry = game::FindJobKey(key);
+            if (entry && (entry->kinds & game::JobKindBit(kind)) == 0)
             {
                 outStatus = std::string("a ") + game::JobKindName(kind) + " job takes no " + key; // a purchase pays nothing, a race sells nothing
                 return nullptr;
@@ -395,6 +397,15 @@ namespace editoractions
             if (read.unlock.empty()) { notes += "; it sells no lamp yet (setJob unlock)"; }
             else if (lamps == 0) { notes += "; no lamp of the level carries '" + read.unlock + "' yet (setGameKey unlock)"; }
             else { notes += "; " + std::to_string(lamps) + " lamp(s) carry '" + read.unlock + "'"; }
+        }
+        else if (delivery)
+        {
+            // J6: its zones by name -- one the level has not (yet) is said, as a course it has not.
+            for (const std::string* zone : { &read.from, &read.to })
+            {
+                const std::string problem = editorjob::ZoneProblem(ctx.document, *zone);
+                if (!problem.empty()) { notes += "; " + std::string(zone == &read.from ? "from: " : "to: ") + problem; }
+            }
         }
         else
         {
@@ -427,7 +438,7 @@ namespace editoractions
         }
         if (reset && key == "kind")
         {
-            outStatus = "a job always has a kind: set another one (race, timeTrial, purchase)";
+            outStatus = "a job always has a kind: set another one (race, timeTrial, purchase, delivery)";
             return nullptr;
         }
         const nlohmann::json value = reset ? nlohmann::json() : *valueIt;

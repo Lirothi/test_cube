@@ -166,17 +166,6 @@ namespace
         return false;
     }
 
-    const char* ShapeName(editorzone::Shape shape)
-    {
-        switch (shape)
-        {
-        case editorzone::Shape::Circle: return "circle";
-        case editorzone::Shape::Rect:   return "rect";
-        case editorzone::Shape::Spline: return "spline";
-        }
-        return "?";
-    }
-
     const char* PlaneName(editorzone::Plane plane)
     {
         switch (plane)
@@ -468,7 +457,7 @@ namespace
                 return out;
             }
             out["name"] = zone.name;
-            out["shape"] = ShapeName(zone.shape);
+            out["shape"] = levelzone::ShapeName(zone.shape); // the file's word (app/levels/LevelZone.h)
             out["centre"] = Xyz(zone.centre);
             out["boundingRadius"] = Round1(editorzone::BoundingRadius(zone));
             if (zone.shape == editorzone::Shape::Spline)

@@ -200,6 +200,7 @@ namespace boats
         if (across != 0.0f) { body.AddImpulse(starboard * (across * dt), centre + forward * (propeller - centre).Dot(forward)); }
 
         state.impact *= std::exp(-dt / kImpactFade);
+        state.slamUncapped *= std::exp(-dt / kImpactFade);
         if (wet <= 0.0f) { return; }
 
         // The hull: quadratic, as water is, with the hump of the waves it makes on top; sideways a little linear too, so the last of a drift dies away. The speed then carries part of the weight:
@@ -247,6 +248,7 @@ namespace boats
         // mass (the roll and the pitch are the buoyancy's). A swell surfs it; a slope that differs at the bow and the stern yaws it. And a part of the hull falling into the water faster than the
         // water rises there takes the water's mass at once: the slam, on top of what its volume says.
         float worstSlam = 0.0f;
+        float worstUncapped = 0.0f; // the same before slamMax (a reading, VesselState::slamUncapped)
         for (const VesselStation& station : water.stations)
         {
             const Math::float3 atCentre = centre + water.forward * station.offset;
@@ -263,7 +265,9 @@ namespace boats
             {
                 const float reach = std::clamp(1.0f - depth / std::max(2.0f * settings.draft * scale.y, 0.01f), 0.0f, 1.0f); // the first of the water: past that the volume has it
                 const float over = fall - kSlamFrom;
-                const float force = std::min(settings.slam * over * over * reach, settings.slamMax * weight);
+                const float uncapped = settings.slam * over * over * reach;
+                worstUncapped = std::max(worstUncapped, uncapped);
+                const float force = std::min(uncapped, settings.slamMax * weight);
                 if (force > 0.0f)
                 {
                     body.AddImpulse(AxisY() * (force * dt), keel);
@@ -271,7 +275,11 @@ namespace boats
                 }
             }
         }
-        if (weight > 0.0f) { state.impact = std::max(state.impact, worstSlam / weight); }
+        if (weight > 0.0f)
+        {
+            state.impact = std::max(state.impact, worstSlam / weight);
+            state.slamUncapped = std::max(state.slamUncapped, worstUncapped / weight);
+        }
     }
 
     void PullAnchor(StepBody& body, const VesselSettings& settings, const Math::float3& bowLocal, const Math::float3& anchor, float dt)

@@ -20,7 +20,7 @@ namespace physics
 
     // Where a number of a boat belongs: the Mesh Editor heads its rows by it, and a placed copy may say its own only for the
     // race's groups (VesselGroupPerCopy).
-    enum class VesselGroup : unsigned char { Engine, Hull, Helm, Turn, Sea, Hydrostatics, Anchor, Look };
+    enum class VesselGroup : unsigned char { Engine, Hull, Helm, Turn, Sea, Hydrostatics, Anchor, Look, Cargo };
     inline const char* VesselGroupName(VesselGroup group)
     {
         switch (group)
@@ -33,6 +33,7 @@ namespace physics
         case VesselGroup::Hydrostatics: return "How it floats";
         case VesselGroup::Anchor: return "Anchor";
         case VesselGroup::Look: return "Look";
+        case VesselGroup::Cargo: return "Cargo";
         }
         return "";
     }
@@ -145,6 +146,15 @@ namespace physics
             { "cameraHeight", "Chase camera height (m)", &S::cameraHeight, 0.05f, -10.0f, 100.0f, G::Look, "Over the mesh's origin." },
             { "giProbeSpeed", "Out of the GI probes past (m/s, 0 = never)", &S::giProbeSpeed, 0.05f, 0.0f, 100.0f, G::Look,
               "Faster than this the hull leaves the GI probes' rays (they stand in the world and it flies through them)." },
+            // J6 (docs/gameplay_activities_plan.md §3.5): the cargo's slots. The boat's, not a copy's (VesselGroupPerCopy).
+            { "cargoCount", "Cargo slots", &S::cargoCount, 1.0f, 0.0f, 16.0f, G::Cargo,
+              "Boxes it carries on a delivery, whole: two rows from the first slot toward the stern. 0 = it takes no cargo." },
+            { "cargoX", "First slot, x (m)", &S::cargoX, 0.01f, -50.0f, 50.0f, G::Cargo,
+              "The deck point the first box stands on, in the mesh's own axes. The rows run from it toward the stern." },
+            { "cargoY", "First slot, y (m)", &S::cargoY, 0.01f, -50.0f, 50.0f, G::Cargo, "Its height: the deck's, over the mesh's origin." },
+            { "cargoZ", "First slot, z (m)", &S::cargoZ, 0.01f, -50.0f, 50.0f, G::Cargo,
+              "Off the centreline: the second row is its mirror. On the centreline the slots make one row." },
+            { "cargoSpacing", "Slot spacing (m)", &S::cargoSpacing, 0.01f, 0.3f, 10.0f, G::Cargo, "From one slot to the next along a row." },
         };
         return keys;
     }

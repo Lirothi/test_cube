@@ -40,6 +40,7 @@ struct VesselSystem::Boat
     float shownThrottle = 0.0f;    // and its engine and rudder
     float shownRudder = 0.0f;
     float shownImpact = 0.0f;      // and its last slam (a share of the weight, fading): the spray's burst
+    float shownSlamUncapped = 0.0f; // the same before slamMax's cap (a reading: VesselState::slamUncapped)
     float shownImmersion = 0.0f;   // how deep it sits (1 = at rest): no spray off a hull in the air
     float shownWaterHeight = 0.0f; // the surface under it: where its spray leaves and falls back to
     Math::float3 shownVelocity;    // the last step's motion of the origin and its turn: the spray's root moves
@@ -222,6 +223,7 @@ void VesselSystem::ShowBoat(Boat& boat, float alpha)
     boat.shownVelocity = shown.velocity;
     boat.shownAngular = shown.angular;
     boat.shownImpact = boat.state.impact;
+    boat.shownSlamUncapped = boat.state.slamUncapped;
     boat.shownImmersion = boat.state.immersion;
     boat.shownWaterHeight = boat.state.waterHeight;
     // With a margin, so a boat crawling at the limit does not go in and out of them.
@@ -383,6 +385,7 @@ void VesselSystem::CollectHulls(std::vector<physics::VesselHull>& out) const
         hull.velocity = boat.shownVelocity;
         hull.angularVelocity = boat.shownAngular;
         hull.impact = boat.shownImpact;
+        hull.slamUncapped = boat.shownSlamUncapped;
         hull.immersion = boat.shownImmersion;
         hull.waterHeight = boat.shownWaterHeight;
         hull.atHelm = &boat == helm_;

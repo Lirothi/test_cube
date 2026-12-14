@@ -8,6 +8,7 @@
 
 #include "app/game/Job.h"
 #include "app/game/RaceCourseJson.h"
+#include "app/levels/LevelZoneJson.h"
 #include "third_party/json/json.hpp"
 
 namespace game
@@ -21,11 +22,25 @@ void ReadJobKeys(const nlohmann::json& object, std::uint64_t id, const std::stri
 // (when given) says what was clamped.
 bool JobKeyValue(const JobKey& key, const nlohmann::json& value, nlohmann::json& out, std::string& why, std::string* note = nullptr);
 
+// Where a level object stands: the file's "position", "rotationDeg".y and "scale", the document's transform.
+struct ObjectPlace
+{
+    Math::float3 position{ 0.0f, 0.0f, 0.0f };
+    float yawDeg = 0.0f;
+    Math::float3 scale{ 1.0f, 1.0f, 1.0f };
+};
+
 // Every game key of one enabled object of the level.
-inline void ReadGameKeys(const nlohmann::json& object, const std::string& type, std::uint64_t id, const std::string& name, const Math::float3& position,
+inline void ReadGameKeys(const nlohmann::json& object, const std::string& type, std::uint64_t id, const std::string& name, const ObjectPlace& place,
                          LevelGameData& out)
 {
+    const Math::float3& position = place.position;
     ReadRaceKeys(object, position, out.course);
+    if (type == levelzone::kTypeName)
+    {
+        // J6: a zone, for a job to name (a delivery's from and to): its footprint by the world's reader, the editor's.
+        out.zones.push_back(GameZone{ id, name, levelzone::Read(object, position, place.yawDeg, place.scale) });
+    }
     if (type == kJobType)
     {
         Job job;

@@ -399,6 +399,17 @@ namespace
                 if (lamps == 0) { problems.push_back("no light or glowing mesh carries the unlock '" + job.unlock + "': the board will not sell it"); }
             }
             if (job.kind == game::JobKind::Race && fleet.empty()) { problems.push_back("no boat in the level races as a bot (raceBot): a race has no rivals"); }
+            if (job.kind == game::JobKind::Delivery)
+            {
+                // J6: its zones as Play finds them -- a name no zone answers to, two that do, a spline (a job's zone is a
+                // circle or a rectangle).
+                for (const std::string* zone : { &job.from, &job.to })
+                {
+                    if (zone->empty()) { continue; } // the reader said so (job.problems)
+                    const std::string problem = editorjob::ZoneProblem(ctx.document, *zone);
+                    if (!problem.empty()) { problems.push_back(std::string(zone == &job.from ? "from: " : "to: ") + problem + ": the board will not give it"); }
+                }
+            }
             if (!problems.empty())
             {
                 ImGui::SeparatorText("Problems");

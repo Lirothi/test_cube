@@ -1,5 +1,6 @@
 #include "app/Systems.h"
 #include "app/game/PlayWorld.h" // R6.2a
+#include "app/game/Cargo.h"     // J6: job.cargo*
 #include "app/game/JobSystem.h" // J2: job.*
 #include "app/game/Sleep.h"     // J5: job.tent, job.sleep
 #include "app/game/PlayerStart.h"
@@ -9,9 +10,11 @@
 #include "app/game/VesselCamera.h"
 #include "app/scene/Scene.h"
 #include "app/settings/SettingContext.h"
+#include "core/logging/Log.h"
 #include "core/settings/SettingsRegistry.h"
 #include "input/InputActions.h"
 #include "input/InputManager.h"
+#include "ocean/OceanRenderable.h" // J6: player.testPlace, the water it floats on
 #include "physics/CollisionJson.h"
 #include "physics/PhysicsWorld.h"
 
@@ -28,6 +31,39 @@ namespace settings
 {
 namespace
 {
+// J6 (docs/gameplay_activities_plan.md): where a script puts the boat at the helm -- player.testPlaceX / Z (m, the
+// world's) and testPlaceHeading (deg: 0 = +z, 90 = +x), then player.testPlace:1. As a race's grid puts its boats
+// (VesselSystem::PlaceVessel): at rest, its keel its draft under the sea. Refused off a helm.
+struct ScriptPlace
+{
+    float x = 0.0f;
+    float z = 0.0f;
+    float headingDeg = 0.0f;
+};
+ScriptPlace g_scriptPlace;
+
+bool PlaceHelmVessel(Scene& scene)
+{
+    const physics::HelmState& helm = scene.Vessels().GetHelm();
+    if (!helm.exists || !helm.object)
+    {
+        LOG_WARNING(logging::LogCategory::App, "player.testPlace: no boat at the helm -- refused");
+        return false;
+    }
+    const OceanRenderable* ocean = scene.FindOceanRenderable();
+    const float sea = ocean ? ocean->GetWaterLevel() : 0.0f;
+    const float draft = helm.settings ? helm.settings->draft * helm.scale.y : 0.4f;
+    const float heading = g_scriptPlace.headingDeg * 0.0174532925f;
+    if (!scene.Vessels().PlaceVessel(helm.object, Math::float3(g_scriptPlace.x, sea - draft, g_scriptPlace.z), heading))
+    {
+        LOG_WARNING(logging::LogCategory::App, "player.testPlace: the boat at the helm could not be placed");
+        return false;
+    }
+    LOG_INFO(logging::LogCategory::App, "player.testPlace: the boat at the helm put at ({:.1f}, {:.1f}), heading {:.0f} deg", g_scriptPlace.x,
+             g_scriptPlace.z, g_scriptPlace.headingDeg);
+    return true;
+}
+
 const SettingDesc kGameRows[] = {
     // The race (game::Race): a script's start and the results away.
     TC_SETTING("race.start", Bool, SettingTransient | SettingAction,
@@ -84,6 +120,17 @@ const SettingDesc kGameRows[] = {
                    return value == 0.0f || (play && play->Sleeping().OpenWindow());
                },
                nullptr),
+    // J6 (§3.5, the owner's В6): the cargo's loss rule -- a fresh uncapped slam from this share of the boat's weight, or
+    // the deck past cargoTilt degrees for cargoTiltSeconds, sheds a box. Careful is below the hump.
+    TC_SETTING_RANGE("job.cargoSlam", Float, SettingTransient, 0.05f, 20.0f,
+                     [](SettingContext&, float value) { game::CargoRuleRef().slam = value; return true; },
+                     [](SettingContext&, float& out) { out = game::CargoRuleRef().slam; return true; }),
+    TC_SETTING_RANGE("job.cargoTilt", Float, SettingTransient, 5.0f, 90.0f,
+                     [](SettingContext&, float value) { game::CargoRuleRef().tiltDeg = value; return true; },
+                     [](SettingContext&, float& out) { out = game::CargoRuleRef().tiltDeg; return true; }),
+    TC_SETTING_RANGE("job.cargoTiltSeconds", Float, SettingTransient, 0.05f, 10.0f,
+                     [](SettingContext&, float value) { game::CargoRuleRef().tiltSeconds = value; return true; },
+                     [](SettingContext&, float& out) { out = game::CargoRuleRef().tiltSeconds; return true; }),
     TC_SETTING_RANGE("job.sleep", Int, SettingTransient | SettingAction, 0.0f, 4.0f,
                      [](SettingContext&, float value) {
                          game::PlayWorld* play = game::ActivePlayWorld();
@@ -160,6 +207,18 @@ const SettingDesc kGameRows[] = {
                nullptr),
     TC_SETTING("player.testOrbitPitch", Float, SettingTransient,
                [](SettingContext&, float value) { game::ScriptCamera().orbitPitch = value; return true; },
+               nullptr),
+    TC_SETTING_RANGE("player.testPlaceX", Float, SettingTransient, -20000.0f, 20000.0f,
+                     [](SettingContext&, float value) { g_scriptPlace.x = value; return true; },
+                     nullptr),
+    TC_SETTING_RANGE("player.testPlaceZ", Float, SettingTransient, -20000.0f, 20000.0f,
+                     [](SettingContext&, float value) { g_scriptPlace.z = value; return true; },
+                     nullptr),
+    TC_SETTING_RANGE("player.testPlaceHeading", Float, SettingTransient, -360.0f, 360.0f,
+                     [](SettingContext&, float value) { g_scriptPlace.headingDeg = value; return true; },
+                     nullptr),
+    TC_SETTING("player.testPlace", Bool, SettingTransient | SettingAction,
+               [](SettingContext& c, float value) { return value == 0.0f || PlaceHelmVessel(c.scene); },
                nullptr),
     TC_SETTING("player.testFreeCamera", Bool, SettingTransient,
                [](SettingContext&, float value) { game::ScriptCamera().free = value != 0.0f; return true; },

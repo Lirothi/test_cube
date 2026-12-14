@@ -179,9 +179,12 @@ public:
     UINT LocalPointShadowPages() const;
 
     // R4.4: what the direct draws (glass, water, lit particles) read of the frame -- the shadow transports, the glass
-    // table, the particles' sky fill and water depth (DirectPassInputs.h). The scene renderer's passes write it before
-    // they draw (a buffer or texture slot then holds VsmDummy*Srv() when its source is absent); the draws read it.
-    render::DirectPassInputs& DirectInputs() { return directInputs_; }
+    // table, the particles' sky fill and water depth (DirectPassInputs.h). The draws read it; the scene renderer writes it
+    // (a buffer or texture slot then holds VsmDummy*Srv() when its source is absent) ONLY where no pass records -- the
+    // graph's build and the passes' builders (SceneRenderer::PublishDirectInputs). Two passes record at once: a publish in
+    // one pass's body raced the other's reads, and the water's table copied a handle cleared under it (2026-12-11).
+    // TC_CHECK_FRAME_QUIET says where a write comes from, in a build with the thread checks (Debug).
+    render::DirectPassInputs& DirectInputsToPublish();
     const render::DirectPassInputs& DirectInputs() const { return directInputs_; }
     // Inert stand-in SRVs (null StructuredBuffer / null Texture2D) for the VSM t7/t8 slots when VSM
     // isn't resident (Legacy mode) — valid to bind, never sampled (useVsm=0). See the spot/point passes.

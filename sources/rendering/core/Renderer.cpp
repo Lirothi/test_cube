@@ -143,6 +143,14 @@ GpuDescHandle StageDescriptorRange(ID3D12Device* device, DescriptorAllocator& al
 }
 } // namespace
 
+render::DirectPassInputs& Renderer::DirectInputsToPublish()
+{
+    // Where no pass records: the render thread outside a task (the graph's build, a pass's builder), or no frame in flight.
+    // A pass body is a task of the frame -- its write raced the other recording pass's reads (Renderer.h).
+    TC_CHECK_FRAME_QUIET("Renderer::DirectInputsToPublish: a direct draw's input written while passes record");
+    return directInputs_;
+}
+
 GpuDescHandle Renderer::StageSrvUavRange(const D3D12_CPU_DESCRIPTOR_HANDLE* first, size_t count)
 {
     return StageDescriptorRange(graphicsDevice_.Native(), GetDescAlloc(), D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV, first, count);

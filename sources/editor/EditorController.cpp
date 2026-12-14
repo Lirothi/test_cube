@@ -708,7 +708,9 @@ void EditorController::FindGameData(game::LevelGameData& out) const
     // The level file's reader (PlayWorld::LevelObject), over the document: its id is the object's.
     for (const EditorObject& object : document_.Objects())
     {
-        if (object.enabled) { game::ReadGameKeys(object.properties, object.type, object.id.value, object.name, object.transform.position, out); }
+        if (!object.enabled) { continue; }
+        const game::ObjectPlace place{ object.transform.position, object.transform.rotationDeg.y, object.transform.scale };
+        game::ReadGameKeys(object.properties, object.type, object.id.value, object.name, place, out);
     }
 }
 

@@ -58,6 +58,11 @@
     "anchorStiffness": 9500.0,
     "cameraDistance": 13.0,
     "cameraHeight": 2.6,
+    "cargoCount": 6,
+    "cargoSpacing": 0.6,
+    "cargoX": 1.4,
+    "cargoY": 0.69,
+    "cargoZ": 0.5,
     "centerOfMassY": 0.95,
     "draft": 0.71,
     "forward": [

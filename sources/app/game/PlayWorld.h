@@ -34,6 +34,7 @@ class Profile;
 struct LevelGameData;
 class JobSystem;
 class SleepSystem; // J5: app/game/Sleep.h
+class CargoSystem; // J6: app/game/Cargo.h
 class Interactable;
 
 // J1 (docs/gameplay_activities_plan.md §3.2): the player's profile as a system -- opened when a session begins from the
@@ -136,6 +137,9 @@ struct PlayWorld final : LevelGameSink
     SleepSystem& Sleeping() { return *sleepSystem_; } // not Sleep: Win32's
     const SleepSystem& Sleeping() const { return *sleepSystem_; }
     Interactable& Tent();
+    // J6: the cargo -- the trace of the hull at the helm (step 1), the boxes in their slots.
+    CargoSystem& Cargo() { return *cargoSystem_; }
+    const CargoSystem& Cargo() const { return *cargoSystem_; }
     Race race;
     VesselCamera vesselCamera;
     // race.watch: the same chase camera on a bot's boat, and the boat it is on now.
@@ -143,10 +147,11 @@ struct PlayWorld final : LevelGameSink
     RenderableObject* spectated = nullptr;
 
     // R13.2: the systems, in the order every call runs them: the profile first (opened before a system that reads it
-    // begins), then the race (its boats, the bots' orders before the helm reads its keys), the jobs (J2: after the race --
-    // its result is read the frame it is decided), the tent's sleep (J5), then the cameras -- the helm's, else the
-    // spectator's. PlayWorld.cpp: the jobs' and the sleep's systems are names here.
-    static constexpr std::size_t kSystems = 6;
+    // begins), then the race (its boats, the bots' orders before the helm reads its keys), the cargo (J6: the hull read
+    // as the frame shows it, before a job asks what is aboard), the jobs (J2: after the race -- its result is read the
+    // frame it is decided), the tent's sleep (J5), then the cameras -- the helm's, else the spectator's. PlayWorld.cpp:
+    // the cargo's, the jobs' and the sleep's systems are names here.
+    static constexpr std::size_t kSystems = 7;
     std::array<GameSystem*, kSystems> Systems();
     std::array<const GameSystem*, kSystems> Systems() const;
 
@@ -165,6 +170,7 @@ private:
     std::unique_ptr<Profile> profile_;
     ProfileSystem profileSystem_; // made with the profile (PlayWorld.cpp)
     RaceSystem raceSystem_{ race };
+    std::unique_ptr<CargoSystem> cargoSystem_; // before the jobs: a delivery holds it
     std::unique_ptr<JobSystem> jobSystem_; // made with the profile (PlayWorld.cpp)
     std::unique_ptr<SleepSystem> sleepSystem_;
     HelmCameraSystem helmCameraSystem_{ vesselCamera };

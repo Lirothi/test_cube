@@ -1606,6 +1606,18 @@ namespace physics
         return true;
     }
 
+    bool World::SetBodyVelocity(BodyKey key, const Math::float3& linear, const Math::float3& angular)
+    {
+        Impl& m = *impl_;
+        m.Join(); // the step owns the bodies
+        Impl::Entry* entry = m.system ? m.EntryOf(key) : nullptr;
+        if (!entry || entry->motion != Motion::Dynamic) { return false; }
+        JPH::BodyInterface& bodies = m.system->GetBodyInterface();
+        bodies.SetLinearAndAngularVelocity(entry->body, JPH::Vec3(linear.x, linear.y, linear.z), JPH::Vec3(angular.x, angular.y, angular.z));
+        bodies.ActivateBody(entry->body);
+        return true;
+    }
+
     BodyKey World::BodyOf(const RenderableObject* object) const
     {
         const auto it = impl_->entries.find(const_cast<RenderableObject*>(object));

@@ -19,9 +19,11 @@
 #include "app/game/GameSystem.h"
 #include "app/game/Job.h"
 #include "app/game/Profile.h"
+#include "app/levels/LevelZone.h" // J6: a delivery's zones
 
 namespace game
 {
+class CargoSystem;
 class Race;
 struct RaceGridBoat;
 struct RaceResult;
@@ -54,6 +56,9 @@ struct JobPay
 // mean of them), 0 when not finished -- every time. A time trial: the medal the time earns on that boat's par (none
 // without a par for it), paid as the difference between its worth and the medal held before (reward x 1.0 / 0.6 / 0.35).
 JobPay PayFor(const Job& job, const RaceResult& result, const JobRecord& before);
+// J6: a delivery -- reward x the share of the job's boxes handed over (`delivered` of `job.cargo`); nothing when its time
+// ran out. Done when a box arrived.
+JobPay PayForDelivery(const Job& job, int delivered, bool inTime);
 Medal MedalFor(const Job& job, const std::string& boat, float time);
 float MedalWorth(Medal medal);
 float RivalsFactor(const Job& job);
@@ -64,13 +69,13 @@ public:
     enum class State : std::uint8_t
     {
         None,    // no job taken
-        Taken,   // taken: its race waits for the player's start
-        Running, // its race is on
+        Taken,   // taken: its race waits for the player's start (a delivery: its boxes for a boat in `from`)
+        Running, // its race is on (a delivery: its boxes aboard, its clock running)
         Result,  // its result is on screen
     };
     static const char* StateName(State state);
 
-    JobSystem(Profile& profile, Race& race) : profile_(profile), race_(race), board_(*this) {}
+    JobSystem(Profile& profile, Race& race, CargoSystem& cargo) : profile_(profile), race_(race), cargo_(cargo), board_(*this) {}
     JobSystem(const JobSystem&) = delete;
     JobSystem& operator=(const JobSystem&) = delete;
 
@@ -95,6 +100,19 @@ public:
     void Tick(float hours, float deltaTime);
     // What the race decided, if it is new: a job's race is paid, written into the profile, its window opened.
     void Settle(const RaceResult& result);
+    // J6: a delivery's end -- handed over (`delivered` boxes) or out of time -- paid, written, its window opened; its boxes go.
+    void SettleDelivery(int delivered, bool inTime);
+    // A delivery's world seconds since its boxes went aboard (0 before).
+    float DeliveryClock() const { return deliveryClock_; }
+    // The zones a delivery job names, found when the session began: `why` says what is wrong when they are not.
+    struct Route
+    {
+        bool ok = false;
+        std::string why;
+        levelzone::Footprint from;
+        levelzone::Footprint to;
+    };
+    const Route* RouteOf(std::size_t index) const { return index < routes_.size() ? &routes_[index] : nullptr; }
 
     Interactable& Board() { return board_; }
     // job.board, job.accept:<n> (the board's n-th, 1-based; a purchase is bought at once), job.abandon, job.close (§3.7).
@@ -153,6 +171,10 @@ private:
         float time = -1.0f;
         float penalty = 0.0f;
         int missed = 0;
+        int delivered = -1; // a delivery's boxes handed over, of `cargo`
+        int cargo = 0;
+        int shed = 0;
+        bool inTime = true;
         std::string boat;
         JobPay pay;
         Medal medalBefore = Medal::None;
@@ -162,8 +184,11 @@ private:
 
     Profile& profile_;
     Race& race_;
+    CargoSystem& cargo_;
     JobBoard board_;
     std::vector<Job> jobs_;
+    std::vector<Route> routes_;      // by jobs_: a delivery's zones (ok false for any other kind)
+    float deliveryClock_ = 0.0f;     // world s since the taken delivery's boxes went aboard
     std::vector<Math::float3> boards_;
     std::string level_;
     bool inSession_ = false;

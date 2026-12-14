@@ -1,4 +1,5 @@
 #include "editor/scene/EditorZone.h"
+#include "app/levels/LevelZoneJson.h" // J6: a circle's and a rectangle's reader, the world's
 #include "core/JsonField.h" // R9.6: jsonfield::Value -- value()'s conversions, no throw outside the loader
 #if WITH_EDITOR
 
@@ -90,23 +91,15 @@ namespace editorzone
         }
         outZone.id = object.id;
         outZone.name = object.name;
-        outZone.centre = object.transform.position;
-        outZone.yawDeg = object.transform.rotationDeg.y;
-
-        const auto shapeIt = object.properties.find("shape");
-        const std::string shape = shapeIt != object.properties.end() && shapeIt->is_string()
-            ? shapeIt->get<std::string>() : "circle";
-        outZone.shape = shape == "rect" ? Shape::Rect
-            : shape == "spline" ? Shape::Spline : Shape::Circle;
-
-        const float radius = std::max(0.1f, NumberOr(object.properties, "radius", 25.0f));
-        const float halfX = std::max(0.1f, NumberOr(object.properties, "halfX", radius));
-        const float halfZ = std::max(0.1f, NumberOr(object.properties, "halfZ", radius));
-        // Scale folded in here, once, so nothing downstream has to remember to. Y is
-        // ignored on purpose: a zone is a footprint, and there is no such thing as a tall
-        // one -- letting the Y handle change the shape would be a control that lies.
-        outZone.halfX = std::max(0.1f, halfX * std::fabs(object.transform.scale.x));
-        outZone.halfZ = std::max(0.1f, halfZ * std::fabs(object.transform.scale.z));
+        // The shape, the centre, the yaw and the half extents (the scale folded in): the world's reader
+        // (app/levels/LevelZone.h), the one the game's jobs read a zone with.
+        const levelzone::Footprint footprint = levelzone::Read(object.properties, object.transform.position,
+            object.transform.rotationDeg.y, object.transform.scale);
+        outZone.centre = footprint.centre;
+        outZone.yawDeg = footprint.yawDeg;
+        outZone.shape = footprint.shape;
+        outZone.halfX = footprint.halfX;
+        outZone.halfZ = footprint.halfZ;
 
         if (outZone.shape == Shape::Spline)
         {
@@ -393,22 +386,14 @@ namespace editorzone
             return false;
         }
 
-        const float dx = position.x - zone.centre.x;
-        const float dz = position.z - zone.centre.z;
-        // Into the zone's own frame, so a rotated one tests as its actual shape rather than
-        // as its axis-aligned bounding box.
-        const float yaw = zone.yawDeg * 0.017453293f;
-        const float c = std::cos(-yaw);
-        const float s = std::sin(-yaw);
-        const float localX = dx * c - dz * s;
-        const float localZ = dx * s + dz * c;
-        if (zone.shape == Shape::Circle)
-        {
-            const float nx = localX / zone.halfX;
-            const float nz = localZ / zone.halfZ;
-            return nx * nx + nz * nz <= 1.0f;
-        }
-        return std::fabs(localX) <= zone.halfX && std::fabs(localZ) <= zone.halfZ;
+        // A circle and a rectangle: the world's test (app/levels/LevelZone.h), the one the game's jobs ask too.
+        levelzone::Footprint footprint;
+        footprint.shape = zone.shape;
+        footprint.centre = zone.centre;
+        footprint.yawDeg = zone.yawDeg;
+        footprint.halfX = zone.halfX;
+        footprint.halfZ = zone.halfZ;
+        return levelzone::Contains(footprint, position);
     }
 
     Math::float3 SamplePoint(const Zone& zone, float unit01A, float unit01B)
@@ -782,8 +767,7 @@ namespace editorzone
         object.transform.rotationDeg = Math::float3(0.0f, 0.0f, 0.0f);
         object.transform.scale = Math::float3(1.0f, 1.0f, 1.0f);
         object.properties = nlohmann::json::object();
-        object.properties["shape"] = shape == Shape::Rect ? "rect"
-            : shape == Shape::Spline ? "spline" : "circle";
+        object.properties["shape"] = levelzone::ShapeName(shape);
         if (shape == Shape::Rect)
         {
             object.properties["halfX"] = size;

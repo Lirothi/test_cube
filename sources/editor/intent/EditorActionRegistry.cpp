@@ -206,20 +206,26 @@ void EditorActionRegistry::AddQueryAndSwitchActions()
         "Put a job in the level: what the player is paid for in Play, taken at a job board. kind race = against the "
         "level's race bots on a course, paid by the place; timeTrial = alone on a course against the clock, paid by a new "
         "medal; purchase = lights the player buys on the board's Lights tab, once: every lamp carrying its unlock label "
-        "(setGameKey unlock) burns in Play from then on. Its beacon stands at `at` -- over its course's start, usually. Each "
+        "(setGameKey unlock) burns in Play from then on; delivery = boxes taken aboard in the zone `from` and handed over in "
+        "the zone `to` (zones by name, circles or rectangles) at a boat's helm, paid by the share that arrives. Its beacon "
+        "stands at `at` -- over its course's start, usually. Each "
         "call adds one; setJob changes its keys.",
         EditorActionEffect::DocumentEdit,
         EditorTargetKind::None,
         {
-            { "kind", EditorParamKind::Enum, true, "race, timeTrial or purchase", { "race", "timeTrial", "purchase" } },
+            { "kind", EditorParamKind::Enum, true, "race, timeTrial, purchase or delivery", { "race", "timeTrial", "purchase", "delivery" } },
             { "at", EditorParamKind::Vec3, false, "where its beacon stands. Omit to use where the camera looks" },
             { "name", EditorParamKind::String, false, "its name: what another job's requires names. Omit for 'Race 3' and the like" },
             { "title", EditorParamKind::String, false, "the board's name of it. Omit to show the name" },
-            { "reward", EditorParamKind::Number, false, "coins (race, timeTrial). Omit for 100" },
+            { "reward", EditorParamKind::Number, false, "coins (race, timeTrial, delivery). Omit for 100" },
             { "track", EditorParamKind::String, false, "the course: its marks' raceTrack. Omit (or \"classic\") for the unnamed one" },
             { "laps", EditorParamKind::Number, false, "laps of the course, 1-20. Omit for 1" },
             { "unlock", EditorParamKind::String, false, "purchase: the label of the lamps it sells" },
             { "price", EditorParamKind::Number, false, "purchase: coins it costs. Omit for 100" },
+            { "from", EditorParamKind::String, false, "delivery: the zone its boxes are taken aboard in (a zone's name)" },
+            { "to", EditorParamKind::String, false, "delivery: the zone they are handed over in" },
+            { "cargo", EditorParamKind::Number, false, "delivery: boxes, 1-16. Omit for 4" },
+            { "timeLimit", EditorParamKind::Number, false, "s of the world's time it must be done in (a delivery's from loading). Omit for none" },
         },
         &BuildPlaceJob,
     });
@@ -229,11 +235,12 @@ void EditorActionRegistry::AddQueryAndSwitchActions()
         for (const game::JobKey& key : game::JobKeys()) { jobKeys.push_back(key.key); }
         actions_.push_back({
             "setJob",
-            "Change one key of the matching jobs (one undo entry for all): kind (race, timeTrial, purchase -- the keys the new "
+            "Change one key of the matching jobs (one undo entry for all): kind (race, timeTrial, purchase, delivery -- the keys the new "
             "kind does not take go), title, reward (coins), requires (names of jobs done first), hours ([from, to] it can be "
             "taken in), timeLimit (s), track (the course), laps; a race's rivals ([{kind: <boat>, level: easy|medium|hard}], at "
             "most 3); a time trial's par ({<boat>: s}) and medals ([gold, silver, bronze] as times par); a purchase's unlock "
-            "(the lamps' label) and price (coins). reset: true = the key goes, its default back.",
+            "(the lamps' label) and price (coins); a delivery's from and to (zone names) and cargo (boxes, 1-16). reset: true = "
+            "the key goes, its default back.",
             EditorActionEffect::DocumentEdit,
             EditorTargetKind::Objects,
             { { "key", EditorParamKind::Enum, true, "which key", jobKeys },

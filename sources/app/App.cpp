@@ -3,6 +3,7 @@
 #include "app/game/Profile.h"   // J1: get_readouts' profile block
 #include "app/game/JobSystem.h" // J2: and its job block
 #include "app/game/Sleep.h"     // J5: and the tent's sleep block
+#include "app/game/Cargo.h"     // J6: the hull at the helm, frame by frame (history)
 #include "app/App.h"
 #include "app/AppResources.h"
 #include "app/BuildVersion.h"
@@ -1503,6 +1504,8 @@ namespace
                               sky->GetExposure() * fill);
                 out += skyItem;
             }
+            // J6: the hull at the helm frame by frame (game::CargoSystem's trace), with the rows asked for.
+            if (const game::PlayWorld* play = game::ActivePlayWorld()) { out += play->Cargo().HistoryJson(historyRows); }
             if (historyRows <= 0)
             {
                 return out + "}";

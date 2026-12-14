@@ -2244,11 +2244,9 @@ void SceneRenderer::DecideLightGrid(Renderer* renderer, const SceneFrameData& fr
 // buffer short of them is no buffer -- null, and the water leaves its lamps out. Glass gathers its own (GatherGlassPassSrvs).
 void SceneRenderer::PublishLightGridInputs(Renderer* r)
 {
-    render::DirectPassInputs& in = r->DirectInputs();
-    in.lightGridHeaders = lightGrid_->ReaderHeadersSrv(decisions_.lightGrid);
-    in.lightGridList = lightGrid_->ReaderListSrv(decisions_.lightGrid);
-    in.pointLights = {};
-    in.spotLights = {};
+    // Each field written once, its final value (PublishDirectInputs: a reader never sees a cleared handle in between).
+    D3D12_CPU_DESCRIPTOR_HANDLE pointLights{};
+    D3D12_CPU_DESCRIPTOR_HANDLE spotLights{};
     if (const LightManager* lm = frame_ ? frame_->lightManager : nullptr)
     {
         const UINT frameIdx = r->GetCurrentFrameIndex();
@@ -2256,10 +2254,15 @@ void SceneRenderer::PublishLightGridInputs(Renderer* r)
         const size_t spots = lm->GetSpotLightCount();
         if (lm->HasPointLightBuffer(std::max<size_t>(points, 1u)) && lm->HasSpotLightBuffer(std::max<size_t>(spots, 1u)))
         {
-            in.pointLights = lm->GetPointLightSrv(frameIdx);
-            in.spotLights = lm->GetSpotLightSrv(frameIdx);
+            pointLights = lm->GetPointLightSrv(frameIdx);
+            spotLights = lm->GetSpotLightSrv(frameIdx);
         }
     }
+    render::DirectPassInputs& in = r->DirectInputsToPublish();
+    in.lightGridHeaders = lightGrid_->ReaderHeadersSrv(decisions_.lightGrid);
+    in.lightGridList = lightGrid_->ReaderListSrv(decisions_.lightGrid);
+    in.pointLights = pointLights;
+    in.spotLights = spotLights;
 }
 
 void SceneRenderer::WriteLightGridReader(std::uint8_t* dest) const

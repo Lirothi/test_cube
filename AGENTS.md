@@ -120,6 +120,9 @@ $b=[IO.File]::ReadAllBytes((Resolve-Path $f).Path);$lf=0;$cr=0;for($i=0;$i -lt $
   (0xC0000005 at the exit of any run that ended within three frames of a resize).
 - A bit-packed request or mark buffer does `InterlockedOr` only while the bit is clear.
 - Mesh-shader PSOs stay out of the disk PSO cache (the runtime refuses them back).
+- Render-graph pass bodies record AT ONCE: a `prereqs` edge orders the GPU, only `mtDeps` order the recording. What
+  several passes read (`Renderer::DirectInputsToPublish`) is written in the graph's build or a pass's builder, never a
+  body (Main_Translucent's publish cleared the lamps' handles under the water's table: nvwgf2umx reading 0x0).
 - A task's exception means its `TaskSystem::FailurePolicy`, set by its creator and inherited by tasks created inside
   it: `Frame` (render-graph passes, the view culls) = Fatal naming the task, dump; `Background` (default) = Error, `Wait`
   returns false. A detached task its owner polls (a `done` flag, a claim) lands through `SubmitDetach(body, landing)`,

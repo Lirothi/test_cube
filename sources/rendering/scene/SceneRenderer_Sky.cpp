@@ -171,7 +171,7 @@ void SceneRenderer::BuildSkyEnvironment(Renderer* renderer, GraphBuild& gb)
         // The sky's fill for the lit particles: lighting_cs's own cube and scale.
         const Skybox* sky = frame_->skybox;
         const bool fill = sky && sky->HasIbl() && frame_->dirLight;
-        render::DirectPassInputs& direct = renderer->DirectInputs(); // R4.4
+        render::DirectPassInputs& direct = renderer->DirectInputsToPublish(); // R4.4
         direct.skyIrradiance = fill ? sky->IrradianceSrv() : D3D12_CPU_DESCRIPTOR_HANDLE{};
         direct.skyIrradianceScale = fill ? std::max(sky->GetExposure() * frame_->dirLight->GetSkyFillIntensity(), 0.0f) : 0.0f;
     }

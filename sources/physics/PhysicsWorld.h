@@ -166,6 +166,7 @@ namespace physics
         Math::float3 velocity;        // the origin's, m/s, world: the last step's motion (a turn's sway and drift in it)
         Math::float3 angularVelocity; // rad/s, world: the last step's turn (a point r off the origin moves at v + w x r)
         float impact = 0.0f;    // its last slam into a wave, a share of its weight, fading (VesselState::impact)
+        float slamUncapped = 0.0f; // the same before slamMax's cap (VesselState::slamUncapped): a reading
         float immersion = 0.0f; // how deep it sits, 1 = as deep as at rest, 0 = in the air (VesselState::immersion)
         float waterHeight = 0.0f; // the surface under it (VesselState::waterHeight)
         bool atHelm = false;
@@ -390,6 +391,9 @@ namespace physics
         // Puts a body somewhere at rest, woken: no speed, both last poses there (a race's grid). Waits for a step in flight.
         // The session's: Stop puts it back where the level has it.
         bool PlaceBody(BodyKey key, const Math::float3& position, const Math::quat& rotation);
+        // Sets a moving body's speed and turn, woken (J6: a box shed off a boat goes at the speed of the hull's point it left).
+        // Waits for a step in flight. False = no such body, or one that does not move.
+        bool SetBodyVelocity(BodyKey key, const Math::float3& linear, const Math::float3& angular);
 
         // The bodies that moved, as they stand (the editor's Keep).
         void CollectSimulatedPoses(std::vector<SimulatedPose>& out) const;

@@ -801,6 +801,12 @@
     <ClCompile Include="sources/app/game/Sleep.cpp">
       <Filter>sources\app\game</Filter>
     </ClCompile>
+    <ClCompile Include="sources/app/levels/LevelZone.cpp">
+      <Filter>sources\app\levels</Filter>
+    </ClCompile>
+    <ClCompile Include="sources/app/game/Cargo.cpp">
+      <Filter>sources\app\game</Filter>
+    </ClCompile>
     <ClCompile Include="sources/app/ui/SleepUi.cpp">
       <Filter>sources\app\ui</Filter>
     </ClCompile>
@@ -1875,6 +1881,15 @@
       <Filter>sources\app\game</Filter>
     </ClInclude>
     <ClInclude Include="sources/app/game/Sleep.h">
+      <Filter>sources\app\game</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/app/levels/LevelZoneJson.h">
+      <Filter>sources\app\levels</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/app/levels/LevelZone.h">
+      <Filter>sources\app\levels</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/app/game/Cargo.h">
       <Filter>sources\app\game</Filter>
     </ClInclude>
     <ClInclude Include="sources/app/game/RacePlanner.h">

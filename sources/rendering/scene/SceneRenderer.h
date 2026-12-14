@@ -783,9 +783,12 @@ private:
     };
     void Pass_WaterReflection(Renderer* r, RenderGraphPassContext ctx,
         const Camera& camera, const WaterReflectionPoints& pts);
+    // Everything the direct draws (water, glass) read from Renderer::DirectInputs -- the two below and, with `glass`,
+    // glass.hlsl's per-pass table -- published by Main_Transparent's and Main_Translucent's BUILDERS, never their bodies:
+    // the two passes record at once, and a publish in one body raced the other's reads (2026-12-11).
+    void PublishDirectInputs(Renderer* r, bool glass);
     // R4.4: the sun's shadow for the direct draws (glass, water) into Renderer::DirectInputs -- the VSM page table and
-    // pool, the SDSM partitions and moments, the local shadow pool -- as Pass_Transparent and Pass_Translucent publish
-    // them before their draws.
+    // pool, the SDSM partitions and moments, the local shadow pool.
     void PublishShadowInputs(Renderer* r);
     // L2 (docs/light_grid_plan.md): the light grid the direct draws walk their lamps by -- this frame's when its build
     // was registered, else the one-cell grid over every lamp: its two views into Renderer::DirectInputs, and its

@@ -106,6 +106,14 @@ namespace physics
         // m/s: faster than this the hull leaves the GI probes' rays. They stand in the world, and it flies through them: a probe is inside it, out of it and behind it from one update to the next, and
         // the cockpit's bounce jumped 25-37 % a frame at 16 m/s. 0 = never leaves. Below it the hull lights itself as anything else does.
         float giProbeSpeed = 2.0f;
+        // The boxes it carries (docs/gameplay_activities_plan.md §3.5, J6; the game's app/game/Cargo.h): slots on its deck in
+        // two rows from the first toward the stern, the second the first's mirror across the centreline (one row when the
+        // first stands on it). A float as every row of the table: whole slots, 0 = it takes no cargo.
+        float cargoCount = 0.0f;
+        float cargoX = 0.0f;       // the first slot: the deck point its box stands on, the mesh's model space at scale 1
+        float cargoY = 0.0f;
+        float cargoZ = 0.0f;
+        float cargoSpacing = 0.8f; // m from one slot to the next along a row
     };
 
     // What the helm says this frame: -1 full astern .. 1 full ahead, -1 hard to port .. 1 hard to starboard.
@@ -139,6 +147,10 @@ namespace physics
         float immersion = 0.0f; // 1 = as deep as it floats at rest
         float bite = 0.0f;      // the propeller's share in the water: 0 = out of it, the engine races
         float impact = 0.0f;    // the last slam, as a share of the weight, fading
+        // The same slam before slamMax's cap (a reading: the body takes the capped one), fading as `impact`: how hard the
+        // hull fell into the wave, which the cap hides -- every slam of a planing hull in wind_test's sea reached it, a
+        // careful run's too (docs/gameplay_activities_plan.md J6, the cargo's measurement).
+        float slamUncapped = 0.0f;
         float waterHeight = 0.0f; // of the surface under it
         float buoyancyLead = 0.0f; // m the centre of buoyancy stands ahead of the centre of mass along the hull: aft of it (< 0) the water lifts the stern, the bow comes down
         float trimTorque = 0.0f;   // N m of bow up the hump and the plane ask for this step

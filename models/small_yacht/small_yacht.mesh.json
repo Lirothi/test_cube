@@ -29,6 +29,11 @@
     0.3181171417236328
   ],
   "vessel": {
+    "cargoCount": 4,
+    "cargoSpacing": 0.6,
+    "cargoX": -1.0,
+    "cargoY": 0.47,
+    "cargoZ": 0.3,
     "centerOfMassY": 0.7,
     "draft": 0.38,
     "forward": [
