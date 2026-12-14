@@ -120,6 +120,7 @@ private:
     std::vector<RenderableObject*> floating_;
     bool worldFloaters_ = false; // a Dynamic "buoyant" object wants the surface too, floated by the physics world
     // A different ocean (a level switch) drops every body: an object pointer reused by the new level
-    // must not inherit the old one's water.
-    const OceanRenderable* lastOcean_ = nullptr;
+    // must not inherit the old one's water. Told apart by OceanRenderable::Serial(), never by its address: the next
+    // level's ocean is often made where the last one was (0 = none yet).
+    std::uint64_t lastOcean_ = 0;
 };

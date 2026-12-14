@@ -332,8 +332,10 @@ void OceanBuoyancy::Step(Body& body, const OceanRenderable& ocean, float deltaTi
 void OceanBuoyancy::SyncReadback(OceanRenderable* ocean, Renderer& renderer)
 {
     TC_CHECK_GAME_PARKED_OR_SYNC("OceanBuoyancy::SyncReadback");
-    // What this frame's Tick floated (floating_): nothing floating, no copy -- the same rule Tick kept.
-    if (!ocean || ocean != lastOcean_ || (floating_.empty() && !worldFloaters_)) { return; }
+    // What this frame's Tick floated (floating_): nothing floating, no copy -- the same rule Tick kept. A level switched
+    // after that Tick (the scene-stress churn, an open_level) hands over a new ocean: its serial is not lastOcean_ even
+    // where its address is the old one's, so the old level's floaters ask nothing of it.
+    if (!ocean || ocean->Serial() != lastOcean_ || (floating_.empty() && !worldFloaters_)) { return; }
     OceanReadback& readback = ocean->GetReadback();
     readback.Request();
     readback.Poll(&renderer, *ocean);
@@ -342,16 +344,20 @@ void OceanBuoyancy::SyncReadback(OceanRenderable* ocean, Renderer& renderer)
 void OceanBuoyancy::Tick(OceanRenderable* ocean, Renderer& renderer, float deltaTime, const std::vector<Floater>& floaters)
 {
     CPU_SCOPE(ProfilerScopes::kSceneTickBuoyancy);
-    if (ocean != lastOcean_)
+    const std::uint64_t oceanSerial = ocean ? ocean->Serial() : 0u;
+    if (oceanSerial != lastOcean_)
     {
         bodies_.clear();
-        lastOcean_ = ocean;
+        lastOcean_ = oceanSerial;
     }
-    if (floaters.empty() && bodies_.empty()) { return; } // nothing floats: free
-    const bool oceanOn = ocean && ocean->IsVisibleGame() && ocean->GetSimulation();
+    // What SyncReadback asks by, cleared before the early return: kept from the level before (wind_test's boats and buoys),
+    // a level with nothing afloat asked for the surface every frame -- a 9 MB readback ring and a copy 30 times a second
+    // for nobody (scene-stress: demo after wind_test, and the levels after it for as long as the stale list lasted).
     std::vector<RenderableObject*>& floating = floating_;
     floating.clear();
     worldFloaters_ = false;
+    if (floaters.empty() && bodies_.empty()) { return; } // nothing floats: free
+    const bool oceanOn = ocean && ocean->IsVisibleGame() && ocean->GetSimulation();
     for (const Floater& floater : floaters)
     {
         RenderableObject* object = floater.object;
@@ -424,7 +430,7 @@ void OceanBuoyancy::Tick(OceanRenderable* ocean, Renderer& renderer, float delta
 void OceanBuoyancy::Readouts(const OceanRenderable* ocean, std::vector<Readout>& out) const
 {
     out.clear();
-    if (!ocean || ocean != lastOcean_) { return; }
+    if (!ocean || ocean->Serial() != lastOcean_) { return; }
     const OceanReadback& readback = ocean->GetReadback();
     for (const auto& [object, body] : bodies_) // keys never dereferenced
     {

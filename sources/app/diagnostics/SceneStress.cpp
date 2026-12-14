@@ -1207,14 +1207,17 @@ private:
     // second visit" rule called a drift. Tags sized by the render or display resolution are left
     // out: the churn's resize, DLSS and scale ops move them by hundreds of MB between visits. The
     // light grid's cells are 64 render pixels: its tag followed the render size, 0.15-3.82 MB, and
-    // read as "lights +3.81 MB on new1" while it shared the LightManager's tag (2026-12-04).
+    // read as "lights +3.81 MB on new1" while it shared the LightManager's tag (2026-12-04). The water mask's crossings
+    // are the render size too: under `ocean` they were "DRIFT -- ocean +1.25 MB on wind_test (grew in 3 of 4 steps)",
+    // 1.38 -> 2.12 -> 5.50 -> 1.50 -> 2.62 MB at its visit ends, the rest of the tag flat (2026-12-14, memtrace).
     static bool ResolutionSized_(std::uint32_t t)
     {
         const MemTag tag = static_cast<MemTag>(t);
         const MemTag parent = MemTagParent(tag);
         return tag == MemTag::Frame || parent == MemTag::Frame || tag == MemTag::Reflect || tag == MemTag::Ao ||
                tag == MemTag::Bloom || tag == MemTag::Fog || tag == MemTag::Shafts || tag == MemTag::Cloud ||
-               tag == MemTag::Exposure || tag == MemTag::Dlss || tag == MemTag::Vis || tag == MemTag::LightsGrid;
+               tag == MemTag::Exposure || tag == MemTag::Dlss || tag == MemTag::Vis || tag == MemTag::LightsGrid ||
+               tag == MemTag::OceanScreen;
     }
 
     void TrackVisit_(int iter, bool levelOp)

@@ -200,6 +200,10 @@ public:
     // The CPU copy of the surface (buoyancy). See ocean/OceanReadback.h.
     OceanReadback& GetReadback() { return readback_; }
     const OceanReadback& GetReadback() const { return readback_; }
+    // Which ocean this is, never reused: a level switch frees the old one and the next is often made at its address, so a
+    // pointer told OceanBuoyancy "the same ocean" with the last level's floaters (a 9 MB readback ring for a level that
+    // floats nothing, scene-stress 2026-12-14).
+    std::uint64_t Serial() const { return serial_; }
     void PrepareRender(RenderGraphPassContext& ctx) override;
     bool RecordGraphics(Renderer* renderer, ID3D12GraphicsCommandList* cl, RenderContext& ctx, const Camera& camera, uint8_t* cbData) override;
     // Only to give the surface draw a GPU scope — see the note on the definition.
@@ -517,5 +521,7 @@ private:
     float foamTrailBlendDuration_ = 0.0f;
     bool foamTrailBlendActive_ = false;
     bool foamTrailHasHistory_ = false;
+
+    std::uint64_t serial_ = 0; // Serial(): this ocean among every one made in the process, from 1
 };
 

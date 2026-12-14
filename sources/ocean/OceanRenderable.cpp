@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <cmath>
 #include <cstdint>
@@ -655,6 +656,8 @@ OceanRenderable::OceanRenderable(Camera* camera, const SceneFrameData* frame, Oc
     , frame_(frame)
     , simulation_(simulation)
 {
+    static std::atomic<std::uint64_t> s_lastSerial{ 0 }; // a level load builds on workers
+    serial_ = s_lastSerial.fetch_add(1, std::memory_order_relaxed) + 1;
     const FoamParams defaultFoam = FoamParams::GetDefault();
     foamTrailTextureSize0_ = defaultFoam.trailTextureSize;
     foamTrailTextureSize1_ = defaultFoam.trailTextureSize;
@@ -1576,9 +1579,11 @@ void OceanRenderable::EnsureWaterMaskLids(Renderer* renderer)
     texDesc.Layout = D3D12_TEXTURE_LAYOUT_UNKNOWN;
     texDesc.Flags = D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
     texDesc.Format = DXGI_FORMAT_R32_UINT;
+    // Its own tag: it follows the render size, and scene-stress leaves such tags out of its visit-to-visit verdict (under
+    // `ocean` the churn's resizes read as a drift: 1.4 -> 2.1 -> 5.5 -> 1.5 -> 2.6 MB at wind_test's visit ends).
     Microsoft::WRL::ComPtr<ID3D12Resource> texture;
     ThrowIfFailed(gpu::CreateCommittedTexture(device, heap, D3D12_HEAP_FLAG_NONE, texDesc,
-        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, MemTag::Ocean, L"Ocean.WaterMaskCrossings", &texture));
+        D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr, MemTag::OceanScreen, L"Ocean.WaterMaskCrossings", &texture));
     waterMaskCrossings_.Attach(renderer->Declarations(), std::move(texture), D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE,
                                L"Ocean.WaterMaskCrossings");
     D3D12_UNORDERED_ACCESS_VIEW_DESC uav{};

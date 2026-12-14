@@ -51,7 +51,10 @@ Pick the tool by the question:
   steps come in the first minute and stop (architecture plan R17.6). Hence 180 s, both arms.
   `--scene-stress=150` adds `mem tags: STABLE|DRIFT|NOT JUDGED` to `logs/scene_stress.log` (a tag
   that climbs from visit to visit of the same level; first visits are cold and resolution-sized
-  tags are left out); fewer than 150 iterations is `NOT JUDGED`, never a pass. The CPU tags count only
+  tags are left out); fewer than 150 iterations is `NOT JUDGED`, never a pass. A resource sized by the render
+  or the display gets a child tag of its own and a row in `SceneStress.cpp` `ResolutionSized_` (`lights.grid`,
+  `ocean.screen`): under its owner's tag the churn's resizes read as a DRIFT (`ocean` +1.25 MB on wind_test,
+  2026-12-14). Which resource moves: `--memtrace=gpu,stacks=off` and the live set at each visit's end. The CPU tags count only
   with the pointer map (`--memtrack`); a STABLE line says `CPU tags counted` or `not counted`.
 - **Prove a gate catches before trusting its silence**: `--mem-selftest=leak@<tag>[,kb=<n>][,cpu|gpu|both]`
   loses 64 KB a frame under that tag. The line `mem self-test: injected ...` must be in the log;

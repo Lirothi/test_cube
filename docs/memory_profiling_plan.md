@@ -250,6 +250,7 @@ MEM_TAG(ShadowVsm,    "shadow.vsm",    Shadow)
 | `sky` | LUT'ы `SkyAtmosphere`, `Skybox` | — |
 | `cloud` | текстуры `VolumetricCloud`, CloudTrace(+Depth), CloudResolved(+Depth) | — |
 | `ocean` | `OceanSimulation`, `OceanSurfSim`, `OceanWetness`, `OceanReadback` | h0 и данные волн |
+| `ocean.screen` | пересечения крышек водной маски `Ocean.WaterMaskCrossings` (по размеру рендера; стресс сравнивает её как тег разрешения — под `ocean` смена размеров читалась как DRIFT, 2026-12-14) | — |
 | `lights` | буферы `LightManager` | — |
 | `lights.grid` | экранная сетка ламп `LightGrid` (заголовки и список по размеру рендера; стресс сравнивает её как тег разрешения) | — |
 | `exposure` | `ExposureMetering` | — |

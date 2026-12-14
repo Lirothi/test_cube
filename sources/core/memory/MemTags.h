@@ -45,7 +45,8 @@
     X(Sky,            "sky",             Root)           \
     X(Cloud,          "cloud",           Root)           \
     X(Ocean,          "ocean",           Root)           \
-    X(Lights,         "lights",          Root)           \
+    X(OceanScreen,    "ocean.screen",    Ocean)          \
+    X(Lights,       "lights",          Root)           \
     X(LightsGrid,     "lights.grid",     Lights)         \
     X(Exposure,       "exposure",        Root)           \
     X(Dlss,           "dlss",            Root)           \
