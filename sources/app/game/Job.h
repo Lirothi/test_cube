@@ -30,10 +30,13 @@ enum class JobKind : std::uint8_t
     TimeTrial,
     Purchase, // J5: lights bought on the board -- every lamp with its `unlock` label; taken once, nothing to run
     Delivery, // J6: boxes from one zone to another at a boat's helm (game::CargoSystem)
+    Salvage,  // J7: boxes afloat in a zone, taken up off the water at a boat's helm and handed over in another (the same system)
 };
-const char* JobKindName(JobKind kind);       // the file's: "race", "timeTrial", "purchase", "delivery"; "unknown"
-const char* JobKindTitle(JobKind kind);      // the board's: "race", "time trial", "lights", "delivery"
+const char* JobKindName(JobKind kind);       // the file's: "race", "timeTrial", "purchase", "delivery", "salvage"; "unknown"
+const char* JobKindTitle(JobKind kind);      // the board's: "race", "time trial", "lights", "delivery", "salvage"
 JobKind JobKindFromName(std::string_view name);
+// Boxes and two zones at a helm, no course: what the cargo system runs.
+constexpr bool IsCargoJob(JobKind kind) { return kind == JobKind::Delivery || kind == JobKind::Salvage; }
 
 // A boat beside the player in a race job: a kind of boat of the level's fleet (the boats with "raceBot"), at a bot level.
 struct JobRival
@@ -65,8 +68,9 @@ struct Job
     // purchase (J5)
     std::string unlock;                // the label it lights: every light and glowing mesh of the level with "unlock" so
     int price = 0;                     // coins
-    // delivery (J6)
-    std::string from;                  // the zone the boxes are taken on in (a zone object's name: a circle or a rectangle)
+    // delivery (J6), salvage (J7)
+    std::string from;                  // a delivery's: the zone the boxes are taken on in (a zone object's name: a circle or a rectangle)
+    std::string at;                    // a salvage's: the zone they float in
     std::string to;                    // the zone they are handed over in
     int cargo = 4;                     // boxes: as many of them as the boat's slots hold go aboard
     std::vector<std::string> problems; // what the reader found wrong; each a Warning naming the job when a session begins
@@ -102,7 +106,8 @@ inline constexpr unsigned kJobEveryKind = ~0u;
 const std::vector<JobKey>& JobKeys();
 const JobKey* FindJobKey(std::string_view key);
 // The kinds this build plays: what the editor offers (Create > Job, the Inspector's Kind, placeJob).
-inline constexpr JobKind kJobKindsPlayed[] = { JobKind::Race, JobKind::TimeTrial, JobKind::Purchase, JobKind::Delivery };
+inline constexpr JobKind kJobKindsPlayed[] = { JobKind::Race, JobKind::TimeTrial, JobKind::Purchase, JobKind::Delivery, JobKind::Salvage };
+std::string JobKindsPlayedText(); // "race, timeTrial, purchase, delivery, salvage": what a refusal names
 
 // A key the game reads off ANY level object, not a job's (J3: setGameKey, the Inspector's Game section). A later step
 // adds its row with its reader -- a find's "collect" (J8) -- so that no row here marks an object with a key nothing reads.
@@ -121,7 +126,8 @@ struct GameObjectKey
 const std::vector<GameObjectKey>& GameObjectKeys();
 const GameObjectKey* FindGameObjectKey(std::string_view key);
 
-// A zone of the level (an object of type "zone", app/levels/LevelZone.h) as a job names it (J6: a delivery's from and to).
+// A zone of the level (an object of type "zone", app/levels/LevelZone.h) as a job names it (J6: a delivery's from and to; J7:
+// a salvage's at and to).
 struct GameZone
 {
     std::uint64_t id = 0;

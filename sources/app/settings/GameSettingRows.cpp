@@ -131,6 +131,10 @@ const SettingDesc kGameRows[] = {
     TC_SETTING_RANGE("job.cargoTiltSeconds", Float, SettingTransient, 0.05f, 10.0f,
                      [](SettingContext&, float value) { game::CargoRuleRef().tiltSeconds = value; return true; },
                      [](SettingContext&, float& out) { out = game::CargoRuleRef().tiltSeconds; return true; }),
+    // J7: a box in the water farther than this (m) from where it went in is put back there.
+    TC_SETTING_RANGE("job.cargoStray", Float, SettingTransient, 1.0f, 5000.0f,
+                     [](SettingContext&, float value) { game::CargoRuleRef().stray = value; return true; },
+                     [](SettingContext&, float& out) { out = game::CargoRuleRef().stray; return true; }),
     TC_SETTING_RANGE("job.sleep", Int, SettingTransient | SettingAction, 0.0f, 4.0f,
                      [](SettingContext&, float value) {
                          game::PlayWorld* play = game::ActivePlayWorld();

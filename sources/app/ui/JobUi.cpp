@@ -146,7 +146,7 @@ void JobSystem::OnDrawUi(const SessionFrame& /*frame*/)
                     }
                     ImGui::TableNextColumn();
                     if (job.kind == JobKind::Unknown) { ImGui::TextDisabled("%s", job.kindName.c_str()); }
-                    else if (job.kind == JobKind::Delivery)
+                    else if (IsCargoJob(job.kind))
                     {
                         ImGui::Text("%s, %d box%s", JobKindTitle(job.kind), job.cargo, job.cargo == 1 ? "" : "es");
                         if (job.timeLimit > 0.0f)
@@ -184,7 +184,7 @@ void JobSystem::OnDrawUi(const SessionFrame& /*frame*/)
             ImGui::SameLine();
             ImGui::TextDisabled(showLights ? "Enter. Bought lights burn from now on, every time you play."
                                            : "Enter. A race or a time trial runs from its course's start zone, at a boat's helm; a delivery loads in its zone, "
-                                             "a boat at the helm lying still. J twice drops the job taken.");
+                                             "a boat at the helm lying still; a salvage's boxes are taken up lying still by each. J twice drops the job taken.");
         }
         ImGui::End();
         if (close) { boardOpen_ = false; }
@@ -203,7 +203,7 @@ void JobSystem::OnDrawUi(const SessionFrame& /*frame*/)
         {
             const Outcome& o = outcome_;
             ImGui::Text("'%s' (%s)", o.title.c_str(), JobKindTitle(o.kind));
-            if (o.kind == JobKind::Delivery)
+            if (IsCargoJob(o.kind))
             {
                 const int seconds = static_cast<int>(std::lround(o.time));
                 if (!o.inTime) { ImGui::TextUnformatted("Out of time."); }
@@ -247,16 +247,13 @@ void JobSystem::OnDrawUi(const SessionFrame& /*frame*/)
     }
 }
 
-void CargoSystem::DrawArrow(const Camera& camera) const
+namespace
 {
-    // §3.5: the zone of a delivery's phase -- where its boxes wait, then where they go -- a mark over it when it is on screen,
-    // else an arrow at the screen's edge toward it; the distance from the boat at the helm (the camera without one).
-    const bool waiting = status_.phase == CargoStatus::Phase::Waiting;
-    if ((!waiting && status_.phase != CargoStatus::Phase::Loaded) || status_.inZone) { return; }
-    const levelzone::Footprint& zone = waiting ? from_ : to_;
-    const Math::float3 target(zone.centre.x, zone.centre.y + 2.0f, zone.centre.z);
-    const Math::float3 from = helmKnown_ ? helmAt_ : camera.GetPosition();
-    const float metres = std::sqrt((target.x - from.x) * (target.x - from.x) + (target.z - from.z) * (target.z - from.z));
+// A mark over a place of the world when it is on screen, else an arrow at the screen's edge toward it; its label, and how far
+// it lies from `from`.
+void MarkPlace(const Camera& camera, const Math::float3& target, const Math::float3& from, const char* label, ImU32 colour)
+{
+    const float metres = std::hypot(target.x - from.x, target.z - from.z);
     DirectX::XMFLOAT4 clip{};
     DirectX::XMStoreFloat4(&clip, DirectX::XMVector4Transform(DirectX::XMVectorSet(target.x, target.y, target.z, 1.0f), camera.GetViewProjMatrixNoJitter().xm()));
     const ImGuiIO& io = ImGui::GetIO();
@@ -270,9 +267,8 @@ void CargoSystem::DrawArrow(const Camera& camera) const
     // edge, over the HUD's lines: 2026-12-11).
     if (behind) { y = std::max(1.0f, std::fabs(x)); }
     ImDrawList* list = ImGui::GetForegroundDrawList();
-    const ImU32 colour = waiting ? IM_COL32(90, 240, 120, 235) : IM_COL32(255, 150, 50, 235);
     char text[64];
-    std::snprintf(text, sizeof(text), "%s %.0f m", waiting ? "LOAD" : "DELIVER", metres);
+    std::snprintf(text, sizeof(text), "%s %.0f m", label, metres);
     ImFont* font = ImGui::GetFont();
     const float size = ImGui::GetFontSize() * 1.3f;
     const ImVec2 textSize = font->CalcTextSizeA(size, FLT_MAX, 0.0f, text);
@@ -293,5 +289,34 @@ void CargoSystem::DrawArrow(const Camera& camera) const
                             ImVec2(edge.x - n.x * 14.0f, edge.y - n.y * 14.0f), colour);
     list->AddText(font, size, ImVec2(edge.x - d.x * (0.5f * textSize.x + 20.0f) - 0.5f * textSize.x, edge.y - d.y * (0.5f * textSize.y + 20.0f) - 0.5f * textSize.y),
                   colour, text);
+}
+} // namespace
+
+void CargoSystem::DrawArrow(const Camera& camera) const
+{
+    // §3.5: where the cargo's next thing is, from the boat at the helm (the camera without one) -- the zone its boxes wait in;
+    // then the nearest box afloat while there is a slot for it, and the zone the ones aboard go to.
+    const bool waiting = status_.phase == CargoStatus::Phase::Waiting;
+    if (!waiting && status_.phase != CargoStatus::Phase::Loaded) { return; }
+    const Math::float3 from = helmKnown_ ? helmAt_ : camera.GetPosition();
+    const Math::float3 over(0.0f, 2.0f, 0.0f);
+    if (waiting)
+    {
+        if (!status_.inZone) { MarkPlace(camera, from_.centre + over, from, status_.salvage ? "SALVAGE" : "LOAD", IM_COL32(90, 240, 120, 235)); }
+        return;
+    }
+    const Math::float3* nearest = nullptr;
+    float nearestAway = 0.0f;
+    for (const Math::float3& box : status_.afloatAt)
+    {
+        const float away = std::hypot(box.x - from.x, box.z - from.z);
+        if (!nearest || away < nearestAway)
+        {
+            nearest = &box;
+            nearestAway = away;
+        }
+    }
+    if (nearest && status_.held < status_.slots) { MarkPlace(camera, *nearest + Math::float3(0.0f, 0.6f, 0.0f), from, "BOX", IM_COL32(255, 230, 90, 235)); }
+    if (status_.held > 0 && !status_.inZone) { MarkPlace(camera, to_.centre + over, from, "DELIVER", IM_COL32(255, 150, 50, 235)); }
 }
 } // namespace game

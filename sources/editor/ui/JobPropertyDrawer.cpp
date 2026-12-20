@@ -116,6 +116,8 @@ namespace
                 ImGui::SetTooltip("race: against the level's race bots on a course, paid by the place.\n"
                                   "time trial: alone on a course against the clock, paid by a new medal.\n"
                                   "lights: bought on the board, once -- every lamp with its Unlock label burns in Play from then on.\n"
+                                  "delivery: boxes taken aboard in one zone, handed over in another, paid by the share that arrives.\n"
+                                  "salvage: boxes afloat in a zone, taken up lying still beside each, handed over in another.\n"
                                   "A key the new kind does not take goes with the change (one undo entry).");
             }
 
@@ -244,6 +246,30 @@ namespace
                     int laps = job.laps;
                     const bool edited = ImGui::DragInt("Laps", &laps, 0.05f, static_cast<int>(key.lo), static_cast<int>(key.hi), "%d", ImGuiSliderFlags_AlwaysClamp);
                     dragged(edited, "laps", laps);
+                    hint(key);
+                }
+                else if (name == "from" || name == "at" || name == "to") // J6, J7: a zone of the level by its name
+                {
+                    const std::string& zone = name == "from" ? job.from : name == "at" ? job.at : job.to;
+                    const std::vector<std::string> zones = editorjob::ZoneNames(ctx.document);
+                    const bool known = std::find(zones.begin(), zones.end(), zone) != zones.end();
+                    const std::string preview = zone.empty() ? std::string("(none)") : zone + (known ? "" : " (no such circle or rectangle)");
+                    if (ImGui::BeginCombo(name == "from" ? "From zone" : name == "at" ? "Boxes' zone" : "To zone", preview.c_str()))
+                    {
+                        for (const std::string& one : zones)
+                        {
+                            if (ImGui::Selectable(one.c_str(), one == zone) && one != zone) { set(key.key, one); }
+                        }
+                        if (zones.empty()) { ImGui::TextDisabled("No circle or rectangle zone in the level (Create > Zone)."); }
+                        ImGui::EndCombo();
+                    }
+                    hint(key);
+                }
+                else if (name == "cargo")
+                {
+                    int boxes = job.cargo;
+                    const bool edited = ImGui::DragInt("Boxes", &boxes, 0.05f, static_cast<int>(key.lo), static_cast<int>(key.hi), "%d", ImGuiSliderFlags_AlwaysClamp);
+                    dragged(edited, "cargo", boxes);
                     hint(key);
                 }
                 else if (name == "rivals")
@@ -399,15 +425,16 @@ namespace
                 if (lamps == 0) { problems.push_back("no light or glowing mesh carries the unlock '" + job.unlock + "': the board will not sell it"); }
             }
             if (job.kind == game::JobKind::Race && fleet.empty()) { problems.push_back("no boat in the level races as a bot (raceBot): a race has no rivals"); }
-            if (job.kind == game::JobKind::Delivery)
+            if (game::IsCargoJob(job.kind))
             {
-                // J6: its zones as Play finds them -- a name no zone answers to, two that do, a spline (a job's zone is a
+                // J6, J7: its zones as Play finds them -- a name no zone answers to, two that do, a spline (a job's zone is a
                 // circle or a rectangle).
-                for (const std::string* zone : { &job.from, &job.to })
+                const bool salvage = job.kind == game::JobKind::Salvage;
+                for (const std::string* zone : { salvage ? &job.at : &job.from, &job.to })
                 {
                     if (zone->empty()) { continue; } // the reader said so (job.problems)
                     const std::string problem = editorjob::ZoneProblem(ctx.document, *zone);
-                    if (!problem.empty()) { problems.push_back(std::string(zone == &job.from ? "from: " : "to: ") + problem + ": the board will not give it"); }
+                    if (!problem.empty()) { problems.push_back(std::string(zone == &job.to ? "to: " : salvage ? "at: " : "from: ") + problem + ": the board will not give it"); }
                 }
             }
             if (!problems.empty())

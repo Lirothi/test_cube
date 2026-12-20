@@ -42,8 +42,11 @@ namespace editorjob
     std::vector<std::string> FleetKinds(const EditorSceneDocument& document);
     // The job of that name, or null (what a "requires" names).
     const EditorObject* FindByName(const EditorSceneDocument& document, const std::string& name);
-    // J6: what is wrong with a delivery's zone of that name, as Play's game::FindZone would say it ("" = nothing): none,
-    // two called so, a spline.
+    // The names of the enabled circle and rectangle zones, each once, in the document's order: what a job's from, at and to
+    // can name.
+    std::vector<std::string> ZoneNames(const EditorSceneDocument& document);
+    // J6, J7: what is wrong with a delivery's or a salvage's zone of that name, as Play's game::FindZone would say it
+    // ("" = nothing): none, two called so, a spline.
     std::string ZoneProblem(const EditorSceneDocument& document, const std::string& name);
 
     // The beacon, always on screen as the Player Start is: a mast and a flag.

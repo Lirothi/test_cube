@@ -13,6 +13,7 @@ namespace game
 namespace
 {
 constexpr unsigned kRaceJobs = JobKindBit(JobKind::Race) | JobKindBit(JobKind::TimeTrial);
+constexpr unsigned kCargoJobs = JobKindBit(JobKind::Delivery) | JobKindBit(JobKind::Salvage);
 // The jobs that are done somewhere and pay (every kind but a purchase: it is the board's, at once, and costs).
 constexpr unsigned kPaidJobs = kJobEveryKind & ~JobKindBit(JobKind::Purchase);
 
@@ -75,8 +76,16 @@ const char* JobKindName(JobKind kind)
     case JobKind::TimeTrial: return "timeTrial";
     case JobKind::Purchase: return "purchase";
     case JobKind::Delivery: return "delivery";
+    case JobKind::Salvage: return "salvage";
     default: return "unknown";
     }
+}
+
+std::string JobKindsPlayedText()
+{
+    std::string text;
+    for (const JobKind kind : kJobKindsPlayed) { text += std::string(text.empty() ? "" : ", ") + JobKindName(kind); }
+    return text;
 }
 
 const char* JobKindTitle(JobKind kind)
@@ -87,6 +96,7 @@ const char* JobKindTitle(JobKind kind)
     case JobKind::TimeTrial: return "time trial";
     case JobKind::Purchase: return "lights";
     case JobKind::Delivery: return "delivery";
+    case JobKind::Salvage: return "salvage";
     default: return "not in this version";
     }
 }
@@ -97,6 +107,7 @@ JobKind JobKindFromName(std::string_view name)
     if (name == "timeTrial") { return JobKind::TimeTrial; }
     if (name == "purchase") { return JobKind::Purchase; }
     if (name == "delivery") { return JobKind::Delivery; }
+    if (name == "salvage") { return JobKind::Salvage; }
     return JobKind::Unknown;
 }
 
@@ -104,10 +115,10 @@ const std::vector<JobKey>& JobKeys()
 {
     static const std::vector<JobKey> keys = {
         { "title", JobKeyType::Text, kJobEveryKind, "the board's name of it; none = the object's name" },
-        { "reward", JobKeyType::Int, kPaidJobs, "coins: a race pays them times its place and its rivals' level, a time trial by its medal, a delivery by the share of its boxes handed over", 0.0f, 1.0e6f },
+        { "reward", JobKeyType::Int, kPaidJobs, "coins: a race pays them times its place and its rivals' level, a time trial by its medal, a delivery and a salvage by the share of their boxes handed over", 0.0f, 1.0e6f },
         { "requires", JobKeyType::Names, kJobEveryKind, "the names of the jobs done (or lights bought) before it can be taken" },
         { "hours", JobKeyType::Hours, kPaidJobs, "[from, to]: the clock it can be taken in (to under from: over midnight)", 0.0f, 24.0f },
-        { "timeLimit", JobKeyType::Number, kPaidJobs, "s of the world's time to do it in (not a race's: it has its own finish window); a delivery's runs from loading, past it nothing is paid", 0.0f, 86400.0f },
+        { "timeLimit", JobKeyType::Number, kPaidJobs, "s of the world's time to do it in (not a race's: it has its own finish window); a delivery's runs from loading, a salvage's from the boat's coming for its boxes; past it nothing is paid", 0.0f, 86400.0f },
         { kUnlockKey, JobKeyType::Text, JobKindBit(JobKind::Purchase),
           "the label it lights: in Play every light and glowing mesh of the level with this \"unlock\" burns once it is bought" },
         { "price", JobKeyType::Int, JobKindBit(JobKind::Purchase), "coins it costs, taken once", 0.0f, 1.0e6f },
@@ -118,8 +129,10 @@ const std::vector<JobKey>& JobKeys()
         { "medals", JobKeyType::Medals, JobKindBit(JobKind::TimeTrial), "[gold, silver, bronze]: the time each asks, as times par", 1.0f, 3.0f },
         { "from", JobKeyType::Text, JobKindBit(JobKind::Delivery),
           "the zone the boxes are taken on in (a zone's name: a circle or a rectangle): a boat's helm in it, slower than 2 m/s for a second, loads them" },
-        { "to", JobKeyType::Text, JobKindBit(JobKind::Delivery), "the zone they are handed over in, the same way: the pay is the share of them that arrives" },
-        { "cargo", JobKeyType::Int, JobKindBit(JobKind::Delivery), "boxes to carry, 1-16: as many of them as the boat has slots go aboard", 1.0f, 16.0f },
+        { "at", JobKeyType::Text, JobKindBit(JobKind::Salvage),
+          "the zone its boxes float in (a zone's name: a circle or a rectangle, on open water): a boat's helm lying still by one for a second takes it up" },
+        { "to", JobKeyType::Text, kCargoJobs, "the zone they are handed over in, at a helm slower than 2 m/s for a second: the pay is the share of them that arrives" },
+        { "cargo", JobKeyType::Int, kCargoJobs, "its boxes, 1-16: as many of them as the boat has slots go aboard", 1.0f, 16.0f },
     };
     return keys;
 }
@@ -414,8 +427,8 @@ void ReadJobKeys(const nlohmann::json& object, std::uint64_t id, const std::stri
     out.kind = JobKindFromName(out.kindName);
     if (out.kind == JobKind::Unknown)
     {
-        out.problems.push_back(out.kindName.empty() ? std::string("has no 'kind' (race, timeTrial, purchase, delivery)")
-                                                    : "'kind' " + out.kindName + " is not one this build knows (race, timeTrial, purchase, delivery)");
+        out.problems.push_back(out.kindName.empty() ? "has no 'kind' (" + JobKindsPlayedText() + ")"
+                                                    : "'kind' " + out.kindName + " is not one this build knows (" + JobKindsPlayedText() + ")");
     }
 
     // A key this kind does not take is a problem, as one the table does not have (a later step's, a typing error).
@@ -485,13 +498,15 @@ void ReadJobKeys(const nlohmann::json& object, std::uint64_t id, const std::stri
         out.price = static_cast<int>(std::lround(std::clamp(price, priceKey.lo, priceKey.hi)));
     }
 
-    if (takes("from"))
+    if (takes("to"))
     {
-        // J6: the zones by name -- which object they are is the level's (FindZone, when a session begins).
-        out.from = TextOf(object, "from", out);
+        // J6, J7: the zones by name -- which object they are is the level's (FindZone, when a session begins).
+        if (takes("from")) { out.from = TextOf(object, "from", out); }
+        if (takes("at")) { out.at = TextOf(object, "at", out); }
         out.to = TextOf(object, "to", out);
         if (out.kind == JobKind::Delivery && out.from.empty()) { out.problems.push_back("has no 'from': the zone its boxes are taken on in"); }
-        if (out.kind == JobKind::Delivery && out.to.empty()) { out.problems.push_back("has no 'to': the zone they are handed over in"); }
+        if (out.kind == JobKind::Salvage && out.at.empty()) { out.problems.push_back("has no 'at': the zone its boxes float in"); }
+        if (IsCargoJob(out.kind) && out.to.empty()) { out.problems.push_back("has no 'to': the zone they are handed over in"); }
         const JobKey& cargoKey = *FindJobKey("cargo");
         const float cargo = NumberOf(object, "cargo", 4.0f, out);
         if (cargo < cargoKey.lo || cargo > cargoKey.hi) { out.problems.push_back(Problem("cargo", "is out of 1-16: clamped")); }

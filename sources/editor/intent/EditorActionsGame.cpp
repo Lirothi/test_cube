@@ -345,7 +345,7 @@ namespace editoractions
         const game::JobKind kind = game::JobKindFromName(kindName);
         if (kind == game::JobKind::Unknown)
         {
-            outStatus = "a job's kind is race, timeTrial, purchase or delivery, not '" + kindName + "'";
+            outStatus = "a job's kind is one of " + game::JobKindsPlayedText() + ", not '" + kindName + "'";
             return nullptr;
         }
         const Math::float3 at = intent.params.contains("at") ? Vec3Or(intent.params, "at", Math::float3(0.0f, 0.0f, 0.0f))
@@ -363,15 +363,15 @@ namespace editoractions
         }
         std::string notes;
         const bool purchase = kind == game::JobKind::Purchase;
-        const bool delivery = kind == game::JobKind::Delivery;
-        for (const char* key : { "title", "reward", "track", "laps", "unlock", "price", "from", "to", "cargo", "timeLimit" })
+        for (const char* param : { "title", "reward", "track", "laps", "unlock", "price", "zone", "from", "to", "cargo", "timeLimit" })
         {
-            const auto it = intent.params.find(key);
+            const auto it = intent.params.find(param);
             if (it == intent.params.end()) { continue; }
+            const char* key = std::string_view(param) == "zone" ? "at" : param; // the action's own `at` is the beacon's place
             const game::JobKey* entry = game::FindJobKey(key);
             if (entry && (entry->kinds & game::JobKindBit(kind)) == 0)
             {
-                outStatus = std::string("a ") + game::JobKindName(kind) + " job takes no " + key; // a purchase pays nothing, a race sells nothing
+                outStatus = std::string("a ") + game::JobKindName(kind) + " job takes no " + param; // a purchase pays nothing, a race sells nothing
                 return nullptr;
             }
             std::string why;
@@ -398,13 +398,14 @@ namespace editoractions
             else if (lamps == 0) { notes += "; no lamp of the level carries '" + read.unlock + "' yet (setGameKey unlock)"; }
             else { notes += "; " + std::to_string(lamps) + " lamp(s) carry '" + read.unlock + "'"; }
         }
-        else if (delivery)
+        else if (game::IsCargoJob(kind))
         {
-            // J6: its zones by name -- one the level has not (yet) is said, as a course it has not.
-            for (const std::string* zone : { &read.from, &read.to })
+            // J6, J7: its zones by name -- one the level has not (yet) is said, as a course it has not.
+            const bool salvage = kind == game::JobKind::Salvage;
+            for (const std::string* zone : { salvage ? &read.at : &read.from, &read.to })
             {
                 const std::string problem = editorjob::ZoneProblem(ctx.document, *zone);
-                if (!problem.empty()) { notes += "; " + std::string(zone == &read.from ? "from: " : "to: ") + problem; }
+                if (!problem.empty()) { notes += "; " + std::string(zone == &read.to ? "to: " : salvage ? "zone: " : "from: ") + problem; }
             }
         }
         else
@@ -438,7 +439,7 @@ namespace editoractions
         }
         if (reset && key == "kind")
         {
-            outStatus = "a job always has a kind: set another one (race, timeTrial, purchase, delivery)";
+            outStatus = "a job always has a kind: set another one (" + game::JobKindsPlayedText() + ")";
             return nullptr;
         }
         const nlohmann::json value = reset ? nlohmann::json() : *valueIt;

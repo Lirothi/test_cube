@@ -5,8 +5,9 @@
 #include <cmath>
 #include <cstdio>
 #include <cwchar>
+#include <functional> // std::hash: a salvage's seed
 
-#include "app/game/Cargo.h"    // J6: a delivery's boxes
+#include "app/game/Cargo.h"    // J6, J7: a delivery's boxes, a salvage's
 #include "app/game/Race.h"
 #include "app/game/RaceText.h" // LapText
 #include "core/logging/Log.h"
@@ -194,13 +195,14 @@ void JobSystem::Begin(const LevelGameData& data)
     routes_.assign(jobs_.size(), Route{});
     for (std::size_t i = 0; i < jobs_.size(); ++i)
     {
-        // J6: a delivery's zones by their names -- a spline, a name two zones share or none is an Error naming the job.
+        // J6, J7: a cargo job's zones by their names -- a spline, a name two zones share or none is an Error naming the job.
         const Job& job = jobs_[i];
-        if (job.kind != JobKind::Delivery) { continue; }
+        if (!IsCargoJob(job.kind)) { continue; }
         Route& route = routes_[i];
         std::string why;
-        const GameZone* from = job.from.empty() ? nullptr : FindZone(data, job.from, why);
-        if (job.from.empty()) { why = "has no 'from' zone"; }
+        const std::string& source = job.kind == JobKind::Salvage ? job.at : job.from;
+        const GameZone* from = source.empty() ? nullptr : FindZone(data, source, why);
+        if (source.empty()) { why = job.kind == JobKind::Salvage ? "has no 'at' zone" : "has no 'from' zone"; }
         const GameZone* to = !from ? nullptr : job.to.empty() ? nullptr : FindZone(data, job.to, why);
         if (from && job.to.empty()) { why = "has no 'to' zone"; }
         if (from && to)
@@ -211,7 +213,7 @@ void JobSystem::Begin(const LevelGameData& data)
             continue;
         }
         route.why = why;
-        LOG_ERROR(logging::LogCategory::App, "job: '{}' (delivery) cannot be taken -- {}", job.name, why);
+        LOG_ERROR(logging::LogCategory::App, "job: '{}' ({}) cannot be taken -- {}", job.name, JobKindName(job.kind), why);
     }
     for (Job& job : jobs_)
     {
@@ -246,7 +248,7 @@ void JobSystem::Begin(const LevelGameData& data)
 void JobSystem::End()
 {
     if (const Job* job = Active()) { LOG_INFO(logging::LogCategory::App, "job: '{}' ends with the session, not done", job->Title()); }
-    if (Active() && Active()->kind == JobKind::Delivery) { cargo_.Disarm(); }
+    if (Active() && IsCargoJob(Active()->kind)) { cargo_.Disarm(); }
     inSession_ = false;
     active_ = -1;
     ticket_ = 0;
@@ -271,7 +273,7 @@ JobSystem::State JobSystem::GetState() const
 {
     if (resultOpen_) { return State::Result; }
     if (active_ < 0) { return State::None; }
-    if (Active()->kind == JobKind::Delivery) { return cargo_.Status().phase == CargoStatus::Phase::Waiting ? State::Taken : State::Running; }
+    if (IsCargoJob(Active()->kind)) { return cargo_.Status().phase == CargoStatus::Phase::Waiting ? State::Taken : State::Running; }
     return ticket_ != 0 && race_.RaceJob() == ticket_ ? State::Running : State::Taken;
 }
 
@@ -380,7 +382,7 @@ bool JobSystem::Available(std::size_t index, std::string* why) const
         if (coins < job.price) { return refuse("costs " + std::to_string(job.price) + ", " + std::to_string(coins) + " in hand"); }
         return true;
     }
-    if (job.kind == JobKind::Delivery)
+    if (IsCargoJob(job.kind))
     {
         const Route* route = RouteOf(index);
         if (!route || !route->ok) { return refuse(route ? route->why : std::string("its zones were not read")); }
@@ -431,19 +433,22 @@ bool JobSystem::Accept(int n, std::string* why)
     if (const Job* taken = Active()) { return refuse("'" + taken->Title() + "' is taken: abandon it first (one job at a time)"); }
     if (!Available(index, &because)) { return refuse("'" + jobs_[index].Title() + "' " + because); }
     const Job& job = jobs_[index];
-    if (job.kind == JobKind::Delivery)
+    if (IsCargoJob(job.kind))
     {
-        // Its boxes wait in `from` for a boat at its helm; no race, no grid.
+        // Its boxes wait for a boat at its helm, in `from` or afloat in `at`; no race, no grid. A salvage's lie where the job's
+        // own key puts them: the same places each time.
         const Route& route = routes_[index];
+        const bool salvage = job.kind == JobKind::Salvage;
         active_ = static_cast<int>(index);
         ticket_ = 0;
         deliveryClock_ = 0.0f;
-        cargo_.Arm(route.from, route.to, job.cargo);
+        if (salvage) { cargo_.ArmSalvage(route.from, route.to, job.cargo, std::hash<std::string>{}(job.key)); }
+        else { cargo_.Arm(route.from, route.to, job.cargo); }
         boardOpen_ = false;
         resultOpen_ = false;
         abandonAskedAt_ = -1.0e9;
-        LOG_INFO(logging::LogCategory::App, "job: taken '{}' (delivery, {} box(es) '{}' -> '{}', {} coin(s), {:.0f} s, key {})", job.Title(), job.cargo, job.from, job.to,
-                 job.reward, job.timeLimit, job.key);
+        LOG_INFO(logging::LogCategory::App, "job: taken '{}' ({}, {} box(es) '{}' -> '{}', {} coin(s), {:.0f} s, key {})", job.Title(), JobKindName(job.kind), job.cargo,
+                 salvage ? job.at : job.from, job.to, job.reward, job.timeLimit, job.key);
         return true;
     }
     RaceGrid grid;
@@ -491,10 +496,10 @@ bool JobSystem::Abandon(const char* how)
         LOG_INFO(logging::LogCategory::App, "job: nothing to abandon ({})", how);
         return false;
     }
-    const bool delivery = job->kind == JobKind::Delivery;
+    const bool boxes = IsCargoJob(job->kind);
     LOG_INFO(logging::LogCategory::App, "job: '{}' abandoned ({}){}", job->Title(), how,
-             delivery ? ": its boxes go" : GetState() == State::Running ? ": its race goes on and pays nothing" : "");
-    if (delivery) { cargo_.Disarm(); }
+             boxes ? ": its boxes go" : GetState() == State::Running ? ": its race goes on and pays nothing" : "");
+    if (boxes) { cargo_.Disarm(); }
     else { race_.ClearNextGrid(); }
     active_ = -1;
     ticket_ = 0;
@@ -519,8 +524,9 @@ void JobSystem::Tick(float hours, float deltaTime) // a split's time on screen i
 {
     if (!inSession_) { return; }
     hours_ = hours;
-    // A delivery: its clock runs while the boxes are aboard (the world's s); handed over, or past its time, it is paid.
-    if (const Job* delivery = Active(); delivery && delivery->kind == JobKind::Delivery)
+    // A cargo job: its clock runs while the boxes are aboard, a salvage's from the boat's coming for them (the world's s);
+    // handed over, or past its time, it is paid.
+    if (const Job* delivery = Active(); delivery && IsCargoJob(delivery->kind))
     {
         const CargoStatus& cargo = cargo_.Status();
         if (cargo.phase == CargoStatus::Phase::Loaded || cargo.phase == CargoStatus::Phase::Delivered) { deliveryClock_ += deltaTime; }
@@ -608,7 +614,7 @@ void JobSystem::Settle(const RaceResult& result)
 void JobSystem::SettleDelivery(int delivered, bool inTime)
 {
     const Job* active = Active();
-    if (!active || active->kind != JobKind::Delivery) { return; }
+    if (!active || !IsCargoJob(active->kind)) { return; }
     const Job& job = *active;
     const CargoStatus cargo = cargo_.Status();
     const JobPay pay = PayForDelivery(job, delivered, inTime);
@@ -667,22 +673,38 @@ std::wstring JobSystem::HudLine() const
         std::swprintf(line, sizeof(line) / sizeof(line[0]), L"JOB '%ls' (time trial, %d coins)   %ls   best %ls   held %hs", Wide(job->Title()).c_str(), job->reward,
                       medals.c_str(), Wide(LapText(record.best)).c_str(), MedalName(record.medal));
     }
-    else if (job->kind == JobKind::Delivery)
+    else if (IsCargoJob(job->kind))
     {
         // §3.5: "CARGO 3/4 | 2:41" -- aboard of the job's, the time left (or run, with no limit); the HUD font has no middle
         // dot (text/FontGenerator.cpp: ASCII and Cyrillic).
         const CargoStatus& cargo = cargo_.Status();
+        const bool salvage = job->kind == JobKind::Salvage;
         const float shown = job->timeLimit > 0.0f ? std::max(job->timeLimit - deliveryClock_, 0.0f) : deliveryClock_;
         const int seconds = static_cast<int>(std::ceil(shown));
         if (cargo.phase == CargoStatus::Phase::Waiting)
         {
-            std::swprintf(line, sizeof(line) / sizeof(line[0]), L"JOB '%ls' (delivery, %d coins)   %d box(es) wait in '%ls': a boat's helm in it, slow%ls",
-                          Wide(job->Title()).c_str(), job->reward, job->cargo, Wide(job->from).c_str(), cargo.note.empty() ? L"" : (L"   " + Wide(cargo.note)).c_str());
+            const std::wstring note = cargo.note.empty() ? std::wstring() : L"   " + Wide(cargo.note);
+            if (salvage)
+            {
+                std::swprintf(line, sizeof(line) / sizeof(line[0]), L"JOB '%ls' (salvage, %d coins)   %d box(es) afloat in '%ls': a boat's helm there%ls",
+                              Wide(job->Title()).c_str(), job->reward, cargo.afloat, Wide(job->at).c_str(), note.c_str());
+            }
+            else
+            {
+                std::swprintf(line, sizeof(line) / sizeof(line[0]), L"JOB '%ls' (delivery, %d coins)   %d box(es) wait in '%ls': a boat's helm in it, slow%ls",
+                              Wide(job->Title()).c_str(), job->reward, job->cargo, Wide(job->from).c_str(), note.c_str());
+            }
         }
         else
         {
+            // The boxes in the water: how many, and how one is taken up; with every slot full, what is left is.
+            std::wstring afloat;
+            if (cargo.afloat > 0)
+            {
+                afloat = L"   " + std::to_wstring(cargo.afloat) + (cargo.held < cargo.slots ? L" afloat: lie still by one to take it up" : L" afloat, the deck is full");
+            }
             std::swprintf(line, sizeof(line) / sizeof(line[0]), L"CARGO %d/%d | %d:%02d%ls   to '%ls'%ls%ls", cargo.held, job->cargo, seconds / 60, seconds % 60,
-                          job->timeLimit > 0.0f ? L"" : L" run", Wide(job->to).c_str(), cargo.afloat > 0 ? L"   boxes afloat: lie still by one to take it up" : L"",
+                          job->timeLimit > 0.0f ? L"" : L" run", Wide(job->to).c_str(), afloat.c_str(),
                           cargo.note.empty() ? L"" : (L"   " + Wide(cargo.note)).c_str());
         }
     }
@@ -692,7 +714,7 @@ std::wstring JobSystem::HudLine() const
                       static_cast<int>(std::lround(static_cast<float>(job->reward) * RivalsFactor(*job))));
     }
     text = line;
-    if (GetState() == State::Taken && job->kind != JobKind::Delivery) { text += L"   at a helm: its course's zone"; }
+    if (GetState() == State::Taken && !IsCargoJob(job->kind)) { text += L"   at a helm: its course's zone"; }
     text += SteadySeconds() - abandonAskedAt_ <= kAbandonSeconds ? L"   J AGAIN: ABANDON IT" : L"   J J abandon";
     return text;
 }
@@ -717,19 +739,15 @@ void JobSystem::OnDebugDraw(DebugDrawSystem& draw) const
     {
         draw.AddBox(Math::float3(board.x, board.y + 3.0f, board.z), Math::float3(0.12f, 0.6f, 0.12f), Math::quat(), Math::float4(1.0f, 1.0f, 1.0f, 0.5f), false);
     }
-    // A taken delivery: the zone of its phase -- `from` while its boxes wait, `to` while they ride -- outlined on the water,
-    // a post at its middle.
-    if (taken && taken->kind == JobKind::Delivery && active_ >= 0 && static_cast<std::size_t>(active_) < routes_.size() && routes_[static_cast<std::size_t>(active_)].ok)
+    // A taken cargo job: the zone of its phase -- `from` (a salvage's `at`) while its boxes wait, `to` while they ride --
+    // outlined on the water, a post at its middle.
+    if (taken && IsCargoJob(taken->kind) && active_ >= 0 && static_cast<std::size_t>(active_) < routes_.size() && routes_[static_cast<std::size_t>(active_)].ok)
     {
         const Route& route = routes_[static_cast<std::size_t>(active_)];
         const bool waiting = cargo_.Status().phase == CargoStatus::Phase::Waiting;
         const levelzone::Footprint& zone = waiting ? route.from : route.to;
         const Math::float4 colour = waiting ? Math::float4(0.3f, 1.0f, 0.4f, 0.9f) : Math::float4(1.0f, 0.55f, 0.15f, 0.9f);
-        const float yaw = zone.yawDeg * 0.017453293f;
-        const float c = std::cos(yaw);
-        const float s = std::sin(yaw);
-        // The zone's own (x, z) to the world's: the inverse of levelzone::Contains' turn.
-        const auto at = [&](float x, float z) { return Math::float3(zone.centre.x + x * c - z * s, zone.centre.y + 0.3f, zone.centre.z + x * s + z * c); };
+        const auto at = [&](float x, float z) { return levelzone::PointOf(zone, x, z) + Math::float3(0.0f, 0.3f, 0.0f); };
         if (zone.shape == levelzone::Shape::Rect)
         {
             const float hx = zone.halfX;
@@ -785,11 +803,12 @@ std::string JobSystem::ReadoutJson() const
                           Bought(one) ? "true" : "false");
             out += item;
         }
-        if (one.kind == JobKind::Delivery)
+        if (IsCargoJob(one.kind))
         {
             const Route* route = RouteOf(i);
-            std::snprintf(item, sizeof(item), ",\"from\":\"%s\",\"to\":\"%s\",\"cargo\":%d,\"route\":%s", Escaped(one.from).c_str(), Escaped(one.to).c_str(), one.cargo,
-                          route && route->ok ? "true" : "false");
+            const bool salvage = one.kind == JobKind::Salvage;
+            std::snprintf(item, sizeof(item), ",\"%s\":\"%s\",\"to\":\"%s\",\"cargo\":%d,\"route\":%s", salvage ? "at" : "from",
+                          Escaped(salvage ? one.at : one.from).c_str(), Escaped(one.to).c_str(), one.cargo, route && route->ok ? "true" : "false");
             out += item;
         }
         out += "}";
@@ -808,9 +827,9 @@ std::string JobSystem::ReadoutJson() const
                       outcome_.penalty, outcome_.missed, Escaped(outcome_.boat).c_str(), outcome_.pay.success ? "true" : "false", MedalName(outcome_.pay.medal),
                       MedalName(outcome_.medalBefore), static_cast<long long>(outcome_.pay.coins), static_cast<long long>(outcome_.coins), Escaped(outcome_.pay.why).c_str());
         out += item;
-        if (outcome_.kind == JobKind::Delivery)
+        if (IsCargoJob(outcome_.kind))
         {
-            out.pop_back(); // the result's closing brace: its delivery's numbers go in it
+            out.pop_back(); // the result's closing brace: its boxes' numbers go in it
             std::snprintf(item, sizeof(item), ",\"delivered\":%d,\"cargo\":%d,\"shed\":%d,\"inTime\":%s}", outcome_.delivered, outcome_.cargo, outcome_.shed,
                           outcome_.inTime ? "true" : "false");
             out += item;

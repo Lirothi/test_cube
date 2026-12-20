@@ -55,8 +55,8 @@ std::array<const GameSystem*, PlayWorld::kSystems> PlayWorld::Systems() const
 Interactable& PlayWorld::JobBoard() { return jobSystem_->Board(); }
 Interactable& PlayWorld::Tent() { return sleepSystem_->TentRef(); }
 
-// The cargo's hooks that reach the scene (Cargo.cpp holds the rest): the hull at the helm into the trace, a delivery's
-// boxes -- made, stood in their slots, shed, picked up, taken out -- at the hand-over.
+// The cargo's hooks that reach the scene (Cargo.cpp holds the rest): the hull at the helm into the trace, a salvage's places
+// on the water, a cargo job's boxes -- made, stood in their slots, shed, picked up, taken out -- at the hand-over.
 namespace
 {
 // Where a box afloat is this frame: its body's pose is its render offset over where it was put.
@@ -66,6 +66,17 @@ Math::float3 WorldCentre(const RenderableObject& box)
     return Math::float3(model.m._41, model.m._42, model.m._43);
 }
 } // namespace
+
+void SetCargoAfloat(RenderableObject& box)
+{
+    // The water's weight over the box's own. The world builds the body at the object's pose next Tick.
+    constexpr float kSeaWater = 1025.0f; // kg/m3
+    physics::CollisionSettings collision = physics::CollisionOf(box);
+    collision.floatFactor = kSeaWater * kCargoBox * kCargoBox * kCargoBox / kCargoBoxMass;
+    physics::SetCollision(box, std::move(collision));
+    physics::SetBuoyant(box, true);
+    physics::SetMotion(box, physics::Motion::Dynamic);
+}
 
 void CargoSystem::OnSessionBegin(Scene& /*scene*/, const LevelGameData& /*data*/)
 {
@@ -89,8 +100,28 @@ void CargoSystem::OnLevelGone()
     remove_.clear();
 }
 
+void CargoSystem::FindPlaces(Scene& scene)
+{
+    // A point is open water when a ray down from well over it meets nothing to kSalvageDepth under the surface: no shore, no
+    // rock, no buoy, no boat.
+    constexpr float kOver = 60.0f; // m
+    std::vector<Math::float3> places;
+    if (const OceanRenderable* ocean = scene.FindOceanRenderable())
+    {
+        const float water = ocean->GetWaterLevel();
+        const physics::World& world = scene.Physics();
+        places = SalvagePlaces(from_, status_.wanted, seed_, [&](const Math::float3& at) {
+            physics::RayHit hit;
+            return !world.RayCast(Math::float3(at.x, water + kOver, at.z), Math::float3(0.0f, -1.0f, 0.0f), kOver + kSalvageDepth, hit);
+        });
+        for (Math::float3& place : places) { place.y = water; }
+    }
+    Lay(places);
+}
+
 void CargoSystem::OnFrame(Scene& scene, float deltaTime)
 {
+    if (findPlaces_) { FindPlaces(scene); }
     std::vector<physics::VesselHull> hulls;
     scene.Vessels().CollectHulls(hulls);
     std::vector<Math::float3> afloatAt(boxes_.size(), Math::float3(0.0f, 0.0f, 0.0f));
@@ -98,8 +129,8 @@ void CargoSystem::OnFrame(Scene& scene, float deltaTime)
     for (std::size_t i = 0; i < boxes_.size(); ++i)
     {
         Box& box = boxes_[i];
+        afloatAt[i] = box.object ? WorldCentre(*box.object) : box.home; // not made yet: where it will be
         if (!box.object) { continue; }
-        afloatAt[i] = WorldCentre(*box.object);
         // A box shed at the hand-over has a body once the world built it (its Tick): then it goes at the hull's speed there.
         if (box.launch)
         {
@@ -108,6 +139,17 @@ void CargoSystem::OnFrame(Scene& scene, float deltaTime)
         }
     }
     Step(hulls, afloatAt, deltaTime);
+    for (Box& box : boxes_)
+    {
+        // Carried too far, or under the world: its body back where it went into the water, at rest.
+        if (!box.returnNow || !box.object) { continue; }
+        const physics::BodyKey key = world.BodyOf(box.object);
+        if (key != physics::kNoBody && world.PlaceBody(key, box.home, Math::quat()))
+        {
+            box.returnNow = false;
+            box.object->RequestMotionHistoryReset();
+        }
+    }
 }
 
 void CargoSystem::OnDrawUi(const SessionFrame& frame) { DrawArrow(frame.scene.CameraRef()); }
@@ -128,19 +170,25 @@ void CargoSystem::OnHandOver(Scene& scene, Renderer* renderer, RuntimeObjects& o
     {
         if (hull.object == boat_ && hull.settings) { carrier = &hull; }
     }
-    if (makeBoxes_ && carrier && renderer)
+    if (makeBoxes_ && (carrier || status_.salvage) && renderer)
     {
         makeBoxes_ = false;
         SceneObjectRegistry registry = SceneObjectRegistry::CreateWithBuiltins();
         for (Box& box : boxes_)
         {
-            // A box mesh with no body while it rides (its pose the slot's, a render offset), its kilograms for when it floats.
-            const Math::mat4 at = SlotMatrix(*carrier, slots_[static_cast<std::size_t>(std::max(box.slot, 0))]);
+            // A box mesh with no body while it rides (its pose the slot's, a render offset), its kilograms for when it floats;
+            // a salvage's is afloat from the first frame, where it was laid.
+            Math::float3 at = box.home;
+            if (!box.afloat && carrier)
+            {
+                const Math::mat4 slot = SlotMatrix(*carrier, slots_[static_cast<std::size_t>(std::max(box.slot, 0))]);
+                at = Math::float3(slot.m._41, slot.m._42, slot.m._43);
+            }
             const nlohmann::json object = {
                 { "type", "staticMesh" },
                 { "name", "cargo box" },
                 { "mesh", kCargoBoxMesh },
-                { "position", { at.m._41, at.m._42, at.m._43 } },
+                { "position", { at.x, at.y, at.z } },
                 { "rotationDeg", { 0.0f, 0.0f, 0.0f } },
                 { "scale", { kCargoBox, kCargoBox, kCargoBox } },
                 { "mass", kCargoBoxMass },
@@ -153,10 +201,11 @@ void CargoSystem::OnHandOver(Scene& scene, Renderer* renderer, RuntimeObjects& o
                 RenderableObject* renderable = one->As<RenderableObject>();
                 if (objects.Spawn(std::move(one), RuntimeObjects::Lifetime::Session) && !box.object) { box.object = renderable; }
             }
+            if (box.object && box.afloat && !box.shedNow) { SetCargoAfloat(*box.object); }
         }
         std::size_t made = 0;
         for (const Box& box : boxes_) { made += box.object ? 1 : 0; }
-        LOG_INFO(logging::LogCategory::Scene, "cargo: {} of {} box(es) made aboard", made, boxes_.size());
+        LOG_INFO(logging::LogCategory::Scene, "cargo: {} of {} box(es) made {}", made, boxes_.size(), status_.salvage ? "on the water" : "aboard");
     }
     for (Box& box : boxes_)
     {
@@ -172,8 +221,7 @@ void CargoSystem::OnHandOver(Scene& scene, Renderer* renderer, RuntimeObjects& o
             object.SetPosition(drop.position);
             object.SetRotationEulerRad(drop.euler);
             object.RequestMotionHistoryReset();
-            physics::SetBuoyant(object, true);
-            physics::SetMotion(object, physics::Motion::Dynamic);
+            SetCargoAfloat(object);
             box.velocity = drop.velocity;
             box.launch = true;
             continue;

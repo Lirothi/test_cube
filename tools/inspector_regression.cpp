@@ -1055,6 +1055,12 @@ void TestTheJobSection(Renderer& renderer, Scene& scene, LevelManager& levels)
     EditorObject job = MakeObject(10, "job", { { "kind", "race" }, { "reward", 100 }, { "requires", json::array({ "Ghost" }) } });
     job.name = "Race 1";
     doc.Add(job);
+    for (const auto& [id, name] : { std::pair{ 20, "Wreck" }, std::pair{ 21, "Pier" } }) // a salvage's, below
+    {
+        EditorObject zone = MakeObject(id, "zone", { { "shape", "circle" }, { "radius", 20.0f } });
+        zone.name = name;
+        doc.Add(zone);
+    }
     EditorSelection selection;
     selection.Replace({ 10 });
     EditorContext ctx{ renderer, scene, levels, doc, selection };
@@ -1132,11 +1138,34 @@ void TestTheJobSection(Renderer& renderer, Scene& scene, LevelManager& levels)
     Check(property("kind") == "race" && property("rivals") == json::parse(R"([{"level":"medium"}])") && property("par").is_null(),
           "undo puts the race back as it was, its rival too");
 
+    // J7: a salvage -- the zone its boxes lie in, the one they go to (the level's zones in a list each), how many.
+    const std::size_t before = history.AppliedCount();
+    const auto choose = [&](const char* combo, const char* item)
+    {
+        const editormcp::ToolResult opened = drive({ { "action", "click" }, { "label", combo } });
+        const editormcp::ToolResult chosen = drive({ { "action", "click" }, { "label", item }, { "window", "popup" } });
+        return (opened.isError ? opened.text : std::string()) + (chosen.isError ? chosen.text : std::string());
+    };
+    std::string refused = choose("Kind", "salvage");
+    refused += choose("Boxes' zone", "Wreck");
+    refused += choose("To zone", "Pier");
+    drive({ { "action", "click" }, { "label", "Boxes" }, { "mods", "ctrl" } });
+    drive({ { "action", "type" }, { "text", "5" } });
+    drive({ { "action", "key" }, { "keys", "enter" } });
+    Check(refused.empty() && property("kind") == "salvage" && property("at") == "Wreck" && property("to") == "Pier" && property("cargo") == 5 && history.AppliedCount() == before + 4,
+          "a salvage's zones and boxes are picked, an entry each: " + doc.Find({ 10 })->properties.dump() + " " + refused.substr(0, 300));
+    refused = choose("Kind", "delivery");
+    refused += choose("From zone", "Wreck");
+    Check(refused.empty() && property("at").is_null() && property("from") == "Wreck" && property("to") == "Pier" && property("cargo") == 5,
+          "made a delivery: its boxes' zone goes, the rest stay, From zone is there: " + doc.Find({ 10 })->properties.dump() + " " + refused.substr(0, 300));
+    while (history.AppliedCount() > before) { history.Undo(ctx); }
+    Check(property("kind") == "race" && property("at").is_null() && property("from").is_null() && property("cargo").is_null(), "undone: the race again");
+
     // A key of another type, as a person or a tool might write it: drawn, never thrown.
     const json original = doc.Find({ 10 })->properties;
     const json wrong[] = { json("x"), json(true), json::array({ 1, "y" }), json::object({ { "a", "b" } }), json(5) };
     int draws = 0;
-    for (const char* kindName : { "race", "timeTrial", "delivery" })
+    for (const char* kindName : { "race", "timeTrial", "delivery", "salvage" })
     {
         for (const game::JobKey& key : game::JobKeys())
         {
@@ -1152,7 +1181,7 @@ void TestTheJobSection(Renderer& renderer, Scene& scene, LevelManager& levels)
     }
     doc.Find({ 10 })->properties = original;
     frame();
-    Check(thrown.empty() && draws >= 150, "the section draws every key of another type in every kind without a throw (" + std::to_string(draws) + "): " + thrown);
+    Check(thrown.empty() && draws >= 200, "the section draws every key of another type in every kind without a throw (" + std::to_string(draws) + "): " + thrown);
     std::puts("PASS: the Job section draws its kind's keys and edits them, one entry each");
 }
 

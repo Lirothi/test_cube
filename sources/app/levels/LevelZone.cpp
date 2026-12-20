@@ -65,4 +65,12 @@ bool Contains(const Footprint& zone, const Math::float3& position)
     }
     return std::fabs(localX) <= zone.halfX && std::fabs(localZ) <= zone.halfZ;
 }
+
+Math::float3 PointOf(const Footprint& zone, float localX, float localZ)
+{
+    const float yaw = zone.yawDeg * 0.017453293f;
+    const float c = std::cos(yaw);
+    const float s = std::sin(yaw);
+    return Math::float3(zone.centre.x + localX * c - localZ * s, zone.centre.y, zone.centre.z + localX * s + localZ * c);
+}
 } // namespace levelzone

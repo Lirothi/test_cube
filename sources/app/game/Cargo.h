@@ -9,12 +9,18 @@
 // at the speed the hull's point there moves. Picked up, it has no body again. The job's boxes go together when the job
 // ends: one hand-over, one GPU wait (§7.6).
 //
+// A salvage (J7) is the same boxes the other way round: they lie in its `at` zone from the moment the job is taken, at places
+// its own seed gives (SalvagePlaces), and a boat takes them up as it takes up what a delivery lost. A box that drifts
+// CargoRule::stray from where it went into the water, or falls under physics.killY, comes back there: no box is lost for
+// good (§0.6).
+//
 // J6 step 1 measured what the rule reads: every frame of a session at a helm the hull's numbers go into a trace
 // (HullTrace) the readouts hand out (get_readouts {history}: block "hullHistory"). The thresholds come from that table
 // (the plan's J6 results), chosen by the owner (§8, В6): careful is below the hump.
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -35,21 +41,25 @@ struct VesselSettings;
 namespace game
 {
 inline constexpr float kCargoBox = 0.5f;           // m, a box's edge (models/box/box.mesh.json, a 1 m cube, scaled)
-inline constexpr float kCargoBoxMass = 40.0f;      // kg: it floats, a third of it under
+inline constexpr float kCargoBoxMass = 40.0f;      // kg: afloat a third of it is under (SetCargoAfloat)
 inline constexpr int kMaxCargoSlots = 16;          // physics::VesselKeys' cargoCount range
 inline constexpr float kCargoStill = 2.0f;         // m/s: a boat slower than this ...
 inline constexpr float kCargoStillSeconds = 1.0f;  // ... this long loads, hands over, picks a box up
 inline constexpr float kCargoReach = 2.0f;         // m from the hull's box a box afloat is picked up
 inline constexpr float kCargoOverSide = 0.2f;      // m between the hull's box and a box shed over the side
 inline constexpr float kCargoFreshRise = 0.05f;    // of the weight in a frame: a fresh slam (as step 1's measurement counted)
+inline constexpr float kSalvageApart = 1.5f;       // m between two boxes laid in a salvage's zone, at least
+inline constexpr float kSalvageDepth = 2.0f;       // m of water under one: a boat comes for it
 inline constexpr const char* kCargoBoxMesh = "models/box/box.mesh.json";
 
-// The loss rule's thresholds (§3.5): job.cargoSlam, job.cargoTilt, job.cargoTiltSeconds.
+// The loss rule's thresholds (§3.5) and a lost box's limit: job.cargoSlam, job.cargoTilt, job.cargoTiltSeconds,
+// job.cargoStray.
 struct CargoRule
 {
     float slam = 0.75f;        // the peak of a fresh uncapped slam, a share of the boat's weight
     float tiltDeg = 30.0f;     // the deck past this ...
     float tiltSeconds = 0.75f; // ... this long: a capsize
+    float stray = 150.0f;      // m from where a box went into the water: past it, it is put back there
 };
 CargoRule& CargoRuleRef();
 
@@ -111,8 +121,18 @@ struct CargoDrop
 };
 CargoDrop DropPlace(const physics::VesselHull& hull, const Math::float3& slot, float side);
 
+// A box onto the water: a Dynamic, buoyant body that floats by its kilograms. Jolt's buoyancy factor counts no mass (1 =
+// neutral whatever the body weighs), and the assets' default 1.1 left the box nine tenths under at 40 kg: hidden in the
+// waves, and a boat rode over it. (PlayWorld.cpp)
+void SetCargoAfloat(RenderableObject& box);
+
 // Is `point` within kCargoReach of the hull's box (halfLength x halfBeam about its origin, on the water)?
 bool NearHull(const physics::VesselHull& hull, const Math::float3& point);
+
+// Where a salvage's boxes lie: up to `count` points of the zone, at its height, spread over it (each the farthest of a few
+// from those before it, kSalvageApart at least) -- the same for the same seed. `clear` refuses a point (land, a rock, a
+// boat); fewer than `count` come back when the zone has no more room. Pure.
+std::vector<Math::float3> SalvagePlaces(const levelzone::Footprint& zone, int count, std::uint64_t seed, const std::function<bool(const Math::float3&)>& clear);
 
 // One frame of the hull at the helm, as step 1's measurement read it.
 struct HullSample
@@ -153,26 +173,28 @@ private:
     std::uint32_t total_ = 0;
 };
 
-// A delivery's cargo as the job and the readouts see it.
+// A cargo job's boxes as the job and the readouts see them.
 struct CargoStatus
 {
     enum class Phase : std::uint8_t
     {
-        Idle,      // no delivery
-        Waiting,   // its boxes wait in the `from` zone for a boat
-        Loaded,    // aboard: the job's clock runs
+        Idle,      // no cargo job
+        Waiting,   // its boxes wait for a boat: in the `from` zone, a salvage's afloat in `at`
+        Loaded,    // the boat has them, or is at them (a salvage): the job's clock runs
         Delivered, // handed over in `to` (the job reads it, then disarms)
     };
     Phase phase = Phase::Idle;
+    bool salvage = false;     // J7: a salvage's, not a delivery's
     int wanted = 0;           // the job's boxes
-    int slots = 0;            // the carrying boat's (0 before it loads)
-    int loaded = 0;           // what went aboard: the smaller of the two
+    int slots = 0;            // the carrying boat's (0 before it has one)
+    int loaded = 0;           // a delivery: what went aboard, the smaller of the two; a salvage: what was laid on the water
     int held = 0;             // in slots now
-    int afloat = 0;           // shed, in the water
+    int afloat = 0;           // in the water
     int shed = 0;             // shed so far (some may be back aboard)
+    int returned = 0;         // put back where they went into the water (CargoRule::stray, physics.killY)
     int delivered = 0;        // handed over
-    std::string boat;         // the carrying boat's kind ("" before it loads)
-    bool inZone = false;      // the boat at the helm is in the zone of this phase (`from` waiting, `to` loaded)
+    std::string boat;         // the carrying boat's kind ("" before it has one)
+    bool inZone = false;      // the boat at the helm is in the zone of this phase (`from` or `at` waiting, `to` loaded)
     float stillSeconds = 0.0f; // ... slower than kCargoStill this long
     std::string note;         // what the HUD says about it: "THIS BOAT TAKES NO CARGO"
     int objects = 0;          // boxes in the world (made, not yet taken out): 0 after Stop
@@ -180,8 +202,9 @@ struct CargoStatus
 };
 const char* CargoPhaseName(CargoStatus::Phase phase);
 
-// The cargo as a system of the play session (PlayWorld::Systems): the trace of the hull at the helm (step 1), and a
-// delivery's boxes -- armed by the job (Arm), loaded in its `from` zone, shed by the rule, picked up, handed over in `to`.
+// The cargo as a system of the play session (PlayWorld::Systems): the trace of the hull at the helm (step 1), and a cargo
+// job's boxes -- a delivery's (Arm) loaded in its `from` zone, a salvage's (ArmSalvage) lying in its `at` -- shed by the rule,
+// picked up, handed over in `to`.
 class CargoSystem final : public GameSystem
 {
 public:
@@ -193,12 +216,20 @@ public:
     void OnHandOver(Scene& scene, Renderer* renderer, RuntimeObjects& objects) override;
     void OnLevelGone() override;
     void OnDrawUi(const SessionFrame& frame) override; // PlayWorld.cpp: the scene's camera to DrawArrow
-    // app/ui/JobUi.cpp: the phase's zone -- a mark over it on screen, else an arrow at the screen's edge toward it.
+    // app/ui/JobUi.cpp: the phase's zone and the nearest box afloat -- a mark over each on screen, else an arrow at the
+    // screen's edge toward it.
     void DrawArrow(const Camera& camera) const;
 
     // The job's: a delivery's boxes wait in `from` for a boat at its helm, go to `to`. Disarm: the job is over (handed
     // over, abandoned, out of time, the session's end) -- the boxes go at the next hand-over.
     void Arm(const levelzone::Footprint& from, const levelzone::Footprint& to, int count);
+    // J7: a salvage's boxes lie afloat in `at` from the next frame (Lay, at SalvagePlaces by `seed`) until a boat's helm comes
+    // for them; what it has aboard goes to `to`. The boat that takes the first one up is the carrying one; with nothing
+    // aboard another may go on.
+    void ArmSalvage(const levelzone::Footprint& at, const levelzone::Footprint& to, int count, std::uint64_t seed);
+    // A salvage's boxes put on the water at `places` (OnFrame finds them where the water is; a check gives its own): their
+    // objects are the next hand-over's.
+    void Lay(const std::vector<Math::float3>& places);
     void Disarm();
     const CargoStatus& Status() const { return status_; }
 
@@ -224,20 +255,28 @@ private:
         int shedFrom = -1;                  // the slot it left (the hand-over's DropPlace)
         float side = 1.0f;
         Math::float3 velocity;
-        float nearSeconds = 0.0f;                // s it has lain within reach of a still boat
+        float nearSeconds = 0.0f;           // s it has lain within reach of a still boat
+        Math::float3 home;                  // where it went into the water: what CargoRule::stray is measured from, what it comes back to
+        bool away = false;                  // past it (or under physics.killY): one return each time it goes there
+        bool returnNow = false;             // put back this frame: OnFrame places its body
     };
     void Reset();
     void Refresh(); // status_'s counts from boxes_
+    void TakeBoat(const physics::VesselHull& hull); // the carrying boat: its slots, its kind
+    std::vector<bool> FilledSlots() const;          // by slots_
+    void FindPlaces(Scene& scene); // PlayWorld.cpp: a salvage's places by rays down onto what stands in its zone, then Lay
 
     HullTrace trace_;
     bool inSession_ = false;
     float seconds_ = 0.0f;
     std::uint32_t n_ = 0;
 
-    // A delivery.
+    // A cargo job.
     CargoStatus status_;
-    levelzone::Footprint from_;
+    levelzone::Footprint from_;              // a salvage's: its `at`
     levelzone::Footprint to_;
+    std::uint64_t seed_ = 0;                 // a salvage's places
+    bool findPlaces_ = false;                // OnFrame looks for them
     const RenderableObject* boat_ = nullptr; // the carrying boat (its hull's object)
     std::vector<Math::float3> slots_;        // its slots
     std::vector<Box> boxes_;

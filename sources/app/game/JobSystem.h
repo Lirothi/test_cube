@@ -11,6 +11,9 @@
 // J5: a purchase on the board -- its price out of the coins, its `unlock` label into the profile, and every lamp of the
 // level with that label comes on (warming up as at dusk). While a session runs the scene's lamp labels are held: a lamp
 // with a label burns only when bought (World::HoldLampUnlocks); Stop releases them, every lamp as the level says.
+//
+// J6, J7: a delivery and a salvage are boxes between two zones (game::CargoSystem) -- no race, no grid; both are paid by the
+// share of their boxes handed over, inside their time. What a delivery's names say below is a salvage's too.
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -56,8 +59,8 @@ struct JobPay
 // mean of them), 0 when not finished -- every time. A time trial: the medal the time earns on that boat's par (none
 // without a par for it), paid as the difference between its worth and the medal held before (reward x 1.0 / 0.6 / 0.35).
 JobPay PayFor(const Job& job, const RaceResult& result, const JobRecord& before);
-// J6: a delivery -- reward x the share of the job's boxes handed over (`delivered` of `job.cargo`); nothing when its time
-// ran out. Done when a box arrived.
+// J6, J7: a delivery, a salvage -- reward x the share of the job's boxes handed over (`delivered` of `job.cargo`); nothing
+// when its time ran out. Done when a box arrived.
 JobPay PayForDelivery(const Job& job, int delivered, bool inTime);
 Medal MedalFor(const Job& job, const std::string& boat, float time);
 float MedalWorth(Medal medal);
@@ -69,8 +72,8 @@ public:
     enum class State : std::uint8_t
     {
         None,    // no job taken
-        Taken,   // taken: its race waits for the player's start (a delivery: its boxes for a boat in `from`)
-        Running, // its race is on (a delivery: its boxes aboard, its clock running)
+        Taken,   // taken: its race waits for the player's start (a delivery's, a salvage's boxes: for a boat)
+        Running, // its race is on (a delivery: its boxes aboard; a salvage: a boat is at them; its clock running)
         Result,  // its result is on screen
     };
     static const char* StateName(State state);
@@ -100,16 +103,16 @@ public:
     void Tick(float hours, float deltaTime);
     // What the race decided, if it is new: a job's race is paid, written into the profile, its window opened.
     void Settle(const RaceResult& result);
-    // J6: a delivery's end -- handed over (`delivered` boxes) or out of time -- paid, written, its window opened; its boxes go.
+    // J6, J7: a cargo job's end -- handed over (`delivered` boxes) or out of time -- paid, written, its window opened; its boxes go.
     void SettleDelivery(int delivered, bool inTime);
-    // A delivery's world seconds since its boxes went aboard (0 before).
+    // A cargo job's world seconds since its boxes went aboard, a salvage's since a boat came for them (0 before).
     float DeliveryClock() const { return deliveryClock_; }
-    // The zones a delivery job names, found when the session began: `why` says what is wrong when they are not.
+    // The zones a cargo job names, found when the session began: `why` says what is wrong when they are not.
     struct Route
     {
         bool ok = false;
         std::string why;
-        levelzone::Footprint from;
+        levelzone::Footprint from; // a salvage's `at`
         levelzone::Footprint to;
     };
     const Route* RouteOf(std::size_t index) const { return index < routes_.size() ? &routes_[index] : nullptr; }
@@ -171,7 +174,7 @@ private:
         float time = -1.0f;
         float penalty = 0.0f;
         int missed = 0;
-        int delivered = -1; // a delivery's boxes handed over, of `cargo`
+        int delivered = -1; // a cargo job's boxes handed over, of `cargo`
         int cargo = 0;
         int shed = 0;
         bool inTime = true;
@@ -187,8 +190,8 @@ private:
     CargoSystem& cargo_;
     JobBoard board_;
     std::vector<Job> jobs_;
-    std::vector<Route> routes_;      // by jobs_: a delivery's zones (ok false for any other kind)
-    float deliveryClock_ = 0.0f;     // world s since the taken delivery's boxes went aboard
+    std::vector<Route> routes_;      // by jobs_: a cargo job's zones (ok false for any other kind)
+    float deliveryClock_ = 0.0f;     // world s since the taken cargo job's boxes went aboard (a boat came for them)
     std::vector<Math::float3> boards_;
     std::string level_;
     bool inSession_ = false;

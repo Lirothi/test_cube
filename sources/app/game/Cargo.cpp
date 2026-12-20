@@ -1,11 +1,12 @@
-// docs/gameplay_activities_plan.md §3.5, J6: the cargo (Cargo.h) -- the rule, the slots, where a shed box goes, the
-// hull's trace, a delivery's frame. The system's hooks that reach the scene are in PlayWorld.cpp (Scene.h is at its reach
+// docs/gameplay_activities_plan.md §3.5, J6, J7: the cargo (Cargo.h) -- the rule, the slots, where a shed box goes, where a
+// salvage's lie, the hull's trace, a cargo job's frame. The system's hooks that reach the scene are in PlayWorld.cpp (Scene.h is at its reach
 // limit, tools/arch_reach_limits.txt).
 #include "app/game/Cargo.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <vector>
 
 #include "app/game/Job.h" // BoatKindOf
@@ -212,6 +213,53 @@ bool NearHull(const physics::VesselHull& hull, const Math::float3& point)
     return std::fabs(d.Dot(frame.forward)) <= hull.halfLength + kCargoReach && std::fabs(d.Dot(frame.starboard)) <= hull.halfBeam + kCargoReach;
 }
 
+std::vector<Math::float3> SalvagePlaces(const levelzone::Footprint& zone, int count, std::uint64_t seed, const std::function<bool(const Math::float3&)>& clear)
+{
+    std::vector<Math::float3> places;
+    if (zone.shape == levelzone::Shape::Spline) { return places; } // its inside is the editor's
+    std::uint64_t state = seed;
+    const auto unit = [&state]() { // splitmix64, its top 24 bits: [0, 1)
+        state += 0x9E3779B97F4A7C15ull;
+        std::uint64_t z = state;
+        z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+        z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+        z ^= z >> 31;
+        return static_cast<float>(z >> 40) / 16777216.0f;
+    };
+    constexpr int kTries = 64;     // points looked at for a box ...
+    constexpr int kCandidates = 8; // ... until this many are clear: the farthest of them from the boxes laid takes it
+    for (int box = 0; box < count; ++box)
+    {
+        Math::float3 best;
+        float farthest = -1.0f;
+        for (int i = 0, found = 0; i < kTries && found < kCandidates; ++i)
+        {
+            float x = 2.0f * unit() - 1.0f;
+            float z = 2.0f * unit() - 1.0f;
+            if (zone.shape == levelzone::Shape::Circle)
+            {
+                // Even over the disc: the square root of an even number is the radius.
+                const float radius = std::sqrt(0.5f * (x + 1.0f));
+                const float turn = 3.14159265f * z;
+                x = radius * std::cos(turn);
+                z = radius * std::sin(turn);
+            }
+            const Math::float3 at = levelzone::PointOf(zone, x * zone.halfX, z * zone.halfZ);
+            if (clear && !clear(at)) { continue; }
+            ++found;
+            float nearest = std::numeric_limits<float>::max();
+            for (const Math::float3& other : places) { nearest = std::min(nearest, std::hypot(at.x - other.x, at.z - other.z)); }
+            if (nearest > farthest)
+            {
+                farthest = nearest;
+                best = at;
+            }
+        }
+        if (farthest >= kSalvageApart) { places.push_back(best); }
+    }
+    return places;
+}
+
 HullSample SampleHull(const physics::VesselHull& hull, std::uint32_t n, float seconds)
 {
     HullSample s;
@@ -252,7 +300,7 @@ std::size_t HullTrace::Newest(HullSample* out, std::size_t max) const
     return n;
 }
 
-// ---- a delivery -------------------------------------------------------------------------------------------------------
+// ---- a cargo job: a delivery, a salvage --------------------------------------------------------------------------------
 
 void CargoSystem::Arm(const levelzone::Footprint& from, const levelzone::Footprint& to, int count)
 {
@@ -265,6 +313,64 @@ void CargoSystem::Arm(const levelzone::Footprint& from, const levelzone::Footpri
     still_ = 0.0f;
     LOG_INFO(logging::LogCategory::App, "cargo: {} box(es) wait in the zone at ({:.0f}, {:.0f}) for a boat's helm, to go to ({:.0f}, {:.0f})", status_.wanted,
              from.centre.x, from.centre.z, to.centre.x, to.centre.z);
+}
+
+void CargoSystem::ArmSalvage(const levelzone::Footprint& at, const levelzone::Footprint& to, int count, std::uint64_t seed)
+{
+    Disarm();
+    from_ = at;
+    to_ = to;
+    seed_ = seed;
+    findPlaces_ = true;
+    status_ = CargoStatus{};
+    status_.phase = CargoStatus::Phase::Waiting;
+    status_.salvage = true;
+    status_.wanted = std::clamp(count, 1, kMaxCargoSlots);
+    LOG_INFO(logging::LogCategory::App, "cargo: {} box(es) to salvage in the zone at ({:.0f}, {:.0f}), to go to ({:.0f}, {:.0f})", status_.wanted, at.centre.x,
+             at.centre.z, to.centre.x, to.centre.z);
+}
+
+void CargoSystem::Lay(const std::vector<Math::float3>& places)
+{
+    findPlaces_ = false;
+    if (!status_.salvage || status_.phase != CargoStatus::Phase::Waiting || !boxes_.empty()) { return; }
+    for (const Math::float3& place : places)
+    {
+        if (static_cast<int>(boxes_.size()) >= status_.wanted) { break; }
+        Box box;
+        box.afloat = true;
+        box.home = place;
+        boxes_.push_back(box);
+    }
+    status_.loaded = static_cast<int>(boxes_.size());
+    makeBoxes_ = !boxes_.empty();
+    if (status_.loaded < status_.wanted)
+    {
+        LOG_WARNING(logging::LogCategory::App, "cargo: the zone at ({:.0f}, {:.0f}) has open water ({:.0f} m deep) for {} of {} box(es): the rest are not there to salvage",
+                    from_.centre.x, from_.centre.z, kSalvageDepth, status_.loaded, status_.wanted);
+    }
+    else { LOG_INFO(logging::LogCategory::App, "cargo: {} box(es) laid on the water", status_.loaded); }
+    Refresh();
+}
+
+void CargoSystem::TakeBoat(const physics::VesselHull& hull)
+{
+    boat_ = hull.object;
+    slots_ = hull.settings ? CargoSlots(*hull.settings) : std::vector<Math::float3>();
+    status_.slots = static_cast<int>(slots_.size());
+    status_.boat = hull.object ? BoatKindOf(hull.object->GetGeometryPath()) : std::string();
+    watch_ = CargoWatch{};
+    still_ = 0.0f;
+}
+
+std::vector<bool> CargoSystem::FilledSlots() const
+{
+    std::vector<bool> filled(slots_.size(), false);
+    for (const Box& box : boxes_)
+    {
+        if (box.slot >= 0 && static_cast<std::size_t>(box.slot) < filled.size()) { filled[static_cast<std::size_t>(box.slot)] = true; }
+    }
+    return filled;
 }
 
 void CargoSystem::Disarm()
@@ -280,7 +386,7 @@ void CargoSystem::Disarm()
     }
     const bool was = status_.phase != CargoStatus::Phase::Idle;
     Reset();
-    if (was || gone > 0) { LOG_INFO(logging::LogCategory::App, "cargo: the delivery is over -- {} box(es) leave the world at the next hand-over", gone); }
+    if (was || gone > 0) { LOG_INFO(logging::LogCategory::App, "cargo: the job is over -- {} box(es) leave the world at the next hand-over", gone); }
 }
 
 void CargoSystem::Reset()
@@ -292,6 +398,7 @@ void CargoSystem::Reset()
     watch_ = CargoWatch{};
     still_ = 0.0f;
     makeBoxes_ = false;
+    findPlaces_ = false;
     Refresh();
 }
 
@@ -333,7 +440,44 @@ void CargoSystem::Step(const std::vector<physics::VesselHull>& hulls, const std:
         return true;
     };
 
-    if (status_.phase == CargoStatus::Phase::Waiting)
+    // The limit of a box in the water (§0.6): carried too far, or under the world, it comes back to where it went in -- once
+    // each time it gets there (the pose a return gives is a frame or two later's).
+    const float killY = physics::GameSettings().killY;
+    for (std::size_t i = 0; i < boxes_.size() && i < afloatAt.size(); ++i)
+    {
+        Box& box = boxes_[i];
+        const Math::float3& at = afloatAt[i];
+        const bool away = box.afloat && !box.shedNow && (at.y < killY || std::hypot(at.x - box.home.x, at.z - box.home.z) > CargoRuleRef().stray);
+        if (away && !box.away)
+        {
+            box.returnNow = true;
+            ++status_.returned;
+            LOG_INFO(logging::LogCategory::App, "cargo: a box at ({:.0f}, {:.0f}, {:.0f}) comes back to where it went into the water ({:.0f}, {:.0f})", at.x, at.y, at.z,
+                     box.home.x, box.home.z);
+        }
+        box.away = away;
+    }
+
+    if (status_.phase == CargoStatus::Phase::Waiting && status_.salvage)
+    {
+        // A boat's helm comes for them: into their zone, or beside one that drifted out of it. From then the clock runs.
+        bool beside = false;
+        for (std::size_t i = 0; helm && i < boxes_.size() && i < afloatAt.size(); ++i) { beside = beside || (boxes_[i].afloat && NearHull(*helm, afloatAt[i])); }
+        status_.inZone = helm && levelzone::Contains(from_, helm->position);
+        if (!findPlaces_ && boxes_.empty()) { status_.note = "NO OPEN WATER FOR ITS BOXES"; }
+        else if (!boxes_.empty() && (status_.inZone || beside))
+        {
+            if (!helm->settings || CargoSlotCount(*helm->settings) == 0) { status_.note = "THIS BOAT TAKES NO CARGO"; }
+            else
+            {
+                TakeBoat(*helm);
+                carrier = helm;
+                status_.phase = CargoStatus::Phase::Loaded;
+                LOG_INFO(logging::LogCategory::App, "cargo: {} ({} slot(s)) comes for the {} box(es) afloat", status_.boat, status_.slots, status_.afloat);
+            }
+        }
+    }
+    else if (status_.phase == CargoStatus::Phase::Waiting)
     {
         if (stillIn(from_))
         {
@@ -345,16 +489,11 @@ void CargoSystem::Step(const std::vector<physics::VesselHull>& hulls, const std:
             }
             else if (still_ >= kCargoStillSeconds)
             {
-                boat_ = helm->object;
-                slots_ = CargoSlots(*helm->settings);
-                status_.slots = slots;
+                TakeBoat(*helm);
                 status_.loaded = std::min(status_.wanted, slots);
-                status_.boat = helm->object ? BoatKindOf(helm->object->GetGeometryPath()) : std::string();
                 boxes_.assign(static_cast<std::size_t>(status_.loaded), Box{});
                 for (int i = 0; i < status_.loaded; ++i) { boxes_[static_cast<std::size_t>(i)].slot = i; }
                 makeBoxes_ = true;
-                watch_ = CargoWatch{};
-                still_ = 0.0f;
                 status_.phase = CargoStatus::Phase::Loaded;
                 LOG_INFO(logging::LogCategory::App, "cargo: {} of {} box(es) loaded on {} ({} slot(s))", status_.loaded, status_.wanted, status_.boat, slots);
             }
@@ -362,6 +501,20 @@ void CargoSystem::Step(const std::vector<physics::VesselHull>& hulls, const std:
     }
     else if (status_.phase == CargoStatus::Phase::Loaded)
     {
+        Refresh();
+        if (status_.salvage && helm && helm != carrier && status_.held == 0)
+        {
+            // Nothing aboard: the salvage is whichever boat's is at the helm (a box shed this frame still leaves the old one's slot).
+            const bool leaving = std::any_of(boxes_.begin(), boxes_.end(), [](const Box& box) { return box.shedNow; });
+            if (!helm->settings || CargoSlotCount(*helm->settings) == 0) { status_.note = "THIS BOAT TAKES NO CARGO"; }
+            else if (!leaving)
+            {
+                TakeBoat(*helm);
+                carrier = helm;
+                LOG_INFO(logging::LogCategory::App, "cargo: {} ({} slot(s)) goes on with the {} box(es) afloat", status_.boat, status_.slots, status_.afloat);
+            }
+        }
+        bool taking = false; // a box is being taken up this second: the hand-over waits for it
         if (carrier && carrier->settings)
         {
             // The rule, on the carrying boat whoever is at its helm.
@@ -370,13 +523,8 @@ void CargoSystem::Step(const std::vector<physics::VesselHull>& hulls, const std:
             const CargoLoss loss = CargoHolds(watch_, carrier->slamUncapped, TiltOf(*carrier), deltaTime, CargoRuleRef());
             if (loss != CargoLoss::None)
             {
-                std::vector<bool> held(slots_.size(), false);
-                for (const Box& box : boxes_)
-                {
-                    if (box.slot >= 0 && static_cast<std::size_t>(box.slot) < held.size()) { held[static_cast<std::size_t>(box.slot)] = true; }
-                }
                 const float lowSide = frame.starboard.y < 0.0f ? 1.0f : -1.0f;
-                const int slot = CargoShedSlot(*carrier->settings, held, lowSide);
+                const int slot = CargoShedSlot(*carrier->settings, FilledSlots(), lowSide);
                 for (Box& box : boxes_)
                 {
                     if (slot < 0 || box.slot != slot) { continue; }
@@ -388,6 +536,8 @@ void CargoSystem::Step(const std::vector<physics::VesselHull>& hulls, const std:
                     box.shedNow = true;
                     box.pickNow = false;
                     box.nearSeconds = 0.0f;
+                    box.home = DropPlace(*carrier, slots_[static_cast<std::size_t>(slot)], box.side).position;
+                    box.away = box.returnNow = false;
                     ++status_.shed;
                     Refresh();
                     LOG_INFO(logging::LogCategory::App, "cargo: a box over the {} side ({}: slam peak {:.2f} of the weight, tilt {:.0f} deg, {:.1f} m/s) -- {} of {} aboard",
@@ -403,20 +553,23 @@ void CargoSystem::Step(const std::vector<physics::VesselHull>& hulls, const std:
                 Box& box = boxes_[i];
                 if (!box.afloat || i >= afloatAt.size()) { box.nearSeconds = 0.0f; continue; }
                 box.nearSeconds = still && NearHull(*carrier, afloatAt[i]) ? box.nearSeconds + deltaTime : 0.0f;
-                if (box.nearSeconds < kCargoStillSeconds) { continue; }
-                std::vector<bool> taken(slots_.size(), false);
-                for (const Box& other : boxes_)
+                if (box.nearSeconds <= 0.0f) { continue; }
+                const std::vector<bool> filled = FilledSlots();
+                const auto freeSlot = std::find(filled.begin(), filled.end(), false);
+                if (freeSlot == filled.end())
                 {
-                    if (other.slot >= 0 && static_cast<std::size_t>(other.slot) < taken.size()) { taken[static_cast<std::size_t>(other.slot)] = true; }
+                    status_.note = "NO ROOM ABOARD FOR IT";
+                    continue;
                 }
-                const auto freeSlot = std::find(taken.begin(), taken.end(), false);
-                if (freeSlot == taken.end()) { continue; }
-                box.slot = static_cast<int>(freeSlot - taken.begin());
+                taking = true;
+                if (box.nearSeconds < kCargoStillSeconds) { continue; }
+                box.slot = static_cast<int>(freeSlot - filled.begin());
                 box.afloat = false;
                 box.pickNow = !box.shedNow; // shed and taken back before a hand-over (a check's frames): it never left
                 box.shedNow = false;
                 box.launch = false;
                 box.nearSeconds = 0.0f;
+                box.away = box.returnNow = false;
                 Refresh();
                 LOG_INFO(logging::LogCategory::App, "cargo: a box picked up off the water into slot {} -- {} of {} aboard", box.slot, status_.held, status_.loaded);
             }
@@ -425,6 +578,7 @@ void CargoSystem::Step(const std::vector<physics::VesselHull>& hulls, const std:
         // nothing: the job goes on, its boxes afloat to be taken up (or J J).
         Refresh();
         const bool inTo = helm && helm == carrier && stillIn(to_);
+        if (inTo && taking) { still_ = 0.0f; }
         if (inTo && status_.held == 0)
         {
             status_.note = "NOTHING ABOARD TO HAND OVER";
@@ -452,12 +606,13 @@ void CargoSystem::Step(const std::vector<physics::VesselHull>& hulls, const std:
 std::string CargoSystem::StatusJson() const
 {
     const CargoStatus& s = status_;
-    char text[512];
+    char text[640];
     std::snprintf(text, sizeof(text),
-                  ",\"cargo\":{\"phase\":\"%s\",\"wanted\":%d,\"slots\":%d,\"loaded\":%d,\"held\":%d,\"afloat\":%d,\"shed\":%d,\"delivered\":%d,\"boat\":\"%s\","
-                  "\"inZone\":%s,\"still\":%.2f,\"note\":\"%s\",\"objects\":%d,\"rule\":{\"slam\":%.3f,\"tiltDeg\":%.1f,\"tiltSeconds\":%.2f}}",
-                  CargoPhaseName(s.phase), s.wanted, s.slots, s.loaded, s.held, s.afloat, s.shed, s.delivered, s.boat.c_str(), s.inZone ? "true" : "false",
-                  s.stillSeconds, s.note.c_str(), s.objects, CargoRuleRef().slam, CargoRuleRef().tiltDeg, CargoRuleRef().tiltSeconds);
+                  ",\"cargo\":{\"phase\":\"%s\",\"salvage\":%s,\"wanted\":%d,\"slots\":%d,\"loaded\":%d,\"held\":%d,\"afloat\":%d,\"shed\":%d,\"returned\":%d,"
+                  "\"delivered\":%d,\"boat\":\"%s\","
+                  "\"inZone\":%s,\"still\":%.2f,\"note\":\"%s\",\"objects\":%d,\"rule\":{\"slam\":%.3f,\"tiltDeg\":%.1f,\"tiltSeconds\":%.2f,\"stray\":%.1f}}",
+                  CargoPhaseName(s.phase), s.salvage ? "true" : "false", s.wanted, s.slots, s.loaded, s.held, s.afloat, s.shed, s.returned, s.delivered, s.boat.c_str(),
+                  s.inZone ? "true" : "false", s.stillSeconds, s.note.c_str(), s.objects, CargoRuleRef().slam, CargoRuleRef().tiltDeg, CargoRuleRef().tiltSeconds, CargoRuleRef().stray);
     std::string out(text);
     out.pop_back(); // the block's closing brace: the boxes afloat go in before it
     out += ",\"afloatAt\":[";

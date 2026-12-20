@@ -94,6 +94,7 @@
 #include "meshoptimizer/src/meshoptimizer.h" // TestTessyClusters: the builders compared
 #include "rendering/meshes/TessyDag.h"         // TestTessyDag
 #include "physics/PhysicsWorld.h"              // TestPhysicsRoad
+#include "physics/WaterSurface.h"              // TestSalvage: calm water under a box
 #include "app/scene/PlayerGates.h"            // R14.3a / R14.6: and the world layer's gates (the boats', the player's)
 #include "app/game/RaceBot.h"                  // TestRaceCourseAndBot
 #include "app/game/RaceCourseJson.h"
@@ -4258,7 +4259,7 @@ void TestJobs(const EditorActionContext& actionCtx)
                  "requires": ["Reef sprint"], "rivals": [{"kind": "police_boat", "level": "hard"}, {"kind": "small_yacht", "level": "easy"}]})",
              R"({"id": 403, "name": "Night run", "type": "job", "kind": "race", "position": [0, 0, 0], "reward": 50, "hours": [20, 5]})",
              R"({"id": 404, "name": "Ghost", "type": "job", "kind": "race", "position": [0, 0, 0], "reward": 10, "requires": "Nobody"})",
-             R"({"id": 405, "name": "Haul", "type": "job", "kind": "salvage", "position": [0, 0, 0], "reward": 30, "par": 5})",
+             R"({"id": 405, "name": "Haul", "type": "job", "kind": "chase", "position": [0, 0, 0], "reward": 30, "par": 5})",
              R"({"id": 406, "name": "Off", "type": "job", "kind": "race", "enabled": false, "position": [0, 0, 0]})",
              // J6: zones for a job to name -- a circle stretched by its scale, a turned rectangle, a spline, two of one name.
              R"({"id": 501, "name": "Dock", "type": "zone", "shape": "circle", "radius": 10, "position": [0, 0, 0], "rotationDeg": [0, 0, 0], "scale": [2, 1, 1]})",
@@ -4357,7 +4358,7 @@ void TestJobs(const EditorActionContext& actionCtx)
     {
         std::string problems;
         for (const std::string& p : fromFile.jobs[4].problems) { problems += p + "; "; }
-        Check(fromFile.jobs[4].kind == game::JobKind::Unknown && problems.find("salvage") != std::string::npos && problems.find("'par'") != std::string::npos,
+        Check(fromFile.jobs[4].kind == game::JobKind::Unknown && problems.find("'kind' chase") != std::string::npos && problems.find("'par'") != std::string::npos,
               "a kind of a later step, and a key of the wrong type, are problems, not a throw: " + problems);
     }
 
@@ -5113,6 +5114,364 @@ void TestCargo()
           "abandoned aboard: the boxes are disarmed");
     jobs.End();
     profiles.End();
+}
+
+// J7 (docs/gameplay_activities_plan.md): a salvage. Its keys; where its boxes lie (game::SalvagePlaces: in the zone, apart,
+// the same by the same seed, off what is not open water); without a scene -- a pass at full throttle takes nothing up, nor
+// does lying by one at 2.1 m/s, at 1.9 m/s a second does; a full deck takes no more; handed over for the share; a box
+// carried off, or under physics.killY, comes back once each time; another boat goes on while nothing is aboard; the
+// hand-over waits for a box being taken up; out of time; a zone with no open water says so. And the editor's road: placeJob
+// with its zone, setJob at.
+void TestSalvage(const EditorActionContext& actionCtx)
+{
+    // ---- the places ----
+    levelzone::Footprint rect;
+    rect.shape = levelzone::Shape::Rect;
+    rect.centre = Math::float3(100.0f, 0.0f, -40.0f);
+    rect.yawDeg = 30.0f;
+    rect.halfX = 40.0f;
+    rect.halfZ = 6.0f;
+    levelzone::Footprint disc;
+    disc.halfX = disc.halfZ = 20.0f;
+    const auto apart = [](const std::vector<Math::float3>& places)
+    {
+        float nearest = 1.0e9f;
+        for (std::size_t i = 0; i < places.size(); ++i)
+        {
+            for (std::size_t j = i + 1; j < places.size(); ++j) { nearest = std::min(nearest, std::hypot(places[i].x - places[j].x, places[i].z - places[j].z)); }
+        }
+        return nearest;
+    };
+    const auto allIn = [](const levelzone::Footprint& zone, const std::vector<Math::float3>& places)
+    { return std::all_of(places.begin(), places.end(), [&](const Math::float3& p) { return levelzone::Contains(zone, p); }); };
+    const std::vector<Math::float3> inRect = game::SalvagePlaces(rect, 16, 7, nullptr);
+    const std::vector<Math::float3> inDisc = game::SalvagePlaces(disc, 16, 7, nullptr);
+    levelzone::Footprint unturned = rect;
+    unturned.yawDeg = 0.0f;
+    Check(inRect.size() == 16 && inDisc.size() == 16 && allIn(rect, inRect) && allIn(disc, inDisc), "sixteen boxes lie in a turned rectangle, sixteen in a circle");
+    Check(!allIn(unturned, inRect), "the arm: the same rectangle unturned does not hold them");
+    Check(apart(inRect) >= game::kSalvageApart && apart(inDisc) >= game::kSalvageApart,
+          "none nearer another than 1.5 m: " + std::to_string(apart(inRect)) + ", " + std::to_string(apart(inDisc)));
+    const auto same = [](const std::vector<Math::float3>& a, const std::vector<Math::float3>& b)
+    { return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](const Math::float3& p, const Math::float3& q) { return p.x == q.x && p.z == q.z; }); };
+    Check(same(inRect, game::SalvagePlaces(rect, 16, 7, nullptr)) && !same(inRect, game::SalvagePlaces(rect, 16, 8, nullptr)), "one seed, one set of places; another, others");
+    const auto eastOnly = [](const Math::float3& p) { return p.x > 10.0f; };
+    const std::vector<Math::float3> east = game::SalvagePlaces(disc, 4, 7, eastOnly);
+    Check(east.size() == 4 && std::all_of(east.begin(), east.end(), eastOnly), "a shore over the zone's west: the boxes lie in its east");
+    Check(game::SalvagePlaces(disc, 4, 7, [](const Math::float3&) { return false; }).empty(), "no open water at all: none");
+    levelzone::Footprint puddle;
+    puddle.halfX = puddle.halfZ = 1.0f;
+    const std::size_t fit = game::SalvagePlaces(puddle, 16, 7, nullptr).size();
+    Check(fit >= 1 && fit < 16, "a zone 2 m across has no room for sixteen: " + std::to_string(fit));
+
+    // ---- a box on the water ----
+    // Calm water at 0 in a world of its own: how deep the box lies, and the way back from under physics.killY.
+    class Calm final : public physics::WaterSurface
+    {
+    public:
+        bool Present() const override { return true; }
+        bool HasWaves() const override { return false; }
+        float Level() const override { return 0.0f; }
+        float SampleHeight(float, float, float) const override { return 0.0f; }
+    };
+    class Crate final : public RenderableObject
+    {
+    public:
+        Crate() : RenderableObject("", L"")
+        {
+            physics::CollisionSettings shape;
+            shape.shape = physics::ShapeKind::Custom;
+            physics::CollisionPrimitive part;
+            part.kind = physics::PrimitiveKind::Box;
+            part.halfExtents = Math::float3(0.5f * game::kCargoBox, 0.5f * game::kCargoBox, 0.5f * game::kCargoBox);
+            shape.primitives.push_back(part);
+            shape.mass = game::kCargoBoxMass;
+            physics::SetCollision(*this, shape);
+        }
+        const std::string& GetGeometryPath() const override { return path_; }
+        bool IsSimpleRender() const override { return false; }
+        Math::float3 At() const
+        {
+            const Math::mat4 model = HasRenderOffset() ? GetAuthoredModelMatrix() * GetRenderOffset() : GetAuthoredModelMatrix();
+            return Math::float3(model.m._41, model.m._42, model.m._43);
+        }
+
+    private:
+        std::string path_ = "j7-crate";
+    };
+    {
+        threading::RoleScope role(threading::ThreadRole::Game);
+        const Calm calm;
+        physics::World world;
+        world.SetWater(&calm);
+        Crate crate;
+        Crate byDefault;
+        crate.SetPosition(Math::float3(0.0f, 0.3f, 0.0f));
+        byDefault.SetPosition(Math::float3(20.0f, 0.3f, 0.0f));
+        game::SetCargoAfloat(crate);
+        physics::SetBuoyant(byDefault, true); // the arm: the same kilograms, the assets' default factor
+        physics::SetMotion(byDefault, physics::Motion::Dynamic);
+        const auto run = [&world](int frames)
+        {
+            for (int i = 0; i < frames; ++i)
+            {
+                world.Tick(1.0f / 60.0f);
+                world.KickStep();
+                world.FinishStep();
+                world.SyncPoses();
+            }
+        };
+        run(1200);
+        const auto under = [](const Crate& box) { return (0.5f * game::kCargoBox - box.At().y) / game::kCargoBox; }; // the share of its height
+        Check(std::fabs(under(crate) - 0.31f) < 0.03f, "40 kg in half a metre: a third of the box under water: " + std::to_string(under(crate)));
+        Check(under(byDefault) > 0.85f, "the arm: by the assets' default factor nine tenths are: " + std::to_string(under(byDefault)));
+        // physics.killY above it: the world lets it lie asleep where it fell; put back on the water it floats again.
+        const float killY = physics::GameSettings().killY;
+        world.PlaceBody(world.BodyOf(&crate), Math::float3(0.0f, -30.0f, 0.0f), Math::quat());
+        physics::GameSettings().killY = -20.0f;
+        run(30);
+        const float fell = crate.At().y;
+        world.PlaceBody(world.BodyOf(&crate), Math::float3(5.0f, 0.0f, 0.0f), Math::quat());
+        run(600);
+        physics::GameSettings().killY = killY;
+        Check(world.GetStats().fellOut >= 1 && fell < -20.0f && std::fabs(under(crate) - 0.31f) < 0.03f && std::fabs(crate.At().x - 5.0f) < 0.5f,
+              "from under physics.killY (" + std::to_string(fell) + " m) back to its place: afloat again, " + std::to_string(under(crate)) + " under");
+        world.SetWater(nullptr);
+    }
+
+    // ---- the keys, the routes ----
+    const ProfileCheckFolder where("salvage_check");
+    game::RequestProfileSlot(1, nullptr);
+    game::LevelGameData data;
+    for (const char* object : {
+             R"({"id": 601, "name": "Wreck", "type": "zone", "shape": "circle", "radius": 40, "position": [0, 0, 0]})",
+             R"({"id": 602, "name": "Pier", "type": "zone", "shape": "circle", "radius": 10, "position": [300, 0, 0]})",
+             R"({"id": 701, "name": "Flotsam", "type": "job", "kind": "salvage", "position": [0, 0, 0], "at": "Wreck", "to": "Pier", "cargo": 3, "reward": 90, "timeLimit": 120})",
+             R"({"id": 702, "name": "Odd", "type": "job", "kind": "salvage", "position": [0, 0, 0], "from": "Wreck", "to": "Pier"})" })
+    {
+        const Json o = Json::parse(object);
+        game::ObjectPlace place;
+        place.position = Math::float3(o["position"][0].get<float>(), o["position"][1].get<float>(), o["position"][2].get<float>());
+        game::ReadGameKeys(o, o["type"].get<std::string>(), o["id"].get<std::uint64_t>(), o["name"].get<std::string>(), place, data);
+    }
+    const game::Job& flotsam = data.jobs[0];
+    Check(flotsam.kind == game::JobKind::Salvage && flotsam.at == "Wreck" && flotsam.to == "Pier" && flotsam.cargo == 3 && flotsam.reward == 90 && flotsam.timeLimit == 120.0f &&
+              flotsam.problems.empty(),
+          "a salvage's keys: at, to, cargo, reward, timeLimit");
+    {
+        std::string problems;
+        for (const std::string& p : data.jobs[1].problems) { problems += p + "; "; }
+        Check(problems.find("no 'at'") != std::string::npos && problems.find("'from' is not a key of a salvage job") != std::string::npos,
+              "no zone for its boxes, a delivery's key: problems -- " + problems);
+    }
+    game::Profile profile;
+    game::ProfileSystem profiles{ profile };
+    game::Race race;
+    game::CargoSystem cargo;
+    game::JobSystem jobs{ profile, race, cargo };
+    profiles.Begin();
+    race.Begin(data.course);
+    jobs.Begin(data);
+    jobs.Tick(12.0f, 0.0f);
+    std::string why;
+    Check(jobs.Available(0, &why) && !jobs.Available(1, &why) && why.find("'at'") != std::string::npos, "the one with both zones can be taken, the other says why: " + why);
+
+    // ---- a salvage, no scene ----
+    class Boat final : public RenderableObject
+    {
+    public:
+        explicit Boat(std::string path) : RenderableObject("", L""), path_(std::move(path)) {}
+        const std::string& GetGeometryPath() const override { return path_; }
+        bool IsSimpleRender() const override { return false; }
+
+    private:
+        std::string path_;
+    };
+    Boat yacht("models/small_yacht/small_yacht.mesh.json");
+    Boat police("models/police_boat/police_boat.mesh.json");
+    physics::VesselSettings two; // two slots
+    two.cargoCount = 2.0f;
+    two.cargoY = 0.5f;
+    two.cargoZ = 0.4f;
+    two.cargoSpacing = 0.6f;
+    physics::VesselHull hull;
+    hull.settings = &two;
+    hull.object = &yacht;
+    hull.atHelm = true;
+    hull.forward = Math::float3(1.0f, 0.0f, 0.0f);
+    hull.up = Math::float3(0.0f, 1.0f, 0.0f);
+    hull.scale = Math::float3(1.0f, 1.0f, 1.0f);
+    hull.velocity = Math::float3(0.0f, 0.0f, 0.0f);
+    hull.angularVelocity = Math::float3(0.0f, 0.0f, 0.0f);
+    hull.halfLength = 3.0f;
+    hull.halfBeam = 1.2f;
+    const std::vector<Math::float3> lie = { { -20.0f, 0.0f, 0.0f }, { 0.0f, 0.0f, 0.0f }, { 20.0f, 0.0f, 0.0f } };
+    std::vector<Math::float3> afloat = lie;
+    const auto frames = [&](float seconds)
+    {
+        for (int i = 0; i < static_cast<int>(seconds * 60.0f + 0.5f); ++i)
+        {
+            cargo.Step({ hull }, afloat, 1.0f / 60.0f);
+            jobs.Tick(12.0f, 1.0f / 60.0f);
+        }
+    };
+    const auto beside = [&](const Math::float3& box) { hull.position = Math::float3(box.x, 0.0f, box.z - hull.halfBeam - 1.0f); };
+    using Phase = game::CargoStatus::Phase;
+    using State = game::JobSystem::State;
+    hull.position = Math::float3(200.0f, 0.0f, 0.0f);
+    hull.speed = 0.0f;
+    Check(jobs.Accept(1) && jobs.GetState() == State::Taken && cargo.Status().phase == Phase::Waiting && cargo.Status().salvage, "taken: a salvage waits for a boat");
+    cargo.Lay(lie);
+    frames(2.0f);
+    Check(cargo.Status().phase == Phase::Waiting && cargo.Status().afloat == 3 && cargo.Status().held == 0 && jobs.DeliveryClock() == 0.0f &&
+              jobs.HudLine().find(L"3 box(es) afloat in 'Wreck'") != std::wstring::npos,
+          "its three boxes afloat, a boat 200 m off: it waits, no clock");
+    // Through the zone at 15 m/s, along the three boxes.
+    hull.speed = 15.0f;
+    hull.velocity = Math::float3(15.0f, 0.0f, 0.0f);
+    for (int i = 0; i < 480; ++i)
+    {
+        hull.position = Math::float3(-60.0f + 15.0f * static_cast<float>(i) / 60.0f, 0.0f, -2.0f);
+        frames(1.0f / 60.0f);
+    }
+    Check(cargo.Status().phase == Phase::Loaded && jobs.GetState() == State::Running && cargo.Status().held == 0 && cargo.Status().afloat == 3 && cargo.Status().boat == "small_yacht",
+          "a pass through them at full throttle: the clock runs, nothing is taken up");
+    hull.velocity = Math::float3(0.0f, 0.0f, 0.0f);
+    beside(lie[0]);
+    hull.speed = 2.1f;
+    frames(3.0f);
+    Check(cargo.Status().held == 0, "3 s beside one at 2.1 m/s: nothing");
+    hull.speed = 1.9f;
+    frames(0.9f);
+    Check(cargo.Status().held == 0, "0.9 s at 1.9 m/s: not yet");
+    frames(0.2f);
+    Check(cargo.Status().held == 1 && cargo.Status().afloat == 2, "a second at 1.9 m/s: taken up");
+    // Another boat's helm with a box aboard the first: the box's boat stays the carrying one.
+    physics::VesselHull other = hull;
+    other.object = &police;
+    other.position = Math::float3(0.0f, 0.0f, 60.0f);
+    hull.atHelm = false;
+    for (int i = 0; i < 60; ++i) { cargo.Step({ hull, other }, afloat, 1.0f / 60.0f); }
+    Check(cargo.Status().boat == "small_yacht" && cargo.Status().held == 1, "another boat's helm, a box aboard the first: it stays the first's");
+    hull.atHelm = true;
+    beside(lie[1]);
+    frames(1.1f);
+    Check(cargo.Status().held == 2 && cargo.Status().afloat == 1, "the second: both slots full");
+    beside(lie[2]);
+    frames(3.0f);
+    Check(cargo.Status().held == 2 && cargo.Status().afloat == 1 && cargo.Status().note.find("NO ROOM") != std::string::npos &&
+              jobs.HudLine().find(L"the deck is full") != std::wstring::npos,
+          "a full deck takes no more, and the HUD says so");
+    // The one left is carried off: back once, though the pose says far for frames yet; then again from under the world.
+    const float stray = game::CargoRuleRef().stray;
+    afloat[2] = Math::float3(lie[2].x + stray - 1.0f, 0.0f, 0.0f);
+    frames(0.5f);
+    Check(cargo.Status().returned == 0, "carried 149 m off: left");
+    afloat[2] = Math::float3(lie[2].x + stray + 1.0f, 0.0f, 0.0f);
+    frames(0.5f);
+    Check(cargo.Status().returned == 1, "151 m off: put back, once");
+    afloat[2] = lie[2];
+    frames(0.1f);
+    afloat[2] = Math::float3(lie[2].x, physics::GameSettings().killY - 1.0f, 0.0f);
+    frames(0.5f);
+    Check(cargo.Status().returned == 2, "under physics.killY: put back, once");
+    afloat[2] = lie[2];
+    {
+        const Json block = Json::parse("{" + jobs.ReadoutJson().substr(1) + "}")["job"];
+        Check(block["cargo"]["salvage"] == true && block["cargo"]["returned"] == 2 && block["cargo"]["afloatAt"].size() == 1 && block["jobs"][0]["at"] == "Wreck" &&
+                  block["jobs"][0]["to"] == "Pier",
+              "get_readouts: the salvage's boxes, its zones -- " + block.dump());
+    }
+    const std::int64_t coinsBefore = profile.Data().coins;
+    hull.position = Math::float3(300.0f, 0.0f, 0.0f);
+    frames(1.1f);
+    Check(jobs.GetState() == State::Result && profile.Data().coins - coinsBefore == 60 && jobs.RecordOf(jobs.Jobs()[0]).done && cargo.Status().phase == Phase::Idle,
+          "two of three handed over: 60 of 90 coins, done (" + std::to_string(profile.Data().coins - coinsBefore) + " paid)");
+
+    // Again: nothing aboard -- whichever boat is at the helm goes on. A box that drifted into the pier: the hand-over waits
+    // for it. Then out of time.
+    jobs.CloseWindows();
+    afloat = lie;
+    hull.position = Math::float3(0.0f, 0.0f, -10.0f);
+    hull.speed = 5.0f;
+    Check(jobs.Accept(1), "taken again: a salvage pays every time");
+    cargo.Lay(lie);
+    frames(0.1f);
+    Check(cargo.Status().phase == Phase::Loaded && cargo.Status().boat == "small_yacht", "the yacht comes for them");
+    hull.object = &police;
+    frames(0.1f);
+    Check(cargo.Status().boat == "police_boat" && cargo.Status().slots == 2, "nothing aboard: the police boat at the helm goes on");
+    beside(lie[0]);
+    hull.speed = 0.5f;
+    frames(1.1f);
+    afloat[1] = Math::float3(300.0f, 0.0f, 0.0f);
+    afloat[2] = Math::float3(300.0f, 0.0f, 100.0f);
+    beside(afloat[1]);
+    frames(0.5f);
+    Check(cargo.Status().held == 1 && cargo.Status().phase == Phase::Loaded, "in the pier beside a box that drifted there: it is being taken up");
+    frames(0.6f);
+    Check(cargo.Status().held == 2 && cargo.Status().phase == Phase::Loaded, "taken up, the hand-over waited for it");
+    hull.position = Math::float3(100.0f, 0.0f, 0.0f);
+    hull.speed = 5.0f;
+    frames(119.0f);
+    Check(jobs.GetState() == State::Result && profile.Data().coins - coinsBefore == 60, "past its 120 s: over, nothing paid");
+
+    // A boat with no slots; a zone with room for one box; with none.
+    jobs.CloseWindows();
+    physics::VesselSettings bare;
+    hull.settings = &bare;
+    hull.position = Math::float3(0.0f, 0.0f, -10.0f);
+    afloat = { lie[0] };
+    Check(jobs.Accept(1), "taken a third time");
+    cargo.Lay(afloat);
+    frames(0.5f);
+    Check(cargo.Status().phase == Phase::Waiting && cargo.Status().loaded == 1 && cargo.Status().wanted == 3 && cargo.Status().note.find("NO CARGO") != std::string::npos,
+          "open water for one box of three; a boat without slots does not start the clock, and says why");
+    Check(jobs.Abandon("the check") && cargo.Status().phase == Phase::Idle, "abandoned: the box is disarmed");
+    hull.settings = &two;
+    Check(jobs.Accept(1), "a fourth time");
+    cargo.Lay({});
+    frames(0.5f);
+    Check(cargo.Status().phase == Phase::Waiting && jobs.HudLine().find(L"NO OPEN WATER") != std::wstring::npos, "a zone on land: no boxes, the HUD says why");
+    jobs.End();
+    profiles.End();
+    Check(cargo.Status().phase == Phase::Idle, "the session's end disarms it");
+
+    // ---- the editor's road ----
+    EditorContext& ctx = actionCtx.editor;
+    EditorCommandStack stack;
+    const auto run = [&](const std::string& answer, std::string& status)
+    {
+        std::string error;
+        EditorIntent intent;
+        if (!intentschema::ParseAnswer(answer, intent, error))
+        {
+            status = "does not parse: " + error;
+            return false;
+        }
+        const EditorIntentPreview preview = BuildIntentPreview(actionCtx, intent);
+        if (!preview.executable)
+        {
+            status = preview.problem;
+            return false;
+        }
+        return ExecuteIntent(actionCtx, stack, preview, status);
+    };
+    const std::size_t applied = stack.AppliedCount();
+    std::string status;
+    bool ok = run(R"({"kind":"command","action":"placeJob","target":{},"params":{"kind":"salvage","at":[5,0,5],"name":"T7 Flotsam","zone":"T7 Nowhere","to":"T7 Pier","cargo":3}})", status);
+    const EditorObject* placed = editorjob::FindByName(ctx.document, "T7 Flotsam");
+    Check(ok && placed && placed->properties.value("at", std::string()) == "T7 Nowhere" && placed->transform.position.x == 5.0f && status.find("zone: no zone called") != std::string::npos,
+          "placeJob places a salvage: its zone in the key `at`, its beacon at the action's `at`, a zone the level has not said: " + status);
+    ok = run(R"({"kind":"command","action":"setJob","target":{"filter":["T7 Flotsam"]},"params":{"key":"at","value":"T7 Reef"}})", status);
+    placed = editorjob::FindByName(ctx.document, "T7 Flotsam");
+    Check(ok && placed && editorjob::Read(*placed).at == "T7 Reef", "setJob at: " + status);
+    ok = !run(R"({"kind":"command","action":"placeJob","target":{},"params":{"kind":"race","zone":"T7 Reef"}})", status) && status.find("takes no zone") != std::string::npos;
+    Check(ok, "a race takes no zone: " + status);
+    ok = run(R"({"kind":"command","action":"setJob","target":{"filter":["T7 Flotsam"]},"params":{"key":"kind","value":"delivery"}})", status) && status.find("takes no at") != std::string::npos;
+    Check(ok, "a delivery in its place: `at` goes, to and cargo stay: " + status);
+    while (stack.AppliedCount() > applied) { stack.Undo(ctx); }
+    Check(editorjob::FindByName(ctx.document, "T7 Flotsam") == nullptr, "undone: gone");
 }
 
 // J5 in the editor: lights for sale -- setGameKey unlock on the two lights (their environment properties; the runtime light
@@ -9385,6 +9744,7 @@ int main(int argc, char** argv)
         TestLightsForSale(actionCtx);
         TestTentSleep(actionCtx);
         TestCargo(); // gameplay plan J6
+        TestSalvage(actionCtx); // gameplay plan J7
         TestNightLampsSwitch();
         {
             // Plan L: the palm document with two lamps beside it (the palm one has no environment).

@@ -16,7 +16,14 @@ namespace editorjob
     {
         const char* NameStem(game::JobKind kind)
         {
-            return kind == game::JobKind::TimeTrial ? "Time trial" : kind == game::JobKind::Purchase ? "Lights" : kind == game::JobKind::Delivery ? "Delivery" : "Race";
+            switch (kind)
+            {
+            case game::JobKind::TimeTrial: return "Time trial";
+            case game::JobKind::Purchase: return "Lights";
+            case game::JobKind::Delivery: return "Delivery";
+            case game::JobKind::Salvage: return "Salvage";
+            default: return "Race";
+            }
         }
 
         game::RaceCourse CourseOf(const EditorSceneDocument& document)
@@ -27,6 +34,22 @@ namespace editorjob
                 if (object.enabled) { game::ReadRaceKeys(object.properties, object.transform.position, course); }
             }
             return course;
+        }
+
+        // Play's reader (game::ReadGameKeys) over the document's enabled zones.
+        game::LevelGameData ZonesOf(const EditorSceneDocument& document)
+        {
+            game::LevelGameData data;
+            for (const EditorObject& object : document.Objects())
+            {
+                if (!object.enabled || object.type != levelzone::kTypeName) { continue; }
+                game::ObjectPlace place;
+                place.position = object.transform.position;
+                place.yawDeg = object.transform.rotationDeg.y;
+                place.scale = object.transform.scale;
+                game::ReadGameKeys(object.properties, object.type, object.id.value, object.name, place, data);
+            }
+            return data;
         }
     }
 
@@ -70,7 +93,7 @@ namespace editorjob
             const game::JobKind kind = value.is_string() ? game::JobKindFromName(value.get<std::string>()) : game::JobKind::Unknown;
             if (kind == game::JobKind::Unknown)
             {
-                why = "a job's kind is race, timeTrial, purchase or delivery";
+                why = "a job's kind is one of " + game::JobKindsPlayedText();
                 return false;
             }
             properties["kind"] = game::JobKindName(kind);
@@ -112,22 +135,22 @@ namespace editorjob
         return CourseOf(document).TrackNames();
     }
 
+    std::vector<std::string> ZoneNames(const EditorSceneDocument& document)
+    {
+        std::vector<std::string> names;
+        for (const game::GameZone& zone : ZonesOf(document).zones)
+        {
+            if (zone.footprint.shape == levelzone::Shape::Spline || zone.name.empty()) { continue; } // a job's zone is a circle or a rectangle
+            if (std::find(names.begin(), names.end(), zone.name) == names.end()) { names.push_back(zone.name); }
+        }
+        return names;
+    }
+
     std::string ZoneProblem(const EditorSceneDocument& document, const std::string& name)
     {
         if (name.empty()) { return "names no zone"; }
-        // Play's reader (game::ReadGameKeys -> game::FindZone) over the same objects: the enabled zones, by name.
-        game::LevelGameData data;
-        for (const EditorObject& object : document.Objects())
-        {
-            if (!object.enabled || object.type != levelzone::kTypeName) { continue; }
-            game::ObjectPlace place;
-            place.position = object.transform.position;
-            place.yawDeg = object.transform.rotationDeg.y;
-            place.scale = object.transform.scale;
-            game::ReadGameKeys(object.properties, object.type, object.id.value, object.name, place, data);
-        }
         std::string why;
-        return game::FindZone(data, name, why) ? std::string() : why;
+        return game::FindZone(ZonesOf(document), name, why) ? std::string() : why;
     }
 
     std::vector<std::string> FleetKinds(const EditorSceneDocument& document)

@@ -37,4 +37,8 @@ struct Footprint
 // Is this world position inside a circle or a rectangle? Y is ignored: a zone is a footprint on the ground. A spline is
 // never "inside" here -- its curve is the editor's (EditorZone::Contains).
 bool Contains(const Footprint& zone, const Math::float3& position);
+
+// A point of the zone's own frame (metres from its centre along its own x and z) in the world, at the zone's height: what
+// Contains turns back.
+Math::float3 PointOf(const Footprint& zone, float localX, float localZ);
 } // namespace levelzone
