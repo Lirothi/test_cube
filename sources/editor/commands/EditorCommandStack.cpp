@@ -11,13 +11,14 @@
 namespace
 {
     // After a command applies, rebuild the shadow-caster GPU data + mega VB/IB if (and only if) the
-    // caster set actually changed (spawn/delete or a shadow-caster visibility toggle bump the version;
-    // transform/rename/select do not). Skipping this leaves VSM's per-page draw in the ~10ms
+    // caster set actually changed (spawn/delete or a Cast Shadow toggle bump the version;
+    // transform/rename/select do not, nor does showing or hiding: the object keeps its place in the
+    // table, World::GetCasterTableVersion). Skipping this leaves VSM's per-page draw in the ~10ms
     // per-group fallback (see Scene::RefreshGpuSceneForEditor). One choke point coalesces a whole
     // composite command and covers Execute/Undo/Redo.
     void RefreshShadowsIfCasterSetChanged(EditorContext& ctx, std::uint32_t versionBefore)
     {
-        if (ctx.scene.GetStaticSetVersion() != versionBefore)
+        if (ctx.scene.GetCasterTableVersion() != versionBefore)
         {
             ctx.scene.RefreshGpuSceneForEditor(ctx.renderer);
         }
@@ -31,7 +32,7 @@ bool EditorCommandStack::Execute(EditorContext& ctx, std::unique_ptr<EditorComma
     {
         return false;
     }
-    const std::uint32_t versionBefore = ctx.scene.GetStaticSetVersion();
+    const std::uint32_t versionBefore = ctx.scene.GetCasterTableVersion();
     if (!command->Execute(ctx))
     {
         return false; // a command that fails to apply is not recorded
@@ -54,7 +55,7 @@ void EditorCommandStack::Undo(EditorContext& ctx)
         return;
     }
 
-    const std::uint32_t versionBefore = ctx.scene.GetStaticSetVersion();
+    const std::uint32_t versionBefore = ctx.scene.GetCasterTableVersion();
     history_[appliedCount_ - 1]->Undo(ctx);
     --appliedCount_;
     RefreshShadowsIfCasterSetChanged(ctx, versionBefore);
@@ -68,7 +69,7 @@ void EditorCommandStack::Redo(EditorContext& ctx)
         return;
     }
 
-    const std::uint32_t versionBefore = ctx.scene.GetStaticSetVersion();
+    const std::uint32_t versionBefore = ctx.scene.GetCasterTableVersion();
     if (history_[appliedCount_]->Execute(ctx))
     {
         ++appliedCount_;

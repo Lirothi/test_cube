@@ -63,20 +63,28 @@ static size_t CasterSlots(const RenderableObjectBase* obj)
 
 bool IsCaster(const RenderableObjectBase* obj)
 {
-    // Match SceneRenderQueue's visibility predicate. A visibility change changes the count seen by
-    // UpdateForFrame, which rebuilds this cache before VSM or indirect draws consume it. In no-editor
-    // builds ordinary level objects remain visible. GPU-instanced casters are handled separately by
-    // IsGiFoldable below.
+    // A shown object, and a hidden one that already has a place in the table (RenderableObjectBase::CasterPlace): it stays
+    // there with the verdict "casts nothing" (CasterVerdict), and the camera is never offered it (no queue holds it, so
+    // CameraVisibleAt says no). Hiding and showing then costs its own record. It used to change the count, and every one was
+    // a full Rebuild with a GPU idle wait and the mega VB/IB copied anew: 28-34 ms for one starfish picked up
+    // (2026-12-22, wind_test). An object the level loads hidden has no place until it is first shown -- 104 bulbs of
+    // wind_test's Lamps, off by day, cost nothing. GPU-instanced casters are handled separately by IsGiFoldable below.
     // A mesh with Cast Shadow OFF is in the table too: the table is also the camera's indirect G-buffer, and a mesh
     // left out of it falls back to the CPU G-buffer draw (grass with its shadow switched off would cost CPU recording).
     // Its bounds carry the verdict instead (halfExtents.w = 1, FillBounds), which every shadow consumer tests --
     // shadow_cull_cs's shadow views, vsm_page_scatter_cs, the setup's brute-force fallback, the cull validator.
     // Only the switch: a type that never casts (the ocean) stays out -- its mesh would make the merged caster VB/IB
     // heterogeneous and turn VSM's single-draw page render off (measured: the per-page loop, 45 ms CPU on wind_test).
-    if (!obj || !obj->IsVisible() || obj->IsGpuInstancedCaster()) { return false; }
+    if (!obj || (!obj->IsVisible() && obj->CasterPlace() == 0u) || obj->IsGpuInstancedCaster()) { return false; }
     const RenderableObject* ro = obj->As<RenderableObject>();
     if (!ro || ro->GetMesh() == nullptr) { return false; }
     return obj->CastsShadow() || ro->ShadowSwitchedOff();
+}
+
+// CasterBounds::halfExtents.w: 0 = the shadow views take it, 1 = none does (hidden, or its Cast Shadow off).
+static float CasterVerdict(const RenderableObjectBase* obj)
+{
+    return obj->IsVisible() && obj->CastsShadow() ? 0.0f : 1.0f;
 }
 
 bool IsGiFoldable(const RenderableObjectBase* obj)
@@ -169,8 +177,36 @@ void FillBounds(const RenderableObjectBase* obj, render::CasterBounds& out)
     // If popping IS ever seen, reintroduce the pad DIRECTIONALLY (downwind XZ + small Y), not as the
     // old all-axis worst case — and bake it at level load too, or the pad hysteresis bug returns.
     out.center = DirectX::XMFLOAT4(c.x, c.y, c.z, b.GetRadius());
-    // w = 1: Cast Shadow off -- in the table for the camera only (IsCaster); no shadow view takes it.
-    out.halfExtents = DirectX::XMFLOAT4(e.x, e.y, e.z, obj->CastsShadow() ? 0.0f : 1.0f);
+    // w = 1: Cast Shadow off -- in the table for the camera only (IsCaster) -- or hidden; no shadow view takes it.
+    out.halfExtents = DirectX::XMFLOAT4(e.x, e.y, e.z, CasterVerdict(obj));
+}
+
+// The box a mover is uploaded with on the frame it moves: where it stood last and where it stands now. A page of the VSM
+// cache learns of a caster only by the caster's box, and the place it left kept the shadow it had drawn there: a rock nudged
+// 1.5 m in the editor left its whole shadow lying on the sand until something flushed the cache (2026-12-22; "Accepted v1
+// limitation" of docs/vsm_page_caching_plan.md). One frame is enough: its pages are redrawn from the instance's real matrix,
+// and the refills after it (pending_) write the box alone.
+static render::CasterBounds CoverBoth(const render::CasterBounds& was, const render::CasterBounds& now)
+{
+    if (std::memcmp(&was, &now, sizeof(now)) == 0) { return now; }
+    const auto empty = [](const render::CasterBounds& b)
+    {
+        return b.halfExtents.x == 0.0f && b.halfExtents.y == 0.0f && b.halfExtents.z == 0.0f;
+    };
+    if (empty(was) || empty(now)) { return now; } // FillBounds: no valid box
+    const auto cover = [](float c0, float e0, float c1, float e1, float& c, float& e)
+    {
+        const float lo = std::min(c0 - e0, c1 - e1), hi = std::max(c0 + e0, c1 + e1);
+        c = 0.5f * (lo + hi);
+        e = 0.5f * (hi - lo);
+    };
+    render::CasterBounds out = now;
+    cover(was.center.x, was.halfExtents.x, now.center.x, now.halfExtents.x, out.center.x, out.halfExtents.x);
+    cover(was.center.y, was.halfExtents.y, now.center.y, now.halfExtents.y, out.center.y, out.halfExtents.y);
+    cover(was.center.z, was.halfExtents.z, now.center.z, now.halfExtents.z, out.center.z, out.halfExtents.z);
+    out.center.w = std::sqrt(out.halfExtents.x * out.halfExtents.x + out.halfExtents.y * out.halfExtents.y +
+                             out.halfExtents.z * out.halfExtents.z);
+    return out;
 }
 
 // Terrain chunking: bounds for ONE slot of a chunked mesh (Mesh::IsChunkedSubmeshes). Its submeshes
@@ -268,6 +304,7 @@ void GpuScene::RefreshCasterLods(Renderer* renderer,
         if (!IsCaster(obj)) { continue; }
         const std::uint32_t slots = static_cast<std::uint32_t>(CasterSlots(obj));
         if (idx + slots > lods_.CasterLods().size()) { break; }
+        if (!obj->IsVisible()) { idx += slots; continue; } // hidden: drawn nowhere, so its LOD must not flush the page cache
         const RenderableObject* ro = obj->As<RenderableObject>();
         const Mesh* mesh = ro ? ro->GetMesh() : nullptr;
         if (!mesh) { idx += slots; continue; }
@@ -507,6 +544,7 @@ void GpuScene::Rebuild(Renderer* renderer,
     // LOD change, which sets VSM forceAll -- a full page-pool re-render. In a trace that lands in
     // Pass_VsmPageRender, nowhere near here, so without this scope the cause is invisible.
     CPU_SCOPE(ProfilerScopes::kShadowCastersRebuild);
+    ++rebuildCount_;
 
     // Snapshot the shadow LOD curve this build baked into the per-view LOD tables
     // (viewLod_/perViewGroup_/groupLodMega_). Scene compares both knobs to the live globals and
@@ -525,7 +563,9 @@ void GpuScene::Rebuild(Renderer* renderer,
         count_ = 0;
         cpuInstances_.clear();
         cpuBounds_.clear();
+        casterBox_.clear();
         pending_.clear();
+        casterVerdict_.clear();
         return;
     }
 
@@ -533,11 +573,14 @@ void GpuScene::Rebuild(Renderer* renderer,
     cpuInstances_.assign(casterCount, render::InstancePerObject{});
     cpuBounds_.assign(casterCount, render::CasterBounds{});
     pending_.assign(casterCount, 0);
+    casterVerdict_.clear(); // one per caster object, pushed by the stage below
     // The material-content version each caster's mirror was last filled from. Rebuild fills every
     // record below, so seeding these from the objects happens there; 0 here only sizes the array.
     cpuMaterialVersion_.assign(casterCount, 0u);
     CasterSet cs; // R19.6b: what the caster stages hand each other
     CollectStaticCasters_(objects, casterCount, cs); // (1)
+
+    casterBox_ = cpuBounds_; // where each caster stands: the next move covers it (CoverBoth)
 
     FoldGiCasters_(objects, casterCount, cs); // (2)
 
@@ -612,6 +655,7 @@ void GpuScene::CollectStaticCasters_(const std::vector<std::unique_ptr<Renderabl
     cs.casterMesh.assign(casterCount, nullptr);
     cs.casterSub.assign(casterCount, 0u);      // submesh ordinal within cs.casterMesh
     cs.staticDynamic.assign(casterCount, 0u); // per static caster: IsDynamicCaster (VSM page-cache invalidation)
+    cs.staticCasts.assign(casterCount, 0u);   // per static caster: its shadow switch (hidden or not)
     // Local-light plan S7: per caster, the object sways in the wind (its BASE strength -- the distance fade would flip a
     // caster at the fade radius between static and movable as the camera moves, and every flip empties the cache).
     casterWindy_.assign(casterCount, 0u);
@@ -627,7 +671,13 @@ void GpuScene::CollectStaticCasters_(const std::vector<std::unique_ptr<Renderabl
     for (const auto& objPtr : objects)
     {
         RenderableObjectBase* obj = objPtr.get();
-        if (!IsCaster(obj)) { continue; }
+        if (!IsCaster(obj))
+        {
+            if (obj) { obj->SetCasterPlace(0u); }
+            continue;
+        }
+        obj->SetCasterPlace(static_cast<std::uint32_t>(idx) + 1u);
+        casterVerdict_.push_back(CasterVerdict(obj) != 0.0f ? 1u : 0u);
         const RenderableObject* ro = obj->As<RenderableObject>();
         const Mesh* mesh = ro ? ro->GetMesh() : nullptr; // non-null: IsCaster requires it
         const size_t slots = CasterSlots(obj);
@@ -725,6 +775,7 @@ void GpuScene::CollectStaticCasters_(const std::vector<std::unique_ptr<Renderabl
             cs.casterMesh[idx] = mesh;
             cs.casterSub[idx] = static_cast<std::uint32_t>(s);
             cs.staticDynamic[idx] = dyn;
+            cs.staticCasts[idx] = obj->CastsShadow() ? 1u : 0u;
             casterWindy_[idx] = (gbFoliage && gbFoliage->GetWindStrength() > 0.0f) ? 1u : 0u; // S7
             casterEligible_[idx] = eligible ? 1u : 0u;
             ++idx;
@@ -847,8 +898,8 @@ void GpuScene::BuildGroupTables_(Renderer* renderer, size_t casterCount, CasterS
                 ? static_cast<std::uint32_t>(std::max<size_t>(mesh->GetSubmeshCount(), 1u))
                 : 0u);
         // Only a caster that casts can dirty a page by its sway (a Cast Shadow off one is in no page's list).
-        const bool windy = i < casterWindy_.size() && casterWindy_[i] != 0u &&
-                           i < cpuBounds_.size() && cpuBounds_[i].halfExtents.w == 0.0f; // FillBounds: w 1 = Cast Shadow off
+        // By the switch, not by the verdict: a palm hidden at this Rebuild sways again when it is shown, without another.
+        const bool windy = i < casterWindy_.size() && casterWindy_[i] != 0u && cs.staticCasts[i] != 0u;
         casterMeta[i] = (slots << kCasterMetaSlotShift) | (windy ? kCasterMetaWind : 0u) |
                         ((cs.staticDynamic[i] & 1u) != 0u ? kCasterMetaDynamic : 0u);
         if (g < numMeshGroups_) { ++groupCount[g]; }
@@ -1039,6 +1090,8 @@ std::uint32_t GpuScene::UpdateForFrame(Renderer* renderer,
     size_t newStatic = 0; // caster SLOTS (B3: one per (object, submesh)) — must match Rebuild's count
     std::uint32_t newGiInstances = 0;
     size_t movers = 0;
+    bool placesHold = true;    // every caster stands where Rebuild put it
+    std::uint32_t flipped = 0; // objects shown or hidden since the last frame, in their places
     casterWalk_.clear();
     for (const auto& objPtr : objects)
     {
@@ -1046,7 +1099,12 @@ std::uint32_t GpuScene::UpdateForFrame(Renderer* renderer,
         if (IsCaster(obj))
         {
             const size_t slots = CasterSlots(obj); // B3: an object owns `slots` consecutive caster ids
-            casterWalk_.push_back(CasterWalk{ obj, static_cast<std::uint32_t>(newStatic), static_cast<std::uint32_t>(slots) });
+            placesHold = placesHold && obj->CasterPlace() == newStatic + 1u;
+            const size_t ordinal = casterWalk_.size();
+            const std::uint8_t verdict = CasterVerdict(obj) != 0.0f ? 1u : 0u;
+            const bool flip = ordinal < casterVerdict_.size() && casterVerdict_[ordinal] != verdict;
+            if (flip) { casterVerdict_[ordinal] = verdict; ++flipped; }
+            casterWalk_.push_back(CasterWalk{ obj, static_cast<std::uint32_t>(newStatic), static_cast<std::uint32_t>(slots), flip });
             newStatic += slots;
             const RenderableObject* ro = obj->As<RenderableObject>();
             if (ro && ro->MovedThisFrame()) { ++movers; }
@@ -1055,10 +1113,12 @@ std::uint32_t GpuScene::UpdateForFrame(Renderer* renderer,
     }
 
     // First use, or the caster set changed (level switch / editor spawn-delete) → full rebuild.
+    // The places, not the count alone: an object taken out and another added in one hand-over leave the count as it was, and
+    // the table then drew the new one with the old one's record, everything between them one place off.
     // Track BOTH the static count and the total foldable GI instance count: a GI spawn/delete leaves
     // the static count unchanged but must re-run Rebuild (else groupMesh_/giCasters_ dangle). The
     // instances_/bounds_ rings are sized to the static count only (GI lives in the unified buffers).
-    if (!instances_.Valid() || !bounds_.Valid() || newStatic != staticCount_ ||
+    if (!instances_.Valid() || !bounds_.Valid() || newStatic != staticCount_ || !placesHold ||
         newGiInstances != giFoldableInstances_ ||
         newStatic > instances_.capacity || newStatic > bounds_.capacity)
     {
@@ -1072,7 +1132,8 @@ std::uint32_t GpuScene::UpdateForFrame(Renderer* renderer,
         // read it, and Scene::RebuildShadowMegaBuffer re-makes the mega buffers right after on the strength of this
         // wait (its copies take the mesh buffers' implicit promotion). Dropping it needs fresh buffers for those
         // writes first (R16.10's table).
-        // Mid-session caster-set changes are editor edits; the first build has nothing in flight to wait for.
+        // Mid-session caster-set changes are editor edits and what the game adds or takes out (a job's boxes, a race's
+        // grid); hiding and showing is not one (IsCaster). The first build has nothing in flight to wait for.
         // The Rebuild drops the mega buffers too, and only an upload batch makes them: Scene takes the request right
         // after this call (TakeMegaRebuildRequest). Until 2026-10-30 nothing did -- after the owner's "Lamps" switch-on
         // the local views lost their compaction and Tessy's atlas path for 13 s, until some full rebuild came along.
@@ -1083,6 +1144,14 @@ std::uint32_t GpuScene::UpdateForFrame(Renderer* renderer,
         forceContentRefresh_ = false; // this frame's mover signal already covers the rebuild
         lastMoverCount_ = count_; // full rebuild -> treat everything as changed (don't skip VSM)
         return count_;
+    }
+    // Shown or hidden in place: the caster's record goes up below as a mover's does; the cached shadows are stale as after a
+    // Rebuild -- the VSM pages (forceAll once: they learn of a caster only while it casts) and the lamps' static pictures.
+    if (flipped != 0u)
+    {
+        lods_.MarkChanged();
+        ++localStaticVersion_;
+        LOG_DEBUG(logging::LogCategory::RenderShadow, "caster table: {} object(s) shown or hidden in place", flipped);
     }
     // (Chunked-terrain LOD overrides are refreshed by Scene AFTER PrepareViews — this function
     // runs BEFORE the frame's SelectLod, and reading last frame's tiers here would let the caster
@@ -1133,7 +1202,8 @@ std::uint32_t GpuScene::UpdateForFrame(Renderer* renderer,
         const std::uint32_t matVersion = gbMat ? gbMat->MaterialContentVersion() : 0u;
         const bool materialChanged = idx < cpuMaterialVersion_.size() &&
                                      cpuMaterialVersion_[idx] != matVersion;
-        const bool contentChanged = (ro && ro->MovedThisFrame()) || windFadeChanged || materialChanged;
+        const bool contentChanged = (ro && ro->MovedThisFrame()) || windFadeChanged || materialChanged ||
+                                    casterWalk_[walkIndex].flipped;
         // ONE MORE FILL IS OWED AFTER A MOVER STOPS, and leaving it out is a permanent artefact
         // rather than a transient one. FillInstanceSlot writes prevWorld straight from the object,
         // and on the frame the move happens prev is still the OLD transform -- correct, that is the
@@ -1160,8 +1230,10 @@ std::uint32_t GpuScene::UpdateForFrame(Renderer* renderer,
             for (size_t s = 0; s < slots; ++s) // S4: each submesh slot's own record (see Rebuild)
             {
                 FillInstanceSlot(obj, s, cpuInstances_[idx + s]);
-                cpuBounds_[idx + s] = objectBounds;
-                if (chunkedMover) { FillChunkBounds(ro, s, objectBounds, cpuBounds_[idx + s]); }
+                render::CasterBounds box = objectBounds;
+                if (chunkedMover) { FillChunkBounds(ro, s, objectBounds, box); }
+                cpuBounds_[idx + s] = CoverBoth(casterBox_[idx + s], box);
+                casterBox_[idx + s] = box;
                 // Stamped per slot so every one of an object's caster ids agrees, the way the
                 // bounds above do -- a version left on slot 0 alone would re-fill this object
                 // every frame forever.
@@ -1403,7 +1475,9 @@ void GpuScene::Reset()
     numVirtualGroups_ = 0;
     cpuInstances_.clear();
     cpuBounds_.clear();
+    casterBox_.clear();
     pending_.clear();
+    casterVerdict_.clear();
     groupMesh_.clear();
     giCasters_.clear();            // GI reservation dropped; next Rebuild re-enumerates + refreshes obj*
     giFoldableInstances_ = 0;

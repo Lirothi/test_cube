@@ -404,6 +404,12 @@ public:
     // The camera prepare drops such objects from the CPU buckets on frames the indirect path runs.
     bool GBufferIndirect() const { return gbufferIndirect_; }
     void SetGBufferIndirect(bool on) { gbufferIndirect_ = on; }
+    // The object's place in the GPU scene's caster table: its first caster id + 1, 0 = none (GpuScene::Rebuild stamps every
+    // object of the scene). UpdateForFrame compares it with the place its walk finds the object at: an object added, taken
+    // out or reordered shows, whatever the counts say. A hidden object that has a place keeps it (GpuScene.cpp, IsCaster).
+    // The render half's, as the flag above.
+    std::uint32_t CasterPlace() const { return casterPlace_; }
+    void SetCasterPlace(std::uint32_t firstIdPlusOne) { casterPlace_ = firstIdPlusOne; }
     // S4: last verdict of the camera occlusion history (S3a) for the WHOLE object, written by
     // Scene::ApplyOcclusion on the frames it runs; the registry copies it into the GPU cull's
     // per-caster camera flags so the indirect path culls what the CPU path culled.
@@ -424,6 +430,7 @@ public:
 
 protected:
     uint32_t renderLayerMask_ = RenderLayerMask(RenderLayer::Default);
+    std::uint32_t casterPlace_ = 0; // CasterPlace: here it fills the padding, on the line every walk reads
     std::uint64_t editorObjectId_ = 0;
     std::uint64_t cameraVisibleFrame_ = ~0ull;
     ObjectRenderState render_; // R7.1: the render half's copy (RenderState)

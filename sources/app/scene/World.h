@@ -173,9 +173,11 @@ public:
     // Out of the scene now (parked or at the hand-over); its GPU resources once the frames in flight are done
     // (RetireRemovedObject) -- no GPU idle needed before it.
     bool RemoveEditorObject(SceneObjectId id);
-    // Marks cached render-queue sources stale after an editor visibility/layer change. The command
-    // stack coalesces visibility with other caster-set changes into one shadow GPU refresh.
+    // Marks cached render-queue sources stale after an editor shadow-switch/layer change. The command
+    // stack coalesces it with other caster-set changes into one shadow GPU refresh.
     void NotifyEditorShadowCasterVisibilityChanged() { BumpStaticSetVersion(); }
+    // ...and after an object was shown or hidden: the queues are stale, the shadow GPU data is not.
+    void NotifyEditorObjectShownChanged() { BumpStaticSetVersion(SetChange::ShownOnly); }
     RenderableObjectBase* FindEditorObject(SceneObjectId id);
     const RenderableObjectBase* FindEditorObject(SceneObjectId id) const;
     void SetSelectedEditorObjectIds(const std::vector<SceneObjectId>& ids);
@@ -278,6 +280,10 @@ public:
     // stale. Dynamic movers do NOT bump it (their motion is tracked per-caster via
     // RenderableObject::MovedThisFrame).
     std::uint32_t GetStaticSetVersion() const { return staticSetVersion_; }
+    // ...and the version of what the GPU scene's caster table is BUILT from: an object added or taken out, its shadow switch,
+    // its layer. An object only shown or hidden keeps its place in the table (GpuScene::UpdateForFrame) and moves the version
+    // above alone, so the editor's command stack, which asks for a rebuild by this one, asks for none.
+    std::uint32_t GetCasterTableVersion() const { return casterTableVersion_; }
 
 protected:
     World() = default;
@@ -291,7 +297,8 @@ protected:
     // Every queue stores non-owning object pointers. Changing scene membership must invalidate
     // them immediately; waiting for PrepareViews is too late because UpdateCascades reads the
     // previous frame's cascade queues first.
-    void BumpStaticSetVersion();
+    enum class SetChange : std::uint8_t { Membership, ShownOnly }; // ShownOnly: GetCasterTableVersion stays
+    void BumpStaticSetVersion(SetChange change = SetChange::Membership);
     // R6.4b: the render half's side of a caster-set change (Scene: RenderScene::ApplyStaticSet) -- BumpStaticSetVersion
     // calls it at once when the render half is parked or at the hand-over; otherwise Sync hands the version over.
     virtual void StaticSetChanged() = 0;
@@ -319,6 +326,7 @@ protected:
 
     SceneRenderSettings renderSettings_{};
     std::uint32_t staticSetVersion_ = 0; // Step 11: bumped on shadow-caster membership/visibility changes (the game's)
+    std::uint32_t casterTableVersion_ = 0; // GetCasterTableVersion: the same without the visibility
 
     vfx::WindState windState_{}; // W1: global wind, advanced each Tick from the ocean's shared clock
     OceanBuoyancy buoyancy_; // floats "buoyant" objects on the ocean (Tick, before PostTick)

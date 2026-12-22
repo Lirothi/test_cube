@@ -224,10 +224,11 @@ namespace
     // The cursor crosses off a surface constantly during a drag -- sky, water, the gaps between palm
     // fronds -- so whatever happens here happens many times a second. Destroying was the first cut
     // (a mesh create plus an UploadBatch::SubmitAndWait, a full GPU round trip, each way). Hiding
-    // looked free but is not: `GpuScene::IsCaster` reads IsVisible(), so toggling it changes the
-    // size of the CASTER SET, and `UpdateForFrame` answers a changed count with a full Rebuild. With
-    // the ray alternating hit/miss the rebuild ran EVERY FRAME -- traced as ten consecutive frames at
-    // ~250 ms, all of it Pass_VsmPageRender, while dragging the same mesh already spawned was smooth.
+    // looked free but was not: it changed the size of the CASTER SET, and `UpdateForFrame` answered with a
+    // full Rebuild. With the ray alternating hit/miss the rebuild ran EVERY FRAME -- traced as ten consecutive
+    // frames at ~250 ms, all of it Pass_VsmPageRender, while dragging the same mesh already spawned was smooth.
+    // Since 2026-12-22 a hidden object keeps its place there and nothing is rebuilt, but every flip still
+    // redraws the whole VSM page pool.
     //
     // So: change nothing. The ghost stays at its last valid position and the tooltip says to point at
     // a surface. Doing nothing is the only option here that does not touch the caster set.

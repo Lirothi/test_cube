@@ -110,6 +110,23 @@ those on a separate `bCastContactShadow`).
   rebuilds it right after (`ShadowGpuData::TakeMegaRebuildRequest` -> `Scene::RebuildShadowMegaBuffer`). Until
   2026-10-30 nothing did, and after the "Lamps" switch-on the local views lost their compaction and the Tessy atlas
   path (VSM its single-draw page render) until some full rebuild came along -- 13 s in one Release session.
+- **An object hidden or shown keeps its place in the caster table** (2026-12-22): `RenderableObjectBase::CasterPlace` (its
+  first caster id + 1, stamped by `GpuScene::Rebuild`), `halfExtents.w = 1` while it is hidden, never offered to the
+  camera. Its record goes up as a mover's; the cached shadows are dropped as a Rebuild drops them (`MarkChanged`: VSM's
+  `forceAll` once; `localStaticVersion_`). It used to change the count, and every one was a Rebuild with a GPU idle wait and
+  the mega VB/IB (90 MB on wind_test) copied anew: one frame of 28-34 ms for a starfish picked up; now 4.95-5.14 ms max
+  against 4.80-5.05 without (Play, 2560x1440, 4 picks). An object the level loads HIDDEN has no place until it is first
+  shown -- that one builds the table (the "Lamps", 48 ms once) -- and an object added or taken out still does (32-36 ms by
+  delete and undo in the editor): a job's start, a race's grid. The editor's command stack asks for a rebuild by
+  `World::GetCasterTableVersion`, which showing and hiding do not move; `GetStaticSetVersion` (the queues, the cascades'
+  cache, the sky occlusion) moves for both.
+- **The table is checked by places, not by the count**: an object taken out and another added in one hand-over leave the
+  count as it was, and the table went on with the old one's record under the new one's id.
+- **A mover's box covers the place it left for the frame it moves** (`CoverBoth`, 2026-12-22): a VSM page learns of a
+  caster only by its box, so a rock nudged 1.5 m in the editor left its whole shadow on the sand until something flushed
+  the cache -- where nothing sways, for the wind redraws the pages under palms and hid it there. GPU-instanced casters have
+  no CPU boxes: one that translates still leaves its shadow behind.
+  Gate of all three: `--scene-stress=14` (~7 s; `EditorSpawnDelete` -> `StepSpawned_`), line `caster table PASS`.
 - **VSM draws its pages from the casters' mega VB/IB only** (review of wave 4, item 4, 2026-12-04): a level whose
   buffer cannot exist -- caster meshes of mixed vertex layouts, or its allocation failed -- runs SDSM, with an Error
   (`RenderScene::ReconcileShadowMode`, as SDSM without its resources runs Legacy). The per-page loop's per-group

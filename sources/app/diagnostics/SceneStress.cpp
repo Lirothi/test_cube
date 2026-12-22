@@ -24,6 +24,7 @@
 #include "app/scene/SceneObjectFactory.h"
 #include "rendering/renderables/RenderableObjectBase.h"
 #include "rendering/renderables/GBufferRenderable.h"
+#include "rendering/shadows/GpuScene.h" // the caster table's rebuilds and boxes (EditorSpawnDelete)
 #include "third_party/json/json.hpp"
 #endif
 
@@ -275,8 +276,12 @@ public:
             barriers::AsEmitStats(asEnhancedStart_, asLegacyStart_);
             return NextStep_(ctx);
         case Phase::Spawned:
-            // EditorSpawnDelete: the box drawn for two frames, then deleted; then the step's own frames.
+            // EditorSpawnDelete: the box drawn for two frames, its place in the caster table tried (StepSpawned_), then
+            // deleted; then the step's own frames.
+            if (!Guarded_(&SceneStressHarness::WatchSpawned_)) { return Fault_(iter_, opName_, faultDetail_); }
             if (--framesLeft_ > 0) { return; }
+            if (!Guarded_(&SceneStressHarness::StepSpawned_) || faultDetail_[0]) { return Fault_(iter_, opName_, faultDetail_); }
+            if (framesLeft_ > 0) { return; }
             if (!Guarded_(&SceneStressHarness::DeleteSpawned_) || faultDetail_[0]) { return Fault_(iter_, opName_, faultDetail_); }
             framesLeft_ = framesAfterOp_;
             phase_ = Phase::Frames;
@@ -411,6 +416,7 @@ private:
         {
             framesLeft_ = 2; // "editor-spawn"
             phase_ = Phase::Spawned;
+            spawnedStep_ = 0;
             return;
         }
         framesLeft_ = framesAfterOp_;
@@ -1135,6 +1141,17 @@ private:
     // a full GPU sync around each mutation).
     void Spawn_()
     {
+        if (!AddSpawned_(0.0f)) { return; }
+        // Mirror the editor command path (EditorCommandStack): rebuild the shadow-caster GPU data +
+        // mega VB/IB after the caster-set change, else VSM's per-page draw falls into the per-group
+        // fallback. Also gives GBV coverage of the mid-game EnsureMegaBuffer.
+        scene_.RefreshGpuSceneForEditor(renderer_);
+        spawned_ = true; // NextStep_: two frames with it, StepSpawned_, then DeleteSpawned_
+    }
+
+    // The box `aside` metres to the side of the camera's view, into spawnedId_.
+    bool AddSpawned_(float aside)
+    {
         nlohmann::json o = nlohmann::json::object();
         o["type"] = "staticMesh";
         o["model"] = "models/box/box.mesh.bin";
@@ -1144,13 +1161,13 @@ private:
         const Math::float3 camPos = scene_.CameraRef().GetPosition();
         const Math::float3 camDir = scene_.CameraRef().GetDirection();
         o["position"] = nlohmann::json::array({
-            camPos.x + camDir.x * 5.0f, camPos.y + camDir.y * 5.0f, camPos.z + camDir.z * 5.0f });
+            camPos.x + camDir.x * 5.0f + aside, camPos.y + camDir.y * 5.0f, camPos.z + camDir.z * 5.0f });
         o["scale"] = nlohmann::json::array({ 1.0f, 1.0f, 1.0f });
 
         std::unique_ptr<RenderableObjectBase> runtime = SceneObjectFactory::CreateStaticMeshFromJson(o);
         if (!runtime)
         {
-            return;
+            return false;
         }
 
         const Scene::SceneObjectId id = nextEditorStressId_++;
@@ -1162,18 +1179,77 @@ private:
             added = scene_.AddInitializedEditorObject(renderer_, uploads, id, std::move(runtime), true);
             uploads.SubmitAndWait(&renderer_);
         }
-        if (!added)
-        {
-            return;
-        }
-        // Mirror the editor command path (EditorCommandStack): rebuild the shadow-caster GPU data +
-        // mega VB/IB after the caster-set change, else VSM's per-page draw falls into the per-group
-        // fallback. Also gives GBV coverage of the mid-game EnsureMegaBuffer.
-        scene_.RefreshGpuSceneForEditor(renderer_);
+        if (added) { spawnedId_ = id; }
+        return added;
+    }
 
-        // Render a couple of frames with the object live, then delete it.
-        spawnedId_ = id;
-        spawned_ = true; // NextStep_: two frames with it, then DeleteSpawned_
+    // The spawned box's place in the caster table (GpuScene::UpdateForFrame), three frames a step: hidden and shown it keeps
+    // the place and nothing is built again; moved, its box covers the place it left for a frame and then stands exactly;
+    // taken out and another put in at one hand-over -- the counts as they were -- the table is built anew.
+    void StepSpawned_()
+    {
+        const GpuScene& gpu = scene_.Gpu();
+        RenderableObjectBase* box = scene_.FindEditorObject(spawnedId_);
+        const auto fail = [this](const char* what)
+        {
+            std::snprintf(faultDetail_, sizeof(faultDetail_), "caster table, step %d: %s", spawnedStep_, what);
+        };
+        if (!box) { return fail("the spawned box is gone"); }
+        const render::CasterBounds* bounds = box->CasterPlace() != 0u ? gpu.CasterBox(box->CasterPlace() - 1u) : nullptr;
+        if (!bounds) { return fail("the spawned box has no place"); }
+        const std::uint32_t built = gpu.RebuildCount() - spawnedRebuilds_;
+        const float verdict = bounds->halfExtents.w;
+        const float width = bounds->halfExtents.x;
+        constexpr float kMoved = 6.0f;
+        switch (spawnedStep_)
+        {
+        case 0: // drawn for two frames
+            if (verdict != 0.0f) { return fail("a shown box casts nothing"); }
+            spawnedWidth_ = width;
+            box->SetVisible(false);
+            scene_.NotifyEditorObjectShownChanged();
+            break;
+        case 1:
+            if (built != 0u) { return fail("hiding it built the table anew"); }
+            if (verdict == 0.0f) { return fail("a hidden box still casts"); }
+            box->SetVisible(true);
+            scene_.NotifyEditorObjectShownChanged();
+            break;
+        case 2:
+        {
+            if (built != 0u) { return fail("showing it built the table anew"); }
+            if (verdict != 0.0f) { return fail("a box shown again casts nothing"); }
+            RenderableObject* ro = box->As<RenderableObject>();
+            const Math::float3 at = ro->GetPosition();
+            ro->SetPosition(Math::float3(at.x + kMoved, at.y, at.z));
+            break;
+        }
+        case 3:
+            if (built != 0u) { return fail("moving it built the table anew"); }
+            if (spawnedWidest_ < 0.5f * kMoved) { return fail("a moved box never covered the place it left"); }
+            if (std::abs(width - spawnedWidth_) > 1e-3f) { return fail("a box at rest still covers the place it left"); }
+            renderer_.WaitForPreviousFrame();
+            scene_.RemoveEditorObject(spawnedId_);
+            if (!AddSpawned_(-3.0f)) { return fail("no second box"); } // no refresh here: UpdateForFrame must see it by itself
+            break;
+        default:
+            if (built != 1u) { return fail("one box for another in one hand-over: the table was not built anew once"); }
+            LOG_INFO_ONCE(logging::LogCategory::RenderShadow,
+                          "scene stress: caster table PASS (hidden, shown and moved in place; one object for another builds it anew)");
+            return; // framesLeft_ is 0: DeleteSpawned_
+        }
+        ++spawnedStep_;
+        spawnedRebuilds_ = gpu.RebuildCount();
+        spawnedWidest_ = 0.0f;
+        framesLeft_ = 3;
+    }
+
+    // Every frame of a step: the widest the box was (a moved one covers both places for one frame only).
+    void WatchSpawned_()
+    {
+        const RenderableObjectBase* box = scene_.FindEditorObject(spawnedId_);
+        const render::CasterBounds* bounds = box && box->CasterPlace() != 0u ? scene_.Gpu().CasterBox(box->CasterPlace() - 1u) : nullptr;
+        if (bounds) { spawnedWidest_ = std::max(spawnedWidest_, bounds->halfExtents.x); }
     }
 
     void DeleteSpawned_()
@@ -1191,6 +1267,8 @@ private:
     }
 #else
     void DeleteSpawned_() {}
+    void StepSpawned_() {}
+    void WatchSpawned_() {}
 #endif
 
     // Memory profiling plan M6: a level's tags at the end of each visit against its earlier visits. A
@@ -1389,8 +1467,12 @@ private:
     bool resizeDuringFrame_ = false;
     UINT expectedResizeWidth_ = 0;
     bool spawned_ = false;
+    int spawnedStep_ = 0; // StepSpawned_
 #if WITH_EDITOR
     Scene::SceneObjectId spawnedId_ = 0;
+    std::uint32_t spawnedRebuilds_ = 0; // GpuScene::RebuildCount when the step began
+    float spawnedWidth_ = 0.0f;         // the box's half width at rest
+    float spawnedWidest_ = 0.0f;        // ...and the widest its box in the table was in the step's frames
 #endif
     int exitCode_ = 1;
     LPTOP_LEVEL_EXCEPTION_FILTER previousFilter_ = nullptr;

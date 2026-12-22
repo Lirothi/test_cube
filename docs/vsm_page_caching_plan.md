@@ -50,6 +50,10 @@ its previous ones). The demo's teapots **rotate in place** (center fixed → sam
 Proper fix (prev-bounds invalidation, like UE5) is a follow-up. `forceAll` on any static move is the safety
 net for editor/gameplay moves.
 
+**Fixed 2026-12-22.** The safety net went with Step 4, and a static mesh moved in the editor left its shadow where it had
+stood. A mover is now uploaded, on the frame it moves, with a box that covers both places (`GpuScene.cpp`, `CoverBoth`), so
+the pages it left are redrawn too. GPU-instanced casters have no CPU boxes and keep the limitation.
+
 ## Steps (one per commit; build Debug+Release 0/0; VSM `--scene-stress-gbv`; visual A/B)
 
 ### Step 1 — plumbing (dormant)

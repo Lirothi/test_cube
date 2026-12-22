@@ -156,7 +156,7 @@ void World::SetOceanVisible(bool visible)
             obj->SetVisible(visible);
         }
     }
-    if (changed) { BumpStaticSetVersion(); }
+    if (changed) { BumpStaticSetVersion(SetChange::ShownOnly); }
 }
 
 std::size_t World::ShowLevelObjects(const std::vector<std::uint64_t>& ids, bool shown)
@@ -177,7 +177,7 @@ std::size_t World::ShowLevelObjects(const std::vector<std::uint64_t>& ids, bool 
         casters |= obj->CastsShadowGame();
         ++changed;
     }
-    if (casters) { BumpStaticSetVersion(); }
+    if (casters) { BumpStaticSetVersion(SetChange::ShownOnly); }
     return changed;
 }
 
@@ -710,9 +710,10 @@ AABB World::ComputeStaticBounds() const
     return any ? AABB(mn, mx) : AABB::Empty();
 }
 
-void World::BumpStaticSetVersion()
+void World::BumpStaticSetVersion(SetChange change)
 {
-    ++staticSetVersion_; // the game's (the editor's command stack compares it)
+    ++staticSetVersion_; // the game's
+    if (change != SetChange::ShownOnly) { ++casterTableVersion_; } // the editor's command stack compares it
     // Game thread plan G4b': the render half's queues hold raw object pointers and its version keys the caster set; both
     // are its own. A membership change happens with the render half parked (its objects die right after), so they go
     // at once; a visibility edit from the game half waits for the hand-over (Sync).

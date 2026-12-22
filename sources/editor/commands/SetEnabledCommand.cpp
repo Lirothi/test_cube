@@ -18,16 +18,15 @@ void SetEnabledCommand::Apply(EditorContext& ctx, bool enabled)
         obj->enabled = enabled;
     }
 
-    // Runtime visibility (skipped during bucketization when hidden). Visibility
-    // also changes the indirect/VSM caster set. Mark it stale so the command
-    // stack rebuilds the mega-buffer once after this command or a composite.
+    // Runtime visibility (skipped during bucketization when hidden): the queues are stale. The indirect/VSM
+    // caster table is not rebuilt: the object keeps its place there (GpuScene::UpdateForFrame).
     if (RenderableObjectBase* base = ctx.scene.FindEditorObject(id_.value))
     {
         const bool visibilityChanged = base->IsVisibleGame() != enabled;
         base->SetVisible(enabled);
         if (visibilityChanged && base->CastsShadowGame())
         {
-            ctx.scene.NotifyEditorShadowCasterVisibilityChanged();
+            ctx.scene.NotifyEditorObjectShownChanged();
         }
     }
 

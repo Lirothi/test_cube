@@ -221,6 +221,10 @@ public:
     void Reset();
 
     std::uint32_t CasterCount() const { return count_; }
+    // The scene stress's (EditorSpawnDelete): how many times the table was built, and a caster's box as last filled for the
+    // upload, by its id (RenderableObjectBase::CasterPlace less one); null past the table.
+    std::uint32_t RebuildCount() const { return rebuildCount_; }
+    const render::CasterBounds* CasterBox(std::uint32_t id) const { return id < cpuBounds_.size() ? &cpuBounds_[id] : nullptr; }
     // The caster count actually populated in the unified buffers + visited by the cull THIS frame:
     // count_ (static + GI) when GI folding is active, else staticCount_ (GI region left stale). The
     // VSM per-page cull must use this so it never tests the un-scattered GI bounds when GI is off.
@@ -364,6 +368,7 @@ private:
         std::vector<const Mesh*> casterMesh;
         std::vector<std::uint32_t> casterSub;     // submesh ordinal within casterMesh
         std::vector<std::uint32_t> staticDynamic; // per static caster: IsDynamicCaster
+        std::vector<std::uint8_t> staticCasts;    // per static caster: its Cast Shadow switch
         std::vector<CameraIndirectGBuffer::GroupGbuf> groupGbuf; // per static group, pushed as groups are allocated
         bool maskedOverflow = false;
         std::uint32_t chunkedMeshes = 0;          // meshes whose submeshes are spatial chunks (independent casters)
@@ -448,6 +453,7 @@ private:
         const RenderableObjectBase* object;
         std::uint32_t firstId;
         std::uint32_t slots;
+        bool flipped; // shown or hidden since the last frame, in its place
     };
     std::vector<CasterWalk> casterWalk_;
     // Rebuild's meta, kept so UpdateForFrame can re-publish it with this frame's mover bits ORed in.
@@ -480,6 +486,8 @@ private:
     // instance and bounds writes, since bounds derive from the same transform).
     std::vector<render::InstancePerObject> cpuInstances_;
     std::vector<render::CasterBounds>      cpuBounds_;
+    std::vector<render::CasterBounds>      casterBox_;     // where each caster stands; cpuBounds_ covers the place it left too on the frame it moves (CoverBoth)
+    std::vector<std::uint8_t>              casterVerdict_; // per caster OBJECT, in the walk's order: 1 = no shadow view takes it (CasterVerdict)
     std::vector<std::uint8_t>              pending_;
     // Occlusion S4 fallout: this mirror feeds the INDIRECT G-BUFFER as well as the shadows, so a
     // camera record carries material fields and "the object moved" stopped being the whole change
@@ -488,4 +496,5 @@ private:
     std::vector<std::uint32_t>             cpuMaterialVersion_;
 
     std::uint32_t logFramesRemaining_ = 5; // one-off warmup logging (see .cpp)
+    std::uint32_t rebuildCount_ = 0;       // RebuildCount
 };

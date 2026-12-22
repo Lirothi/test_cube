@@ -408,7 +408,7 @@ void InspectorMultiEdit::Refresh(EditorContext& ctx)
 bool InspectorMultiEdit::Begin(EditorContext& ctx, EditorCommandStack& history)
 {
     drawCommands_.Clear();
-    staticVersionBeforeDraw_ = ctx.scene.GetStaticSetVersion();
+    staticVersionBeforeDraw_ = ctx.scene.GetCasterTableVersion();
     if (levelPath_ != ctx.document.LevelPath())
     {
         // IDs can be reused after a level switch; never commit an old level's gesture.
@@ -500,7 +500,7 @@ void InspectorMultiEdit::End(EditorContext& ctx, EditorCommandStack& history, bo
                     after.object.transform.scale, transform.scale);
                 if (!SameAuthored(current_[i], target)) { ApplySnapshot(ctx, target); }
             }
-            if (staticVersionBeforeDraw_ != ctx.scene.GetStaticSetVersion())
+            if (staticVersionBeforeDraw_ != ctx.scene.GetCasterTableVersion())
             {
                 ctx.scene.RefreshGpuSceneForEditor(ctx.renderer);
             }
