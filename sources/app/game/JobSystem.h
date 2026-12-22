@@ -14,6 +14,9 @@
 //
 // J6, J7: a delivery and a salvage are boxes between two zones (game::CargoSystem) -- no race, no grid; both are paid by the
 // share of their boxes handed over, inside their time. What a delivery's names say below is a salvage's too.
+//
+// J9: a chase is the race's too: its grid (RaceGrid::chase) holds one boat, the runaway; caught before it has run its laps
+// (game::ChaseRule) it pays its reward whole, every time; away, nothing.
 #include <cstdint>
 #include <string>
 #include <vector>
@@ -156,6 +159,8 @@ private:
     // A purchase: the price out of the coins, the label into the profile (written at once), its lamps ordered on.
     bool Buy(std::size_t index, std::string* why);
     void DrawLightsForSale(); // app/ui/JobUi.cpp: the board's Lights tab
+    // The race's fleet's boat of a kind ("police_boat"; "" = its `next`-th, round and round): its asset; "" and why when there is none.
+    std::string FleetBoat(const std::string& kind, std::size_t next, std::string* why) const;
     // The boats against the player in a race job: a kind of the race's fleet each (§3.3).
     bool RivalsOf(const Job& job, std::vector<RaceGridBoat>& out, std::string* why) const;
     const Job* FindByName(const std::string& name) const;

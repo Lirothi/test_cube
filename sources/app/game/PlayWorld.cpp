@@ -403,6 +403,7 @@ void RaceSystem::OnDrawUi(const SessionFrame& frame)
     // bot's level over its boat; bot.debug: what each bot decides and why.
     race_.DrawResults();
     race_.DrawLabels(frame.scene.CameraRef());
+    race_.DrawChaseMark(frame.scene.CameraRef()); // J9
     race_.DrawBotCards(frame.scene.CameraRef());
 }
 

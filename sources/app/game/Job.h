@@ -33,9 +33,10 @@ enum class JobKind : std::uint8_t
     Purchase, // J5: lights bought on the board -- every lamp with its `unlock` label; taken once, nothing to run
     Delivery, // J6: boxes from one zone to another at a boat's helm (game::CargoSystem)
     Salvage,  // J7: boxes afloat in a zone, taken up off the water at a boat's helm and handed over in another (the same system)
+    Chase,    // J9: one of the fleet's boats runs away along a course, the player catches it (RaceGrid::chase, game::ChaseRule)
 };
-const char* JobKindName(JobKind kind);       // the file's: "race", "timeTrial", "purchase", "delivery", "salvage"; "unknown"
-const char* JobKindTitle(JobKind kind);      // the board's: "race", "time trial", "lights", "delivery", "salvage"
+const char* JobKindName(JobKind kind);       // the file's: "race", "timeTrial", "purchase", "delivery", "salvage", "chase"; "unknown"
+const char* JobKindTitle(JobKind kind);      // the board's: "race", "time trial", "lights", "delivery", "salvage", "chase"
 JobKind JobKindFromName(std::string_view name);
 // Boxes and two zones at a helm, no course: what the cargo system runs.
 constexpr bool IsCargoJob(JobKind kind) { return kind == JobKind::Delivery || kind == JobKind::Salvage; }
@@ -61,12 +62,15 @@ struct Job
     float hoursFrom = -1.0f;           // "hours": [from, to] -- the clock it can be taken in (to < from: over midnight); < 0 = any
     float hoursTo = -1.0f;
     float timeLimit = 0.0f;            // world s (a later step's jobs); 0 = none
-    // race, timeTrial
+    // race, timeTrial, chase
     std::string track;                 // the course: its marks' raceTrack ("" = the unnamed one, "classic")
     int laps = 1;
     std::vector<JobRival> rivals;      // race: at most kMaxJobRivals
     std::map<std::string, float> par;  // timeTrial: a boat's kind -> its par, s
     float medals[3] = { 1.0f, 1.06f, 1.15f }; // timeTrial: gold, silver, bronze -- the time they ask, as times par
+    // chase (J9)
+    std::string boat;                  // the runaway's kind, of the level's fleet ("police_boat"); "" = the fleet's first
+    float pace = 0.85f;                // its share of the speed a hard bot of that boat holds
     // purchase (J5)
     std::string unlock;                // the label it lights: every light and glowing mesh of the level with "unlock" so
     int price = 0;                     // coins
@@ -108,8 +112,8 @@ inline constexpr unsigned kJobEveryKind = ~0u;
 const std::vector<JobKey>& JobKeys();
 const JobKey* FindJobKey(std::string_view key);
 // The kinds this build plays: what the editor offers (Create > Job, the Inspector's Kind, placeJob).
-inline constexpr JobKind kJobKindsPlayed[] = { JobKind::Race, JobKind::TimeTrial, JobKind::Purchase, JobKind::Delivery, JobKind::Salvage };
-std::string JobKindsPlayedText(); // "race, timeTrial, purchase, delivery, salvage": what a refusal names
+inline constexpr JobKind kJobKindsPlayed[] = { JobKind::Race, JobKind::TimeTrial, JobKind::Purchase, JobKind::Delivery, JobKind::Salvage, JobKind::Chase };
+std::string JobKindsPlayedText(); // "race, timeTrial, purchase, delivery, salvage, chase": what a refusal names
 
 // A key the game reads off ANY level object, not a job's (J3: setGameKey, the Inspector's Game section). A later step
 // adds its row with its reader, so that no row here marks an object with a key nothing reads.

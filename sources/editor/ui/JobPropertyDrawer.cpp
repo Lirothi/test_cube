@@ -118,6 +118,7 @@ namespace
                                   "lights: bought on the board, once -- every lamp with its Unlock label burns in Play from then on.\n"
                                   "delivery: boxes taken aboard in one zone, handed over in another, paid by the share that arrives.\n"
                                   "salvage: boxes afloat in a zone, taken up lying still beside each, handed over in another.\n"
+                                  "chase: a boat of the level's fleet runs away along a course; caught before it has run its laps, it pays whole.\n"
                                   "A key the new kind does not take goes with the change (one undo entry).");
             }
 
@@ -246,6 +247,29 @@ namespace
                     int laps = job.laps;
                     const bool edited = ImGui::DragInt("Laps", &laps, 0.05f, static_cast<int>(key.lo), static_cast<int>(key.hi), "%d", ImGuiSliderFlags_AlwaysClamp);
                     dragged(edited, "laps", laps);
+                    hint(key);
+                }
+                else if (name == "boat") // J9: the boat that runs away
+                {
+                    const std::string problem = editorjob::BoatProblem(ctx.document, job.boat);
+                    const std::string preview = (job.boat.empty() ? std::string("the fleet's first") : job.boat) + (problem.empty() ? "" : " (none here)");
+                    if (ImGui::BeginCombo("Boat", preview.c_str()))
+                    {
+                        if (ImGui::Selectable("the fleet's first", job.boat.empty()) && !job.boat.empty()) { set("boat", nlohmann::json()); }
+                        for (const std::string& boat : fleet)
+                        {
+                            if (ImGui::Selectable(boat.c_str(), boat == job.boat) && boat != job.boat) { set("boat", boat); }
+                        }
+                        if (fleet.empty()) { ImGui::TextDisabled("No boat of the level carries raceBot."); }
+                        ImGui::EndCombo();
+                    }
+                    hint(key);
+                }
+                else if (name == "pace")
+                {
+                    float pace = job.pace;
+                    const bool edited = ImGui::DragFloat("Pace", &pace, 0.005f, key.lo, key.hi, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+                    dragged(edited, "pace", pace);
                     hint(key);
                 }
                 else if (name == "from" || name == "at" || name == "to") // J6, J7: a zone of the level by its name
@@ -401,7 +425,7 @@ namespace
             {
                 if (!editorjob::FindByName(ctx.document, one)) { problems.push_back("requires '" + one + "', a job the level has not: never available"); }
             }
-            if (job.kind == game::JobKind::Race || job.kind == game::JobKind::TimeTrial)
+            if (job.kind == game::JobKind::Race || job.kind == game::JobKind::TimeTrial || job.kind == game::JobKind::Chase)
             {
                 const std::vector<std::string> tracks = editorjob::TrackNames(ctx.document);
                 if (std::find(tracks.begin(), tracks.end(), job.track) == tracks.end())
@@ -425,6 +449,11 @@ namespace
                 if (lamps == 0) { problems.push_back("no light or glowing mesh carries the unlock '" + job.unlock + "': the board will not sell it"); }
             }
             if (job.kind == game::JobKind::Race && fleet.empty()) { problems.push_back("no boat in the level races as a bot (raceBot): a race has no rivals"); }
+            if (job.kind == game::JobKind::Chase)
+            {
+                const std::string problem = editorjob::BoatProblem(ctx.document, job.boat);
+                if (!problem.empty()) { problems.push_back(problem + ": the board will not give it"); }
+            }
             if (game::IsCargoJob(job.kind))
             {
                 // J6, J7: its zones as Play finds them -- a name no zone answers to, two that do, a spline (a job's zone is a

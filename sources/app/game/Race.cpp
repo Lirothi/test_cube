@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cwchar>
 
+#include "app/game/Job.h"      // BoatKindOf: a chase's runaway by its kind, before it is made
 #include "app/game/RaceText.h" // R18.4: LapText, shared with the results window (app/ui/RaceUi.cpp)
 
 #include <DirectXMath.h>
@@ -69,6 +70,12 @@ namespace game
     {
         static RaceGrid grid;
         return grid;
+    }
+
+    ChaseRule& ChaseRuleRef()
+    {
+        static ChaseRule rule;
+        return rule;
     }
 
     const std::vector<RaceKey>& RaceKeys()
@@ -204,6 +211,10 @@ namespace game
         nextArmed_ = false;
         raceJob_ = 0;
         playerSplits_.clear();
+        chase_ = false;
+        chaseCaught_ = false;
+        chaseDistance_ = 0.0f;
+        chaseHeld_ = 0.0f;
         result_ = RaceResult{};
         resultSerial_ = 0;
     }
@@ -213,8 +224,8 @@ namespace game
         nextGrid_ = grid;
         nextGrid_.pending = false; // not the editor's: the player's start takes it
         nextArmed_ = true;
-        LOG_INFO(logging::LogCategory::App, "race: the next start on '{}' is job #{}'s -- {} lap(s), {} boat(s) beside the player", TrackDisplayName(grid.track),
-                 grid.job, grid.laps, grid.boats.size());
+        LOG_INFO(logging::LogCategory::App, "race: the next start on '{}' is job #{}'s{} -- {} lap(s), {} boat(s) beside the player", TrackDisplayName(grid.track),
+                 grid.job, grid.chase ? ", a chase" : "", grid.laps, grid.boats.size());
     }
 
     void Race::ClearNextGrid()
@@ -271,6 +282,19 @@ namespace game
         return courses_.size();
     }
 
+    bool Race::RunsIn(const Math::float2& point, const Math::float2& velocity) const
+    {
+        constexpr float kNear = 130.0f;  // m off the zone's end: with the engine off the three boats run 92-127 m from full speed
+        constexpr float kClosing = 1.0f; // m/s: under it the sea moves the boat, not its way
+        for (const Course& course : courses_)
+        {
+            const Math::float2 way = course.start.center - point;
+            const float distance = std::sqrt(way.Dot(way));
+            if (distance < course.start.halfLength + kNear && velocity.Dot(way) > kClosing * distance) { return true; }
+        }
+        return false;
+    }
+
     const physics::VesselHull* Race::HullOf(const RenderableObject* vessel) const
     {
         for (const physics::VesselHull& hull : hulls_)
@@ -314,6 +338,10 @@ namespace game
         startByGrid_ = grid != nullptr && grid->job == 0; // the editor's: its camera (a job's leaves race.watch alone)
         raceJob_ = grid ? grid->job : 0u;
         playerSplits_.clear();
+        chase_ = grid && grid->chase && playerRaces_;
+        chaseCaught_ = false;
+        chaseDistance_ = 0.0f;
+        chaseHeld_ = 0.0f;
         // Who: the editor's grid, else the fleet's kinds in turn -- three beside the player, four alone, a time trial one.
         std::vector<Entry> picks;
         if (grid)
@@ -323,6 +351,7 @@ namespace game
                 Entry entry;
                 entry.asset = grid->boats[i].asset;
                 entry.level = std::clamp(grid->boats[i].difficulty, 0, 2);
+                entry.pace = grid->boats[i].pace;
                 entry.watched = static_cast<int>(i) == grid->watch;
                 picks.push_back(std::move(entry));
             }
@@ -340,7 +369,7 @@ namespace game
         }
         // Asked of the scene where the grid will have them (FinishStart puts each on its place once its hull is in the world).
         const float heading = std::atan2(start_.along.x, start_.along.y);
-        int slot = playerRaces_ ? 1 : 0;
+        int slot = playerRaces_ && !chase_ ? 1 : 0; // a chase's runaway has the front row, the player the place behind it
         bots_.clear();
         spawns_.clear();
         for (Entry& entry : picks)
@@ -360,6 +389,11 @@ namespace game
 
     void Race::FinishStart(VesselSystem& world)
     {
+        if (chase_ && std::none_of(bots_.begin(), bots_.end(), [](const Entry& entry) { return entry.live; }))
+        {
+            StopRace(world, "the runaway's boat could not be made");
+            return;
+        }
         RaceSettings& settings = RaceSettingsRef();
         const float heading = std::atan2(start_.along.x, start_.along.y);
         int slot = 0;
@@ -383,13 +417,14 @@ namespace game
             ++slot;
         };
         // The player on the front row, to port; the bots after them, the faster boat the further forward: nobody starts
-        // with a faster boat on their stern.
-        if (playerRaces_)
+        // with a faster boat on their stern. A chase the other way about: the runaway ahead, the player right astern of it.
+        const auto placePlayer = [&]()
         {
             helmBot_.Start();
             place(helmVessel_, &helmBot_, VesselName(helmVessel_), true);
             cameraCut_ = true;
-        }
+        };
+        if (playerRaces_ && !chase_) { placePlayer(); }
         std::vector<Entry*> rivals;
         for (Entry& entry : bots_)
         {
@@ -413,6 +448,7 @@ namespace game
             entry->bot.Reset();
             entry->bot.Start();
             entry->bot.SetDifficulty(level);
+            entry->bot.SetPace(entry->pace);
             const std::size_t before = racers_.size();
             place(entry->vessel, &entry->bot, entry->name, false);
             if (racers_.size() > before)
@@ -423,16 +459,28 @@ namespace game
             }
             ++index;
         }
+        if (chase_)
+        {
+            slot = 2;
+            placePlayer();
+        }
         // The grid says whose chase camera (its place on the grid, as race.watch counts), or none.
         if (startByGrid_) { settings.watch = static_cast<float>(watchPlace); }
         ++raceCount_;
         world.CollectHulls(hulls_); // where the grid has them: this frame's bots stand there
         phase_ = Phase::Countdown;
-        countdown_ = std::max(settings.countdown, 0.0f);
+        countdown_ = std::max(chase_ ? ChaseRuleRef().lead : settings.countdown, 0.0f);
         clock_ = 0.0f;
         sinceFinish_ = 0.0f;
         firstFinish_ = -1.0f;
         resultsOpen_ = false;
+        if (chase_)
+        {
+            const ChaseRule& rule = ChaseRuleRef();
+            LOG_INFO(logging::LogCategory::App, "race: a chase -- {} at {:.2f} of its pace runs {} lap(s) from {}, {:.1f} s ahead; caught within {:.0f} m at {:.0f} % of its speed or more for {:.1f} s",
+                     racers_.front().name, bots_.front().pace, laps_, VesselName(helmVessel_), countdown_, rule.range, 100.0f * rule.keepUp, rule.seconds);
+            return;
+        }
         LOG_INFO(logging::LogCategory::App, "race: {} boats on the grid ({}), {} laps, the start in {:.0f} s", racers_.size(),
                  playerRaces_ ? "the player's among them" : "bots alone", laps_, countdown_);
     }
@@ -447,6 +495,7 @@ namespace game
         DespawnBots(world);
         phase_ = Phase::Free;
         playerRaces_ = false;
+        chase_ = false;
         resultsOpen_ = false;
         armed_ = false;
         raceJob_ = 0; // a job's grid stays armed (nextGrid_): its start is made again the same way
@@ -458,6 +507,7 @@ namespace game
         for (Racer& racer : racers_)
         {
             if (!racer.bot || racer.finish >= 0.0f) { continue; }
+            if (chase_ && racer.player) { continue; } // a chaser runs no course: no gate, lap or finish of theirs counts
             const RaceBot::Status& status = racer.bot->GetStatus();
             if (racer.player && status.gatesMissed > racer.missed)
             {
@@ -489,6 +539,37 @@ namespace game
                          racer.finish, racer.missed, RaceSettingsRef().missPenalty * racer.missedWidths);
             }
         }
+    }
+
+    const Race::Racer* Race::Runaway() const
+    {
+        if (!chase_) { return nullptr; }
+        for (const Racer& racer : racers_)
+        {
+            if (!racer.player) { return &racer; }
+        }
+        return nullptr;
+    }
+
+    bool Race::UpdateChase(float deltaTime)
+    {
+        const Racer* runaway = Runaway();
+        const Racer* player = PlayerRacer();
+        const physics::VesselHull* away = runaway ? HullOf(runaway->vessel) : nullptr;
+        const physics::VesselHull* mine = player ? HullOf(player->vessel) : nullptr;
+        if (!away || !mine)
+        {
+            chaseHeld_ = 0.0f;
+            return false;
+        }
+        const ChaseRule& rule = ChaseRuleRef();
+        chaseDistance_ = std::hypot(away->position.x - mine->position.x, away->position.z - mine->position.z);
+        constexpr float kSwell = 1.0f; // m/s: what the sea moves two boats lying beside each other by
+        const float theirs = std::hypot(away->velocity.x, away->velocity.z);
+        const bool keepsUp = std::hypot(mine->velocity.x, mine->velocity.z) + kSwell >= rule.keepUp * theirs;
+        chaseHeld_ = chaseDistance_ <= rule.range && keepsUp ? chaseHeld_ + deltaTime : 0.0f; // on end: lost once, it begins again
+        chaseCaught_ = deltaTime > 0.0f && chaseHeld_ >= rule.seconds;
+        return chaseCaught_ || runaway->finish >= 0.0f;
     }
 
     bool Race::WindowOpen() const { return firstFinish_ < 0.0f || clock_ <= firstFinish_ + RaceSettingsRef().finishWindow; }
@@ -660,10 +741,19 @@ namespace game
             const bool lost = clock_ > 6.0f && (std::fabs(status.crossTrack) > settings.resetOff || status.state == RaceBot::State::Reversing || std::fabs(status.speed) < 1.0f);
             racer.lostSeconds = lost ? racer.lostSeconds + deltaTime : 0.0f;
             if (racer.lostSeconds < settings.resetSeconds) { continue; }
-            racer.lostSeconds = 0.0f;
             const RaceLine& line = bot->Line();
             const float station = std::fmod(bot->NextGateStation() - kPutBackBefore + line.Length(), line.Length());
             const RaceLine::Sample at = line.At(station);
+            if (chase_ && !racer.player)
+            {
+                // J9: a runaway held within reach is being caught -- put back, it would leap out of the chaser's hands; and never
+                // onto the chaser. It waits, lost, until neither is so.
+                const Racer* player = PlayerRacer();
+                const physics::VesselHull* chaser = player ? HullOf(player->vessel) : nullptr;
+                const float reach = ChaseRuleRef().range;
+                if (chaser && (chaseHeld_ > 0.0f || std::hypot(at.point.x - chaser->position.x, at.point.y - chaser->position.z) <= reach)) { continue; }
+            }
+            racer.lostSeconds = 0.0f;
             const float draft = hull->settings ? hull->settings->draft * hull->scale.y : 0.4f;
             const Math::float3 was = hull->position;
             const float off = status.crossTrack;
@@ -749,6 +839,7 @@ namespace game
         // its finish).
         helmDriven_ = false;
         Math::float2 helmAt;
+        Math::float2 helmVelocity;
         const Racer* player = PlayerRacer();
         for (const physics::VesselHull& hull : hulls_)
         {
@@ -761,7 +852,8 @@ namespace game
             }
             helmDriven_ = true;
             helmAt = Math::float2(hull.position.x, hull.position.z);
-            const bool drive = autopilot_ && phase_ != Phase::Countdown && !(player && player->finish >= 0.0f);
+            helmVelocity = Math::float2(hull.velocity.x, hull.velocity.z);
+            const bool drive = autopilot_ && phase_ != Phase::Countdown && !(player && player->finish >= 0.0f) && !(chase_ && phase_ == Phase::Finished);
             helmBot_.SetMemory(MemoryOf(hull.object));
             if (sound && drive) { Sound(world, helmBot_, hull); }
             helmOrder_ = helmBot_.Tick(track_, hull, deltaTime, drive, &hulls_);
@@ -804,7 +896,9 @@ namespace game
             std::size_t zone = helmDriven_ ? ZoneAt(helmAt) : courses_.size();
             if (nextArmed_ && zone != jobCourse) { zone = courses_.size(); }
             const bool inZone = zone < courses_.size();
-            if (!inZone) { armed_ = true; }
+            // Not armed by a boat on its way in as the last one's results close: a chaser is some 30-100 m behind a runaway that
+            // got away over the line, right before the zone, and ran on into a race of three laps (2026-12-22).
+            if (!inZone && !(helmDriven_ && RunsIn(helmAt, helmVelocity))) { armed_ = true; }
             if (inZone && armed_)
             {
                 armed_ = false;
@@ -865,6 +959,7 @@ namespace game
                 break;
             }
             countdown_ -= deltaTime;
+            if (chase_) { UpdateChase(0.0f); } // how far it has got already: nothing is held yet
             if (countdown_ <= 0.0f)
             {
                 phase_ = Phase::Racing;
@@ -876,13 +971,14 @@ namespace game
         {
             clock_ += deltaTime;
             UpdateRacers();
-            Drill(world, deltaTime);
+            if (!chase_) { Drill(world, deltaTime); }
             if (playerRaces_ && !helmDriven_)
             {
                 StopRace(world, "the helm was left");
                 break;
             }
-            WatchRacers(world, deltaTime);
+            const bool chaseDecided = chase_ && UpdateChase(deltaTime);
+            if (!chaseDecided) { WatchRacers(world, deltaTime); }
             player = PlayerRacer();
             // Decided: the player has finished (the bots alone: all of them) -- or the first boat's finish is a finish
             // window ago, and who is still out did not finish.
@@ -891,7 +987,7 @@ namespace game
             {
                 for (const Racer& racer : racers_) { decided = decided && racer.finish >= 0.0f; }
             }
-            decided = decided || !WindowOpen() || clock_ > 3600.0f;
+            decided = (chase_ ? chaseDecided : decided || !WindowOpen()) || clock_ > 3600.0f;
             if (decided)
             {
                 phase_ = Phase::Finished;
@@ -905,7 +1001,20 @@ namespace game
                 result_.job = raceJob_;
                 result_.track = trackName_;
                 result_.laps = laps_;
-                if (player)
+                if (chase_ && player)
+                {
+                    const Racer* runaway = Runaway();
+                    result_.player = true;
+                    result_.finished = chaseCaught_;
+                    result_.place = chaseCaught_ ? 1 : 2;
+                    result_.of = 2;
+                    result_.time = chaseCaught_ ? clock_ : -1.0f;
+                    result_.boat = VesselName(player->vessel);
+                    LOG_INFO(logging::LogCategory::App, "race: the chase is over -- {} {} {:.2f} s, {:.0f} m off, {} time(s) put back; result #{}{}",
+                             runaway ? runaway->name : std::string("the runaway"), chaseCaught_ ? "caught in" : "got away in", clock_, chaseDistance_, runaway ? runaway->resets : 0,
+                             result_.serial, result_.job ? ", a job's chase (#" + std::to_string(result_.job) + ")" : std::string());
+                }
+                else if (player)
                 {
                     const RaceSettings& race = RaceSettingsRef();
                     result_.player = true;
@@ -927,7 +1036,7 @@ namespace game
         case Phase::Finished:
             clock_ += deltaTime;
             sinceFinish_ += deltaTime;
-            if (WindowOpen())
+            if (!chase_ && WindowOpen())
             {
                 UpdateRacers();
                 WatchRacers(world, deltaTime);
@@ -942,6 +1051,7 @@ namespace game
                 DespawnBots(world); // the race's own boats go with it
                 phase_ = Phase::Free;
                 playerRaces_ = false;
+                chase_ = false;
                 raceJob_ = 0;
                 armed_ = false; // the boat lies in the zone, or near it: it waits again once it has left
             }
@@ -949,7 +1059,8 @@ namespace game
         }
 
         // ---- the bots: at the helm in a race until their own finish, the engine off otherwise ----
-        const bool running = phase_ == Phase::Racing || (phase_ == Phase::Finished && WindowOpen());
+        // A chase's runaway is away from the countdown's start, and lies where it was caught.
+        const bool running = phase_ == Phase::Racing || (chase_ ? phase_ == Phase::Countdown : phase_ == Phase::Finished && WindowOpen());
         for (Entry& entry : bots_)
         {
             if (!entry.live || entry.yielded) { continue; }
@@ -990,6 +1101,14 @@ namespace game
         case Phase::Free:
         {
             if (!helmDriven_) { return {}; }
+            if (nextArmed_ && nextGrid_.chase)
+            {
+                std::swprintf(line, sizeof(line) / sizeof(line[0]), L"CHASE: drive into the lit start zone of '%ls' -- the %ls runs %d lap%ls of it from you: catch it   %ls",
+                              Wide(TrackDisplayName(nextGrid_.track)).c_str(),
+                              Wide(nextGrid_.boats.empty() ? std::string("runaway") : BoatKindOf(nextGrid_.boats.front().asset)).c_str(), nextGrid_.laps,
+                              nextGrid_.laps == 1 ? L"" : L"s", autopilot_ ? L"AUTOPILOT, B takes the helm back" : L"B autopilot");
+                return line;
+            }
             if (nextArmed_) // a job's (its own line says what it pays)
             {
                 const std::size_t boats = nextGrid_.boats.size();
@@ -1013,12 +1132,33 @@ namespace game
             std::swprintf(line, sizeof(line) / sizeof(line[0]), L"RACE '%hs': the boats come to the grid", TrackDisplayName(trackName_).c_str());
             return line;
         case Phase::Countdown:
+            if (const Racer* runaway = Runaway())
+            {
+                std::swprintf(line, sizeof(line) / sizeof(line[0]), L"CHASE '%ls': the %ls is away, %.0f m ahead -- wait for your start", Wide(TrackDisplayName(trackName_)).c_str(),
+                              Wide(runaway->name).c_str(), chaseDistance_);
+                return line;
+            }
             std::swprintf(line, sizeof(line) / sizeof(line[0]), L"RACE '%hs': on the grid, %d boats, %d laps", TrackDisplayName(trackName_).c_str(),
                           static_cast<int>(racers_.size()), laps_);
             return line;
         case Phase::Racing:
         case Phase::Finished:
         {
+            if (const Racer* runaway = Runaway())
+            {
+                const std::wstring name = Wide(runaway->name);
+                if (phase_ == Phase::Finished)
+                {
+                    if (chaseCaught_) { std::swprintf(line, sizeof(line) / sizeof(line[0]), L"CHASE: the %ls caught in %ls   Enter closes the result", name.c_str(), Wide(LapText(result_.time)).c_str()); }
+                    else { std::swprintf(line, sizeof(line) / sizeof(line[0]), L"CHASE: the %ls got away   Enter closes the result", name.c_str()); }
+                    return line;
+                }
+                const ChaseRule& rule = ChaseRuleRef();
+                std::swprintf(line, sizeof(line) / sizeof(line[0]), L"CHASE  the %ls %.0f m off   its lap %d of %d   %ls   caught within %.0f m for %.0f s   %ls", name.c_str(),
+                              chaseDistance_, std::min(static_cast<int>(runaway->laps.size()) + 1, laps_), laps_, Wide(LapText(clock_)).c_str(), rule.range, rule.seconds,
+                              autopilot_ ? L"AUTOPILOT, B takes the helm back" : L"B autopilot");
+                return line;
+            }
             if (player)
             {
                 if (player->finish >= 0.0f)
@@ -1064,6 +1204,14 @@ namespace game
         if (!active_) { return {}; }
         if (phase_ == Phase::Countdown) { return std::to_wstring(std::max(static_cast<int>(std::ceil(countdown_)), 1)); }
         if (phase_ == Phase::Racing && clock_ < kGoSeconds) { return L"GO!"; }
+        if (phase_ == Phase::Racing && chase_)
+        {
+            // One figure, the seconds left to hold it: a line of this size covered the boat being held. The words are its mark's.
+            if (chaseHeld_ <= 0.0f) { return L""; }
+            wchar_t text[48];
+            std::swprintf(text, sizeof(text) / sizeof(text[0]), L"%.0f", std::ceil(std::max(ChaseRuleRef().seconds - chaseHeld_, 0.0f)));
+            return text;
+        }
         if (phase_ == Phase::Racing && missShown_ > 0.0f)
         {
             wchar_t text[48];
@@ -1155,6 +1303,19 @@ namespace game
             out += item;
         }
         out += "]";
+        // J9: a chase -- how far its runaway is, for how long on end it has been in reach, the rule it is judged by.
+        if (const Racer* runaway = Runaway())
+        {
+            const ChaseRule& rule = ChaseRuleRef();
+            const physics::VesselHull* hull = HullOf(runaway->vessel);
+            std::snprintf(item, sizeof(item),
+                          ",\"chase\":{\"runaway\":\"%s\",\"pace\":%.2f,\"distance\":%.2f,\"held\":%.2f,\"range\":%.1f,\"keepUp\":%.2f,\"seconds\":%.2f,\"lead\":%.1f,\"caught\":%s,\"lap\":%d,"
+                          "\"resets\":%d,\"lost\":%.2f,\"at\":[%.2f,%.2f]}",
+                          runaway->name.c_str(), runaway->bot ? runaway->bot->Pace() : 1.0f, chaseDistance_, chaseHeld_, rule.range, rule.keepUp, rule.seconds, rule.lead,
+                          chaseCaught_ ? "true" : "false", static_cast<int>(runaway->laps.size()), runaway->resets, runaway->lostSeconds, hull ? hull->position.x : 0.0f,
+                          hull ? hull->position.z : 0.0f);
+            out += item;
+        }
         if (RaceSettingsRef().drill >= 1.0f)
         {
             std::snprintf(item, sizeof(item), ",\"drill\":{\"gate\":%d,\"run\":%.0f,\"gates\":%d,\"turn\":%.0f,\"boats\":[", static_cast<int>(std::lround(RaceSettingsRef().drill)),
@@ -1177,8 +1338,8 @@ namespace game
             out += "]}";
         }
         // A job's grid (J2), and what the last race decided for the player.
-        std::snprintf(item, sizeof(item), ",\"nextGrid\":{\"armed\":%s,\"track\":\"%s\",\"laps\":%d,\"boats\":%zu,\"job\":%u},\"raceJob\":%u", nextArmed_ ? "true" : "false",
-                      nextGrid_.track.c_str(), nextGrid_.laps, nextGrid_.boats.size(), nextGrid_.job, RaceJob());
+        std::snprintf(item, sizeof(item), ",\"nextGrid\":{\"armed\":%s,\"track\":\"%s\",\"laps\":%d,\"boats\":%zu,\"job\":%u,\"chase\":%s},\"raceJob\":%u", nextArmed_ ? "true" : "false",
+                      nextGrid_.track.c_str(), nextGrid_.laps, nextGrid_.boats.size(), nextGrid_.job, nextGrid_.chase ? "true" : "false", RaceJob());
         out += item;
         std::snprintf(item, sizeof(item),
                       ",\"result\":{\"serial\":%u,\"player\":%s,\"job\":%u,\"finished\":%s,\"place\":%d,\"of\":%d,\"time\":%.3f,\"missed\":%d,\"penalty\":%.3f,\"boat\":\"%s\","

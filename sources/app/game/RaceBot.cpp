@@ -657,7 +657,7 @@ namespace game
         // Once it is on the course (coming onto it from its mooring it follows its line). A new plan at once when the gate
         // ahead changed, or when the boat has run past the plan's middle.
         const float level = difficulty_ == BotDifficulty::Easy ? settings.easyPace : (difficulty_ == BotDifficulty::Medium ? settings.mediumPace : 1.0f);
-        const float cap = settings.pace * level * topSpeed_;
+        const float cap = settings.pace * level * pace_ * topSpeed_;
         planAge_ += deltaTime;
         const bool planning = settings.plan >= 0.5f && joined_ && drive;
         if (!planning) { planValid_ = false; }

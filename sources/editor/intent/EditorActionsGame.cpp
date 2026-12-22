@@ -363,7 +363,7 @@ namespace editoractions
         }
         std::string notes;
         const bool purchase = kind == game::JobKind::Purchase;
-        for (const char* param : { "title", "reward", "track", "laps", "unlock", "price", "zone", "from", "to", "cargo", "timeLimit" })
+        for (const char* param : { "title", "reward", "track", "laps", "boat", "pace", "unlock", "price", "zone", "from", "to", "cargo", "timeLimit" })
         {
             const auto it = intent.params.find(param);
             if (it == intent.params.end()) { continue; }
@@ -414,6 +414,11 @@ namespace editoractions
             if (std::find(tracks.begin(), tracks.end(), read.track) == tracks.end())
             {
                 notes += "; the level has no course '" + game::TrackDisplayName(read.track) + "' yet";
+            }
+            if (kind == game::JobKind::Chase)
+            {
+                const std::string problem = editorjob::BoatProblem(ctx.document, read.boat);
+                if (!problem.empty()) { notes += "; " + problem + " yet"; }
             }
         }
         char where[96];

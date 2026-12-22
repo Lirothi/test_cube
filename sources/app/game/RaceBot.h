@@ -130,6 +130,9 @@ namespace game
         // Its level (kept through Reset: a race gives it before the start). The player's own autopilot is hard.
         void SetDifficulty(BotDifficulty difficulty) { difficulty_ = difficulty; }
         BotDifficulty Difficulty() const { return difficulty_; }
+        // Its own share of the speed its level lets it have (a chase's runaway, J9), on top of bot.pace. Kept through Reset.
+        void SetPace(float share) { pace_ = share; }
+        float Pace() const { return pace_; }
         // Reset, and it stands on a race's grid: on the course from the first frame, gate 1 ahead of it.
         void Start();
         // Its place on the line is looked for afresh (it was not steering for a while); the laps stay.
@@ -215,6 +218,7 @@ namespace game
         bool located_ = false;
         bool onGrid_ = false; // Start(): the first frame finds it on the course, before gate 1
         BotDifficulty difficulty_ = BotDifficulty::Hard;
+        float pace_ = 1.0f;
         bool joined_ = false; // it has been on its line: the gates count from then (from its mooring it comes in past the first ones)
         float joinSeconds_ = 0.0f; // how long it has been near its line and heading along it
         std::size_t gateIndex_ = 0;

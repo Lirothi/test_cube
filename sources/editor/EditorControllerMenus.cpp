@@ -324,6 +324,7 @@ void EditorController::DrawMenuCreate(DrawFrame& f)
             ImGui::SetTooltip("A job: what the player is paid for, taken at a job board (an object marked Job board, Inspector > Game).\n"
                               "Race: against the level's race bots on a course. Time trial: alone, against the clock.\n"
                               "Lights: lamps the player buys. Delivery: boxes from one zone to another at a helm. Salvage: boxes taken up off the water.\n"
+                              "Chase: a boat runs away along a course, caught before it has run its laps.\n"
                               "Its beacon stands where the camera looks; its keys are the Inspector's Job section.");
         }
         if (ImGui::BeginMenu("Camera"))

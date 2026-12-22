@@ -67,6 +67,7 @@ namespace game
     {
         std::string asset;   // the boat's kind: its mesh.json (a copy of it is spawned on the grid)
         int difficulty = 2;  // BotDifficulty: 0 easy, 1 medium, 2 hard
+        float pace = 1.0f;   // its own share of that level's speed (RaceBot::SetPace): a chase's runaway
     };
     struct RaceGrid
     {
@@ -76,10 +77,28 @@ namespace game
         std::vector<RaceGridBoat> boats; // at most 4 race
         int watch = -1;                 // index into boats: whose chase camera; -1 = none
         std::uint32_t job = 0;          // a job's grid (Race::SetNextGrid): its ticket, what the result names; 0 = the editor's
+        bool chase = false;             // J9: not a race -- boats[0] runs away along the course, the player catches it (ChaseRule)
     };
 
+    // J9, a chase (RaceGrid::chase): the runaway, a bot in its own boat, starts on the grid's front row and leaves as the
+    // countdown begins; the player, right astern of it, is held until the countdown ends. Caught: the player's boat within `range`
+    // of it and keeping up with it (`keepUp`), for `seconds` on end, before it has run the laps. The player counts no gate, lap or
+    // penalty there. --set / MCP job.catchRange, job.catchKeepUp, job.catchSeconds, job.chaseLead.
+    struct ChaseRule
+    {
+        float range = 20.0f;  // m between the two hulls' middles, over the water: a boat's length of water astern of it
+        float keepUp = 0.5f;  // the least share of the runaway's speed the chaser goes at. 0: a player lying still on the course caught
+                              // one that went by (40 m of reach at 13 m/s are 3 s, 2026-12-22). A share of the speeds, not a limit
+                              // on the velocities' difference: 20 m apart on a bend they differ by 6-9 m/s at one speed
+        float seconds = 3.0f; // the world's
+        float lead = 3.0f;    // the countdown of a chase, s: what the runaway has before the player's helm answers. 30-50 m between
+                              // them then; at 6 s (60-85 m) the hard autopilot caught no pace of 0.85 within a lap
+    };
+    ChaseRule& ChaseRuleRef();
+
     // What a race decided for the player (Race::PlayerResult, docs/gameplay_activities_plan.md J2): filled where the race is
-    // decided -- the player finished, or the finish window closed on them. A job reads it (game::JobSystem).
+    // decided -- the player finished, or the finish window closed on them. A job reads it (game::JobSystem). A chase's (J9):
+    // finished = caught, time = the clock then (< 0: it got away), place 1 or 2 of 2, no gates.
     struct RaceResult
     {
         std::uint32_t serial = 0;   // races decided this session, this one's number (0 = none yet)
@@ -157,6 +176,8 @@ namespace game
         bool ToggleAutopilot();
         bool Autopilot() const { return autopilot_ && helmDriven_; }
         const physics::VesselInput& HelmOrder() const { return helmOrder_; }
+        // J9: a chase is on (RaceGrid::chase), from its start to its result's close.
+        bool Chasing() const { return chase_; }
         // On the grid, the countdown running: the player's helm answers nothing.
         bool HoldsHelm() const { return phase_ == Phase::Countdown && playerRaces_; }
         // Once after the boats were put on the grid: the camera cuts with its boat.
@@ -193,6 +214,8 @@ namespace game
         void DrawResults();
         // On the grid and in the race's first seconds: over every boat who it is -- "YOU", or a bot's level (ImGui).
         void DrawLabels(const Camera& camera) const;
+        // A chase: a mark over the runaway, or an arrow at the screen's edge toward it, and how far it is (ImGui).
+        void DrawChaseMark(const Camera& camera) const;
         // bot.debug: over every bot what it decides and why -- speed and the speed it wants (and who set that), the throttle's
         // and the rudder's rule, its grip, its plan's time and penalty (ImGui).
         void DrawBotCards(const Camera& camera) const;
@@ -219,6 +242,7 @@ namespace game
             std::string asset;               // the boat's kind
             std::uint64_t ticket = 0;        // its spawn's
             int level = -1;                  // BotDifficulty, or -1 = race.difficulty's rule
+            float pace = 1.0f;               // RaceGridBoat::pace
             bool watched = false;            // the editor's grid hangs the camera on it
             RenderableObject* vessel = nullptr;
             RaceBot bot;
@@ -292,6 +316,7 @@ namespace game
         void SelectCourse(std::size_t index);
         // The course whose start zone holds the point; courses_.size() = none.
         std::size_t ZoneAt(const Math::float2& point) const;
+        bool RunsIn(const Math::float2& point, const Math::float2& velocity) const; // near a course's zone, closing on it
         // The course of that name; courses_.size() = none.
         std::size_t CourseIndex(const std::string& name) const;
 
@@ -307,6 +332,9 @@ namespace game
         void DespawnBots(VesselSystem& world);
         void StopRace(VesselSystem& world, const char* why);
         void UpdateRacers();
+        // A chase's frame: how far the runaway is, for how long it has been held; true = decided, caught or away.
+        bool UpdateChase(float deltaTime);
+        const Racer* Runaway() const;
         // The thresholds: a boat a bot steers that is lost (far off its line, or held) is put back on the course.
         void WatchRacers(VesselSystem& world, float deltaTime);
         RaceBot* BotOf(const Racer& racer);
@@ -345,7 +373,7 @@ namespace game
         Phase phase_ = Phase::Free;
         std::vector<Racer> racers_;
         bool playerRaces_ = false;
-        bool armed_ = false;      // the player's boat has been outside the zone since the last race
+        bool armed_ = false;      // the player's boat has been outside the zone since the last race, and not on its way in (RunsIn)
         bool startAsked_ = false;
         bool cameraCut_ = false;
         bool resultsOpen_ = false;
@@ -365,6 +393,11 @@ namespace game
         bool nextArmed_ = false;
         std::uint32_t raceJob_ = 0;
         std::vector<float> playerSplits_;
+        // J9: a chase -- how far the runaway is, for how long on end it has been in reach, whether it was caught.
+        bool chase_ = false;
+        bool chaseCaught_ = false;
+        float chaseDistance_ = 0.0f;
+        float chaseHeld_ = 0.0f;
         RaceResult result_;
         std::uint32_t resultSerial_ = 0;
     };

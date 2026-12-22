@@ -208,19 +208,23 @@ void EditorActionRegistry::AddQueryAndSwitchActions()
         "medal; purchase = lights the player buys on the board's Lights tab, once: every lamp carrying its unlock label "
         "(setGameKey unlock) burns in Play from then on; delivery = boxes taken aboard in the zone `from` and handed over in "
         "the zone `to` (zones by name, circles or rectangles) at a boat's helm, paid by the share that arrives; salvage = boxes "
-        "afloat in the zone `zone` (open water), taken up by lying still beside each, handed over in `to`, paid the same. Its "
+        "afloat in the zone `zone` (open water), taken up by lying still beside each, handed over in `to`, paid the same; chase = "
+        "one of the level's race boats (`boat`, at `pace` of its speed) runs away along a course from its start zone, the "
+        "player catches it before it has run `laps`, paid whole each time. Its "
         "beacon stands at `at` -- over its course's start, usually. Each "
         "call adds one; setJob changes its keys.",
         EditorActionEffect::DocumentEdit,
         EditorTargetKind::None,
         {
-            { "kind", EditorParamKind::Enum, true, "race, timeTrial, purchase, delivery or salvage", { "race", "timeTrial", "purchase", "delivery", "salvage" } },
+            { "kind", EditorParamKind::Enum, true, "race, timeTrial, purchase, delivery, salvage or chase", { "race", "timeTrial", "purchase", "delivery", "salvage", "chase" } },
             { "at", EditorParamKind::Vec3, false, "where its beacon stands. Omit to use where the camera looks" },
             { "name", EditorParamKind::String, false, "its name: what another job's requires names. Omit for 'Race 3' and the like" },
             { "title", EditorParamKind::String, false, "the board's name of it. Omit to show the name" },
             { "reward", EditorParamKind::Number, false, "coins (every kind but purchase). Omit for 100" },
             { "track", EditorParamKind::String, false, "the course: its marks' raceTrack. Omit (or \"classic\") for the unnamed one" },
             { "laps", EditorParamKind::Number, false, "laps of the course, 1-20. Omit for 1" },
+            { "boat", EditorParamKind::String, false, "chase: the boat that runs away, a kind of the level's race bots (police_boat). Omit for the first" },
+            { "pace", EditorParamKind::Number, false, "chase: its share of its boat's speed, 0.3-1. Omit for 0.85" },
             { "unlock", EditorParamKind::String, false, "purchase: the label of the lamps it sells" },
             { "price", EditorParamKind::Number, false, "purchase: coins it costs. Omit for 100" },
             { "from", EditorParamKind::String, false, "delivery: the zone its boxes are taken aboard in (a zone's name)" },
@@ -237,11 +241,11 @@ void EditorActionRegistry::AddQueryAndSwitchActions()
         for (const game::JobKey& key : game::JobKeys()) { jobKeys.push_back(key.key); }
         actions_.push_back({
             "setJob",
-            "Change one key of the matching jobs (one undo entry for all): kind (race, timeTrial, purchase, delivery, salvage -- the keys the new "
+            "Change one key of the matching jobs (one undo entry for all): kind (race, timeTrial, purchase, delivery, salvage, chase -- the keys the new "
             "kind does not take go), title, reward (coins), requires (names of jobs done first), hours ([from, to] it can be "
             "taken in), timeLimit (s), track (the course), laps; a race's rivals ([{kind: <boat>, level: easy|medium|hard}], at "
             "most 3); a time trial's par ({<boat>: s}) and medals ([gold, silver, bronze] as times par); a purchase's unlock "
-            "(the lamps' label) and price (coins); a delivery's from and to (zone names) and cargo (boxes, 1-16); a salvage's at (the zone its boxes float in), to and cargo. reset: true = "
+            "(the lamps' label) and price (coins); a delivery's from and to (zone names) and cargo (boxes, 1-16); a salvage's at (the zone its boxes float in), to and cargo; a chase's boat (the one that runs away) and pace (0.3-1). reset: true = "
             "the key goes, its default back.",
             EditorActionEffect::DocumentEdit,
             EditorTargetKind::Objects,

@@ -135,6 +135,20 @@ const SettingDesc kGameRows[] = {
     TC_SETTING_RANGE("job.cargoStray", Float, SettingTransient, 1.0f, 5000.0f,
                      [](SettingContext&, float value) { game::CargoRuleRef().stray = value; return true; },
                      [](SettingContext&, float& out) { out = game::CargoRuleRef().stray; return true; }),
+    // J9 (game::ChaseRule): a chase's runaway is caught within catchRange (m, middle to middle) by a chaser going at
+    // catchKeepUp of its speed or more (lying still as it goes by is no catch) for catchSeconds on end; it leaves chaseLead s before the player's helm answers (its countdown).
+    TC_SETTING_RANGE("job.catchRange", Float, SettingTransient, 5.0f, 200.0f,
+                     [](SettingContext&, float value) { game::ChaseRuleRef().range = value; return true; },
+                     [](SettingContext&, float& out) { out = game::ChaseRuleRef().range; return true; }),
+    TC_SETTING_RANGE("job.catchKeepUp", Float, SettingTransient, 0.0f, 1.0f,
+                     [](SettingContext&, float value) { game::ChaseRuleRef().keepUp = value; return true; },
+                     [](SettingContext&, float& out) { out = game::ChaseRuleRef().keepUp; return true; }),
+    TC_SETTING_RANGE("job.catchSeconds", Float, SettingTransient, 0.1f, 60.0f,
+                     [](SettingContext&, float value) { game::ChaseRuleRef().seconds = value; return true; },
+                     [](SettingContext&, float& out) { out = game::ChaseRuleRef().seconds; return true; }),
+    TC_SETTING_RANGE("job.chaseLead", Float, SettingTransient, 0.0f, 60.0f,
+                     [](SettingContext&, float value) { game::ChaseRuleRef().lead = value; return true; },
+                     [](SettingContext&, float& out) { out = game::ChaseRuleRef().lead; return true; }),
     TC_SETTING_RANGE("job.sleep", Int, SettingTransient | SettingAction, 0.0f, 4.0f,
                      [](SettingContext&, float value) {
                          game::PlayWorld* play = game::ActivePlayWorld();

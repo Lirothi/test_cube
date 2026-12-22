@@ -85,7 +85,7 @@ JobPay PayFor(const Job& job, const RaceResult& result, const JobRecord& before)
     char why[200];
     if (!result.finished)
     {
-        pay.why = "did not finish: nothing";
+        pay.why = job.kind == JobKind::Chase ? "it got away: nothing" : "did not finish: nothing";
         return pay;
     }
     switch (job.kind)
@@ -123,6 +123,12 @@ JobPay PayFor(const Job& job, const RaceResult& result, const JobRecord& before)
         pay.why = why;
         break;
     }
+    case JobKind::Chase:
+        pay.success = true;
+        pay.coins = job.reward;
+        std::snprintf(why, sizeof(why), "caught in %.1f s: %d", result.time, job.reward);
+        pay.why = why;
+        break;
     default: pay.why = "a kind this build does not pay"; break;
     }
     return pay;
@@ -320,33 +326,32 @@ std::vector<JobSystem::LampOrder> JobSystem::TakeLampOrders()
     return orders;
 }
 
-bool JobSystem::RivalsOf(const Job& job, std::vector<RaceGridBoat>& out, std::string* why) const
+std::string JobSystem::FleetBoat(const std::string& kind, std::size_t next, std::string* why) const
 {
-    out.clear();
     const std::vector<std::string>& fleet = race_.Fleet();
     if (fleet.empty())
     {
         if (why) { *why = "no boat races on this level (none carries raceBot)"; }
-        return false;
+        return {};
     }
+    if (kind.empty()) { return fleet[next % fleet.size()]; }
+    for (const std::string& one : fleet)
+    {
+        if (BoatKindOf(one) == kind) { return one; }
+    }
+    if (why) { *why = "no boat of kind '" + kind + "' races here (with raceBot)"; }
+    return {};
+}
+
+bool JobSystem::RivalsOf(const Job& job, std::vector<RaceGridBoat>& out, std::string* why) const
+{
+    out.clear();
     std::vector<JobRival> rivals = job.rivals;
     if (rivals.empty()) { rivals.assign(kMaxJobRivals, JobRival{}); } // the fleet's kinds in turn, at medium
     for (std::size_t i = 0; i < rivals.size(); ++i)
     {
-        std::string asset;
-        if (rivals[i].kind.empty()) { asset = fleet[i % fleet.size()]; }
-        else
-        {
-            for (const std::string& one : fleet)
-            {
-                if (BoatKindOf(one) == rivals[i].kind) { asset = one; }
-            }
-        }
-        if (asset.empty())
-        {
-            if (why) { *why = "no boat of kind '" + rivals[i].kind + "' races here (with raceBot)"; }
-            return false;
-        }
+        const std::string asset = FleetBoat(rivals[i].kind, i, why);
+        if (asset.empty()) { return false; }
         out.push_back(RaceGridBoat{ asset, std::clamp(rivals[i].level, 0, 2) });
     }
     return true;
@@ -394,6 +399,11 @@ bool JobSystem::Available(std::size_t index, std::string* why) const
         std::vector<RaceGridBoat> boats;
         std::string because;
         if (!RivalsOf(job, boats, &because)) { return refuse(because); }
+    }
+    if (job.kind == JobKind::Chase)
+    {
+        std::string because;
+        if (FleetBoat(job.boat, 0, &because).empty()) { return refuse(because); }
     }
     return true;
 }
@@ -456,6 +466,13 @@ bool JobSystem::Accept(int n, std::string* why)
     grid.laps = job.laps;
     grid.watch = -1;
     if (job.kind == JobKind::Race && !RivalsOf(job, grid.boats, &because)) { return refuse(because); } // a time trial's: nobody
+    if (job.kind == JobKind::Chase)
+    {
+        const std::string runaway = FleetBoat(job.boat, 0, &because);
+        if (runaway.empty()) { return refuse(because); }
+        grid.chase = true;
+        grid.boats.push_back(RaceGridBoat{ runaway, 2, job.pace }); // a hard bot's line, held back by its pace alone
+    }
     active_ = static_cast<int>(index);
     ticket_ = ++nextTicket_;
     grid.job = ticket_;
@@ -710,7 +727,8 @@ std::wstring JobSystem::HudLine() const
     }
     else
     {
-        std::swprintf(line, sizeof(line) / sizeof(line[0]), L"JOB '%ls' (race, %d coins at P1)", Wide(job->Title()).c_str(),
+        if (job->kind == JobKind::Chase) { std::swprintf(line, sizeof(line) / sizeof(line[0]), L"JOB '%ls' (chase, %d coins)", Wide(job->Title()).c_str(), job->reward); }
+        else std::swprintf(line, sizeof(line) / sizeof(line[0]), L"JOB '%ls' (race, %d coins at P1)", Wide(job->Title()).c_str(),
                       static_cast<int>(std::lround(static_cast<float>(job->reward) * RivalsFactor(*job))));
     }
     text = line;
@@ -732,7 +750,10 @@ void JobSystem::OnDebugDraw(DebugDrawSystem& draw) const
     for (const Job& job : jobs_)
     {
         if ((taken && taken != &job) || job.kind == JobKind::Purchase) { continue; } // a purchase is the board's: no beacon
-        const Math::float4 colour = job.kind == JobKind::TimeTrial ? Math::float4(1.0f, 0.8f, 0.2f, taken ? 0.45f : 0.25f) : Math::float4(0.25f, 0.8f, 1.0f, taken ? 0.45f : 0.25f);
+        const float strength = taken ? 0.45f : 0.25f;
+        const Math::float4 colour = job.kind == JobKind::TimeTrial ? Math::float4(1.0f, 0.8f, 0.2f, strength)
+                                  : job.kind == JobKind::Chase     ? Math::float4(1.0f, 0.35f, 0.25f, strength)
+                                                                   : Math::float4(0.25f, 0.8f, 1.0f, strength);
         draw.AddBox(Math::float3(job.position.x, job.position.y + 12.0f, job.position.z), Math::float3(0.5f, 12.0f, 0.5f), Math::quat(), colour, false);
     }
     for (const Math::float3& board : boards_)

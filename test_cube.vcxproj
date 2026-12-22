@@ -465,6 +465,7 @@
     <ClCompile Include="sources/app/game/Job.cpp" />
     <ClCompile Include="sources/app/game/JobSystem.cpp" />
     <ClCompile Include="sources/app/ui/JobUi.cpp" />
+    <ClCompile Include="sources/app/ui/PlaceMark.cpp" />
     <ClCompile Include="sources/app/game/Sleep.cpp" />
     <ClCompile Include="sources/app/game/Finds.cpp" />
     <ClCompile Include="sources/app/levels/LevelZone.cpp" />
@@ -871,6 +872,7 @@
     <ClInclude Include="sources/app/levels/LevelZoneJson.h" />
     <ClInclude Include="sources/app/levels/LevelZone.h" />
     <ClInclude Include="sources/app/game/Cargo.h" />
+    <ClInclude Include="sources/app/ui/PlaceMark.h" />
     <ClInclude Include="sources/app/game/RaceBot.h" />
     <ClInclude Include="sources/app/game/RacePlanner.h" />
     <ClInclude Include="sources/app/game/RaceCourse.h" />

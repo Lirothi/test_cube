@@ -12,7 +12,7 @@ namespace game
 {
 namespace
 {
-constexpr unsigned kRaceJobs = JobKindBit(JobKind::Race) | JobKindBit(JobKind::TimeTrial);
+constexpr unsigned kCourseJobs = JobKindBit(JobKind::Race) | JobKindBit(JobKind::TimeTrial) | JobKindBit(JobKind::Chase);
 constexpr unsigned kCargoJobs = JobKindBit(JobKind::Delivery) | JobKindBit(JobKind::Salvage);
 // The jobs that are done somewhere and pay (every kind but a purchase: it is the board's, at once, and costs).
 constexpr unsigned kPaidJobs = kJobEveryKind & ~JobKindBit(JobKind::Purchase);
@@ -77,6 +77,7 @@ const char* JobKindName(JobKind kind)
     case JobKind::Purchase: return "purchase";
     case JobKind::Delivery: return "delivery";
     case JobKind::Salvage: return "salvage";
+    case JobKind::Chase: return "chase";
     default: return "unknown";
     }
 }
@@ -97,6 +98,7 @@ const char* JobKindTitle(JobKind kind)
     case JobKind::Purchase: return "lights";
     case JobKind::Delivery: return "delivery";
     case JobKind::Salvage: return "salvage";
+    case JobKind::Chase: return "chase";
     default: return "not in this version";
     }
 }
@@ -108,6 +110,7 @@ JobKind JobKindFromName(std::string_view name)
     if (name == "purchase") { return JobKind::Purchase; }
     if (name == "delivery") { return JobKind::Delivery; }
     if (name == "salvage") { return JobKind::Salvage; }
+    if (name == "chase") { return JobKind::Chase; }
     return JobKind::Unknown;
 }
 
@@ -115,15 +118,17 @@ const std::vector<JobKey>& JobKeys()
 {
     static const std::vector<JobKey> keys = {
         { "title", JobKeyType::Text, kJobEveryKind, "the board's name of it; none = the object's name" },
-        { "reward", JobKeyType::Int, kPaidJobs, "coins: a race pays them times its place and its rivals' level, a time trial by its medal, a delivery and a salvage by the share of their boxes handed over", 0.0f, 1.0e6f },
+        { "reward", JobKeyType::Int, kPaidJobs, "coins: a race pays them times its place and its rivals' level, a time trial by its medal, a delivery and a salvage by the share of their boxes handed over, a chase whole when the boat is caught", 0.0f, 1.0e6f },
         { "requires", JobKeyType::Names, kJobEveryKind, "the names of the jobs done (or lights bought) before it can be taken" },
         { "hours", JobKeyType::Hours, kPaidJobs, "[from, to]: the clock it can be taken in (to under from: over midnight)", 0.0f, 24.0f },
-        { "timeLimit", JobKeyType::Number, kPaidJobs, "s of the world's time to do it in (not a race's: it has its own finish window); a delivery's runs from loading, a salvage's from the boat's coming for its boxes; past it nothing is paid", 0.0f, 86400.0f },
+        { "timeLimit", JobKeyType::Number, kPaidJobs & ~JobKindBit(JobKind::Chase), "s of the world's time to do it in (not a race's: it has its own finish window); a delivery's runs from loading, a salvage's from the boat's coming for its boxes; past it nothing is paid", 0.0f, 86400.0f },
         { kUnlockKey, JobKeyType::Text, JobKindBit(JobKind::Purchase),
           "the label it lights: in Play every light and glowing mesh of the level with this \"unlock\" burns once it is bought" },
         { "price", JobKeyType::Int, JobKindBit(JobKind::Purchase), "coins it costs, taken once", 0.0f, 1.0e6f },
-        { "track", JobKeyType::Text, kRaceJobs, "the course it runs on (its marks' raceTrack); none or \"classic\" = the unnamed one" },
-        { "laps", JobKeyType::Int, kRaceJobs, "laps of the course, 1-20", 1.0f, 20.0f },
+        { "track", JobKeyType::Text, kCourseJobs, "the course it runs on (its marks' raceTrack); none or \"classic\" = the unnamed one" },
+        { "laps", JobKeyType::Int, kCourseJobs, "laps of the course, 1-20; a chase's boat has got away once it has run them", 1.0f, 20.0f },
+        { "boat", JobKeyType::Text, JobKindBit(JobKind::Chase), "the boat to catch: a kind of the level's race bots (police_boat); none = the fleet's first" },
+        { "pace", JobKeyType::Number, JobKindBit(JobKind::Chase), "its share of the speed a hard bot holds in that boat, 0.3-1; none = 0.85", 0.3f, 1.0f },
         { "rivals", JobKeyType::Rivals, JobKindBit(JobKind::Race), "the boats against the player: a kind of the fleet each, at a level (easy, medium, hard)" },
         { "par", JobKeyType::Par, JobKindBit(JobKind::TimeTrial), "s a hard bot takes on the course, by boat", 1.0f, 3600.0f },
         { "medals", JobKeyType::Medals, JobKindBit(JobKind::TimeTrial), "[gold, silver, bronze]: the time each asks, as times par", 1.0f, 3.0f },
@@ -524,6 +529,14 @@ void ReadJobKeys(const nlohmann::json& object, std::uint64_t id, const std::stri
         const float laps = NumberOf(object, "laps", 1.0f, out);
         out.laps = static_cast<int>(std::lround(std::clamp(laps, lapsKey.lo, lapsKey.hi)));
         if (laps < lapsKey.lo || laps > lapsKey.hi) { out.problems.push_back(Problem("laps", "is out of 1-20: clamped")); }
+    }
+    if (takes("boat"))
+    {
+        out.boat = TextOf(object, "boat", out);
+        const JobKey& paceKey = *FindJobKey("pace");
+        const float pace = NumberOf(object, "pace", out.pace, out);
+        out.pace = std::clamp(pace, paceKey.lo, paceKey.hi);
+        if (pace < paceKey.lo || pace > paceKey.hi) { out.problems.push_back(Problem("pace", "is out of 0.3-1: clamped")); }
     }
     if (takes("rivals"))
     {

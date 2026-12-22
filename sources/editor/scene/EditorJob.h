@@ -48,6 +48,8 @@ namespace editorjob
     // J6, J7: what is wrong with a delivery's or a salvage's zone of that name, as Play's game::FindZone would say it
     // ("" = nothing): none, two called so, a spline.
     std::string ZoneProblem(const EditorSceneDocument& document, const std::string& name);
+    // J9: what is wrong with a chase's boat of that kind ("" = the fleet's first), as the board would say it ("" = nothing).
+    std::string BoatProblem(const EditorSceneDocument& document, const std::string& kind);
 
     // The beacon, always on screen as the Player Start is: a mast and a flag.
     void Draw(DebugDrawSystem& draw, const EditorObject& object, bool selected);

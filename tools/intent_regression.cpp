@@ -96,6 +96,7 @@
 #include "physics/PhysicsWorld.h"              // TestPhysicsRoad
 #include "physics/WaterSurface.h"              // TestSalvage: calm water under a box
 #include "app/scene/PlayerGates.h"            // R14.3a / R14.6: and the world layer's gates (the boats', the player's)
+#include "app/scene/VesselSystem.h"           // TestChase: two boats over a physics world of their own
 #include "app/game/RaceBot.h"                  // TestRaceCourseAndBot
 #include "app/game/RaceCourseJson.h"
 #include "editor/commands/SetVesselTuneCommand.h" // TestRaceCourseAndBot: a boat's own numbers
@@ -4150,6 +4151,27 @@ void TestJobsInTheEditor(const EditorActionContext& actionCtx)
     stack.Undo(ctx);
     Check(editorjob::FindByName(ctx.document, "Race 1")->properties.contains("hours"), "and undo puts it back");
 
+    // J9: a chase -- its boat and pace through the table; a race made one loses its rivals, and back by undo.
+    const std::size_t beforeChase = stack.AppliedCount();
+    ok = run(R"({"kind":"command","action":"placeJob","target":{},"params":{"kind":"chase","at":[0,0,0],"boat":"ghost_ship","pace":3,"laps":2}})", status) &&
+         status.find("pace is 0.3-1") != std::string::npos && status.find("no boat") != std::string::npos;
+    Check(ok, "placeJob places a chase, its pace clamped and said, a boat the level has not said too: " + status);
+    {
+        const EditorObject* chase = editorjob::FindByName(ctx.document, "Chase 1");
+        Check(chase && chase->properties["kind"] == "chase" && chase->properties["boat"] == "ghost_ship" && chase->properties["pace"] == 1.0f && chase->properties["laps"] == 2,
+              "its keys as the file will hold them: " + (chase ? chase->properties.dump() : std::string("no such job")));
+        const game::Job read = chase ? editorjob::Read(*chase) : game::Job{};
+        Check(read.kind == game::JobKind::Chase && read.boat == "ghost_ship" && read.pace == 1.0f && read.laps == 2 && read.problems.empty(), "and as Play reads them");
+    }
+    ok = !run(R"({"kind":"command","action":"placeJob","target":{},"params":{"kind":"race","boat":"police_boat"}})", status) && status.find("takes no boat") != std::string::npos;
+    Check(ok, "a race runs from nobody: placeJob refuses it a boat: " + status);
+    ok = !run(setJob("Chase 1", R"({"key":"timeLimit","value":60})"), status) && status.find("not a key of a chase job") != std::string::npos;
+    Check(ok, "a chase's limit is its laps, not a time: " + status);
+    ok = run(setJob("Race 1", R"({"key":"kind","value":"chase"})"), status) && status.find("rivals") != std::string::npos;
+    Check(ok, "a race made a chase loses its rivals, and says so: " + status);
+    while (stack.AppliedCount() > beforeChase) { stack.Undo(ctx); }
+    Check(!editorjob::FindByName(ctx.document, "Chase 1") && editorjob::FindByName(ctx.document, "Race 1")->properties.contains("rivals"), "undo takes the chase away and gives the race its rivals");
+
     // ---- a game key on the selection's things, never on a job ----
     ok = !run(R"({"kind":"command","action":"setGameKey","target":{"filter":["Reef sprint"]},"params":{"key":"jobBoard"}})", status) &&
               status.find("Nothing to mark") != std::string::npos;
@@ -4261,7 +4283,7 @@ void TestJobs(const EditorActionContext& actionCtx)
                  "requires": ["Reef sprint"], "rivals": [{"kind": "police_boat", "level": "hard"}, {"kind": "small_yacht", "level": "easy"}]})",
              R"({"id": 403, "name": "Night run", "type": "job", "kind": "race", "position": [0, 0, 0], "reward": 50, "hours": [20, 5]})",
              R"({"id": 404, "name": "Ghost", "type": "job", "kind": "race", "position": [0, 0, 0], "reward": 10, "requires": "Nobody"})",
-             R"({"id": 405, "name": "Haul", "type": "job", "kind": "chase", "position": [0, 0, 0], "reward": 30, "par": 5})",
+             R"({"id": 405, "name": "Haul", "type": "job", "kind": "escort", "position": [0, 0, 0], "reward": 30, "par": 5})",
              R"({"id": 406, "name": "Off", "type": "job", "kind": "race", "enabled": false, "position": [0, 0, 0]})",
              // J6: zones for a job to name -- a circle stretched by its scale, a turned rectangle, a spline, two of one name.
              R"({"id": 501, "name": "Dock", "type": "zone", "shape": "circle", "radius": 10, "position": [0, 0, 0], "rotationDeg": [0, 0, 0], "scale": [2, 1, 1]})",
@@ -4360,7 +4382,7 @@ void TestJobs(const EditorActionContext& actionCtx)
     {
         std::string problems;
         for (const std::string& p : fromFile.jobs[4].problems) { problems += p + "; "; }
-        Check(fromFile.jobs[4].kind == game::JobKind::Unknown && problems.find("'kind' chase") != std::string::npos && problems.find("'par'") != std::string::npos,
+        Check(fromFile.jobs[4].kind == game::JobKind::Unknown && problems.find("'kind' escort") != std::string::npos && problems.find("'par'") != std::string::npos,
               "a kind of a later step, and a key of the wrong type, are problems, not a throw: " + problems);
     }
 
@@ -6942,6 +6964,345 @@ int JobParent(const char* pidFile)
     }
     ::Sleep(INFINITE);
     return 0;
+}
+
+// docs/gameplay_activities_plan.md J9: a chase, whole, with no scene -- game::Race and game::JobSystem over a physics world of
+// their own, a flat sea, a round course, two boat-shaped boxes. The runaway leaves while the player is held; the player's
+// autopilot, faster, catches it: held within the range for the time, on end; paid, written; the runaway lies there until the
+// result is closed. The player who lies still: it runs its lap and pays nothing. Lost, it is not put back out of the
+// chaser's hands nor onto the chaser, and is once they are away. The helm left, a boat that could not be made: called off, the
+// job still taken.
+void TestChase()
+{
+    threading::RoleScope role(threading::ThreadRole::Game);
+    class Calm final : public physics::WaterSurface
+    {
+    public:
+        bool Present() const override { return true; }
+        bool HasWaves() const override { return false; }
+        float Level() const override { return 0.0f; }
+        float SampleHeight(float, float, float) const override { return 0.0f; }
+    };
+    class Boat final : public RenderableObject
+    {
+    public:
+        explicit Boat(std::string path) : RenderableObject("", L""), path_(std::move(path))
+        {
+            physics::CollisionSettings shape;
+            shape.shape = physics::ShapeKind::Custom;
+            physics::CollisionPrimitive part;
+            part.kind = physics::PrimitiveKind::Box;
+            part.halfExtents = Math::float3(5.0f, 1.35f, 1.17f);
+            shape.primitives.push_back(part);
+            physics::SetCollision(*this, shape);
+            physics::SetVessel(*this, std::make_shared<physics::VesselSettings>());
+            physics::SetBuoyant(*this, true);
+            physics::SetMotion(*this, physics::Motion::Dynamic);
+        }
+        const std::string& GetGeometryPath() const override { return path_; }
+        bool IsSimpleRender() const override { return false; }
+
+    private:
+        std::string path_; // a custom shape reads no file; the race wants its kind
+    };
+    // What a check sets, put back when it ends.
+    struct Restore
+    {
+        game::BotSettings bots = game::BotSettingsRef();
+        game::ChaseRule rule = game::ChaseRuleRef();
+        ~Restore()
+        {
+            game::BotSettingsRef() = bots;
+            game::ChaseRuleRef() = rule;
+        }
+    } restore;
+    game::BotSettingsRef() = game::BotSettings{};
+    game::BotSettingsRef().learn = 0.0f; // no memory file of this course
+    game::BotSettingsRef().gripLearn = 0.0f;
+    game::ChaseRuleRef() = game::ChaseRule{};
+
+    const ProfileCheckFolder where("chase_check");
+    game::RequestProfileSlot(1, nullptr);
+    game::LevelGameData data;
+    data.course.level = "data/levels/chase_check.json";
+    data.course.fleet = { "models/yacht/yacht.mesh.json", "models/runner/runner.mesh.json" };
+    constexpr float kRadius = 110.0f;
+    constexpr int kGates = 8;
+    for (int i = 0; i < kGates; ++i)
+    {
+        const float bearing = 6.2831853f * static_cast<float>(i) / static_cast<float>(kGates);
+        for (const float r : { kRadius - 11.0f, kRadius + 11.0f })
+        {
+            data.course.marks.push_back(game::RaceMark{ Math::float3(r * std::sin(bearing), 0.0f, r * std::cos(bearing)), i + 1, "" });
+        }
+    }
+    for (const char* object : {
+             R"({"id": 801, "name": "Thief", "type": "job", "kind": "chase", "position": [0, 0, 0], "boat": "runner", "pace": 0.6, "laps": 2, "reward": 70})",
+             R"({"id": 802, "name": "Fast thief", "type": "job", "kind": "chase", "position": [0, 0, 0], "pace": 1.0, "reward": 50})",
+             R"({"id": 803, "name": "Ghost", "type": "job", "kind": "chase", "position": [0, 0, 0], "boat": "ghost_ship", "reward": 10})",
+             R"({"id": 804, "name": "Odd", "type": "job", "kind": "chase", "position": [0, 0, 0], "pace": 7, "timeLimit": 30, "rivals": []})" })
+    {
+        const Json o = Json::parse(object);
+        game::ReadGameKeys(o, o["type"].get<std::string>(), o["id"].get<std::uint64_t>(), o["name"].get<std::string>(), game::ObjectPlace{}, data);
+    }
+    Check(data.jobs.size() == 4 && data.jobs[0].kind == game::JobKind::Chase && data.jobs[0].boat == "runner" && data.jobs[0].pace == 0.6f && data.jobs[0].laps == 2 &&
+              data.jobs[0].problems.empty() && data.jobs[1].boat.empty() && data.jobs[1].laps == 1,
+          "a chase's keys: boat, pace, laps, reward");
+    {
+        std::string problems;
+        for (const std::string& p : data.jobs[3].problems) { problems += p + "; "; }
+        Check(data.jobs[3].pace == 1.0f && problems.find("'pace' is out of 0.3-1") != std::string::npos && problems.find("'timeLimit' is not a key of a chase job") != std::string::npos &&
+                  problems.find("'rivals' is not a key of a chase job") != std::string::npos,
+              "a pace of 7, a time limit, rivals: problems, not a throw -- " + problems);
+    }
+
+    const Calm calm;
+    physics::World world;
+    VesselSystem vessels(world);
+    world.SetWater(&calm);
+    game::Profile profile;
+    game::ProfileSystem profiles{ profile };
+    game::Race race;
+    game::CargoSystem cargo;
+    game::JobSystem jobs{ profile, race, cargo };
+    auto mine = std::make_unique<Boat>("models/yacht/yacht.mesh.json");
+    std::vector<std::unique_ptr<Boat>> made; // the race's own
+    bool make = true;
+    constexpr float kDt = 1.0f / 60.0f;
+    physics::VesselInput hand; // the player's own, with the autopilot off
+    const auto frame = [&]()
+    {
+        race.Tick(vessels, kDt);
+        vessels.SetHelmInput(race.HoldsHelm() ? physics::VesselInput{} : race.Autopilot() ? race.HelmOrder() : hand);
+        jobs.Tick(12.0f, kDt);
+        for (const RenderableObjectBase* gone : race.TakeDespawns())
+        {
+            made.erase(std::remove_if(made.begin(), made.end(), [&](const std::unique_ptr<Boat>& boat) { return boat.get() == gone; }), made.end());
+        }
+        for (const game::RaceSpawn& spawn : race.TakeSpawns())
+        {
+            if (!make)
+            {
+                race.OnSpawned(spawn.ticket, nullptr);
+                continue;
+            }
+            made.push_back(std::make_unique<Boat>(spawn.asset));
+            made.back()->SetPosition(spawn.position);
+            race.OnSpawned(spawn.ticket, made.back().get());
+        }
+        world.Tick(kDt);
+        world.KickStep();
+        world.FinishStep();
+        world.SyncPoses();
+    };
+    std::vector<physics::VesselHull> hulls;
+    const auto hullOf = [&](const RenderableObject* boat)
+    {
+        vessels.CollectHulls(hulls);
+        for (const physics::VesselHull& hull : hulls)
+        {
+            if (hull.object == boat) { return hull; }
+        }
+        return physics::VesselHull{};
+    };
+    const auto chase = [&]() { return Json::parse("{" + race.ReadoutJson().substr(1) + "}")["race"].value("chase", Json::object()); };
+    const auto until = [&](auto&& done, float seconds)
+    {
+        for (float t = 0.0f; t < seconds; t += kDt)
+        {
+            if (done()) { return true; }
+            frame();
+        }
+        return done();
+    };
+    const auto phaseIs = [&](game::Race::Phase phase) { return [&race, phase]() { return race.GetPhase() == phase; }; };
+    const auto start = [&](int job)
+    {
+        std::string why;
+        const bool taken = jobs.Accept(job, &why);
+        Check(taken, "the chase is taken: " + why);
+        const Json next = Json::parse("{" + race.ReadoutJson().substr(1) + "}")["race"]["nextGrid"];
+        Check(next["armed"] == true && next["chase"] == true && next["boats"] == 1, "the next grid is a chase's, one boat on it: " + next.dump());
+        race.RequestStart();
+        Check(until(phaseIs(game::Race::Phase::Countdown), 6.0f), "its start puts both on the grid");
+    };
+    const auto close = [&]()
+    {
+        jobs.CloseWindows();
+        race.CloseResults();
+        frame();
+        frame();
+    };
+
+    profiles.Begin();
+    race.Begin(data.course);
+    jobs.Begin(data);
+    for (int i = 0; i < 30; ++i) { frame(); } // its body is made by the first
+    Check(vessels.SetHelm(mine.get()), "the player at the helm");
+    frame();
+    std::string why;
+    Check(!jobs.Available(2, &why) && why.find("ghost_ship") != std::string::npos, "a boat the fleet has not: the board says so -- " + why);
+
+    // ---- caught ----
+    game::ChaseRuleRef().lead = 5.0f; // not the races' countdown
+    start(1);
+    Check(made.size() == 1 && made[0]->GetGeometryPath() == "models/runner/runner.mesh.json" && race.Chasing() && jobs.GetState() == game::JobSystem::State::Running,
+          "one boat is made, the one the job names: " + std::to_string(made.size()) + " made, " + (made.empty() ? std::string("-") : made[0]->GetGeometryPath()) + ", chasing " +
+              std::to_string(race.Chasing()) + ", the job " + game::JobSystem::StateName(jobs.GetState()));
+    const game::RaceStart grid = game::StartOf(race.Track());
+    const auto ahead = [&](const RenderableObject* boat) { const physics::VesselHull hull = hullOf(boat); return (Math::float2(hull.position.x, hull.position.z) - grid.center).Dot(grid.along); };
+    const float mineAt = ahead(mine.get());
+    const float runnerAt = ahead(made[0].get());
+    Check(std::fabs(runnerAt - mineAt - 24.0f) < 1.0f, "the runaway on the front row, the player a row behind: " + std::to_string(runnerAt - mineAt) + " m between them");
+    Check(race.HoldsHelm(), "the helm is held on the grid");
+    int leadFrames = 0;
+    for (; race.GetPhase() == game::Race::Phase::Countdown && leadFrames < 900; ++leadFrames) { frame(); }
+    Check(race.GetPhase() == game::Race::Phase::Racing && std::fabs(static_cast<float>(leadFrames) * kDt - 5.0f) < 0.1f,
+          "the countdown is the chase's lead: " + std::to_string(static_cast<float>(leadFrames) * kDt) + " s of 5");
+    {
+        const float ran = ahead(made[0].get()) - runnerAt;
+        const float drifted = std::fabs(ahead(mine.get()) - mineAt);
+        const float gap = chase()["distance"].get<float>();
+        Check(ran > 10.0f && drifted < 1.0f && gap > 24.0f + 10.0f - 2.0f,
+              "the runaway left while the player was held: it ran " + std::to_string(ran) + " m, the player " + std::to_string(drifted) + ", " + std::to_string(gap) + " m apart at the start");
+    }
+    race.ToggleAutopilot();
+    Json standing;
+    float fastest = 0.0f;
+    float heldMost = 0.0f;
+    float clock = 0.0f;
+    while (race.GetPhase() == game::Race::Phase::Racing && clock < 90.0f)
+    {
+        const Json now = Json::parse("{" + race.ReadoutJson().substr(1) + "}")["race"];
+        if (now["phase"] == "racing") { standing = Json{ { "splitsNow", now["splitsNow"] }, { "helm", now["standing"] } }; }
+        frame();
+        clock += kDt;
+        fastest = std::max(fastest, hullOf(made[0].get()).speed);
+        const Math::float3 a = hullOf(made[0].get()).position;
+        const Math::float3 b = hullOf(mine.get()).position;
+        heldMost = std::hypot(a.x - b.x, a.z - b.z) <= game::ChaseRuleRef().range ? heldMost + kDt : 0.0f;
+    }
+    const game::RaceResult caught = race.PlayerResult();
+    char text[256];
+    std::snprintf(text, sizeof(text), "%.1f s, held %.2f s at the end, the runaway %.1f m/s at most", caught.time, heldMost, fastest);
+    Check(race.GetPhase() == game::Race::Phase::Finished && caught.player && caught.finished && caught.job != 0 && caught.place == 1 && std::fabs(caught.time - clock) < 0.1f,
+          std::string("a faster boat catches it: ") + text);
+    Check(std::fabs(heldMost - game::ChaseRuleRef().seconds) < 0.1f, std::string("held within the range for the rule's time, on end: ") + text);
+    Check(fastest < 0.6f * 16.1f * 1.1f, std::string("the runaway keeps to its pace, 0.6 of 16.1 m/s: ") + text);
+    bool counted = standing["splitsNow"] != 0;
+    for (const Json& racer : standing["helm"]) { counted = counted || (racer["player"] == true && racer["progress"] != 0.0f); }
+    Check(!counted && caught.missed == 0 && caught.splits.empty() && caught.penalty == 0.0f, "no gate of the chaser's is counted: " + standing.dump());
+    const game::JobRecord record = jobs.RecordOf(jobs.Jobs()[0]);
+    Check(jobs.GetState() == game::JobSystem::State::Result && profile.Data().coins == 70 && record.done && std::fabs(record.best - caught.time) < 1.0e-3f && record.medal == game::Medal::None,
+          "paid whole, done, the time kept as its best: " + std::to_string(profile.Data().coins) + " coins");
+    {
+        for (int i = 0; i < 600; ++i) { frame(); }
+        Check(made.size() == 1 && std::fabs(hullOf(made[0].get()).speed) < 3.0f && std::fabs(hullOf(mine.get()).speed) < 3.0f,
+              "the runaway lies where it was caught, the autopilot off too: " + std::to_string(hullOf(made[0].get()).speed) + ", " + std::to_string(hullOf(mine.get()).speed) + " m/s 10 s on");
+        close();
+        frame();
+        Check(made.empty() && race.GetPhase() == game::Race::Phase::Free && !race.Chasing(), "the result closed, its boat goes");
+    }
+
+    // ---- away: the player lies still ----
+    if (race.Autopilot()) { race.ToggleAutopilot(); }
+    float fastestAway = 0.0f;
+    game::ChaseRuleRef().seconds = 1.0f; // it goes by some 30 m of reach in 2 s or more: the time alone does not save it
+    start(2);
+    Check(until([&]() { fastestAway = std::max(fastestAway, hullOf(made[0].get()).speed); return race.GetPhase() == game::Race::Phase::Finished; }, 180.0f), "the fast one runs its lap");
+    const game::RaceResult away = race.PlayerResult();
+    Check(away.serial == caught.serial + 1 && !away.finished && away.time < 0.0f && away.place == 2 && profile.Data().coins == 70 && !jobs.RecordOf(jobs.Jobs()[1]).done,
+          "it got away: nothing paid, not done -- finished " + std::to_string(away.finished) + " in " + std::to_string(away.time) + " s, result #" + std::to_string(away.serial) + " after #" +
+              std::to_string(caught.serial) + ", " + std::to_string(profile.Data().coins) + " coins, the chase " + chase().dump());
+    Check(fastestAway > 1.3f * fastest, "at a pace of 1 it is the faster: " + std::to_string(fastestAway) + " against " + std::to_string(fastest) + " m/s");
+    {
+        // It gets away over the line, its chaser right before the start zone: the way on through it is no start; out of it and
+        // back in is.
+        const float yaw = std::atan2(grid.along.x, grid.along.y);
+        const auto before = [&](float metres)
+        {
+            const Math::float2 p = grid.center - grid.along * (grid.halfLength + metres);
+            vessels.PlaceVessel(mine.get(), Math::float3(p.x, -physics::VesselSettings{}.draft, p.y), yaw);
+            frame();
+        };
+        before(70.0f);
+        hand.throttle = 1.0f;
+        until([&]() { return ahead(mine.get()) > -grid.halfLength - 25.0f; }, 30.0f);
+        const float way = hullOf(mine.get()).speed;
+        close();
+        bool through = false;
+        const bool passed = until([&]() { through = through || std::fabs(ahead(mine.get())) < 5.0f; return race.GetPhase() != game::Race::Phase::Free || ahead(mine.get()) > grid.halfLength + 5.0f; }, 30.0f);
+        Check(way > 5.0f && passed && through && race.GetPhase() == game::Race::Phase::Free,
+              "the results closed 25 m before the zone at " + std::to_string(way) + " m/s: the boat runs through it, no race begins");
+        until([&]() { return ahead(mine.get()) > grid.halfLength + 20.0f; }, 10.0f);
+        before(20.0f);
+        Check(until(phaseIs(game::Race::Phase::Starting), 20.0f), "out of it and driven in again: a race begins");
+        hand = physics::VesselInput{};
+        vessels.SetHelm(nullptr);
+        for (int i = 0; i < 3; ++i) { frame(); }
+        Check(race.GetPhase() == game::Race::Phase::Free && made.empty(), "called off with the helm");
+        before(200.0f); // a helm taken in the zone starts a race
+        vessels.SetHelm(mine.get());
+        frame();
+    }
+
+    // The arm: by the distance alone a player lying on the course catches the one that goes by.
+    game::ChaseRuleRef().keepUp = 0.0f;
+    start(2);
+    Check(until(phaseIs(game::Race::Phase::Finished), 180.0f) && race.PlayerResult().finished, "the arm: without the rule of keeping up lying still catches it as it goes by");
+    game::ChaseRuleRef() = game::ChaseRule{};
+    close();
+
+    // ---- lost: what the race's rule does with a runaway the player holds ----
+    game::ChaseRuleRef().seconds = 60.0f; // not caught meanwhile: race.resetSeconds is 8
+    game::ChaseRuleRef().lead = 0.5f;
+    start(1);
+    until([&]() { return race.GetPhase() == game::Race::Phase::Racing && chase()["at"][0].get<float>() > 60.0f; }, 60.0f);
+    for (int i = 0; i < 360; ++i) { frame(); } // past the race's first seconds, when nobody is lost yet
+    const auto pin = [&](const Math::float3& runnerPlace, const Math::float3& minePlace, float seconds)
+    {
+        for (float t = 0.0f; t < seconds; t += kDt)
+        {
+            if (race.GetPhase() != game::Race::Phase::Racing) { return; }
+            vessels.PlaceVessel(made[0].get(), runnerPlace, 0.0f);
+            vessels.PlaceVessel(mine.get(), minePlace, 0.0f);
+            frame();
+        }
+    };
+    const float draft = -physics::VesselSettings{}.draft;
+    const Math::float3 aground(-10.0f, draft, 10.0f); // the middle of the course: 90 m off the line
+    pin(aground, aground + Math::float3(12.0f, 0.0f, 0.0f), 12.0f);
+    Json now = chase();
+    Check(now["resets"] == 0 && now["held"].get<float>() > 11.0f && now["lost"].get<float>() > 8.0f, "held against the chaser for 12 s it is not put back on its line: " + now.dump());
+    for (int i = 0; i < 6 && chase()["resets"] == 0; ++i) { pin(aground, Math::float3(-400.0f, draft, -400.0f), 0.5f * kDt); } // a frame at a time: `at` is where it was put
+    now = chase();
+    Check(now["resets"] == 1 && now["held"].get<float>() == 0.0f, "the chaser gone, it is: " + now.dump());
+    // The very place it was put on, the chaser lying there: it waits.
+    const Math::float3 spot(now["at"][0].get<float>(), draft, now["at"][1].get<float>());
+    pin(aground, spot, 12.0f);
+    now = chase();
+    Check(std::fabs(std::hypot(spot.x, spot.z) - kRadius) < 15.0f, "back on the course: " + now.dump());
+    Check(now["resets"] == 1 && now["lost"].get<float>() > 8.0f && now["distance"].get<float>() > game::ChaseRuleRef().range, "never put onto the chaser: " + now.dump());
+    pin(aground, Math::float3(-400.0f, draft, -400.0f), 0.1f);
+    Check(chase()["resets"] == 2, "the place free again, it is put there: " + chase().dump());
+
+    // ---- called off: the helm left; a boat that could not be made ----
+    vessels.SetHelm(nullptr);
+    for (int i = 0; i < 3; ++i) { frame(); }
+    Check(race.GetPhase() == game::Race::Phase::Free && !race.Chasing() && made.empty() && jobs.GetState() == game::JobSystem::State::Taken && race.NextGridArmed(),
+          "the helm left: the chase is off, its boat goes, the job is still taken");
+    vessels.SetHelm(mine.get());
+    frame();
+    make = false;
+    race.RequestStart();
+    until([&]() { return race.GetPhase() == game::Race::Phase::Starting; }, 1.0f);
+    Check(until(phaseIs(game::Race::Phase::Free), 7.0f) && jobs.GetState() == game::JobSystem::State::Taken, "no boat for it: no chase of nobody, the job is still taken");
+    jobs.End();
+    race.End(vessels);
+    profiles.End();
+    made.clear();
+    mine.reset();
+    world.SetWater(nullptr);
 }
 
 void TestTheBuildsPythonAndItsJob()
@@ -9915,6 +10276,7 @@ int main(int argc, char** argv)
         TestFinds(actionCtx); // gameplay plan J8
         TestCargo(); // gameplay plan J6
         TestSalvage(actionCtx); // gameplay plan J7
+        TestChase(); // gameplay plan J9
         TestNightLampsSwitch();
         {
             // Plan L: the palm document with two lamps beside it (the palm one has no environment).

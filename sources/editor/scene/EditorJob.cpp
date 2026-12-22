@@ -22,6 +22,7 @@ namespace editorjob
             case game::JobKind::Purchase: return "Lights";
             case game::JobKind::Delivery: return "Delivery";
             case game::JobKind::Salvage: return "Salvage";
+            case game::JobKind::Chase: return "Chase";
             default: return "Race";
             }
         }
@@ -162,6 +163,14 @@ namespace editorjob
             if (std::find(kinds.begin(), kinds.end(), kind) == kinds.end()) { kinds.push_back(kind); }
         }
         return kinds;
+    }
+
+    std::string BoatProblem(const EditorSceneDocument& document, const std::string& kind)
+    {
+        const std::vector<std::string> fleet = FleetKinds(document);
+        if (fleet.empty()) { return "no boat of the level carries raceBot"; }
+        if (!kind.empty() && std::find(fleet.begin(), fleet.end(), kind) == fleet.end()) { return "no boat of kind '" + kind + "' carries raceBot"; }
+        return {};
     }
 
     const EditorObject* FindByName(const EditorSceneDocument& document, const std::string& name)

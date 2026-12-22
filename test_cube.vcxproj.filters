@@ -798,6 +798,9 @@
     <ClCompile Include="sources/app/ui/JobUi.cpp">
       <Filter>sources\app\ui</Filter>
     </ClCompile>
+    <ClCompile Include="sources/app/ui/PlaceMark.cpp">
+      <Filter>sources\app\ui</Filter>
+    </ClCompile>
     <ClCompile Include="sources/app/game/Sleep.cpp">
       <Filter>sources\app\game</Filter>
     </ClCompile>
@@ -1894,6 +1897,9 @@
     </ClInclude>
     <ClInclude Include="sources/app/levels/LevelZone.h">
       <Filter>sources\app\levels</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/app/ui/PlaceMark.h">
+      <Filter>sources\app\ui</Filter>
     </ClInclude>
     <ClInclude Include="sources/app/game/Cargo.h">
       <Filter>sources\app\game</Filter>

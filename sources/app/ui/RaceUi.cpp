@@ -2,6 +2,7 @@
 // results window -- moved verbatim out of app/game/Race.cpp, so the game calls no ImGui. They stay Race's members.
 #include "app/game/Race.h"
 #include "app/game/RaceText.h" // LapText
+#include "app/ui/PlaceMark.h"
 #include "app/scene/VesselSystem.h" // R14.3b: the boats
 #include "core/vfs/Vfs.h"
 #include <algorithm>
@@ -26,7 +27,7 @@ namespace game
 
     void Race::DrawLabels(const Camera& camera) const
     {
-        if (!active_ || racers_.empty()) { return; }
+        if (!active_ || racers_.empty() || chase_) { return; } // a chase has its own mark (DrawChaseMark)
         if (phase_ != Phase::Countdown && !(phase_ == Phase::Racing && clock_ < kLabelSeconds)) { return; }
         ImDrawList* list = ImGui::GetForegroundDrawList();
         const ImGuiIO& io = ImGui::GetIO();
@@ -55,6 +56,20 @@ namespace game
             list->AddText(font, big, ImVec2(at.x - 0.5f * levelSize.x, corner.y + 4.0f), colour, level);
             list->AddText(font, fine, ImVec2(at.x - 0.5f * nameSize.x, corner.y + 5.0f + levelSize.y), IM_COL32(225, 230, 235, 255), racer.name.c_str());
         }
+    }
+
+    void Race::DrawChaseMark(const Camera& camera) const
+    {
+        const Racer* runaway = Runaway();
+        const Racer* player = PlayerRacer();
+        if (!runaway || !player || (phase_ != Phase::Countdown && phase_ != Phase::Racing)) { return; }
+        const physics::VesselHull* away = HullOf(runaway->vessel);
+        const physics::VesselHull* mine = HullOf(player->vessel);
+        if (!away || !mine) { return; }
+        const Math::float3 over(away->position.x, away->position.y + 0.3f * away->halfLength + 2.2f, away->position.z);
+        const bool held = chaseHeld_ > 0.0f;
+        const bool goingBy = !held && phase_ == Phase::Racing && chaseDistance_ <= ChaseRuleRef().range; // in reach, too slow for it
+        MarkPlace(camera, over, mine->position, held ? "HOLD IT" : goingBy ? "KEEP UP" : "CATCH IT", held ? IM_COL32(110, 240, 120, 240) : IM_COL32(255, 95, 80, 240));
     }
 
     void Race::DrawBotCards(const Camera& camera) const
@@ -143,6 +158,21 @@ namespace game
         {
             ImGui::SetNextWindowFocus(); // Enter is the window's
             resultsFresh_ = false;
+        }
+        if (const Racer* runaway = Runaway()) // J9: a chase has no standing
+        {
+            if (ImGui::Begin("Chase", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove))
+            {
+                if (chaseCaught_) { ImGui::Text("The %s is caught: %s on '%s'.", runaway->name.c_str(), LapText(result_.time).c_str(), TrackDisplayName(trackName_).c_str()); }
+                else { ImGui::Text("The %s got away: it ran its %d lap%s of '%s'.", runaway->name.c_str(), laps_, laps_ == 1 ? "" : "s", TrackDisplayName(trackName_).c_str()); }
+                ImGui::Separator();
+                const bool close = ImGui::Button("Close") || ImGui::IsKeyPressed(ImGuiKey_Enter, false) || ImGui::IsKeyPressed(ImGuiKey_KeypadEnter, false);
+                ImGui::SameLine();
+                ImGui::TextDisabled("Enter. The next start: drive out of the start zone and back into it.");
+                if (close) { CloseResults(); }
+            }
+            ImGui::End();
+            return;
         }
         const RaceSettings& settings = RaceSettingsRef();
         if (ImGui::Begin("Race results", nullptr, ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoMove))

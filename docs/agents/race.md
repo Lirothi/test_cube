@@ -243,6 +243,16 @@ the grid, a start timer runs and off we go; three laps; after the finish a windo
   autopilot, the results' window photographed, closed, the zone armed again). No shader, pass or GPU resource changed.
 - Not there: a start signal's sound, positions shown during the race other than the HUD's line, a reset key for the
   player's own hands, more than four on the grid, a restart from the results.
+- **A chase is a race with a flag** (2026-12-22, `docs/gameplay_activities_plan.md` J9; `RaceGrid::chase` ->
+  `Race::chase_`): the grid's one boat, the runaway, takes slot 0 and leaves as the countdown (`job.chaseLead`) begins;
+  the player, on slot 2 right astern of it, is held till it ends, and is no racer (`UpdateRacers` skips them: no gate,
+  lap, miss or finish). Caught = within `job.catchRange`, at `job.catchKeepUp` of its speed or more, for
+  `job.catchSeconds` on end, before its laps are run. The rule compares SPEEDS, never the velocities' difference: 20 m
+  apart on a bend that is 6-9 m/s at one speed, and a limit on it broke honest chases; without any rule a player lying
+  still caught a runaway that went by. `WatchRacers` does not put a runaway back while it is being held, nor onto the
+  chaser. The start zone does not arm for a boat closing on it within 130 m as the results close (`Race::RunsIn`): a chaser
+  is right before it when the runaway gets away over the line, and ran on into a race of three laps. A bot's own pace: `RaceBot::SetPace` (`bot.pace` is everybody's). A new rule of the race asks itself what it
+  does in a chase: the two share every phase. Test: `intent_regression TestChase` (two boats, a flat sea, no scene).
 
 ## Two Courses in wind_test -- "reef", One Colour a Course, Watching a Bot
 
