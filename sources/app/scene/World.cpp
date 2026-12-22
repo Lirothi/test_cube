@@ -159,6 +159,28 @@ void World::SetOceanVisible(bool visible)
     if (changed) { BumpStaticSetVersion(); }
 }
 
+std::size_t World::ShowLevelObjects(const std::vector<std::uint64_t>& ids, bool shown)
+{
+    if (ids.empty()) { return 0; }
+    TC_CHECK_GAME_PARKED_OR_SYNC("World::ShowLevelObjects");
+    std::size_t changed = 0;
+    bool casters = false;
+    for (const std::unique_ptr<RenderableObjectBase>& obj : objects_)
+    {
+        // The object's own id, not objectIds_: a build without the editor has it too (the loader's).
+        if (!obj || obj->GetEditorObjectId() == 0 || obj->IsVisibleGame() == shown ||
+            std::find(ids.begin(), ids.end(), obj->GetEditorObjectId()) == ids.end())
+        {
+            continue;
+        }
+        obj->SetVisible(shown);
+        casters |= obj->CastsShadowGame();
+        ++changed;
+    }
+    if (casters) { BumpStaticSetVersion(); }
+    return changed;
+}
+
 #if WITH_EDITOR
 World::SceneObjectId World::AddEditorObject(std::unique_ptr<RenderableObjectBase> obj)
 {

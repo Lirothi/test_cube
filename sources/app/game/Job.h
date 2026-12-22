@@ -22,6 +22,8 @@ inline constexpr float kJobBoardReach = 3.0f;           // m from the board's po
 inline constexpr const char* kSleepKey = "sleep";       // J5, on any object (a tent): E within kSleepReach of it -- "Sleep until"
 inline constexpr float kSleepReach = 3.0f;
 inline constexpr const char* kUnlockKey = "unlock";     // J5, on a light or a glowing mesh: the label the board sells it by
+inline constexpr const char* kCollectKey = "collect";   // J8, on any object that lies still: a find of this set, E within kFindReach
+inline constexpr float kFindReach = 1.5f;
 
 enum class JobKind : std::uint8_t
 {
@@ -110,11 +112,12 @@ inline constexpr JobKind kJobKindsPlayed[] = { JobKind::Race, JobKind::TimeTrial
 std::string JobKindsPlayedText(); // "race, timeTrial, purchase, delivery, salvage": what a refusal names
 
 // A key the game reads off ANY level object, not a job's (J3: setGameKey, the Inspector's Game section). A later step
-// adds its row with its reader -- a find's "collect" (J8) -- so that no row here marks an object with a key nothing reads.
+// adds its row with its reader, so that no row here marks an object with a key nothing reads.
 enum class GameObjectKeyType : std::uint8_t
 {
     Flag,  // true, or the key is not there: a mesh (jobBoard, sleep)
     Label, // a name, or the key is not there: a light or a glowing mesh (unlock) -- the scene reads it, its runtime with it
+    Name,  // a name, or the key is not there: a mesh (collect) -- the game reads it when Play starts
 };
 struct GameObjectKey
 {
@@ -135,6 +138,15 @@ struct GameZone
     levelzone::Footprint footprint;
 };
 
+// A find of the level (J8, game::FindsSystem): an object with "collect", where the level puts it.
+struct LevelFind
+{
+    std::uint64_t id = 0; // the file's "id": the object in the world, and in the profile
+    std::string name;
+    std::string set;      // "shells"
+    Math::float3 position{ 0.0f, 0.0f, 0.0f };
+};
+
 // What the level gives the game to play.
 struct LevelGameData
 {
@@ -143,6 +155,7 @@ struct LevelGameData
     std::vector<Math::float3> boards; // where an object with "jobBoard" stands
     std::vector<Math::float3> tents;  // J5: where an object with "sleep" stands
     std::vector<GameZone> zones;      // J6: every enabled zone, a spline's too (a job naming one is an Error)
+    std::vector<LevelFind> finds;     // J8: every enabled object with "collect"
 };
 
 // The zone a job names, by its whole name (case aside). Null with `why` when there is none, when two are called so, or
@@ -156,8 +169,10 @@ std::string ClockText(float hours);
 // island's lights are not another's that happens to use the same word.
 std::string UnlockKeyOf(const std::string& levelPath, const std::string& label);
 
-// The profile's key of a job (§3.2): the level file's stem and the object's id -- "wind_test#4012" -- its name when it has
-// no id (a level written by hand: a Warning says so when the session begins). Not the name alone: names are edited.
+// The profile's key of an object, a job or a find (§3.2): the level file's stem and the object's id -- "wind_test#4012" --
+// its name when it has no id (a level written by hand: a Warning says so when the session begins). Not the name alone:
+// names are edited.
+std::string ObjectKeyOf(const std::string& levelPath, std::uint64_t id, const std::string& name);
 std::string JobKeyOf(const std::string& levelPath, const Job& job);
 // "models/police_boat/police_boat.mesh.json" -> "police_boat": a boat's kind, what par and rivals name.
 std::string BoatKindOf(const std::string& asset);

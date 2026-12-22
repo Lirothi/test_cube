@@ -106,10 +106,12 @@
 #include "app/game/JobJson.h"                      // TestJobs
 #include "app/game/JobSystem.h"                    // TestJobs
 #include "app/game/Sleep.h"                        // TestTentSleep (J5)
+#include "app/game/Finds.h"                        // TestFinds (J8)
 #include "app/game/Cargo.h"                        // TestCargo (J6)
 #include "app/levels/JsonLevel.h"                  // TestJobsInTheEditor: a saved level read back by the loader
 #include "editor/scene/EditorJob.h"                // TestJobsInTheEditor, TestMcpDrivesTheSameRoad: placeJob
 #include "rendering/core/UploadBatch.h"            // TestJobsInTheEditor: the loader's (never begun) batch
+#include "rendering/renderables/RuntimeObjects.h"  // TestFinds: a hand-over that makes nothing
 #include "editor/commands/SetRaceKeyCommand.h"    // TestEditorRaceTracks
 #include "editor/scene/EditorRaceTracks.h"        // TestEditorRaceTracks
 #include <algorithm>
@@ -4722,6 +4724,131 @@ void TestTentSleep(const EditorActionContext& actionCtx)
     Check(!sleep.Sleep(game::SleepUntil::Dawn, &why) && why.find("no time of day") != std::string::npos && sleep.End() < 0.0f, "a level without a time of day: " + why);
 }
 
+// J8 (docs/gameplay_activities_plan.md §3.6): the finds. Read the same from the file and the document; picked up within
+// 1.5 m, the nearest first; its object out of the level's sight at the hand-over, its key and coins in the profile's file;
+// the whole set pays its worth once more; Stop shows every one, the next session hides what the profile holds, and an
+// emptied profile gives them back.
+void TestFinds(const EditorActionContext& actionCtx)
+{
+    const ProfileCheckFolder folder("finds_check");
+    Scene& scene = actionCtx.editor.scene;
+    const std::string path = "data/levels/finds_check.json";
+    std::vector<Json> level;
+    for (const char* o : { R"({"id": 9801, "name": "star A", "type": "staticMesh", "position": [0, 0.2, 0], "collect": "starfish"})",
+                           R"({"id": 9802, "name": "star B", "type": "staticMesh", "position": [1, 0.2, 0], "collect": "starfish"})",
+                           R"({"id": 9803, "name": "shell", "type": "staticMesh", "position": [50, 1, 50], "collect": "shells"})",
+                           R"({"id": 9804, "name": "star off", "type": "staticMesh", "position": [0, 0.2, 0], "collect": "starfish", "enabled": false})",
+                           R"({"id": 9805, "name": "a number", "type": "staticMesh", "position": [0, 0.2, 0], "collect": 5})",
+                           R"({"name": "no id", "type": "staticMesh", "position": [0, 0.2, 0], "collect": "starfish"})" })
+    {
+        level.push_back(Json::parse(o));
+    }
+    game::PlayWorld world;
+    world.BeginLevel(path);
+    for (const Json& o : level) { world.LevelObject(o, o.value("enabled", true)); }
+    world.EndLevel();
+    const game::LevelGameData& data = world.LevelData();
+    game::LevelGameData fromDocument;
+    for (const Json& o : level)
+    {
+        const EditorObject object = EditorSceneDocument::ObjectFromJson(EditorObjectId{ o.value("id", std::uint64_t{ 0 }) }, o);
+        if (!object.enabled) { continue; }
+        game::ReadGameKeys(object.properties, object.type, object.id.value, object.name, game::ObjectPlace{ object.transform.position, object.transform.rotationDeg.y, object.transform.scale }, fromDocument);
+    }
+    bool same = data.finds.size() == 4 && fromDocument.finds.size() == 4;
+    for (std::size_t i = 0; same && i < data.finds.size(); ++i)
+    {
+        const game::LevelFind& a = data.finds[i];
+        const game::LevelFind& b = fromDocument.finds[i];
+        same = a.id == b.id && a.name == b.name && a.set == b.set && a.position.x == b.position.x && a.position.y == b.position.y && a.position.z == b.position.z;
+    }
+    Check(same, "four finds, the same from the file and from the document (not the disabled one, not the number)");
+
+    // Their objects in the world, as the loader puts them there.
+    struct NoObjects final : RuntimeObjects
+    {
+        RenderableObjectBase* Spawn(std::unique_ptr<RenderableObjectBase>, Lifetime) override { return nullptr; }
+        std::size_t Despawn(const std::vector<const RenderableObjectBase*>&) override { return 0; }
+    } noObjects;
+    threading::RoleScope sync(threading::ThreadRole::Sync);
+    for (const std::uint64_t id : { 9801, 9802, 9803 }) { scene.AddObjectWithEditorId(std::make_unique<StaticMesh>("", "", "", L""), id); }
+    const auto seen = [&] // which of A, B and the shell the level shows
+    {
+        std::string text;
+        for (const std::uint64_t id : { 9801, 9802, 9803 }) { text += scene.FindEditorObject(id)->IsVisibleGame() && scene.FindEditorObject(id)->IsVisible() ? '+' : '-'; }
+        return text;
+    };
+
+    game::Profile profile;
+    profile.Open(3);
+    game::FindsSystem finds(profile);
+    game::Interactable& hand = finds.AtHand();
+    RenderableObject* target = nullptr;
+    const Math::float3 byA(0.4f, 0.0f, 0.0f);
+    const auto handOver = [&] { finds.OnHandOver(scene, nullptr, noObjects); };
+    const auto counts = [&]
+    {
+        std::string text;
+        for (const game::FindsSystem::Set& set : finds.Sets()) { text += set.name + " " + std::to_string(set.found) + "/" + std::to_string(set.total) + " "; }
+        return text;
+    };
+    Check(!hand.InReach(scene, byA, target) && !hand.Use(scene, nullptr), "outside a session: nothing to pick up");
+    finds.Begin(data);
+    handOver();
+    Check(finds.Finds().size() == 3 && counts() == "starfish 0/2 shells 0/1 " && seen() == "+++", "two sets, the one without an id left out: " + counts() + seen());
+    Check(!hand.InReach(scene, Math::float3(2.6f, 0.0f, 0.0f), target) && !hand.InReach(scene, Math::float3(0.0f, 2.0f, 0.0f), target), "1.6 m away, and 1.8 m over it: out of reach");
+    Check(hand.InReach(scene, byA, target) && hand.Controls() == nullptr && finds.ReadoutJson().find("\"atHand\":\"star A\"") != std::string::npos, "the nearer of two within reach: " + finds.ReadoutJson());
+    const std::uint32_t casters = scene.GetStaticSetVersion();
+    Check(hand.Use(scene, nullptr) && !hand.Use(scene, nullptr) && profile.Data().coins == 5 && profile.Data().collected.count("finds_check#9801") == 1,
+          "the key picks it up, once: 5 coins, its key in the profile (" + std::to_string(profile.Data().coins) + ")");
+    {
+        // In the file at once: a crash after it costs no find.
+        std::string file;
+        Check(vfs::ReadText(profile.Path(), file) && file.find("finds_check#9801") != std::string::npos, "the profile's file holds it before the session ends: " + profile.Path());
+    }
+    handOver();
+    Check(seen() == "-++" && scene.GetStaticSetVersion() != casters, "gone from the level at the hand-over, and the casters told: " + seen());
+    Check(finds.HudLine() == L"STARFISH 1/2   +5 COINS", "the HUD's line says the set's count and the coins");
+    Check(hand.InReach(scene, byA, target) && hand.Use(scene, nullptr) && profile.Data().coins == 20 && finds.HudLine() == L"STARFISH 2/2 ALL FOUND   +15 COINS",
+          "the other from the same spot; the whole set pays its worth once more: 20 coins (" + std::to_string(profile.Data().coins) + ")");
+    Check(!hand.InReach(scene, byA, target), "nothing left there");
+    handOver();
+    finds.End();
+    handOver();
+    Check(seen() == "+++" && finds.HudLine().empty(), "Stop shows them all again: " + seen());
+    profile.Close();
+
+    // Play again, from the file.
+    game::Profile again;
+    again.Open(3);
+    game::FindsSystem next(again);
+    next.Begin(data);
+    next.OnHandOver(scene, nullptr, noObjects);
+    Check(again.Data().coins == 20 && next.Sets()[0].found == 2 && next.Sets()[1].found == 0 && seen() == "--+" && !next.AtHand().InReach(scene, byA, target),
+          "the next session: the two out of the level from its first frame, the count the same -- " + seen());
+    // Stop and Play with no hand-over between them, over a profile emptied meanwhile: what is hidden is still known.
+    Check(game::ResetProfile(&again), "profile.reset in the session");
+    next.End();
+    next.Begin(data);
+    next.OnHandOver(scene, nullptr, noObjects);
+    Check(seen() == "+++" && next.Sets()[0].found == 0, "an emptied profile: they lie where they lay -- " + seen());
+    Check(next.AtHand().InReach(scene, byA, target) && next.AtHand().Use(scene, nullptr), "picked up anew");
+    next.OnHandOver(scene, nullptr, noObjects);
+    Check(seen() == "-++" && game::ResetProfile(&again), "hidden, and the profile emptied under the session");
+    next.Tick();
+    next.OnHandOver(scene, nullptr, noObjects);
+    Check(seen() == "+++", "back the next frame -- " + seen());
+    // The level goes: nothing of it is held, or shown again.
+    Check(next.AtHand().InReach(scene, byA, target) && next.AtHand().Use(scene, nullptr), "one more");
+    next.OnHandOver(scene, nullptr, noObjects);
+    next.OnLevelGone();
+    next.End();
+    const game::FindsSystem::Orders orders = next.TakeOrders();
+    Check(orders.hide.empty() && orders.show.empty(), "its level gone: no object of it to show");
+    again.Close();
+    for (const std::uint64_t id : { 9801, 9802, 9803 }) { scene.RemoveEditorObject(id); }
+}
+
 // J6 (docs/gameplay_activities_plan.md §3.5): the cargo. The loss rule (game::CargoHolds) on step 1's measured rows
 // (tools/cargo_rows.txt, tools/cargo_measure.py --extract: the moving rows, thinned without changing the rule) -- below the
 // hump nothing is shed, full throttle into the waves sheds off the light boats, and the arm: the slam's threshold x10 sheds
@@ -5567,6 +5694,26 @@ void TestLightsForSaleInTheEditor(const EditorActionContext& actionCtx)
         }
         Check(tents.tents.size() == 3, "the game reads three tents off the document: " + std::to_string(tents.tents.size()));
     }
+    // J8: a find's set is a name, on any mesh.
+    for (const char* bad : { R"({"kind":"command","action":"setGameKey","target":{"filter":["palm"]},"params":{"key":"collect","value":true}})",
+                             R"({"kind":"command","action":"setGameKey","target":{"filter":["palm"]},"params":{"key":"collect"}})" })
+    {
+        ok = !run(bad, status) && status.find("takes a name") != std::string::npos;
+        Check(ok, "collect takes a set's name, not a flag: " + status);
+    }
+    ok = run(R"({"kind":"command","action":"setGameKey","target":{"filter":["palm"]},"params":{"key":"collect","value":"palms"}})", status) &&
+         status.find("'palms': 3 object") != std::string::npos;
+    Check(ok, "setGameKey collect makes the palms finds of a set: " + status);
+    {
+        game::LevelGameData level;
+        for (const EditorObject& object : ctx.document.Objects())
+        {
+            if (object.enabled) { game::ReadGameKeys(object.properties, object.type, object.id.value, object.name, game::ObjectPlace{ object.transform.position, object.transform.rotationDeg.y, object.transform.scale }, level); }
+        }
+        Check(level.finds.size() == 3 && level.finds[0].set == "palms" && level.finds[0].id != 0, "the game reads three finds off the document: " + std::to_string(level.finds.size()));
+    }
+    ok = run(R"({"kind":"command","action":"setGameKey","target":{"filter":["palm"]},"params":{"key":"collect","value":""}})", status) && status.find("No longer") != std::string::npos;
+    Check(ok, "an empty name takes the key away: " + status);
     ok = run(R"({"kind":"command","action":"placeJob","target":{},"params":{"kind":"purchase","at":[1,0,1],"name":"T5 Harbour","unlock":"t5_harbour","price":150}})", status) &&
          status.find("costing 150") != std::string::npos && status.find("2 lamp(s) carry 't5_harbour'") != std::string::npos;
     Check(ok, "placeJob places a purchase, counting the lamps it sells: " + status);
@@ -5593,7 +5740,7 @@ void TestLightsForSaleInTheEditor(const EditorActionContext& actionCtx)
           "undo takes it all away: the lights not for sale, the runtime's labels gone, the jobs gone");
     for (const EditorObject& object : ctx.document.Objects())
     {
-        Check(!object.properties.contains(game::kSleepKey), "no tent left -- the level saves as before");
+        Check(!object.properties.contains(game::kSleepKey) && !object.properties.contains(game::kCollectKey), "no tent, no find left -- the level saves as before");
     }
     lm.PointLights().clear();
     lm.SpotLights().clear();
@@ -9765,6 +9912,7 @@ int main(int argc, char** argv)
         TestNightLampLabels();          // gameplay plan J5: the lamps a player buys, the tent
         TestLightsForSale(actionCtx);
         TestTentSleep(actionCtx);
+        TestFinds(actionCtx); // gameplay plan J8
         TestCargo(); // gameplay plan J6
         TestSalvage(actionCtx); // gameplay plan J7
         TestNightLampsSwitch();

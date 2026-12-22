@@ -260,11 +260,12 @@ void EditorActionRegistry::AddQueryAndSwitchActions()
             "Mark the matching objects with a key the game reads off them: jobBoard -- a job board: in Play, E within 3 m of it "
             "opens the board with the level's jobs; sleep -- a tent: E within 3 m sleeps until dawn, noon, dusk or midnight; "
             "unlock -- a label on point and spot lights and glowing meshes: in Play they burn only once a purchase job selling "
-            "that label was bought. value false (or \"\" for unlock) takes the key away. One undo entry for all.",
+            "that label was bought; collect -- a find: in Play, E within 1.5 m picks it up for coins, value the name of its set "
+            "(\"shells\"). value false (or \"\" for unlock and collect) takes the key away. One undo entry for all.",
             EditorActionEffect::DocumentEdit,
             EditorTargetKind::Objects,
             { { "key", EditorParamKind::Enum, true, "which key", gameKeys },
-              { "value", EditorParamKind::Any, false, "jobBoard, sleep: true marks them (the default), false takes it away; unlock: the label, \"\" takes it away" } },
+              { "value", EditorParamKind::Any, false, "jobBoard, sleep: true marks them (the default), false takes it away; unlock: the label, collect: the set, \"\" takes it away" } },
             &BuildSetGameKey,
         });
     }

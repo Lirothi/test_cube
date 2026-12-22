@@ -573,12 +573,17 @@ namespace editoractions
         }
         if (entry->type == game::GameObjectKeyType::Label) { return BuildSetLampUnlock(actionCtx, targets, intent, *entry, outStatus); }
         const auto valueIt = intent.params.find("value");
-        if (valueIt != intent.params.end() && !valueIt->is_boolean() && !valueIt->is_null())
+        const bool named = entry->type == game::GameObjectKeyType::Name; // J8 collect: a set's name, "" / null / false = away
+        const bool given = valueIt != intent.params.end();
+        if (named ? !given || !(valueIt->is_string() || valueIt->is_null() || (valueIt->is_boolean() && !valueIt->get<bool>()))
+                  : given && !valueIt->is_boolean() && !valueIt->is_null())
         {
-            outStatus = std::string(entry->key) + " takes true or false, not " + valueIt->dump();
+            outStatus = std::string(entry->key) + (named ? " takes a name (\"shells\"), or \"\" / false to take it away" : " takes true or false") +
+                        (given ? ", not " + valueIt->dump() : std::string());
             return nullptr;
         }
-        const bool on = BoolOr(intent.params, "value", true);
+        const nlohmann::json value = named ? (valueIt->is_string() ? *valueIt : nlohmann::json("")) : nlohmann::json(BoolOr(intent.params, "value", true));
+        const bool on = named ? !value.get_ref<const std::string&>().empty() : value.get<bool>();
         std::vector<std::unique_ptr<EditorCommand>> commands;
         std::size_t skipped = 0;
         std::size_t unchanged = 0;
@@ -591,7 +596,7 @@ namespace editoractions
                 continue;
             }
             nlohmann::json after = obj->properties;
-            if (on) { after[entry->key] = true; }
+            if (on) { after[entry->key] = value; }
             else { after.erase(entry->key); }
             if (after == obj->properties)
             {
@@ -607,7 +612,7 @@ namespace editoractions
             return nullptr;
         }
         const std::size_t count = commands.size();
-        outStatus = std::string(on ? "" : "No longer ") + entry->label + ": " + CountedObjects(count);
+        outStatus = std::string(on ? "" : "No longer ") + entry->label + (named && on ? " '" + value.get<std::string>() + "'" : std::string()) + ": " + CountedObjects(count);
         if (unchanged > 0) { outStatus += ", " + CountedObjects(unchanged) + " unchanged"; }
         if (skipped > 0) { outStatus += " (" + CountedObjects(skipped) + " skipped: the document's own marks)"; }
         return FoldIntoOneEntry(std::move(commands), std::string(on ? "Set " : "Clear ") + entry->label);

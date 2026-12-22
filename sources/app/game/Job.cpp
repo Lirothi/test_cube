@@ -146,6 +146,9 @@ const std::vector<GameObjectKey>& GameObjectKeys()
         { kUnlockKey, "Unlock", "On a light or a glowing mesh: the label the job board sells it by (a purchase job's 'unlock'). In Play it "
                                 "burns only once the player bought it; outside Play as the level says.",
           GameObjectKeyType::Label },
+        { kCollectKey, "Find of set", "A find: in Play, E within 1.5 m of it picks it up -- coins, and it is gone from the player's level for good (Stop "
+                                      "shows it again). The set's name (\"shells\") is the HUD's: SHELLS 3/80; a whole set pays its worth once more.",
+          GameObjectKeyType::Name },
     };
     return keys;
 }
@@ -407,10 +410,12 @@ std::string BoatKindOf(const std::string& asset)
     return name;
 }
 
-std::string JobKeyOf(const std::string& levelPath, const Job& job)
+std::string ObjectKeyOf(const std::string& levelPath, std::uint64_t id, const std::string& name)
 {
-    return BoatKindOf(levelPath) + "#" + (job.id != 0 ? std::to_string(job.id) : job.name); // the stem, as a boat's kind is
+    return BoatKindOf(levelPath) + "#" + (id != 0 ? std::to_string(id) : name); // the stem, as a boat's kind is
 }
+
+std::string JobKeyOf(const std::string& levelPath, const Job& job) { return ObjectKeyOf(levelPath, job.id, job.name); }
 
 void ReadJobKeys(const nlohmann::json& object, std::uint64_t id, const std::string& name, const Math::float3& position, Job& out)
 {

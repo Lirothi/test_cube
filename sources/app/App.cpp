@@ -4,6 +4,7 @@
 #include "app/game/JobSystem.h" // J2: and its job block
 #include "app/game/Sleep.h"     // J5: and the tent's sleep block
 #include "app/game/Cargo.h"     // J6: the hull at the helm, frame by frame (history)
+#include "app/game/Finds.h"     // J8: the finds block
 #include "app/App.h"
 #include "app/AppResources.h"
 #include "app/BuildVersion.h"
@@ -1234,6 +1235,7 @@ namespace
                     out += game::ProfileReadoutJson(play->PlayerProfile()); // J1: the session's slot and path, what it holds
                     out += play->Jobs().ReadoutJson();                     // J2: the job taken, the board, the last job's result
                     out += play->Sleeping().ReadoutJson();                 // J5: the tents, the clock slept to
+                    out += play->Finds().ReadoutJson();                    // J8: the sets, what is hidden, the find at hand
                 }
                 // J5: the scene's lamp labels as the frame multiplies by them (the truth the job block's orders went to).
                 {

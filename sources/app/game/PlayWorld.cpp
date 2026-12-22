@@ -15,6 +15,7 @@
 #include "app/game/RaceBot.h"         // R13.2: the spectator's window switches the bots' vision (BotSettingsRef)
 #include "app/game/RaceCourseJson.h"  // ReadRaceKeys
 #include "app/game/Cargo.h"           // J6: the cargo
+#include "app/game/Finds.h"           // J8: the finds
 #include "app/game/Sleep.h"           // J5: the tent
 #include "app/scene/Scene.h"
 #include "app/scene/SceneObjectRegistry.h"
@@ -37,23 +38,25 @@ void SetActivePlayWorld(PlayWorld* world) { g_activePlayWorld = world; }
 
 PlayWorld::PlayWorld()
     : profile_(std::make_unique<Profile>()), profileSystem_(*profile_), cargoSystem_(std::make_unique<CargoSystem>()),
-      jobSystem_(std::make_unique<JobSystem>(*profile_, race, *cargoSystem_)), sleepSystem_(std::make_unique<SleepSystem>()), levelData_(std::make_unique<LevelGameData>()), loading_(std::make_unique<LevelGameData>())
+      jobSystem_(std::make_unique<JobSystem>(*profile_, race, *cargoSystem_)), sleepSystem_(std::make_unique<SleepSystem>()),
+      findsSystem_(std::make_unique<FindsSystem>(*profile_)), levelData_(std::make_unique<LevelGameData>()), loading_(std::make_unique<LevelGameData>())
 {
 }
 PlayWorld::~PlayWorld() = default;
 
 std::array<GameSystem*, PlayWorld::kSystems> PlayWorld::Systems()
 {
-    return { &profileSystem_, &raceSystem_, cargoSystem_.get(), jobSystem_.get(), sleepSystem_.get(), &helmCameraSystem_, &spectatorSystem_ };
+    return { &profileSystem_, &raceSystem_, cargoSystem_.get(), jobSystem_.get(), sleepSystem_.get(), findsSystem_.get(), &helmCameraSystem_, &spectatorSystem_ };
 }
 
 std::array<const GameSystem*, PlayWorld::kSystems> PlayWorld::Systems() const
 {
-    return { &profileSystem_, &raceSystem_, cargoSystem_.get(), jobSystem_.get(), sleepSystem_.get(), &helmCameraSystem_, &spectatorSystem_ };
+    return { &profileSystem_, &raceSystem_, cargoSystem_.get(), jobSystem_.get(), sleepSystem_.get(), findsSystem_.get(), &helmCameraSystem_, &spectatorSystem_ };
 }
 
 Interactable& PlayWorld::JobBoard() { return jobSystem_->Board(); }
 Interactable& PlayWorld::Tent() { return sleepSystem_->TentRef(); }
+Interactable& PlayWorld::FindAtHand() { return findsSystem_->AtHand(); }
 
 // The cargo's hooks that reach the scene (Cargo.cpp holds the rest): the hull at the helm into the trace, a salvage's places
 // on the water, a cargo job's boxes -- made, stood in their slots, shed, picked up, taken out -- at the hand-over.
@@ -264,6 +267,17 @@ void SleepSystem::OnSessionEnd(Scene& scene)
     const float back = End();
     TimeOfDay& clock = scene.TimeOfDayRef();
     if (back >= 0.0f && clock.Present()) { clock.SettingsRef().timeHours = back; }
+}
+
+// The finds' one that does (Finds.cpp holds the rest): the ones the profile holds out of the level's sight, back into it
+// after Stop or a profile.reset.
+void FindsSystem::OnHandOver(Scene& scene, Renderer* /*renderer*/, RuntimeObjects& /*objects*/)
+{
+    const Orders orders = TakeOrders();
+    if (orders.hide.empty() && orders.show.empty()) { return; }
+    const std::size_t hidden = scene.ShowLevelObjects(orders.hide, false);
+    const std::size_t shown = scene.ShowLevelObjects(orders.show, true);
+    LOG_INFO(logging::LogCategory::Scene, "finds: {} object(s) hidden, {} shown again", hidden, shown);
 }
 
 // The jobs' hooks that reach the scene: here for its clock and its lamps (Scene.h reaches its limit of .cpp files;

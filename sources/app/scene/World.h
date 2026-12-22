@@ -151,6 +151,11 @@ public:
     const PlayerSystem& Player() const { return player_; }
     const vfx::VesselSpray& VesselSprayRef() const { return vesselSpray_; } // readouts (written at Sync)
 
+    // J8: the level's objects with these ids (the file's "id") hidden or shown for the play session -- a find the player
+    // has: drawn in no view, no caster, no body. The document's `enabled` stays; whoever hides shows them again at Stop.
+    // At the hand-over (or parked). How many changed.
+    std::size_t ShowLevelObjects(const std::vector<std::uint64_t>& ids, bool shown);
+
 #if WITH_EDITOR
     // Stable identity for editor-spawned objects. SceneObjectId 0 = a runtime
     // object with no editor identity (what AddObject assigns). Editor code uses

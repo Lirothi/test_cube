@@ -164,8 +164,10 @@ void AddLoadedObjects(Scene& scene, SceneObjectRegistry::ObjectList objects, Sce
     }
 }
 #else
-void AddLoadedObjects(Scene& scene, SceneObjectRegistry::ObjectList objects)
+void AddLoadedObjects(Scene& scene, SceneObjectRegistry::ObjectList objects, const json& o)
 {
+    const auto id = o.find("id");
+    const bool hasId = id != o.end() && id->is_number_integer() && id->get<std::int64_t>() > 0;
     for (std::unique_ptr<RenderableObjectBase>& obj : objects)
     {
         if (!obj)
@@ -173,6 +175,7 @@ void AddLoadedObjects(Scene& scene, SceneObjectRegistry::ObjectList objects)
             continue;
         }
 
+        if (hasId) { obj->SetEditorObjectId(static_cast<std::uint64_t>(id->get<std::int64_t>())); } // J8: a find the game hides
         scene.AddObject(std::move(obj));
     }
 }
@@ -547,6 +550,8 @@ void JsonLevel::LoadFromSource_(const LevelLoadContext& ctx)
             AddLoadedObjects(scene, std::move(objects)
 #if WITH_EDITOR
                 , editorObjectId, enabled
+#else
+                , o
 #endif
             );
 #if WITH_EDITOR

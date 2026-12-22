@@ -51,5 +51,10 @@ inline void ReadGameKeys(const nlohmann::json& object, const std::string& type, 
     if (board != object.end() && board->is_boolean() && board->get<bool>()) { out.boards.push_back(position); }
     const auto tent = object.find(kSleepKey);
     if (tent != object.end() && tent->is_boolean() && tent->get<bool>()) { out.tents.push_back(position); }
+    const auto collect = object.find(kCollectKey);
+    if (collect != object.end() && collect->is_string() && !collect->get<std::string>().empty())
+    {
+        out.finds.push_back({ id, name, collect->get<std::string>(), position });
+    }
 }
 } // namespace game

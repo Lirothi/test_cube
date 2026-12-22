@@ -630,17 +630,18 @@ namespace
         }
 
     private:
-        // The keys the game reads off any object (game::GameObjectKeys, J3): a job board, a tent (J5). Every selected mesh
-        // takes it, one undo entry -- the road setGameKey takes. A label (J5: unlock) only on a mesh that glows: the lamps a
-        // purchase job sells.
+        // The keys the game reads off any object (game::GameObjectKeys, J3): a job board, a tent (J5), a find's set (J8). Every
+        // selected mesh takes it, one undo entry -- the road setGameKey takes. A label (J5: unlock) only on a mesh that
+        // glows: the lamps a purchase job sells.
         static void DrawGame(EditorContext& ctx, EditorCommandStack& commandStack, const EditorObject& obj, const GBufferRenderable* gb)
         {
             ImGui::SeparatorText("Game");
             for (const game::GameObjectKey& key : game::GameObjectKeys())
             {
-                if (key.type == game::GameObjectKeyType::Label)
+                if (key.type != game::GameObjectKeyType::Flag)
                 {
-                    if (!gb || !gb->HasEmissive()) { continue; }
+                    const bool lamp = key.type == game::GameObjectKeyType::Label;
+                    if (lamp && (!gb || !gb->HasEmissive())) { continue; }
                     const auto it = obj.properties.find(key.key);
                     const std::string label = it != obj.properties.end() && it->is_string() ? it->get<std::string>() : std::string();
                     char text[96];
@@ -652,6 +653,18 @@ namespace
                         for (const EditorObjectId id : ctx.selection.Ordered())
                         {
                             const EditorObject* selected = ctx.document.Find(id);
+                            if (!lamp)
+                            {
+                                if (!selected || !editorjob::TakesGameKeys(*selected)) { continue; }
+                                nlohmann::json after = selected->properties;
+                                if (text[0]) { after[key.key] = std::string(text); }
+                                else { after.erase(key.key); }
+                                if (after != selected->properties)
+                                {
+                                    composite->Add(std::make_unique<EditObjectPropertiesCommand>(id, selected->properties, std::move(after), std::string(composite->HistoryLabel())));
+                                }
+                                continue;
+                            }
                             RenderableObjectBase* base = selected ? ctx.scene.FindEditorObject(id.value) : nullptr;
                             const GBufferRenderable* glow = base ? base->As<GBufferRenderable>() : nullptr;
                             if (!selected || selected->type != "staticMesh" || !glow || !glow->HasEmissive()) { continue; }
@@ -660,7 +673,7 @@ namespace
                         if (!composite->Empty()) { commandStack.Execute(ctx, std::move(composite)); }
                     }
                     ImGui::PopID();
-                    if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s\nMCP: setGameKey {key: \"%s\", value: \"<label>\"}.", key.hint, key.key); }
+                    if (ImGui::IsItemHovered()) { ImGui::SetTooltip("%s\nMCP: setGameKey {key: \"%s\", value: \"<%s>\"}.", key.hint, key.key, lamp ? "label" : "set"); }
                     continue;
                 }
                 const auto it = obj.properties.find(key.key);

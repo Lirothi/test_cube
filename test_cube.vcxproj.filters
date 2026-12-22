@@ -801,6 +801,9 @@
     <ClCompile Include="sources/app/game/Sleep.cpp">
       <Filter>sources\app\game</Filter>
     </ClCompile>
+    <ClCompile Include="sources/app/game/Finds.cpp">
+      <Filter>sources\app\game</Filter>
+    </ClCompile>
     <ClCompile Include="sources/app/levels/LevelZone.cpp">
       <Filter>sources\app\levels</Filter>
     </ClCompile>
@@ -1881,6 +1884,9 @@
       <Filter>sources\app\game</Filter>
     </ClInclude>
     <ClInclude Include="sources/app/game/Sleep.h">
+      <Filter>sources\app\game</Filter>
+    </ClInclude>
+    <ClInclude Include="sources/app/game/Finds.h">
       <Filter>sources\app\game</Filter>
     </ClInclude>
     <ClInclude Include="sources/app/levels/LevelZoneJson.h">

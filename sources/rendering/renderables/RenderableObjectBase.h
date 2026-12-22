@@ -346,7 +346,8 @@ public:
     void RemoveRenderLayer(RenderLayer layer) { DisableLayer(renderLayerMask_, layer); }
 
     // The editor's id of this object (what the object-id channel writes, what the selection names); 0 for a runtime
-    // object, and always 0 in a build without the editor (only the editor sets it).
+    // object. A build without the editor has the level file's (the loader sets it), 0 where the file gives none: the game
+    // knows a level object by it (World::ShowLevelObjects).
     void SetEditorObjectId(std::uint64_t id) { editorObjectId_ = id; }
     std::uint64_t GetEditorObjectId() const { return editorObjectId_; }
 
