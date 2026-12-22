@@ -4739,7 +4739,7 @@ void TestCargo()
         std::string arm;
         int rep = 0;
         int measured = 0; // the script's count at 0.75 / 30 deg x 0.75 s
-        std::vector<std::array<float, 3>> rows; // seconds, slamUncapped, tiltDeg
+        std::vector<std::array<float, 4>> rows; // seconds, slamUncapped, tiltDeg, planing
     };
     std::vector<CargoRun> runs;
     {
@@ -4757,21 +4757,21 @@ void TestCargo()
                 runs.push_back(std::move(run));
                 continue;
             }
-            std::array<float, 3> row{};
-            if (!runs.empty() && (fields >> row[0] >> row[1] >> row[2])) { runs.back().rows.push_back(row); }
+            std::array<float, 4> row{};
+            if (!runs.empty() && (fields >> row[0] >> row[1] >> row[2] >> row[3])) { runs.back().rows.push_back(row); }
         }
     }
     std::size_t rowCount = 0;
     for (const CargoRun& run : runs) { rowCount += run.rows.size(); }
     Check(runs.size() >= 12 && rowCount > 1000, "tools/cargo_rows.txt: " + std::to_string(runs.size()) + " runs, " + std::to_string(rowCount) + " rows");
-    const auto shed = [](const CargoRun& run, const game::CargoRule& rule)
+    const auto shed = [](const CargoRun& run, const game::CargoRule& rule, bool planingCounts = true)
     {
         game::CargoWatch watch;
         int boxes = 0;
         float previous = run.rows.empty() ? 0.0f : run.rows[0][0];
-        for (const std::array<float, 3>& row : run.rows)
+        for (const std::array<float, 4>& row : run.rows)
         {
-            boxes += game::CargoHolds(watch, row[1], row[2], row[0] - previous, rule) != game::CargoLoss::None ? 1 : 0;
+            boxes += game::CargoHolds(watch, row[1], planingCounts ? row[3] : 1.0f, row[2], row[0] - previous, rule) != game::CargoLoss::None ? 1 : 0;
             previous = row[0];
         }
         return boxes;
@@ -4779,6 +4779,7 @@ void TestCargo()
     const game::CargoRule rule; // the owner's: 0.75 of the weight, 30 deg for 0.75 s
     Check(rule.slam == 0.75f && rule.tiltDeg == 30.0f && rule.tiltSeconds == 0.75f, "the rule's numbers are the owner's (В6)");
     int careful = 0;
+    int carefulBySlam = 0; // the arm: the slam alone, whatever the speed -- the rule until 2026-12-22
     std::map<std::string, int> full;
     bool asScript = true;
     std::string table;
@@ -4786,13 +4787,19 @@ void TestCargo()
     {
         const int boxes = shed(run, rule);
         asScript = asScript && std::abs(boxes - run.measured) <= 1; // a float's tie against the script's double, at most
-        if (run.arm == "t25") { careful += boxes; }
+        if (run.arm == "t25")
+        {
+            careful += boxes;
+            carefulBySlam += shed(run, rule, false);
+        }
         if (run.arm == "full_into") { full[run.boat] += boxes; }
         table += run.boat + " " + run.arm + " #" + std::to_string(run.rep) + ": " + std::to_string(boxes) + " (script " + std::to_string(run.measured) + "); ";
     }
     Check(asScript, "the game's rule counts as the measurement's script does: " + table);
     Check(careful == 0, "below the hump (25 % throttle) no boat sheds a box: " + table);
-    Check(full["small_yacht"] >= 5 && full["fast_boat_13"] >= 5, "full throttle into the waves sheds boxes off the light boats: " + table);
+    Check(carefulBySlam > 0, "the arm: the same rows by the slam alone shed " + std::to_string(carefulBySlam) + " -- it is the planing share that keeps them");
+    // Two runs of 25 s each: the yacht sheds 4-6 boxes from series to series, the fast boat 13-16.
+    Check(full["small_yacht"] >= 3 && full["fast_boat_13"] >= 5, "full throttle into the waves sheds boxes off the light boats: " + table);
     game::CargoRule tenfold = rule;
     tenfold.slam *= 10.0f;
     int fullTenfold = 0;
@@ -4804,17 +4811,26 @@ void TestCargo()
         std::string order;
         for (const float slam : { 0.0f, 0.0f, 0.4f, 0.9f, 0.85f, 0.8f, 0.78f })
         {
-            order += game::CargoLossName(game::CargoHolds(watch, slam, 0.0f, 1.0f / 60.0f, rule));
+            order += game::CargoLossName(game::CargoHolds(watch, slam, 1.0f, 0.0f, 1.0f / 60.0f, rule));
             order += ' ';
         }
         Check(order == "none none none none slam none none ", "a fresh slam to 0.9: one box, the frame it stops rising -- " + order);
+        // Below the hump the same slam sheds nothing; a boat that comes onto the plane while it fades sheds nothing either.
+        game::CargoWatch slow;
+        int slowly = 0;
+        const float slams[] = { 0.0f, 0.0f, 0.4f, 1.9f, 1.8f, 1.7f, 1.6f };
+        for (int i = 0; i < 7; ++i) { slowly += game::CargoHolds(slow, slams[i], i < 4 ? 0.0f : 1.0f, 0.0f, 1.0f / 60.0f, rule) != game::CargoLoss::None ? 1 : 0; }
+        Check(slowly == 0, "a slam of 1.9 below the hump: no box");
+        const physics::VesselSettings yacht;
+        Check(game::PlaningShare(yacht, yacht.humpSpeed) == 0.0f && game::PlaningShare(yacht, yacht.planeSpeed) == 1.0f && game::PlaningShare(yacht, -20.0f) == 0.0f,
+              "the planing share: 0 up to the hump, 1 on the plane, 0 astern");
         game::CargoWatch tilt;
         int tilts = 0;
-        for (int i = 0; i < 96; ++i) { tilts += game::CargoHolds(tilt, 0.0f, 35.0f, 1.0f / 60.0f, rule) == game::CargoLoss::Tilt ? 1 : 0; }
+        for (int i = 0; i < 96; ++i) { tilts += game::CargoHolds(tilt, 0.0f, 0.0f, 35.0f, 1.0f / 60.0f, rule) == game::CargoLoss::Tilt ? 1 : 0; }
         Check(tilts == 2, "on its side for 1.6 s: a box at 0.75 s and one at 1.5 s (" + std::to_string(tilts) + ")");
         game::CargoWatch rolls;
         int rolled = 0;
-        for (int i = 0; i < 400; ++i) { rolled += game::CargoHolds(rolls, 0.0f, i % 50 < 40 ? 35.0f : 10.0f, 1.0f / 60.0f, rule) != game::CargoLoss::None ? 1 : 0; }
+        for (int i = 0; i < 400; ++i) { rolled += game::CargoHolds(rolls, 0.0f, 0.0f, i % 50 < 40 ? 35.0f : 10.0f, 1.0f / 60.0f, rule) != game::CargoLoss::None ? 1 : 0; }
         Check(rolled == 0, "rolls past 30 deg of 0.67 s each shed nothing (" + std::to_string(rolled) + ")");
     }
 
@@ -5023,14 +5039,18 @@ void TestCargo()
     Check(loaded.phase == game::CargoStatus::Phase::Loaded && loaded.loaded == 4 && loaded.held == 4 && loaded.slots == 5 && loaded.boat == "small_yacht" &&
               jobs.GetState() == game::JobSystem::State::Running,
           "slow for a second in the dock: four boxes aboard (of five slots), the clock runs");
-    // A slam: a box over the low side.
-    hull.speed = 8.0f;
-    for (const float slam : { 0.1f, 0.1f, 0.6f, 1.1f, 1.0f })
+    // A slam: below the hump the boxes hold, on the plane one goes over the low side.
+    for (const float speed : { 4.0f, 12.0f })
     {
-        hull.slamUncapped = slam;
-        frames(1.0f / 60.0f);
+        Check(cargo.Status().held == 4, "a slam of 1.1 of the weight at 4 m/s sheds nothing");
+        hull.speed = speed;
+        for (const float slam : { 0.1f, 0.1f, 0.6f, 1.1f, 1.0f, 0.1f })
+        {
+            hull.slamUncapped = slam;
+            frames(1.0f / 60.0f);
+        }
     }
-    Check(cargo.Status().held == 3 && cargo.Status().afloat == 1 && cargo.Status().shed == 1, "a slam of 1.1 of the weight sheds one box");
+    Check(cargo.Status().held == 3 && cargo.Status().afloat == 1 && cargo.Status().shed == 1, "and at 12 m/s one box");
     // Lying still by it: back into its slot (every box's place given: only the one afloat is read).
     hull.slamUncapped = 0.0f;
     hull.speed = 0.5f;
@@ -5038,12 +5058,14 @@ void TestCargo()
     frames(1.1f);
     Check(cargo.Status().held == 4 && cargo.Status().afloat == 0, "lying still within reach of it for a second: picked up");
     afloat.assign(4, Math::float3(hull.position.x, 0.0f, hull.position.z + hull.halfBeam + 3.0f));
+    hull.speed = 12.0f;
     for (const float slam : { 0.1f, 0.1f, 0.9f, 0.8f })
     {
         hull.slamUncapped = slam;
         frames(1.0f / 60.0f);
     }
     afloat.assign(4, Math::float3(hull.position.x, 0.0f, hull.position.z + hull.halfBeam + 3.0f));
+    hull.speed = 0.5f;
     hull.slamUncapped = 0.0f;
     frames(2.0f);
     Check(cargo.Status().held == 3 && cargo.Status().afloat == 1, "one shed again, 3 m off the side: out of reach, left");
@@ -5074,7 +5096,7 @@ void TestCargo()
     frames(1.1f);
     Check(cargo.Status().phase == game::CargoStatus::Phase::Loaded, "loaded again");
     // All four shed, out of reach: still in the pier, an empty boat hands over nothing -- the job goes on.
-    hull.speed = 8.0f;
+    hull.speed = 12.0f;
     afloat.assign(4, Math::float3(hull.position.x, 0.0f, hull.position.z + hull.halfBeam + 3.0f));
     for (int box = 0; box < 4; ++box)
     {

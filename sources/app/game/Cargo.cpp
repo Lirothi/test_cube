@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "app/game/Job.h" // BoatKindOf
+#include "app/game/VesselStats.h"
 #include "core/logging/Log.h"
 #include "physics/PhysicsWorld.h"
 #include "rendering/renderables/RenderableObject.h"
@@ -65,14 +66,15 @@ const char* CargoPhaseName(CargoStatus::Phase phase)
     }
 }
 
-CargoLoss CargoHolds(CargoWatch& watch, float slamUncapped, float tiltDeg, float deltaTime, const CargoRule& rule)
+CargoLoss CargoHolds(CargoWatch& watch, float slamUncapped, float planing, float tiltDeg, float deltaTime, const CargoRule& rule)
 {
     CargoLoss loss = CargoLoss::None;
     // A fresh slam: the reading fades between slams and only a new one lifts it, so a rise is a slam (the measurement's
-    // fresh_peaks, tools/cargo_measure.py); its peak is where it stops rising.
+    // fresh_peaks, tools/cargo_measure.py); its peak is where it stops rising. The rise is the raw reading's: a boat coming
+    // onto the plane while an old slam fades is no new slam.
     if (watch.primed)
     {
-        if (slamUncapped > watch.lastSlam + kCargoFreshRise) { watch.peak = std::max(watch.peak, slamUncapped); }
+        if (slamUncapped > watch.lastSlam + kCargoFreshRise) { watch.peak = std::max(watch.peak, slamUncapped * planing); }
         else if (watch.peak > 0.0f && slamUncapped <= watch.lastSlam)
         {
             if (watch.peak >= rule.slam) { loss = CargoLoss::Slam; }
@@ -270,6 +272,7 @@ HullSample SampleHull(const physics::VesselHull& hull, std::uint32_t n, float se
     s.rudder = hull.rudder;
     s.impact = hull.impact;
     s.slamUncapped = hull.slamUncapped;
+    s.planing = hull.settings ? PlaningShare(*hull.settings, hull.speed) : 0.0f;
     s.heave = hull.velocity.y;
     s.immersion = hull.immersion;
     const Math::float3 up = hull.up;
@@ -520,7 +523,7 @@ void CargoSystem::Step(const std::vector<physics::VesselHull>& hulls, const std:
             // The rule, on the carrying boat whoever is at its helm.
             const HullFrame frame = FrameOf(*carrier);
             const float peak = watch_.peak; // the slam rising until this frame: what a Slam judged
-            const CargoLoss loss = CargoHolds(watch_, carrier->slamUncapped, TiltOf(*carrier), deltaTime, CargoRuleRef());
+            const CargoLoss loss = CargoHolds(watch_, carrier->slamUncapped, PlaningShare(*carrier->settings, carrier->speed), TiltOf(*carrier), deltaTime, CargoRuleRef());
             if (loss != CargoLoss::None)
             {
                 const float lowSide = frame.starboard.y < 0.0f ? 1.0f : -1.0f;
@@ -540,7 +543,7 @@ void CargoSystem::Step(const std::vector<physics::VesselHull>& hulls, const std:
                     box.away = box.returnNow = false;
                     ++status_.shed;
                     Refresh();
-                    LOG_INFO(logging::LogCategory::App, "cargo: a box over the {} side ({}: slam peak {:.2f} of the weight, tilt {:.0f} deg, {:.1f} m/s) -- {} of {} aboard",
+                    LOG_INFO(logging::LogCategory::App, "cargo: a box over the {} side ({}: slam peak on the plane {:.2f} of the weight, tilt {:.0f} deg, {:.1f} m/s) -- {} of {} aboard",
                              box.side > 0.0f ? "starboard" : "port", CargoLossName(loss), peak, TiltOf(*carrier), carrier->speed, status_.held, status_.loaded);
                     break;
                 }
@@ -632,14 +635,14 @@ std::string CargoSystem::HistoryJson(int rows) const
     std::vector<HullSample> newest(std::min<std::size_t>(static_cast<std::size_t>(rows), HullTrace::kRows));
     const std::size_t n = trace_.Newest(newest.data(), newest.size());
     std::string out = ",\"hullHistory\":{\"columns\":[\"n\",\"seconds\",\"speed\",\"throttle\",\"rudder\",\"impact\",\"tiltDeg\",\"rollDeg\","
-                      "\"pitchDeg\",\"lateralG\",\"immersion\",\"slamUncapped\",\"heave\"],\"rows\":[";
+                      "\"pitchDeg\",\"lateralG\",\"immersion\",\"slamUncapped\",\"heave\",\"planing\"],\"rows\":[";
     char row[256];
     for (std::size_t i = 0; i < n; ++i)
     {
         const HullSample& s = newest[i];
-        std::snprintf(row, sizeof(row), "%s[%u,%.4f,%.3f,%.3f,%.3f,%.4f,%.3f,%.3f,%.3f,%.4f,%.3f,%.4f,%.3f]", i ? "," : "", s.n, s.seconds,
+        std::snprintf(row, sizeof(row), "%s[%u,%.4f,%.3f,%.3f,%.3f,%.4f,%.3f,%.3f,%.3f,%.4f,%.3f,%.4f,%.3f,%.4f]", i ? "," : "", s.n, s.seconds,
                       s.speed, s.throttle, s.rudder, s.impact, s.tiltDeg, s.rollDeg, s.pitchDeg, s.lateralG, s.immersion, s.slamUncapped,
-                      s.heave);
+                      s.heave, s.planing);
         out += row;
     }
     out += "]}";

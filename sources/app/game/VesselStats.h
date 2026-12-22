@@ -55,6 +55,8 @@ namespace game
     VesselCard SolveCard(physics::VesselSettings& boat, float halfLength, float rudderLever, float draft, const VesselCard& want);
     // The rate (rad/s) its rudder turns it at in a steady turn at a speed, full ahead and hard over.
     float SteadyTurnRate(const physics::VesselSettings& boat, float halfLength, float rudderLever, float speed);
+    // The share of the plane a hull is on at a speed: 0 up to its hump, 1 from its planing speed (PushVessel's `planing`).
+    float PlaningShare(const physics::VesselSettings& boat, float speed);
     // m/s2: the most its hull holds across its way at a speed (VesselSettings::sideGrip, less on the plane; PushVessel's limit).
     float GripAccel(const physics::VesselSettings& boat, float speed);
     // The rate it turns at in a steady turn at a speed: its rudder's, or its grip's (GripAccel / speed) where that is less --

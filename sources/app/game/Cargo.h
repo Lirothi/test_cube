@@ -56,7 +56,7 @@ inline constexpr const char* kCargoBoxMesh = "models/box/box.mesh.json";
 // job.cargoStray.
 struct CargoRule
 {
-    float slam = 0.75f;        // the peak of a fresh uncapped slam, a share of the boat's weight
+    float slam = 0.75f;        // the peak of a fresh uncapped slam times the boat's planing share, a share of its weight
     float tiltDeg = 30.0f;     // the deck past this ...
     float tiltSeconds = 0.75f; // ... this long: a capsize
     float stray = 150.0f;      // m from where a box went into the water: past it, it is put back there
@@ -68,22 +68,25 @@ struct CargoWatch
 {
     bool primed = false;   // a frame was read: the next one's rise is measured against it
     float lastSlam = 0.0f;
-    float peak = 0.0f;     // the fresh slam rising now; 0 = none
+    float peak = 0.0f;     // the fresh slam rising now, times the planing share; 0 = none
     float tilted = 0.0f;   // s the deck has been past tiltDeg
 };
 enum class CargoLoss : std::uint8_t
 {
     None,
-    Slam, // a fresh slam's peak reached the rule's
+    Slam, // a fresh slam's peak on the plane reached the rule's
     Tilt, // the deck held past the rule's tilt
 };
 const char* CargoLossName(CargoLoss loss);
 
-// One frame of the rule: the hull's uncapped slam (VesselHull::slamUncapped) and the deck's tilt off the vertical this
-// frame, the frame's length. A fresh slam -- a rise of more than kCargoFreshRise in a frame of the fading reading -- is
-// judged by its peak once it stops rising: from `rule.slam` it sheds a box. The deck past `rule.tiltDeg` for
-// `rule.tiltSeconds` sheds one, and one more each `tiltSeconds` it stays there. Pure: a check feeds it measured rows.
-CargoLoss CargoHolds(CargoWatch& watch, float slamUncapped, float tiltDeg, float deltaTime, const CargoRule& rule);
+// One frame of the rule: the hull's uncapped slam (VesselHull::slamUncapped), its planing share (PlaningShare: 0 up to the
+// hump, 1 on the plane) and the deck's tilt off the vertical this frame, the frame's length. A fresh slam -- a rise of more
+// than kCargoFreshRise in a frame of the fading reading -- counts times the planing share and is judged by its peak once it
+// stops rising: from `rule.slam` it sheds a box. Below the hump none does, however steep the crest (the owner's "careful":
+// by the slam alone a boat at 25 % throttle lost a box every 1-3 minutes off wind_test's crests). The deck past
+// `rule.tiltDeg` for `rule.tiltSeconds` sheds one at any speed, and one more each `tiltSeconds` it stays there. Pure: a
+// check feeds it measured rows.
+CargoLoss CargoHolds(CargoWatch& watch, float slamUncapped, float planing, float tiltDeg, float deltaTime, const CargoRule& rule);
 
 // A boat's slots (VesselSettings cargo*): the deck points the boxes stand on, the mesh's model space at scale 1. Two rows
 // from the first toward the stern, the second the first's mirror across the centreline -- slot 2k the first row's k-th,
@@ -144,6 +147,7 @@ struct HullSample
     float rudder = 0.0f;
     float impact = 0.0f;       // the last slam into a wave, a share of the boat's weight, fading (VesselState::impact)
     float slamUncapped = 0.0f; // the same before slamMax's cap (VesselState::slamUncapped)
+    float planing = 0.0f;      // the share of the plane it is on (PlaningShare): what the rule counts the slam times
     float heave = 0.0f;        // m/s up of the hull's origin
     float tiltDeg = 0.0f;      // the deck's up off the vertical, whatever way
     float rollDeg = 0.0f;      // + starboard down

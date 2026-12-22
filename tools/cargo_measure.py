@@ -1,7 +1,7 @@
 r"""What a hull does on a level's sea, for the cargo's loss rule (docs/gameplay_activities_plan.md §3.5, J6 step 1) --
 through an OPEN editor's MCP (your own: test_cube.exe --editor --level=data/levels/wind_test.json --mcp-port=<n>).
 
-    python tools/cargo_measure.py --port <n> [--reps 3] [--first 0] [--out <file.json>] [--boats a,b,c] [--arms a,b] [--set a.b:1]
+    python tools/cargo_measure.py --port <n> [--seconds 25] [--reps 3] [--first 0] [--out <file.json>] [--boats a,b,c] [--arms a,b] [--set a.b:1]
     python tools/cargo_measure.py --from <file.json> [--from <file.json> ...]      (no editor: a series written before)
 
 A run: Play from a camera on the boat's deck (profile slot 1, never the owner's 0), the helm taken (player.testInteract),
@@ -70,8 +70,9 @@ def mcp(port, name, args, timeout=60):
 
 
 class Editor:
-    def __init__(self, port):
+    def __init__(self, port, seconds=RUN_S):
         self.port = port
+        self.seconds = seconds
 
     def call(self, name, args=None):
         return mcp(self.port, name, args or {})
@@ -134,7 +135,7 @@ class Editor:
         t0 = time.time()
         self.set(f"player.testThrottle:{throttle};player.testRudder:0")
         last = None
-        while time.time() - t0 < RUN_S:
+        while time.time() - t0 < self.seconds:
             el = time.time() - t0
             rudder = 0.0 if period <= 0 else (amp if int(el / period) % 2 == 0 else -amp)
             if rudder != last:
@@ -150,7 +151,7 @@ class Editor:
 def measure(args):
     out = pathlib.Path(args.out)
     data = json.loads(out.read_text()) if out.exists() else {"columns": None, "runs": []}
-    ed = Editor(args.port)
+    ed = Editor(args.port, args.seconds)
     boats = args.boats.split(",") if args.boats else BOATS
     names = args.arms.split(",") if args.arms else DEFAULT_ARMS
     arms = [a for a in ARMS if a[0] in names]
@@ -335,23 +336,37 @@ def table(paths):
             have = [r for r in rs if "slamUncapped" in r["c"]]
             peaks = [p for r in have for p in fresh_peaks(moving(r), r["c"], "slamUncapped", 0.05)]
             print(f"{boat[:17]:17s} {arm:13s} {len(have):4d} " + " ".join(f"{sum(1 for p in peaks if p >= s):6d}" for s in levels))
+        print()
+        print("the game's rule -- boxes shed (0.75 of the weight on the plane, 30 deg x 0.75 s) | by the slam alone, whatever the speed | minutes")
+        for (boat, arm), rs in groups.items():
+            have = [rule_rows(r) for r in rs if "slamUncapped" in r["c"] and "planing" in r["c"]]
+            if have:
+                blind = [[(t, v, tilt, 1.0) for t, v, tilt, _ in rows] for rows in have]
+                print(f"{boat[:17]:17s} {arm:13s} {sum(holds(r, 0.75, 30.0, 0.75) for r in have):4d} | {sum(holds(r, 0.75, 30.0, 0.75) for r in blind):4d} | "
+                      f"{sum(r[-1][0] - r[0][0] for r in have if r) / 60.0:.1f}")
 
 
 # ---- the rows a check feeds the game's rule (intent_regression TestCargo) ---------------------------------------------
 
+def rule_rows(run):
+    c = run["c"]
+    return [(r[c["seconds"]], r[c["slamUncapped"]], r[c["tiltDeg"]], r[c["planing"]]) for r in moving(run)]
+
+
 def holds(rows, slam_at, tilt_at, tilt_for, rise=0.05):
-    """The game's loss rule, as app/game/Cargo.cpp CargoHolds has it, over (seconds, slamUncapped, tiltDeg) rows: how many
-    boxes it sheds. A fresh slam is judged by its peak once it stops rising; the deck past tilt_at for tilt_for sheds one,
-    and one more each tilt_for it stays there (a slam's box that frame first)."""
+    """The game's loss rule, as app/game/Cargo.cpp CargoHolds has it, over (seconds, slamUncapped, tiltDeg, planing) rows:
+    how many boxes it sheds. A fresh slam counts times the planing share and is judged by its peak once it stops rising;
+    the deck past tilt_at for tilt_for sheds one, and one more each tilt_for it stays there (a slam's box that frame
+    first)."""
     losses = 0
     primed, last, peak, tilted, prev_t = False, 0.0, 0.0, 0.0, None
-    for t, v, tilt in rows:
+    for t, v, tilt, planing in rows:
         dt = 0.0 if prev_t is None else t - prev_t
         prev_t = t
         loss = False
         if primed:
             if v > last + rise:
-                peak = max(peak, v)
+                peak = max(peak, v * planing)
             elif peak > 0.0 and v <= last:
                 loss = peak >= slam_at
                 peak = 0.0
@@ -375,7 +390,7 @@ def thin(rows, keep_tilt=20.0):
     out = []
     peak_open = False
     last = None
-    for i, (t, v, tilt) in enumerate(rows):
+    for i, (t, v, tilt, planing) in enumerate(rows):
         nxt = rows[i + 1] if i + 1 < len(rows) else None
         falling = last is not None and v <= last
         drop = (falling and not peak_open and nxt is not None and nxt[1] <= v and tilt < keep_tilt and nxt[2] < keep_tilt)
@@ -386,25 +401,25 @@ def thin(rows, keep_tilt=20.0):
                 peak_open = False
         last = v
         if not drop:
-            out.append((t, v, tilt))
+            out.append((t, v, tilt, planing))
     return out
 
 
 def extract(paths, out_path, arms):
     """--extract: the moving rows (moving()) of every run of `arms`, thinned (thin()), into the text file a check reads:
-    `run <boat> <arm> <rep> <losses at 0.75 / 30 deg x 0.75 s>`, then `<seconds> <slamUncapped> <tiltDeg>` rows."""
+    `run <boat> <arm> <rep> <losses at 0.75 / 30 deg x 0.75 s>`, then `<seconds> <slamUncapped> <tiltDeg> <planing>` rows."""
     runs = load(paths)
     grid = [(s, t, d) for s in (0.5, 0.75, 1.0, 7.5) for t in (20.0, 25.0, 30.0) for d in (0.5, 0.75)]
-    lines = ["# app/game/Cargo.h CargoHolds' rows: tools/cargo_measure.py --extract (J6 step 1's measurement, the moving rows thinned:",
+    lines = ["# app/game/Cargo.h CargoHolds' rows: tools/cargo_measure.py --extract (a live series on wind_test, the moving rows thinned:",
              "# the rule over them is the rule over all of them). run <boat> <arm> <rep> <losses at slam 0.75, tilt 30 deg x 0.75 s>"]
     total = kept = 0
     for run in runs:
         if run["arm"] not in arms:
             continue
         c = run["c"]
-        if "slamUncapped" not in c:
+        if "slamUncapped" not in c or "planing" not in c:
             continue
-        rows = [(r[c["seconds"]], r[c["slamUncapped"]], r[c["tiltDeg"]]) for r in moving(run)]
+        rows = rule_rows(run)
         if len(rows) < 10:
             continue
         thinned = thin(rows)
@@ -414,7 +429,7 @@ def extract(paths, out_path, arms):
                 raise SystemExit(f"thin() changed the rule on {run['boat']} {run['arm']} {run['rep']} at {s}/{t}/{d}: {a} -> {b}")
         boat = run["boat"].split(" ")[0]
         lines.append(f"run {boat} {run['arm']} {run['rep']} {holds(rows, 0.75, 30.0, 0.75)}")
-        lines += [f"{t:.4f} {v:.4f} {tilt:.3f}" for t, v, tilt in thinned]
+        lines += [f"{t:.4f} {v:.4f} {tilt:.3f} {planing:.4f}" for t, v, tilt, planing in thinned]
         total += len(rows)
         kept += len(thinned)
     pathlib.Path(out_path).write_text("\n".join(lines) + "\n")
@@ -425,6 +440,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--extract", help="with --from: the rows intent_regression's TestCargo feeds the rule, into this file (--arms: which)")
     ap.add_argument("--port", type=int)
+    ap.add_argument("--seconds", type=float, default=RUN_S, help="a run's length; at 25 %% throttle the open water lasts ~130 s")
     ap.add_argument("--reps", type=int, default=3)
     ap.add_argument("--first", type=int, default=0)
     ap.add_argument("--boats", default="")

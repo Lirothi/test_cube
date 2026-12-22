@@ -37,7 +37,7 @@ namespace game
             {
                 const float throttle = std::min(t * std::max(boat.throttleRate, 0.05f), 1.0f);
                 const float rising = SmoothStep(0.0f, boat.humpSpeed, v);
-                const float planing = SmoothStep(boat.humpSpeed, boat.planeSpeed, v);
+                const float planing = PlaningShare(boat, v);
                 const float off = (v - boat.humpSpeed) / std::max(0.5f * boat.humpSpeed, 0.01f);
                 const float wet = 1.0f - (1.0f - kWet) * planing;
                 const float resist = wet * (boat.surgeDrag * v * v + boat.humpDrag * rising * std::exp(-off * off));
@@ -127,11 +127,16 @@ namespace game
         return (-linear + std::sqrt(linear * linear + 4.0f * quadratic * push * Lever(boat, halfLength, rudderLever))) / (2.0f * quadratic);
     }
 
+    float PlaningShare(const physics::VesselSettings& boat, float speed)
+    {
+        return SmoothStep(boat.humpSpeed, boat.planeSpeed, std::max(speed, 0.0f));
+    }
+
     float GripAccel(const physics::VesselSettings& boat, float speed)
     {
         if (boat.sideGrip <= 0.0f) { return 1.0e9f; }
         // PushVessel's limit at a steady state: the planing share by the speed, the hull in the water (its whole weight on it).
-        const float planing = SmoothStep(boat.humpSpeed, boat.planeSpeed, std::max(speed, 0.0f));
+        const float planing = PlaningShare(boat, speed);
         return 9.81f * boat.sideGrip * (1.0f - (1.0f - boat.sideGripPlane) * planing);
     }
 

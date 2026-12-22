@@ -120,7 +120,7 @@ const SettingDesc kGameRows[] = {
                    return value == 0.0f || (play && play->Sleeping().OpenWindow());
                },
                nullptr),
-    // J6 (§3.5, the owner's В6): the cargo's loss rule -- a fresh uncapped slam from this share of the boat's weight, or
+    // J6 (§3.5, the owner's В6): the cargo's loss rule -- a fresh uncapped slam on the plane from this share of the boat's weight, or
     // the deck past cargoTilt degrees for cargoTiltSeconds, sheds a box. Careful is below the hump.
     TC_SETTING_RANGE("job.cargoSlam", Float, SettingTransient, 0.05f, 20.0f,
                      [](SettingContext&, float value) { game::CargoRuleRef().slam = value; return true; },
