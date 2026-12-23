@@ -820,6 +820,7 @@ textures/ocean/ContactFoam.dds
 textures/ocean/FoamAlbedo.png
 textures/ocean/FoamTrail.png
 textures/ocean/ShoreFoamAlbedo.png
+textures/ocean/SurfFoam.png
 textures/ocean/UnderwaterFoam.png
 textures/ocean/WakeFoam.png
 textures/ocean/caustics_flipbook_thin.dds

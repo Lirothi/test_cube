@@ -134,38 +134,19 @@ struct OceanRenderConfig
     // Nearshore surf simulation (docs/ocean_surf_sim_plan.md). OFF = zero cost: no compute
     // dispatches recorded and no sim resources allocated (the detachability contract).
     bool surfSimEnabled = false;
-    // S2 spawner knobs: segments of disturbance born seaward of the waterline, oriented along
-    // the shore. Wind coupling scales BOTH the amplitude and the spawn cadence, so a dead calm
-    // starves the surf (the plan's invariant 3).
-    float surfSimSpawnDistance = 40.0f;  // metres seaward of the waterline
-    float surfSimSegmentLength = 30.0f;  // metres along the shore
-    // The TIME INTEGRAL of the injection, not the peak: the packet spreads while it inflates,
-    // so the crest that actually arrives is a fraction of this. Tuned against the breaker
-    // trigger, not against textbook wave heights.
-    float surfSimWaveAmplitude = 0.8f;   // metres injected per segment at full wind
-    float surfSimSpawnInterval = 3.0f;   // seconds between spawns at full wind
-    float surfSimWindCoupling = 1.0f;    // 0 = ignore wind, 1 = calm silences the spawner
-    // S3 breaking + foam: deposit where a wave exceeds the surf breaker index (H/d), torn by
-    // the shared breakup pattern, dissipating exponentially.
-    // Gamma below the textbook 0.78: the linear wave equation has no shoaling (Green's law), so
-    // heights do NOT grow over the shelf the way real waves do — the trigger must meet the sim's
-    // waves where they actually are.
-    float surfSimDepositStrength = 1.0f; // peak foam a breaking crest stamps (max() semantics)
-    float surfSimBreakerGamma = 0.5f;    // H/d breaker index (sim-tuned; McCowan is 0.78)
-    float surfSimFoamFadeTime = 2.5f;    // seconds a full-strength foam stamp takes to dissolve
-    float surfSimFoamCoverageMultiplier = 1.0f; // final visible coverage, after breakup and window fade
-    float surfSimFrontBreakup = 0.5f;    // 0..1 tear of the fresh leading front
-    float surfSimTailBreakup = 0.7f;     // 0..1 tear of the decaying tail
-    float surfSimTearScale = 7.0f;       // metres, patch scale of the tear pattern
-    float surfSimDisplacement = 1.0f;    // 0..2, sim wave height -> vertex displacement scale
-    float surfSimRunInland = 2.0f;       // metres past the SDF waterline the wave may live
-    float surfSimMinSpawnDepth = 1.2f;   // metres of bottom required under a disturber to be born
-    float surfSimCapWidth = 1.0f;        // dense-zone width: >1 wider, <1 narrower (age-curve power)
-    float surfSimWaveSigma = 4.0f;       // m, across-shore half-width of the injected hump (wavelength lever)
-    float surfSimSpawnDuration = 1.0f;   // s the hump inflates (shorter = more compact packet)
-    float surfSimCelerityFloor = 0.4f;   // m, min depth for wave speed - bore march vs shore compression
-    float surfSimBreakOnset = 0.5f;      // fraction of the breaker criterion where foam starts (cap width lever)
-    float surfSimWaveDamping = 0.08f;    // 1/s open-water settle
+    // Eight knobs (2026-12-23; there were twenty-two): what a level wants of its surf. How the sim makes it -- where a wave is
+    // born, how fast it runs, when it breaks -- are constants of shaders/ocean_surf_sim_cs.hlsl, how its foam tears those of
+    // ocean_surface_surf_sim.hlsli (SurfFoamCoverage).
+    // The TIME INTEGRAL of the injection, not the peak: the packet spreads while it inflates, so the crest that arrives is a
+    // fraction of this. A higher wave also breaks farther out: the breaker index is a share of the depth.
+    float surfSimWaveAmplitude = 1.2f;   // metres injected per segment at full wind
+    float surfSimWaveSigma = 1.5f;       // m, across-shore half-width of the injected hump: how thick a wave is
+    float surfSimSpawnInterval = 1.0f;   // seconds between waves at full wind, over the whole coast in the window
+    float surfSimSegmentLength = 30.0f;  // metres along the shore: how long one front is
+    float surfSimWindCoupling = 0.8f;    // 0 = ignore wind, 1 = calm silences the surf (its height and its cadence)
+    float surfSimFoamAmount = 1.0f;      // 0..2: none, as the breakers leave it, more
+    float surfSimFoamShore = 2.0f;       // 0..4: how far the holes close on the last strip before the sand (0 = as farther out)
+    float surfSimFoamFadeTime = 6.0f;    // seconds until a tenth of a breaker's foam is left: how long its tail is
     // A boat's wake (ocean/OceanWake): the field of each hull's pressure moving over deep water. Runs only while a boat is in
     // the world; OFF = no dispatch, nothing read.
     bool wakeEnabled = true;

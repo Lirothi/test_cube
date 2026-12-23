@@ -60,6 +60,7 @@ bloom.sunRaysWidth r
 bloom.sunSplitRadiusDeg r
 bloom.threshold r
 bot.avoidBoats r
+bot.backPlan r
 bot.braking r
 bot.debug r
 bot.easyPace r
@@ -385,6 +386,20 @@ gtao.useHzb r
 gtao.worldRadius r
 image.brightnessEv r
 image.fovDeg r
+job.abandon
+job.accept
+job.board
+job.cargoSlam r
+job.cargoStray r
+job.cargoTilt r
+job.cargoTiltSeconds r
+job.catchKeepUp r
+job.catchRange r
+job.catchSeconds r
+job.chaseLead r
+job.close
+job.sleep
+job.tent
 light.ambient r
 light.bumpShadowing r
 light.exposure r
@@ -450,31 +465,38 @@ ocean.absorption2R r
 ocean.absorption3B r
 ocean.absorption3G r
 ocean.absorption3R r
+ocean.bodyBrightness r
+ocean.chlorophyll r
 ocean.contactFoam
+ocean.crestScatter r
 ocean.deepScatterB r
 ocean.deepScatterG r
 ocean.deepScatterR r
 ocean.diffuseB r
 ocean.diffuseG r
 ocean.diffuseR r
+ocean.faceGlow r
 ocean.lampShadows r
 ocean.lamps r
 ocean.lowSunBodyLight
+ocean.normalScale r
 ocean.readbackCascades
 ocean.reflectionNormalFilter r
 ocean.reflectionNormalStrength
 ocean.reflectionPrefilter r
 ocean.roughnessScale r
+ocean.scatterSpread r
 ocean.skyHorizonPull
 ocean.specularStrength r
 ocean.sssB r
 ocean.sssG r
+ocean.sssHeightBias r
 ocean.sssR r
 ocean.sunGlintSmear r
 ocean.sunShadow r
 ocean.sunShadowBody r
 ocean.sunShadowRays r
-ocean.surfDisplacement
+ocean.surfDisplacement r
 ocean.visible
 ocean.wakeAeration r
 ocean.wakeBowBreaks r
@@ -567,11 +589,18 @@ player.testMoveX
 player.testMoveZ
 player.testOrbit
 player.testOrbitPitch
+player.testPlace
+player.testPlaceHeading
+player.testPlaceX
+player.testPlaceZ
 player.testRudder
 player.testSprint
 player.testThrottle
 player.testView
 player.walkSpeed r
+profile.grant
+profile.reset
+profile.slot r
 race.close
 race.countdown r
 race.difficulty r
@@ -579,6 +608,7 @@ race.drill r
 race.drillGates r
 race.drillRun r
 race.drillTimeout r
+race.drillTurn r
 race.finishWindow r
 race.laps r
 race.missPenalty r
@@ -884,6 +914,11 @@ vessel.anchorStiffness
 vessel.bank
 vessel.cameraDistance
 vessel.cameraHeight
+vessel.cargoCount
+vessel.cargoSpacing
+vessel.cargoX
+vessel.cargoY
+vessel.cargoZ
 vessel.centerOfMassY
 vessel.draft
 vessel.giProbeSpeed

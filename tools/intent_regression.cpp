@@ -8694,6 +8694,23 @@ void TestAnOldLevelIsReadAsTodays()
               levelmigrate::Migrate(lifted, true) == lifted,
           "the stale copy stays where it was (the saved bytes keep it), and a second pass changes nothing");
 
+    // The surf's twenty-two knobs of before 2026-12-23: the retired go, those that live stay as they were, the foam gets its own.
+    const auto surf = [&](Json render) {
+        const Json level = levelmigrate::Migrate(Json{ { "ocean", { { "render", std::move(render) } } } }, true);
+        Check(levelmigrate::Migrate(level, true) == level, "a migrated surf comes back unchanged");
+        return key(key(level, "ocean"), "render");
+    };
+    Check(surf({ { "surfSimEnabled", true }, { "surfSimWaveAmplitude", 1.1 }, { "surfSimBreakOnset", 0.1 },
+                 { "surfSimTearScale", 7.0 }, { "surfSimFoamCoverageMultiplier", 2.0 }, { "windSpeed", 4.0 } }) ==
+              Json{ { "surfSimEnabled", true }, { "surfSimWaveAmplitude", 1.1 }, { "surfSimFoamAmount", 1.0 },
+                    { "surfSimFoamShore", OceanRenderConfig{}.surfSimFoamShore }, { "windSpeed", 4.0 } },
+          "the surf's retired knobs go, those that live stay, the foam amount is there to be set");
+    Check(key(surf({ { "surfSimFoamCoverageMultiplier", 0.0 } }), "surfSimFoamAmount") == 0.0, "a surf without foam stays without");
+    Check(surf({ { "surfSimFoamAmount", 0.5 }, { "surfSimFoamShore", 0.25 }, { "surfSimCapWidth", 1.0 } }) ==
+              Json{ { "surfSimFoamAmount", 0.5 }, { "surfSimFoamShore", 0.25 } },
+          "a level's own foam amount and shore win");
+    Check(surf({ { "windSpeed", 4.0 } }) == Json{ { "windSpeed", 4.0 } }, "an ocean that never had them is left alone");
+
     // The editor's document holds the migrated level: its Post Process object carries what moved.
     EditorSceneDocument document;
     document.ResetFromLevelJson("regression_old_format.json", old);

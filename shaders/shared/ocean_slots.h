@@ -27,7 +27,7 @@
 #define OCEAN_T_SCENE_DEPTH 12
 #define OCEAN_T_SHORE_DEPTH 13
 #define OCEAN_T_SHORE_SDF 14
-#define OCEAN_T_RETIRED_15 15            // ocean G-buffer plan S4 retired it; the table is positional, a stand-in fills it
+#define OCEAN_T_SURF_FOAM_DETAIL 15      // the surf's foam (tools/gen_surf_foam.py); the slot was the reflection's until ocean G-buffer plan S4
 #define OCEAN_T_SURF_SIM_WAVE 16
 #define OCEAN_T_SURF_SIM_FOAM 17
 #define OCEAN_T_SKY_SPECULAR 18

@@ -1,6 +1,7 @@
 #include "app/levels/LevelMigration.h"
 
 #include "app/scene/TimeOfDaySettingsJson.h"
+#include "ocean/OceanSimulationConfig.h"
 
 #include <utility>
 
@@ -99,6 +100,31 @@ json Migrate(json level, bool convertDirectionalLight, Report* report)
             note("directionalLight -> timeOfDay");
         }
         out.erase("directionalLight");
+    }
+
+    // The surf sim's knobs, twenty-two before 2026-12-23.
+    if (const auto ocean = out.find("ocean"); ocean != out.end() && ocean->is_object())
+    {
+        if (const auto render = ocean->find("render"); render != ocean->end() && render->is_object())
+        {
+            static constexpr const char* kRetiredSurf[] = { "surfSimSpawnDistance", "surfSimDepositStrength",
+                "surfSimBreakerGamma", "surfSimFrontBreakup", "surfSimTailBreakup", "surfSimTearScale",
+                "surfSimDisplacement", "surfSimRunInland", "surfSimMinSpawnDepth", "surfSimCapWidth",
+                "surfSimSpawnDuration", "surfSimCelerityFloor", "surfSimBreakOnset", "surfSimWaveDamping" };
+            std::size_t retired = 0;
+            for (const char* key : kRetiredSurf) { retired += render->erase(key); }
+            const auto multiplier = render->find("surfSimFoamCoverageMultiplier");
+            const bool hadMultiplier = multiplier != render->end();
+            const bool noFoam = hadMultiplier && multiplier->is_number() && multiplier->get<float>() <= 0.0f;
+            if (hadMultiplier) { render->erase("surfSimFoamCoverageMultiplier"); }
+            if (retired != 0 || hadMultiplier)
+            {
+                if (!render->contains("surfSimFoamAmount")) { (*render)["surfSimFoamAmount"] = noFoam ? 0.0f : 1.0f; }
+                // The document names only what the level holds: a key that is not there cannot be set (setEnvironment).
+                if (!render->contains("surfSimFoamShore")) { (*render)["surfSimFoamShore"] = OceanRenderConfig{}.surfSimFoamShore; }
+                note("ocean/render: the surf's retired knobs -> surfSimFoamAmount, surfSimFoamShore");
+            }
+        }
     }
     return out;
 }

@@ -453,69 +453,30 @@ namespace OceanRenderConfigJson
                 render.surfSimEnabled = it->get<bool>();
             }
         }
-        render.surfSimSpawnDistance = std::clamp(
-            ReadFloat(object, "surfSimSpawnDistance", render.surfSimSpawnDistance),
-            5.0f, 200.0f);
-        render.surfSimSegmentLength = std::clamp(
-            ReadFloat(object, "surfSimSegmentLength", render.surfSimSegmentLength),
-            4.0f, 120.0f);
         render.surfSimWaveAmplitude = std::clamp(
             ReadFloat(object, "surfSimWaveAmplitude", render.surfSimWaveAmplitude),
             0.0f, 2.0f);
-        render.surfSimSpawnInterval = std::clamp(
-            ReadFloat(object, "surfSimSpawnInterval", render.surfSimSpawnInterval),
-            0.25f, 30.0f);
-        render.surfSimWindCoupling = std::clamp(
-            ReadFloat(object, "surfSimWindCoupling", render.surfSimWindCoupling),
-            0.0f, 1.0f);
-        render.surfSimDepositStrength = std::clamp(
-            ReadFloat(object, "surfSimDepositStrength", render.surfSimDepositStrength),
-            0.0f, 5.0f);
-        render.surfSimBreakerGamma = std::clamp(
-            ReadFloat(object, "surfSimBreakerGamma", render.surfSimBreakerGamma),
-            0.4f, 1.2f);
-        render.surfSimFoamFadeTime = std::clamp(
-            ReadFloat(object, "surfSimFoamFadeTime", render.surfSimFoamFadeTime),
-            0.2f, 30.0f);
-        render.surfSimFoamCoverageMultiplier = std::clamp(
-            ReadFloat(object, "surfSimFoamCoverageMultiplier", render.surfSimFoamCoverageMultiplier),
-            0.0f, 2.0f);
-        render.surfSimFrontBreakup = std::clamp(
-            ReadFloat(object, "surfSimFrontBreakup", render.surfSimFrontBreakup),
-            0.0f, 1.0f);
-        render.surfSimTailBreakup = std::clamp(
-            ReadFloat(object, "surfSimTailBreakup", render.surfSimTailBreakup),
-            0.0f, 2.0f);
-        render.surfSimTearScale = std::clamp(
-            ReadFloat(object, "surfSimTearScale", render.surfSimTearScale),
-            1.0f, 50.0f);
-        render.surfSimDisplacement = std::clamp(
-            ReadFloat(object, "surfSimDisplacement", render.surfSimDisplacement),
-            0.0f, 2.0f);
-        render.surfSimRunInland = std::clamp(
-            ReadFloat(object, "surfSimRunInland", render.surfSimRunInland),
-            0.0f, 20.0f);
-        render.surfSimMinSpawnDepth = std::clamp(
-            ReadFloat(object, "surfSimMinSpawnDepth", render.surfSimMinSpawnDepth),
-            0.0f, 10.0f);
-        render.surfSimCapWidth = std::clamp(
-            ReadFloat(object, "surfSimCapWidth", render.surfSimCapWidth),
-            0.25f, 4.0f);
         render.surfSimWaveSigma = std::clamp(
             ReadFloat(object, "surfSimWaveSigma", render.surfSimWaveSigma),
             1.5f, 12.0f);
-        render.surfSimSpawnDuration = std::clamp(
-            ReadFloat(object, "surfSimSpawnDuration", render.surfSimSpawnDuration),
-            0.3f, 3.0f);
-        render.surfSimCelerityFloor = std::clamp(
-            ReadFloat(object, "surfSimCelerityFloor", render.surfSimCelerityFloor),
-            0.1f, 1.0f);
-        render.surfSimBreakOnset = std::clamp(
-            ReadFloat(object, "surfSimBreakOnset", render.surfSimBreakOnset),
-            0.1f, 0.9f);
-        render.surfSimWaveDamping = std::clamp(
-            ReadFloat(object, "surfSimWaveDamping", render.surfSimWaveDamping),
-            0.0f, 0.4f);
+        render.surfSimSpawnInterval = std::clamp(
+            ReadFloat(object, "surfSimSpawnInterval", render.surfSimSpawnInterval),
+            0.25f, 30.0f);
+        render.surfSimSegmentLength = std::clamp(
+            ReadFloat(object, "surfSimSegmentLength", render.surfSimSegmentLength),
+            4.0f, 120.0f);
+        render.surfSimWindCoupling = std::clamp(
+            ReadFloat(object, "surfSimWindCoupling", render.surfSimWindCoupling),
+            0.0f, 1.0f);
+        render.surfSimFoamAmount = std::clamp(
+            ReadFloat(object, "surfSimFoamAmount", render.surfSimFoamAmount),
+            0.0f, 2.0f);
+        render.surfSimFoamShore = std::clamp(
+            ReadFloat(object, "surfSimFoamShore", render.surfSimFoamShore),
+            0.0f, 4.0f);
+        render.surfSimFoamFadeTime = std::clamp(
+            ReadFloat(object, "surfSimFoamFadeTime", render.surfSimFoamFadeTime),
+            0.2f, 30.0f);
         // A boat's wake (ocean/OceanWake).
         {
             const auto it = object.find("wakeEnabled");
@@ -735,27 +696,14 @@ namespace OceanRenderConfigJson
         out["causticsRows"] = render.causticsRows;
         out["causticsFrameCount"] = render.causticsFrameCount;
         out["surfSimEnabled"] = render.surfSimEnabled;
-        out["surfSimSpawnDistance"] = render.surfSimSpawnDistance;
-        out["surfSimSegmentLength"] = render.surfSimSegmentLength;
         out["surfSimWaveAmplitude"] = render.surfSimWaveAmplitude;
-        out["surfSimSpawnInterval"] = render.surfSimSpawnInterval;
-        out["surfSimWindCoupling"] = render.surfSimWindCoupling;
-        out["surfSimDepositStrength"] = render.surfSimDepositStrength;
-        out["surfSimBreakerGamma"] = render.surfSimBreakerGamma;
-        out["surfSimFoamFadeTime"] = render.surfSimFoamFadeTime;
-        out["surfSimFoamCoverageMultiplier"] = render.surfSimFoamCoverageMultiplier;
-        out["surfSimFrontBreakup"] = render.surfSimFrontBreakup;
-        out["surfSimTailBreakup"] = render.surfSimTailBreakup;
-        out["surfSimTearScale"] = render.surfSimTearScale;
-        out["surfSimDisplacement"] = render.surfSimDisplacement;
-        out["surfSimRunInland"] = render.surfSimRunInland;
-        out["surfSimMinSpawnDepth"] = render.surfSimMinSpawnDepth;
-        out["surfSimCapWidth"] = render.surfSimCapWidth;
         out["surfSimWaveSigma"] = render.surfSimWaveSigma;
-        out["surfSimSpawnDuration"] = render.surfSimSpawnDuration;
-        out["surfSimCelerityFloor"] = render.surfSimCelerityFloor;
-        out["surfSimBreakOnset"] = render.surfSimBreakOnset;
-        out["surfSimWaveDamping"] = render.surfSimWaveDamping;
+        out["surfSimSpawnInterval"] = render.surfSimSpawnInterval;
+        out["surfSimSegmentLength"] = render.surfSimSegmentLength;
+        out["surfSimWindCoupling"] = render.surfSimWindCoupling;
+        out["surfSimFoamAmount"] = render.surfSimFoamAmount;
+        out["surfSimFoamShore"] = render.surfSimFoamShore;
+        out["surfSimFoamFadeTime"] = render.surfSimFoamFadeTime;
         out["wakeEnabled"] = render.wakeEnabled;
         out["wakeStrength"] = render.wakeStrength;
         out["wakeDisplacement"] = render.wakeDisplacement;

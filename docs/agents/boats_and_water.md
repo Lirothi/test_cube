@@ -35,7 +35,7 @@ split into bins, one pontoon per bin with radius sqrt(area/pi)). Mesh Editor > B
 - **The surf sim's wave too** (2026-11-09, owner: "the surf sim's wave does not affect the buoyancy"): its height field
   (`OceanSurfSim`, RG16F 512^2, the shore's breakers) is copied with the cascades on the frames its pass handed it over
   (`OceanSurfSim::GetWaveResource(frame)`, `OceanRenderable::GetSurfSimWaveResource`) and added where the vertex shader adds
-  it: after the shore damping, at the warped coordinates, x `surfSimDisplacement`, its window's edge faded. A frame whose
+  it: after the shore damping, at the warped coordinates, x `ocean.surfDisplacement` (1; no level key since 2026-12-23), its window's edge faded. A frame whose
   surf pass did not run (a shore map re-rendered) puts the copy off, at most 4 frames running -- adopted without the
   surf it dropped the breakers from under a hull for 1/30 s. +1 MB a ring slot (3 x 3.0 MB now), `Pass_OceanReadback`
   +0.025-0.03 ms a copy (0.12-0.15 with it, 0.105-0.12 without). Measured in Play (scratchpad-style `surf_buoyancy.py`,

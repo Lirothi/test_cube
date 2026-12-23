@@ -82,33 +82,19 @@ public:
         Math::float2 sdfCenter = Math::float2(0.0f, 0.0f);
         float sdfInvExtent = 0.0f;
         D3D12_CPU_DESCRIPTOR_HANDLE sdfSrv{};
-        // S3: the shared ContactFoam breakup pattern that tears the deposit stripe.
-        D3D12_CPU_DESCRIPTOR_HANDLE breakupSrv{};
     };
 
-    // S2: authored spawner tuning + the frame's wind, assembled by OceanRenderable from the
-    // ocean config (all knobs live there; the sim itself stays config-free).
+    // The level's knobs (OceanRenderConfig::surfSim*, clamped by OceanRenderable) + the frame's wind. Everything else about
+    // the surf is a constant of shaders/ocean_surf_sim_cs.hlsl.
     struct Tuning
     {
-        float spawnDistance = 40.0f;  // metres seaward of the waterline
-        float segmentLength = 30.0f;  // metres along the shore
-        float amplitude = 0.35f;      // metres of injected height at full wind
-        float interval = 3.0f;        // seconds between spawns at full wind
-        float windCoupling = 1.0f;    // 0 = ignore wind, 1 = calm silences the spawner
-        float windAmount = 0.0f;      // 0..1, the shared contact-foam wind remap
-        // S3: breaking + foam.
-        float depositStrength = 1.0f; // peak foam a breaking crest stamps (max() semantics)
-        float breakerGamma = 0.78f;   // surf breaker index H/d
-        float foamFadeRate = 0.4f;    // foam/s linear decay behind the crest
-        float frontBreakup = 0.5f;    // 0..1 tear of the deposit stripe
-        float runInland = 2.0f;       // metres past the SDF waterline the wave may live
-        float minSpawnDepth = 1.2f;   // metres of bottom required under a disturber to be born
-        // Shape of the injected wave (the peak width/height levers the user tunes):
-        float waveSigma = 4.0f;       // m across-shore half-width of the hump - the wavelength
-        float spawnDuration = 1.0f;   // s the hump inflates (shorter = more compact packet)
-        float celerityFloor = 0.4f;   // m minimum depth for wave speed (bore march floor)
-        float breakOnset = 0.5f;      // fraction of the breaker criterion where foam ramps in
-        float waveDamping = 0.08f;    // 1/s open-water settle
+        float segmentLength = 30.0f; // metres along the shore
+        float amplitude = 1.2f;      // metres of injected height at full wind
+        float interval = 1.0f;       // seconds between spawns at full wind
+        float windCoupling = 0.8f;   // 0 = ignore wind, 1 = calm silences the spawner
+        float windAmount = 0.0f;     // 0..1, the shared contact-foam wind remap
+        float foamFadeRate = 0.77f;  // 1/s, the exponential thinning behind the crest
+        float waveSigma = 1.5f;      // m across-shore half-width of the hump
     };
 
     // Pass-flow S3 pilot (docs/render_graph_pass_flow_plan.md): the whole pass is ONE builder.

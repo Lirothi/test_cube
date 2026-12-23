@@ -16,7 +16,7 @@
 //
 // The window is square, world-axis-aligned: worldXZ = center + (coord + 0.5) * texel - halfExtent.
 // Spawner slots hold WORLD positions, so a window re-anchor does not disturb them.
-#define OCEAN_SURF_SIM_RS "CBV(b0), DescriptorTable(SRV(t0, numDescriptors=3, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), DescriptorTable(UAV(u0, numDescriptors=5, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), StaticSampler(s0, filter=FILTER_MIN_MAG_LINEAR_MIP_POINT, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP), StaticSampler(s1, filter=FILTER_MIN_MAG_LINEAR_MIP_POINT, addressU=TEXTURE_ADDRESS_WRAP, addressV=TEXTURE_ADDRESS_WRAP)"
+#define OCEAN_SURF_SIM_RS "CBV(b0), DescriptorTable(SRV(t0, numDescriptors=2, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), DescriptorTable(UAV(u0, numDescriptors=5, flags=DESCRIPTORS_VOLATILE | DATA_VOLATILE)), StaticSampler(s0, filter=FILTER_MIN_MAG_LINEAR_MIP_POINT, addressU=TEXTURE_ADDRESS_CLAMP, addressV=TEXTURE_ADDRESS_CLAMP)"
 
 #include "shared/capacities.h" // R18.9: the capacities C++ sizes by too, one record
 #define MAX_SPAWNERS ((uint)TC_OCEAN_SURF_MAX_SPAWNERS)
@@ -49,34 +49,31 @@ cbuffer SurfSimCB : register(b0)
     float SpawnCandZ;
 
     uint  SpawnSlot;       // Spawn only: round-robin slot to (over)write
-    float SpawnDistance;   // metres seaward of the waterline
     float SegmentHalfLen;  // metres, along-shore half length of the disturbance
     float SpawnAmp;        // metres of total injected height
-
-    float SpawnDuration;   // seconds of forcing (the sin envelope's period)
     float SpawnSigma;      // metres, across-segment Gaussian width
-    float DepositStrength; // S3: peak foam a breaking crest stamps (FFT-foam max() semantics)
-    float BreakerGamma;    // S3: surf breaker index H/d (~0.78, McCowan)
 
-    float FoamFadeRate;    // S3: foam/s LINEAR decay behind the crest (the FFT-foam pattern)
-    float FrontBreakup;    // S3: 0..1 tear of the foam at CONSUMPTION (S4) — never in the sim,
-                           // whose ~1 m texels alias the pattern into per-texel noise
-    float RunInland;       // metres past the SDF waterline the wave may live (0 = die at the
-                           // shore map's zero; the VISIBLE water edge sits inland of it)
-    float MinSpawnDepth;   // metres of bottom REQUIRED under a disturber to be born - no
-                           // births in lagoons, on shoal banks or in channels
-
-    float CelerityFloor;   // metres: minimum depth used for wave speed (the bore march floor)
-    float BreakOnset;      // fraction of the breaker criterion where foam starts ramping in
-    float WaveDamping;     // 1/s open-water settle rate
-    float Pad2;
+    float FoamFadeRate;    // 1/s: the foam behind the crest thins exponentially
+    float3 _pad;
 };
+
+// What the surf is, not how a level wants it: these were fifteen sliders until 2026-12-23, and every level that had the
+// surf on had the same values in them.
+static const float kSpawnDistance = 40.0f;  // m seaward of the waterline a segment is born
+static const float kSpawnDuration = 1.0f;   // s its hump inflates (the sin envelope's period)
+static const float kMinSpawnDepth = 2.0f;   // m of bottom REQUIRED under it: no births in lagoons, on banks, in channels
+static const float kCelerityFloor = 0.7f;   // m: the least depth used for the wave's speed (the bore's march)
+static const float kWaveDamping = 0.1f;     // 1/s, open water
+static const float kRunInland = 3.0f;       // m past the SDF's waterline a wave may live: the VISIBLE edge sits inland of it
+// The breaker index, a wave's height against the depth it breaks at: McCowan's is 0.78, ours a little under it because the
+// linear sim's waves do not grow as they shoal. It was 0.5 until 2026-12-23, and a wave of 0.9 m is over that where it is
+// born, in 2 m of water: it foamed at once, in the shape of its segment -- pale rectangles far off the beach.
+static const float kBreakerGamma = 0.7f;
+static const float kBreakOnset = 0.5f;      // the share of the index the foam begins at
 
 Texture2D<float>    ShoreDepthTex : register(t0);
 Texture2D<float2>   ShoreSdfTex : register(t1); // x: metres to the waterline (negative inland)
-Texture2D<float4>   BreakupTex : register(t2);  // S3: the shared ContactFoam breakup pattern
 SamplerState        ClampSampler : register(s0);
-SamplerState        WrapSampler : register(s1);
 
 // x: height (metres), y: vertical velocity (m/s).
 RWTexture2D<float2> WaveRead  : register(u0);
@@ -151,21 +148,17 @@ void Update(uint3 dispatchThreadId : SV_DispatchThreadID)
     const float depth = WaterDepthAt(world);
 
     // The visible water edge sits INLAND of the shore map's zero (the legacy surface drapes
-    // past it), so the wave is allowed to live RunInland metres past the SDF waterline - the
+    // past it), so the wave is allowed to live kRunInland metres past the SDF waterline - the
     // allowance feeds both the celerity (so the front can WALK inland) and the absorber below.
     float inlandAllow = 0.0f;
-    [branch]
-    if (RunInland > 0.0f)
+    const float2 sdfUV = SdfUV(world);
+    if (all(sdfUV >= 0.0f) && all(sdfUV <= 1.0f))
     {
-        const float2 sdfUV = SdfUV(world);
-        if (all(sdfUV >= 0.0f) && all(sdfUV <= 1.0f))
-        {
-            const float sdfDist = ShoreSdfTex.SampleLevel(ClampSampler, sdfUV, 0).x;
-            inlandAllow = saturate((sdfDist + RunInland) / 1.5f); // ~1.5 m feather at the limit
-        }
+        const float sdfDist = ShoreSdfTex.SampleLevel(ClampSampler, sdfUV, 0).x;
+        inlandAllow = saturate((sdfDist + kRunInland) / 1.5f); // ~1.5 m feather at the limit
     }
 
-    // Shallow-water celerity c^2 = g*depth with an authored FLOOR in water (CelerityFloor):
+    // Shallow-water celerity c^2 = g*depth with an authored FLOOR in water (kCelerityFloor):
     // the linear c = sqrt(g*depth) freezes to a crawl on the last strip before the waterline,
     // so waves died metres short of the beach - the floor keeps the front walking to the line
     // and, within the inland allowance, PAST it. HIGH floor = the bore marches reliably; LOW
@@ -174,8 +167,8 @@ void Update(uint3 dispatchThreadId : SV_DispatchThreadID)
     // crests rectified repeated waves into a standing negative sheet ("drained lagoon") - the
     // sim stays LINEAR. CFL-clamped so an outlier can never blow the integration up.
     const float cfl = 0.7f * TexelWorldSize / max(DeltaTime, 1e-4f);
-    float c2 = 9.81f * (depth > 0.0f ? max(depth, CelerityFloor)
-                                     : CelerityFloor * inlandAllow);
+    float c2 = 9.81f * (depth > 0.0f ? max(depth, kCelerityFloor)
+                                     : kCelerityFloor * inlandAllow);
     c2 = min(c2, cfl * cfl);
 
     v += c2 * laplacian / (TexelWorldSize * TexelWorldSize) * DeltaTime;
@@ -183,7 +176,7 @@ void Update(uint3 dispatchThreadId : SV_DispatchThreadID)
     // Absorbers, not reflectors: land eats the wave, and the window border eats it so a wave
     // leaving the domain never echoes back. The land cut is the FINAL 3 cm of depth OR the
     // inland allowance, whichever reaches further - together with the celerity floor this
-    // walks the front to the waterline (and RunInland metres past it) instead of dying on the
+    // walks the front to the waterline (and kRunInland metres past it) instead of dying on the
     // 8 cm isobath. (A water-column-keyed absorber was tried and rejected with the nonlinear
     // celerity - the asymmetry pumped a standing sheet.)
     const float landFade = max(saturate(depth / 0.03f), inlandAllow);
@@ -191,7 +184,7 @@ void Update(uint3 dispatchThreadId : SV_DispatchThreadID)
     const float borderFade = saturate((float)borderTexels / 24.0f);
     const float fade = min(landFade, borderFade);
     const float kAbsorbDamping = 10.0f; // 1/s inside an absorber
-    v *= max(0.0f, 1.0f - lerp(kAbsorbDamping, WaveDamping, fade) * DeltaTime);
+    v *= max(0.0f, 1.0f - lerp(kAbsorbDamping, kWaveDamping, fade) * DeltaTime);
 
     h += v * DeltaTime;
     // Heights decay too where absorbed, so land never accumulates a standing sheet.
@@ -263,29 +256,24 @@ void Update(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     // S3: crest-provoked foam, mirroring the FFT whitecap sim (ocean_foam_simulation.hlsl):
     // the crest's instantaneous breaking activity STAMPS the field through max() and the trail
-    // it leaves decays LINEARLY behind it — foam follows every wave shoreward and dissipates,
+    // it leaves thins EXPONENTIALLY behind it - foam follows every wave shoreward and dissipates,
     // no matter how few substeps the front spends over a texel (the previous additive
     // deposit-per-second left only faint stamps behind a fast front). Activity ramps in as the
-    // wave shoals toward the breaker index (H/d ~ gamma, McCowan) and squares so the stamp
-    // peaks at the actual break — still an event tied to THIS wave at THIS spot, never a
+    // wave shoals toward the breaker index (H/d ~ gamma, McCowan) and is cubed so the stamp
+    // peaks at the actual break - still an event tied to THIS wave at THIS spot, never a
     // function of depth alone (the plan's invariant 1).
-    // The field stays a SMOOTH physical quantity: the FrontBreakup tear is applied at
-    // consumption (S4), per PIXEL — sampled here at the sim's ~1 m texel the pattern aliases
+    // The field is the SHARE of the water under foam, 0..1, and stays SMOOTH: it is torn at
+    // consumption (S4), per PIXEL - sampled here at the sim's ~1 m texel a pattern aliases
     // into per-texel noise, and bilinear magnification renders every noisy texel as a soft
     // axis-aligned square.
     const float breakDepth = max(depth, 0.1f); // the waterline would divide by zero otherwise
-    const float overload = h / (BreakerGamma * breakDepth);
-    const float kOnset = clamp(BreakOnset, 0.05f, 0.95f); // where whitecapping starts ramping
-    float current = saturate((overload - kOnset) / (1.0f - kOnset));
-    current *= current * saturate(h / 0.02f) * DepositStrength; // ripples never foam
-    //const float foam = max(current, FoamRead[coord] - FoamFadeRate * DeltaTime);
-    
+    const float overload = h / (kBreakerGamma * breakDepth);
+    float current = saturate((overload - kBreakOnset) / (1.0f - kBreakOnset));
+    current *= current * current * saturate(h / 0.02f); // ripples never foam
     const float prev = FoamRead[coord];
-    const float decayRate =
-        FoamFadeRate * pow(saturate(prev), max(1.0f, 0.0f)); //hardcoded for now
-    const float foam = max(current, prev - decayRate * DeltaTime);
-    
-    FoamWrite[coord] = min(foam, 1.5f);
+    const float foam = max(current, prev - FoamFadeRate * prev * DeltaTime);
+
+    FoamWrite[coord] = foam;
 }
 
 // S2: refine the CPU's random candidate against the shore SDF and (over)write one spawner slot.
@@ -328,7 +316,7 @@ void Spawn(uint3 dispatchThreadId : SV_DispatchThreadID)
     grad /= gradLen;
 
     const float2 shorePoint = cand - grad * dist;
-    const float2 spawnPos = shorePoint + grad * SpawnDistance;
+    const float2 spawnPos = shorePoint + grad * kSpawnDistance;
     const float2 toShore = -grad; // the direction the injected packet travels
 
     // Birth gates (the user's atoll drawing): a disturber needs real surf water under and
@@ -338,9 +326,9 @@ void Spawn(uint3 dispatchThreadId : SV_DispatchThreadID)
     const float2 alongDir = float2(-toShore.y, toShore.x);
     const float2 endA = spawnPos + alongDir * SegmentHalfLen;
     const float2 endB = spawnPos - alongDir * SegmentHalfLen;
-    if (WaterDepthAt(spawnPos) < MinSpawnDepth ||
-        WaterDepthAt(endA) < 0.6f * MinSpawnDepth ||
-        WaterDepthAt(endB) < 0.6f * MinSpawnDepth)
+    if (WaterDepthAt(spawnPos) < kMinSpawnDepth ||
+        WaterDepthAt(endA) < 0.6f * kMinSpawnDepth ||
+        WaterDepthAt(endB) < 0.6f * kMinSpawnDepth)
     {
         return;
     }
@@ -352,7 +340,7 @@ void Spawn(uint3 dispatchThreadId : SV_DispatchThreadID)
         return;
     }
     const float clearance = ShoreSdfTex.SampleLevel(ClampSampler, spawnUV, 0).x;
-    if (clearance < 0.7f * SpawnDistance)
+    if (clearance < 0.7f * kSpawnDistance)
     {
         return;
     }
@@ -361,7 +349,7 @@ void Spawn(uint3 dispatchThreadId : SV_DispatchThreadID)
     // it. Real surf needs open water for the wave to ARRIVE from: march seaward and require
     // the coast NOT to close back in. In a lagoon (or behind a spit) a probe lands inland
     // within a few steps; leaving the SDF window counts as open ocean.
-    const float probeStep = max(SpawnDistance, 50.0f);
+    const float probeStep = max(kSpawnDistance, 50.0f);
     [unroll]
     for (uint p = 1; p <= 3; ++p)
     {
@@ -379,7 +367,7 @@ void Spawn(uint3 dispatchThreadId : SV_DispatchThreadID)
 
     SpawnerSlot slot;
     slot.posDir = float4(spawnPos, toShore);
-    slot.params = float4(SegmentHalfLen, SpawnAmp, Time, SpawnDuration);
+    slot.params = float4(SegmentHalfLen, SpawnAmp, Time, kSpawnDuration);
     Spawners[SpawnSlot] = slot;
 }
 

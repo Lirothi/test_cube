@@ -1386,33 +1386,53 @@ namespace
             {
                 ocean::g_surfSimDebugView_game = surfSimView;
             }
-            // S2 spawner knobs (shared config fields, serialized with the level).
-            drag("Spawn distance", render.surfSimSpawnDistance, 0.25f, 5.0f, 200.0f);
-            drag("Segment length", render.surfSimSegmentLength, 0.25f, 4.0f, 120.0f);
-            drag("Wave amplitude", render.surfSimWaveAmplitude, 0.005f, 0.0f, 2.0f);
-            drag("Spawn interval", render.surfSimSpawnInterval, 0.02f, 0.25f, 30.0f);
-            drag("Wind coupling", render.surfSimWindCoupling, 0.005f, 0.0f, 1.0f);
-            drag("Deposit strength", render.surfSimDepositStrength, 0.01f, 0.0f, 5.0f);
-            drag("Breaker gamma", render.surfSimBreakerGamma, 0.005f, 0.4f, 1.2f);
-            drag("Foam fade time (s)", render.surfSimFoamFadeTime, 0.01f, 0.2f, 30.0f);
-            drag("Surf foam coverage multiplier", render.surfSimFoamCoverageMultiplier, 0.005f, 0.0f, 2.0f);
+            // The level's knobs (shared config fields, serialized with it).
+            drag("Wave height", render.surfSimWaveAmplitude, 0.005f, 0.0f, 2.0f);
             if (ImGui::IsItemHovered())
             {
-                ImGui::SetTooltip("Final surf-sim foam coverage: 0 = hidden, 1 = unchanged, above 1 = stronger.\n"
-                                  "Does not change simulation, contact foam or FFT whitecaps.");
+                ImGui::SetTooltip("How much water one wave is given (m, at full wind). The crest that arrives is lower.\n"
+                                  "A higher wave also breaks farther out: it breaks by its height against the depth.");
             }
-            drag("Front breakup", render.surfSimFrontBreakup, 0.005f, 0.0f, 1.0f);
-            drag("Tail breakup", render.surfSimTailBreakup, 0.005f, 0.0f, 2.0f);
-            drag("Tear scale (m)", render.surfSimTearScale, 0.05f, 1.0f, 50.0f);
-            drag("Wave displacement", render.surfSimDisplacement, 0.005f, 0.0f, 2.0f);
-            drag("Run inland (m)", render.surfSimRunInland, 0.05f, 0.0f, 20.0f);
-            drag("Min spawn depth (m)", render.surfSimMinSpawnDepth, 0.02f, 0.0f, 10.0f);
-            drag("Wave sigma (m)", render.surfSimWaveSigma, 0.02f, 1.5f, 12.0f);
-            drag("Spawn duration (s)", render.surfSimSpawnDuration, 0.01f, 0.3f, 3.0f);
-            drag("Bore floor (m)", render.surfSimCelerityFloor, 0.005f, 0.1f, 1.0f);
-            drag("Wave damping (1/s)", render.surfSimWaveDamping, 0.001f, 0.0f, 0.4f);
-            drag("Break onset", render.surfSimBreakOnset, 0.005f, 0.1f, 0.9f);
-            drag("Cap width", render.surfSimCapWidth, 0.005f, 0.25f, 4.0f);
+            drag("Wave width (m)", render.surfSimWaveSigma, 0.02f, 1.5f, 12.0f);
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("How thick a wave is, front to back (the half-width it is born with).\n"
+                                  "Narrow = short, sharp, higher; wide = a long low swell.");
+            }
+            drag("Wave interval (s)", render.surfSimSpawnInterval, 0.02f, 0.25f, 30.0f);
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("How often a wave is born, anywhere along the coast round the camera, at full wind.");
+            }
+            drag("Front length (m)", render.surfSimSegmentLength, 0.25f, 4.0f, 120.0f);
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("How long one front is along the shore.\n"
+                                  "30 = local rollers, 100 and more = a wall across the beach.");
+            }
+            drag("Wind coupling", render.surfSimWindCoupling, 0.005f, 0.0f, 1.0f);
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("How much the wind drives the surf's height and pace.\n"
+                                  "1 = a calm silences it, 0 = the waves always come as set.");
+            }
+            drag("Foam amount", render.surfSimFoamAmount, 0.005f, 0.0f, 2.0f);
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("How much of the water a breaker leaves white.\n"
+                                  "0 = none, 1 = as the waves break, 2 = much more.");
+            }
+            drag("Foam at shore", render.surfSimFoamShore, 0.01f, 0.0f, 4.0f);
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("How far the holes close in the foam on the last strip before the sand.\n"
+                                  "0 = as torn as farther out, 4 = almost a whole sheet.");
+            }
+            drag("Foam life (s)", render.surfSimFoamFadeTime, 0.01f, 0.2f, 30.0f);
+            if (ImGui::IsItemHovered())
+            {
+                ImGui::SetTooltip("Seconds until a tenth of the foam is left behind a breaker: longer = a longer tail.");
+            }
             // S1 gate: inject a test hump at the sim window's centre (i.e. under the camera).
             if (ImGui::Button("Poke"))
             {
@@ -1443,24 +1463,32 @@ namespace
             0.002f,
             0.0f,
             1.0f);
-        ImGui::SeparatorText("Contact foam tail");
-        drag("Tail texture scale", render.shoreLegacyTailTextureScale, 0.005f, 0.001f, 10.0f);
-        drag("Tail depth", render.shoreLegacyTailDepth, 0.002f, 0.0f, 5.0f);
-        drag("Tail scroll speed", render.shoreLegacyTailScrollSpeed, 0.005f, 0.0f, 10.0f);
-        drag("Tail de-tile", render.shoreLegacyTailDetile, 0.005f, 0.0f, 1.0f);
-        drag("Tail contrast", render.shoreLegacyTailContrast, 0.005f, 0.0f, 4.0f);
-        drag("Tail brightness bias", render.shoreLegacyTailBias, 0.002f, -1.0f, 1.0f);
-        drag("Tail edge fade", render.shoreLegacyTailEdgeFade, 0.002f, 0.001f, 2.0f);
-        ImGui::SeparatorText("Foam dissipation");
-        drag("Dissipation scale", render.shoreLegacyDissipationScale, 0.25f, 1.0f, 200.0f);
-        drag("Dissipation speed", render.shoreLegacyDissipationSpeed, 0.005f, 0.0f, 5.0f);
-        drag("Dissipation amount", render.shoreLegacyDissipationAmount, 0.002f, 0.0f, 1.0f);
-        drag("Dissipation contrast", render.shoreLegacyDissipationContrast, 0.01f, 0.1f, 8.0f);
-        drag("Wind thinning", render.shoreLegacyWindThinning, 0.002f, 0.0f, 1.0f);
-        // Shared fields: the same soft-edge and shore-albedo knobs the modern surface uses.
+        // How the contact foam looks: nothing to set while there is none (Contact foam strength 0).
+        if (render.shoreLegacyContactFoamStrength > 0.0f)
+        {
+            ImGui::SeparatorText("Contact foam tail");
+            drag("Tail texture scale", render.shoreLegacyTailTextureScale, 0.005f, 0.001f, 10.0f);
+            drag("Tail depth", render.shoreLegacyTailDepth, 0.002f, 0.0f, 5.0f);
+            drag("Tail scroll speed", render.shoreLegacyTailScrollSpeed, 0.005f, 0.0f, 10.0f);
+            drag("Tail de-tile", render.shoreLegacyTailDetile, 0.005f, 0.0f, 1.0f);
+            drag("Tail contrast", render.shoreLegacyTailContrast, 0.005f, 0.0f, 4.0f);
+            drag("Tail brightness bias", render.shoreLegacyTailBias, 0.002f, -1.0f, 1.0f);
+            drag("Tail edge fade", render.shoreLegacyTailEdgeFade, 0.002f, 0.001f, 2.0f);
+            ImGui::SeparatorText("Foam dissipation");
+            drag("Dissipation scale", render.shoreLegacyDissipationScale, 0.25f, 1.0f, 200.0f);
+            drag("Dissipation speed", render.shoreLegacyDissipationSpeed, 0.005f, 0.0f, 5.0f);
+            drag("Dissipation amount", render.shoreLegacyDissipationAmount, 0.002f, 0.0f, 1.0f);
+            drag("Dissipation contrast", render.shoreLegacyDissipationContrast, 0.01f, 0.1f, 8.0f);
+            drag("Wind thinning", render.shoreLegacyWindThinning, 0.002f, 0.0f, 1.0f);
+            drag("Albedo scale", render.shoreContactFoamAlbedoScale, 0.01f, 0.001f, 10.0f);
+            drag("Albedo scroll speed", render.shoreContactFoamAlbedoScrollSpeed, 0.01f, 0.0f, 10.0f);
+        }
+        else
+        {
+            ImGui::TextDisabled("(above 0: its tail, dissipation, albedo)");
+        }
+        // The refraction's edge, the modern surface's field: it is not the foam's.
         drag("Refraction soft edge distance", render.shoreEdgeSoftDepth, 0.001f, 0.0f, 0.25f);
-        drag("Albedo scale", render.shoreContactFoamAlbedoScale, 0.01f, 0.001f, 10.0f);
-        drag("Albedo scroll speed", render.shoreContactFoamAlbedoScrollSpeed, 0.01f, 0.0f, 10.0f);
 
         if (ImGui::TreeNodeEx(
             "Wet sand",

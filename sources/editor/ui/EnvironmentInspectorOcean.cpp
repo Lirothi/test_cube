@@ -523,80 +523,28 @@ void EnvironmentInspector::OceanSections::SurfSim()
             ImGui::SetTooltip("%s", text);
         }
     };
-    // --- Spawner: where and what is born ---
-    renderDrag("Surf Spawn Distance", render.surfSimSpawnDistance, 0.25f, 5.0f, 200.0f);
-    tip("Metres seaward of the waterline where a wave segment is born.\n"
-        "Farther = longer travel, more refraction, more decay on the way in.");
-    renderDrag("Surf Segment Length", render.surfSimSegmentLength, 0.25f, 4.0f, 120.0f);
-    tip("Along-shore length of each spawned wavefront (m).\n"
-        "30 = local roller, 100+ = a long wall across the beach.");
-    renderDrag("Surf Spawn Interval", render.surfSimSpawnInterval, 0.02f, 0.25f, 30.0f);
-    tip("Seconds between spawns at FULL wind. The wave frequency lever.");
+    renderDrag("Surf Wave Height", render.surfSimWaveAmplitude, 0.005f, 0.0f, 2.0f);
+    tip("How much water one wave is given (m, at full wind). The crest that arrives is lower.\n"
+        "A higher wave also breaks farther out: it breaks by its height against the depth.");
+    renderDrag("Surf Wave Width (m)", render.surfSimWaveSigma, 0.02f, 1.5f, 12.0f);
+    tip("How thick a wave is, front to back (the half-width it is born with).\n"
+        "Narrow = short, sharp, higher; wide = a long low swell.");
+    renderDrag("Surf Wave Interval (s)", render.surfSimSpawnInterval, 0.02f, 0.25f, 30.0f);
+    tip("How often a wave is born, anywhere along the coast round the camera, at full wind.");
+    renderDrag("Surf Front Length (m)", render.surfSimSegmentLength, 0.25f, 4.0f, 120.0f);
+    tip("How long one front is along the shore.\n"
+        "30 = local rollers, 100 and more = a wall across the beach.");
     renderDrag("Surf Wind Coupling", render.surfSimWindCoupling, 0.005f, 0.0f, 1.0f);
-    tip("How much wind drives the spawner. 1 = calm is silent, amplitude and\n"
-        "cadence scale with wind; 0 = waves always come as authored.");
-    renderDrag("Surf Min Spawn Depth (m)", render.surfSimMinSpawnDepth, 0.02f, 0.0f, 10.0f);
-    tip("Bottom depth required under the WHOLE segment to be born.\n"
-        "Kills births in lagoons, on shoal banks and in channels.");
-    // --- Wave shape: peak width and height IN THE SIM (the cap follows) ---
-    renderDrag("Surf Wave Amplitude", render.surfSimWaveAmplitude, 0.005f, 0.0f, 2.0f);
-    tip("Injected height budget (m). It is the time-INTEGRAL of the forcing,\n"
-        "not the visible peak - the actual crest is lower and depends on\n"
-        "Wave Sigma / Spawn Duration.");
-    renderDrag("Surf Wave Sigma (m)", render.surfSimWaveSigma, 0.02f, 1.5f, 12.0f);
-    tip("Across-shore half-width of the injected hump - THE wavelength lever.\n"
-        "Smaller = narrower, sharper, higher wave (same amplitude budget in\n"
-        "less width) and a narrower foam cap. Below ~1.5 m the 1 m sim grid\n"
-        "aliases.");
-    renderDrag("Surf Spawn Duration (s)", render.surfSimSpawnDuration, 0.01f, 0.3f, 3.0f);
-    tip("Seconds the hump inflates. Shorter = more compact, TALLER packet\n"
-        "(less smearing while it departs); the amplitude integral is kept.");
-    renderDrag("Surf Bore Floor (m)", render.surfSimCelerityFloor, 0.005f, 0.1f, 1.0f);
-    tip("Minimum depth used for wave speed (c = sqrt(g*depth)).\n"
-        "High = the front marches reliably to the waterline.\n"
-        "Low = waves slow and COMPRESS on the shallows (shorter and steeper\n"
-        "near shore) but spend longer dying in the strip.");
-    renderDrag("Surf Wave Damping (1/s)", render.surfSimWaveDamping, 0.001f, 0.0f, 0.4f);
-    tip("Open-water settle rate. Lower = waves survive the trip fuller;\n"
-        "higher = calmer field between waves.");
-    // --- Breaking and foam ---
-    renderDrag("Surf Breaker Gamma", render.surfSimBreakerGamma, 0.005f, 0.4f, 1.2f);
-    tip("Surf breaker index H/d: the wave foams where its height exceeds\n"
-        "gamma * depth (McCowan ~0.78). Lower = breaks earlier and farther\n"
-        "out = wider foam band.");
-    renderDrag("Surf Break Onset", render.surfSimBreakOnset, 0.005f, 0.1f, 0.9f);
-    tip("Fraction of the breaker criterion where foam STARTS ramping in.\n"
-        "Lower = foam appears on the approach = wider cap;\n"
-        "higher = only right at the break = narrow cap.");
-    renderDrag("Surf Deposit Strength", render.surfSimDepositStrength, 0.01f, 0.0f, 5.0f);
-    tip("Peak foam a breaking crest stamps into the field\n"
-        "(max() semantics, like the FFT whitecaps).");
-    renderDrag("Surf Foam Fade Time (s)", render.surfSimFoamFadeTime, 0.01f, 0.2f, 30.0f);
-    tip("Seconds a full-strength foam stamp takes to dissolve\n"
-        "(linear decay behind the crest). The tail length lever.");
-    // --- Foam look ---
-    renderDrag("Surf Foam Coverage Multiplier", render.surfSimFoamCoverageMultiplier, 0.005f, 0.0f, 2.0f);
-    tip("Multiplies final surf-sim foam coverage after breakup and window fade.\n"
-        "0 = hidden, 1 = unchanged, above 1 = stronger (clamped to full coverage).\n"
-        "Does not change foam generation, lifetime, contact foam or FFT whitecaps.");
-    renderDrag("Surf Front Breakup", render.surfSimFrontBreakup, 0.005f, 0.0f, 1.0f);
-    tip("Tear of the FRESH foam (values near the stamp peak). 0 = solid cap.");
-    renderDrag("Surf Tail Breakup", render.surfSimTailBreakup, 0.005f, 0.0f, 2.0f);
-    tip("Tear of the decayed tail. Above 1 the threshold outgrows the\n"
-        "pattern and even mid-fresh foam shreds.");
-    renderDrag("Surf Cap Width", render.surfSimCapWidth, 0.005f, 0.25f, 4.0f);
-    tip("Bends the value-age curve of the tear: > 1 keeps foam on the FRONT\n"
-        "amount longer = wider dense zone; < 1 hands it to the tail sooner\n"
-        "= narrower.");
-    renderDrag("Surf Tear Scale (m)", render.surfSimTearScale, 0.05f, 1.0f, 50.0f);
-    tip("Patch size of the drifting tear pattern (metres).");
-    // --- Surface coupling ---
-    renderDrag("Surf Wave Displacement", render.surfSimDisplacement, 0.005f, 0.0f, 2.0f);
-    tip("How much of the sim wave height rides the water surface as vertex\n"
-        "displacement. 0 = foam only, the surface stays flat.");
-    renderDrag("Surf Run Inland (m)", render.surfSimRunInland, 0.05f, 0.0f, 20.0f);
-    tip("Metres past the SDF waterline the wave may live - the VISIBLE water\n"
-        "edge sits inland of the shore map's zero.");
+    tip("How much the wind drives the surf's height and pace.\n"
+        "1 = a calm silences it, 0 = the waves always come as set.");
+    renderDrag("Surf Foam Amount", render.surfSimFoamAmount, 0.005f, 0.0f, 2.0f);
+    tip("How much of the water a breaker leaves white.\n"
+        "0 = none, 1 = as the waves break, 2 = much more.");
+    renderDrag("Surf Foam at Shore", render.surfSimFoamShore, 0.01f, 0.0f, 4.0f);
+    tip("How far the holes close in the foam on the last strip before the sand.\n"
+        "0 = as torn as farther out, 4 = almost a whole sheet.");
+    renderDrag("Surf Foam Life (s)", render.surfSimFoamFadeTime, 0.01f, 0.2f, 30.0f);
+    tip("Seconds until a tenth of the foam is left behind a breaker: longer = a longer tail.");
 }
 
 void EnvironmentInspector::OceanSections::ShoreLegacy()
@@ -615,24 +563,32 @@ void EnvironmentInspector::OceanSections::ShoreLegacy()
         0.002f,
         0.0f,
         1.0f);
-    ImGui::SeparatorText("Contact Foam Tail");
-    renderDrag("Tail Texture Scale", render.shoreLegacyTailTextureScale, 0.005f, 0.001f, 10.0f);
-    renderDrag("Tail Depth", render.shoreLegacyTailDepth, 0.002f, 0.0f, 5.0f);
-    renderDrag("Tail Scroll Speed", render.shoreLegacyTailScrollSpeed, 0.005f, 0.0f, 10.0f);
-    renderDrag("Tail De-Tile", render.shoreLegacyTailDetile, 0.005f, 0.0f, 1.0f);
-    renderDrag("Tail Contrast", render.shoreLegacyTailContrast, 0.005f, 0.0f, 4.0f);
-    renderDrag("Tail Brightness Bias", render.shoreLegacyTailBias, 0.002f, -1.0f, 1.0f);
-    renderDrag("Tail Edge Fade", render.shoreLegacyTailEdgeFade, 0.002f, 0.001f, 2.0f);
-    ImGui::SeparatorText("Foam Dissipation");
-    renderDrag("Dissipation Scale", render.shoreLegacyDissipationScale, 0.25f, 1.0f, 200.0f);
-    renderDrag("Dissipation Speed", render.shoreLegacyDissipationSpeed, 0.005f, 0.0f, 5.0f);
-    renderDrag("Dissipation Amount", render.shoreLegacyDissipationAmount, 0.002f, 0.0f, 1.0f);
-    renderDrag("Dissipation Contrast", render.shoreLegacyDissipationContrast, 0.01f, 0.1f, 8.0f);
-    renderDrag("Wind Thinning", render.shoreLegacyWindThinning, 0.002f, 0.0f, 1.0f);
-    // Shared fields: the same soft-edge and shore-albedo knobs the modern surface uses.
+    // How the contact foam looks: nothing to set while there is none (Contact Foam Strength 0).
+    if (render.shoreLegacyContactFoamStrength > 0.0f)
+    {
+        ImGui::SeparatorText("Contact Foam Tail");
+        renderDrag("Tail Texture Scale", render.shoreLegacyTailTextureScale, 0.005f, 0.001f, 10.0f);
+        renderDrag("Tail Depth", render.shoreLegacyTailDepth, 0.002f, 0.0f, 5.0f);
+        renderDrag("Tail Scroll Speed", render.shoreLegacyTailScrollSpeed, 0.005f, 0.0f, 10.0f);
+        renderDrag("Tail De-Tile", render.shoreLegacyTailDetile, 0.005f, 0.0f, 1.0f);
+        renderDrag("Tail Contrast", render.shoreLegacyTailContrast, 0.005f, 0.0f, 4.0f);
+        renderDrag("Tail Brightness Bias", render.shoreLegacyTailBias, 0.002f, -1.0f, 1.0f);
+        renderDrag("Tail Edge Fade", render.shoreLegacyTailEdgeFade, 0.002f, 0.001f, 2.0f);
+        ImGui::SeparatorText("Foam Dissipation");
+        renderDrag("Dissipation Scale", render.shoreLegacyDissipationScale, 0.25f, 1.0f, 200.0f);
+        renderDrag("Dissipation Speed", render.shoreLegacyDissipationSpeed, 0.005f, 0.0f, 5.0f);
+        renderDrag("Dissipation Amount", render.shoreLegacyDissipationAmount, 0.002f, 0.0f, 1.0f);
+        renderDrag("Dissipation Contrast", render.shoreLegacyDissipationContrast, 0.01f, 0.1f, 8.0f);
+        renderDrag("Wind Thinning", render.shoreLegacyWindThinning, 0.002f, 0.0f, 1.0f);
+        renderDrag("Albedo Scale", render.shoreContactFoamAlbedoScale, 0.01f, 0.001f, 10.0f);
+        renderDrag("Albedo Scroll Speed", render.shoreContactFoamAlbedoScrollSpeed, 0.01f, 0.0f, 10.0f);
+    }
+    else
+    {
+        ImGui::TextDisabled("(above 0: its tail, dissipation, albedo)");
+    }
+    // The refraction's edge, the modern surface's field: it is not the foam's.
     renderDrag("Refraction Soft Edge Distance", render.shoreEdgeSoftDepth, 0.001f, 0.0f, 0.25f);
-    renderDrag("Albedo Scale", render.shoreContactFoamAlbedoScale, 0.01f, 0.001f, 10.0f);
-    renderDrag("Albedo Scroll Speed", render.shoreContactFoamAlbedoScrollSpeed, 0.01f, 0.0f, 10.0f);
 
     if (ImGui::TreeNodeEx(
         "Wet Sand",

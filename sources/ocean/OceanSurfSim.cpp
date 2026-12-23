@@ -27,16 +27,9 @@ struct SurfSimCB
     float shoreCenterX; float shoreCenterZ; float shoreInvExtent; float shoreZNear;
     float shoreZFar; float shoreCamHeight; float pokeAmp; float sdfCenterX;
     float sdfCenterZ; float sdfInvExtent; float spawnCandX; float spawnCandZ;
-    std::uint32_t spawnSlot; float spawnDistance; float segmentHalfLen; float spawnAmp;
-    float spawnDuration; float spawnSigma; float depositStrength; float breakerGamma;
-    float foamFadeRate; float frontBreakup; float runInland; float minSpawnDepth;
-    float celerityFloor; float breakOnset; float waveDamping; float pad2;
+    std::uint32_t spawnSlot; float segmentHalfLen; float spawnAmp; float spawnSigma;
+    float foamFadeRate; float pad[3];
 };
-
-// Shorter + tighter than the first guess: the packet travels WHILE it inflates, so a long
-// injection smears the hump and the peak lands well under the authored amplitude.
-// Spawn duration and sigma are authored now (Tuning::spawnDuration / waveSigma) - the peak
-// width/height levers the user tunes.
 }
 
 void OceanSurfSim::EnsureResources(Renderer* renderer)
@@ -201,8 +194,7 @@ std::function<void(RenderGraphPassContext)> OceanSurfSim::BuildPass(
     const Tuning& tuning)
 {
     if (!created_ || !updateMaterial_ || !relocateMaterial_ || !spawnMaterial_ ||
-        shore.srv.ptr == 0 || shore.resource == nullptr || shore.sdfSrv.ptr == 0 ||
-        shore.breakupSrv.ptr == 0)
+        shore.srv.ptr == 0 || shore.resource == nullptr || shore.sdfSrv.ptr == 0)
     {
         return {};
     }
@@ -392,21 +384,11 @@ std::function<void(RenderGraphPassContext)> OceanSurfSim::BuildPass(
             base.sdfCenterX = shore.sdfCenter.x;
             base.sdfCenterZ = shore.sdfCenter.y;
             base.sdfInvExtent = shore.sdfInvExtent;
-            base.spawnDistance = tuning.spawnDistance;
             base.segmentHalfLen = tuning.segmentLength * 0.5f;
-            base.spawnDuration = tuning.spawnDuration;
             base.spawnSigma = tuning.waveSigma;
-            base.depositStrength = tuning.depositStrength;
-            base.breakerGamma = tuning.breakerGamma;
             base.foamFadeRate = tuning.foamFadeRate;
-            base.frontBreakup = tuning.frontBreakup;
-            base.runInland = tuning.runInland;
-            base.minSpawnDepth = tuning.minSpawnDepth;
-            base.celerityFloor = tuning.celerityFloor;
-            base.breakOnset = tuning.breakOnset;
-            base.waveDamping = tuning.waveDamping;
 
-            const auto srvs = { shore.srv, shore.sdfSrv, shore.breakupSrv };
+            const auto srvs = { shore.srv, shore.sdfSrv };
             const D3D12_GPU_DESCRIPTOR_HANDLE noSampler{};
 
             if (spawn)

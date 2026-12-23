@@ -39500,7 +39500,7 @@
       "surfSimDisplacement": 1.0,
       "surfSimEnabled": true,
       "surfSimFoamCoverageMultiplier": 2.0,
-      "surfSimFoamFadeTime": 3.0,
+      "surfSimFoamFadeTime": 6.0,
       "surfSimFrontBreakup": 0.0,
       "surfSimMinSpawnDepth": 2.0,
       "surfSimRunInland": 3.0,

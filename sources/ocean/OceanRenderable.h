@@ -104,6 +104,12 @@ inline bool g_surfSimForce = false;
 inline bool g_surfSimForce_game = false;
 inline const bool g_surfSimForce_knob = ::knob::Register(g_surfSimForce_game, g_surfSimForce, "ocean::g_surfSimForce");
 
+// `ocean.surfDisplacement` (transient, 0..2): the surf waves' height on the surface, and under what floats on it
+// (OceanReadback); 0 = the sim runs, the water does not rise by it. An A/B, not a level's knob.
+inline float g_surfDisplacement = 1.0f;
+inline float g_surfDisplacement_game = 1.0f;
+inline const bool g_surfDisplacement_knob = ::knob::Register(g_surfDisplacement_game, g_surfDisplacement, "ocean::g_surfDisplacement");
+
 // `--set ocean.wakeDebug:1`: the water tinted by the boat wake's height (red up, blue down, opaque), to read the wave
 // pattern and not the glints. Not serialized; rides wakeParams2.z.
 inline int g_wakeDebugView = 0;
@@ -355,8 +361,7 @@ private:
     Math::float4 GetShoreLegacyFoamParams2() const;
     Math::float4 GetShoreLegacyDissipationParams() const;
     Math::float4 GetSurfSimParams() const;  // surf sim injection
-    Math::float4 GetSurfSimParams2() const; // surf sim injection (S4): x = front breakup
-    Math::float4 GetSurfSimParams3() const; // surf sim injection: x = foam coverage multiplier, y = cap width
+    Math::float4 GetSurfSimParams2() const; // x = the foam's amount, w = the wave height's scale
     Math::float4 GetShoreWetnessParams() const;
     Math::float4 GetShoreWetnessParams2() const;
     bool SurfSimActive() const;            // surf sim injection: config flag OR the boot force
@@ -507,6 +512,7 @@ private:
     Texture2D foamTrailTexture_;
     Texture2D shoreFoamBreakupMaskTexture_;
     Texture2D shoreFoamAlbedoTexture_;
+    Texture2D surfFoamDetailTexture_; // the surf's foam (tools/gen_surf_foam.py): R lace, G height, BA its slope
     Texture2D wakeFoamDetailTexture_; // the boat wake's foam (tools/gen_wake_foam.py): R lace, G churn height, BA its slope
     std::unique_ptr<Texture2D> causticsTexture_;
     std::string causticsLoadedPath_;

@@ -204,23 +204,11 @@ const SettingDesc kOceanRows[] = {
     TC_SETTING("ocean.wakeExtrapolate", Bool, SettingTransient,
                [](SettingContext&, float value) { ocean::g_wakeExtrapolate_game = value != 0.0f; return true; },
                [](SettingContext&, float& out) { out = AsFloat(ocean::g_wakeExtrapolate_game); return true; }),
-    // The surf sim's wave height on the surface (OceanRenderConfig::surfSimDisplacement, 0 = the sim runs, the water does
-    // not rise by it): the A/B of what the shore's breakers do to what floats -- OceanReadback adds the same height.
+    // The surf sim's wave height on the surface (0 = the sim runs, the water does not rise by it): the A/B of what the shore's
+    // breakers do to what floats -- OceanReadback adds the same height.
     TC_SETTING_RANGE("ocean.surfDisplacement", Float, SettingTransient, 0.0f, 2.0f,
-                     [](SettingContext& c, float value)
-                     {
-                         if (OceanRenderable* ocean = c.scene.FindOceanRenderable())
-                         {
-                             if (OceanSimulation* sim = ocean->GetSimulation())
-                             {
-                                 OceanRenderConfig cfg = sim->GetRenderConfig();
-                                 cfg.surfSimDisplacement = value;
-                                 sim->SetRenderConfig(cfg);
-                             }
-                         }
-                         return true;
-                     },
-                     nullptr),
+                     [](SettingContext&, float value) { ocean::g_surfDisplacement_game = value; return true; },
+                     [](SettingContext&, float& out) { out = AsFloat(ocean::g_surfDisplacement_game); return true; }),
     // The water body's floor under a low sun (OceanRenderConfig::lowSunBodyLight), for a headless
     // sweep at a sunset elevation.
     TC_SETTING("ocean.lowSunBodyLight", Float, SettingTransient,

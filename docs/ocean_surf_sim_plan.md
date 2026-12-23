@@ -159,6 +159,51 @@ touched shader at every step; feature stays default-OFF throughout)
 
 ## Status
 
+- **The foam's own mask, eight knobs for twenty-two (2026-12-23, owner: "long torn strips that sometimes turn into thin
+  threads", "a spaceship's panel of knobs").** What is below about front / tail breakup, tear scale, cap width, deposit
+  strength and the other knobs is HISTORY: none of them is left.
+  - *The mask*: `textures/ocean/SurfFoam.png`, made by `tools/gen_surf_foam.py` (~9 s; `--preview file.png` draws it at
+    several shares). The generator carries bubbles on a surface that wells up, sinks and turns, and ranks a place by their
+    density at three sizes: the thick lives longer than the thin. The wake's cells (`WakeFoam.png`) thin into threads,
+    which is why the surf does not share them. `/textures/**` is ignored by git: add a new one with `git add -f`.
+  - *The foam field is a SHARE of the water*, 0..1, as the wake's: `SurfFoamCoverage` lays three hexagon windows a pixel
+    (no repeat) and a large copy of the lace (17 m: the clearings seen from above). It wears its own white and relief and
+    joins the whitecaps' coverage, no longer the contact foam's slot and albedo.
+  - *Up close it is bubbles* (owner, the same day: "no bubbles as in ShoreFoamAlbedo, thick as shaving foam", "at the very
+    shore something is off -- too many holes or too strong a bump"). Photographs: a film near the sand is flat, the bottom
+    shows through it, bubbles of 1 to 8 cm stand in it and its edge breaks along them. So `ShoreFoamAlbedo.png` is read a
+    window at a time (1.6 m a tile, the window's own turn): its walls hide the water and its hollows let it through where the
+    foam is thin, they only shade it where it is thick (`kSurfFoamBubbleShade`); the foam hides the water by its thickness
+    (`kSurfFoamOpacity` 0.7) instead of being white wherever it is; the relief fades below 0.6 m of water. The lace is 6.5 m
+    a tile (it was 5) and the small copy of it is gone: the bubbles fray the edge.
+  - *The strip at the sand is denser, the tail longer* (owner, the same day: "at the very shore the strip must have fewer
+    holes", "the tail must dissolve more slowly"). From 0.9 m of water to the sand (`kSurfFoamShoreDepth`) the water the foam
+    leaves clear goes to the power 1 + `surfSimFoamShore` (0..4, default 2; `surfSimParams2.y`), in Foam Amount's own terms: a
+    fresh sheet closes, what is left of an old one stays torn, and farther out nothing changes. The bubbles stay. The tail is
+    `surfSimFoamFadeTime`: at 3 s the white at the sand was at half its peak 3 s after a wave and gone in 5.5, at 6 s in 4.5
+    and 9; at 9 s the shelf is hardly ever clear. The default is 6 now; a level keeps its own value.
+  - *Against photographs from above* (owner, the same day: "check it against references from a like angle"). Three of them
+    (iStock "Aerial photo of a white washed beach", with people for the scale; Dreamstime 136766832; Alamy 3A9BYWF) agree: a
+    whole sheet at the sand, a white roller with no holes at the wave, behind it a sheet full of small holes that grow and
+    meet, and the old foam still hangs together as a net with lumps at its knots. Ours fell apart into crumbs: the first mask
+    was made for rags, with much curl and much weight on the widest density. Now cells of two sizes, a third of the curl and
+    a quarter of that weight (`FLOWS`, `SWIRL`, `LACE` of the generator); one even cell size looked like a leopard's skin.
+    The crest covers 0.98 of the water, the foam behind it 0.82 (`kSurfFoamCrest`, `kSurfFoamCap`).
+  - *The waves are lit*: the vertices rose by the sim's height, the normal never knew (`SurfSimSlope`).
+  - *The kernel*: a wave breaks at 0.7 of the depth (McCowan's 0.78, a little under: the linear sim's waves do not grow
+    as they shoal) and foams from half of that by the cube. It was 0.5 from a tenth, and a wave of 0.9 m is over that where
+    it is born, in 2 m of water: it foamed at once, pale rectangles of whole segments far off the beach. A 1D copy of the
+    kernel, the share of foam 3 m from the birth: 0.82 -> 0.11 born in 2 m, 0.11 -> 0 in 2.5 m; the last ten metres to the
+    sand are as white as before. The foam thins by ln 10 / Foam Life, so the knob is the seconds until a tenth of it is left.
+  - *The knobs* (`OceanRenderConfig::surfSim*`): wave height, wave width, wave interval, front length, wind coupling,
+    foam amount (new key `surfSimFoamAmount`), foam at shore (new key `surfSimFoamShore`), foam life. The other values
+    were the same in every level with a surf and are constants of the two shaders; `levelmigrate::Migrate` drops their
+    keys when a level is read, so the document, the model and MCP never see a name nobody reads, and puts the two new
+    ones in: a key the document lacks cannot be set. `--set ocean.surfDisplacement` stays, a transient A/B with a reader
+    now. The contact foam's tail, dissipation and albedo knobs show only while Contact Foam Strength is over 0.
+  - *Cost* (wind_test, the owner's desktop at 1920x1080, DLSS 2, the camera at 72, 3, 66, a breaker in the frame, foam on /
+    off three times): `Ocean.Surface` 0.386-0.392 / 0.377-0.379 ms. The bubbles, over foam at 76.5, 1.7, 59 looking 42 deg
+    down, without / with them twice: 0.365-0.368 / 0.369-0.372 ms.
 - **Foam pair + cap/tail look — REVERTED WHOLESALE (2026-08-15).** Everything in this entry
   was rolled back the same day at the user's demand ("сделал в бесконечно раз хуже"): the
   RG16F pair went back to R16F, the curvature gate / Cap width / Cap boost knobs were deleted,

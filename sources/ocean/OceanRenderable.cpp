@@ -307,7 +307,6 @@ public:
             shoreLegacyDissipationParamsHandle_ = material->ComputeCBFieldHandle(0, "shoreLegacyDissipationParams");
             surfSimParamsHandle_ = material->ComputeCBFieldHandle(0, "surfSimParams");
             surfSimParams2Handle_ = material->ComputeCBFieldHandle(0, "surfSimParams2");
-            surfSimParams3Handle_ = material->ComputeCBFieldHandle(0, "surfSimParams3");
             shoreWetnessParamsHandle_ = material->ComputeCBFieldHandle(0, "shoreWetnessParams");
             shoreWetnessParams2Handle_ = material->ComputeCBFieldHandle(0, "shoreWetnessParams2");
             shoreSamplingParamsHandle_ = material->ComputeCBFieldHandle(0, "shoreSamplingParams");
@@ -391,7 +390,6 @@ public:
             shoreLegacyDissipationParamsHandle_ = {};
             surfSimParamsHandle_ = {};
             surfSimParams2Handle_ = {};
-            surfSimParams3Handle_ = {};
             shoreWetnessParamsHandle_ = {};
             shoreWetnessParams2Handle_ = {};
             shoreSamplingParamsHandle_ = {};
@@ -487,7 +485,6 @@ public:
         UpdateUniform(owner, shoreLegacyDissipationParamsHandle_, material, owner_.GetShoreLegacyDissipationParams(), cbData);
         UpdateUniform(owner, surfSimParamsHandle_, material, owner_.GetSurfSimParams(), cbData);
         UpdateUniform(owner, surfSimParams2Handle_, material, owner_.GetSurfSimParams2(), cbData);
-        UpdateUniform(owner, surfSimParams3Handle_, material, owner_.GetSurfSimParams3(), cbData);
         UpdateUniform(owner, shoreWetnessParamsHandle_, material, owner_.GetShoreWetnessParams(), cbData);
         UpdateUniform(owner, shoreWetnessParams2Handle_, material, owner_.GetShoreWetnessParams2(), cbData);
         UpdateUniform(owner, shoreSamplingParamsHandle_, material, owner_.GetShoreSamplingParams(), cbData);
@@ -597,7 +594,6 @@ private:
     Material::CBFieldHandle shoreLegacyDissipationParamsHandle_{};
     Material::CBFieldHandle surfSimParamsHandle_{};
     Material::CBFieldHandle surfSimParams2Handle_{};
-    Material::CBFieldHandle surfSimParams3Handle_{};
     Material::CBFieldHandle shoreWetnessParamsHandle_{};
     Material::CBFieldHandle shoreWetnessParams2Handle_{};
     Material::CBFieldHandle shoreSamplingParamsHandle_{};
@@ -736,6 +732,7 @@ void OceanRenderable::Init(Renderer* renderer,
     loadTexture(shoreFoamBreakupMaskTexture_, L"textures/ocean/ContactFoam.png", Texture2D::Usage::LinearData);
     loadTexture(shoreFoamAlbedoTexture_, L"textures/ocean/ShoreFoamAlbedo.png", Texture2D::Usage::AlbedoSRGB);
     loadTexture(wakeFoamDetailTexture_, L"textures/ocean/WakeFoam.png", Texture2D::Usage::LinearData);
+    loadTexture(surfFoamDetailTexture_, L"textures/ocean/SurfFoam.png", Texture2D::Usage::LinearData);
     // Caustic atlases are linear data. The authored grid is independent of the image dimensions.
     causticsLoadedPath_ = GetRenderConfig().causticsTexture;
     causticsTextureReady_ = false;
@@ -892,28 +889,15 @@ std::function<void(RenderGraphPassContext)> OceanRenderable::BuildSurfSimPass(
     shore.sdfInvExtent = 0.5f / sdfHalf;
     shore.sdfSrv = simulation_->GetShoreSdfSrv();
 
-    shore.breakupSrv = shoreFoamBreakupMaskTexture_.GetSRVCPU();
-
     OceanSurfSim::Tuning tuning;
     const OceanRenderConfig& render = GetRenderConfig();
-    tuning.spawnDistance = std::clamp(render.surfSimSpawnDistance, 5.0f, 200.0f);
     tuning.segmentLength = std::clamp(render.surfSimSegmentLength, 4.0f, 120.0f);
     tuning.amplitude = std::clamp(render.surfSimWaveAmplitude, 0.0f, 2.0f);
     tuning.interval = std::clamp(render.surfSimSpawnInterval, 0.25f, 30.0f);
     tuning.windCoupling = std::clamp(render.surfSimWindCoupling, 0.0f, 1.0f);
-    tuning.depositStrength = std::clamp(render.surfSimDepositStrength, 0.0f, 5.0f);
-    tuning.breakerGamma = std::clamp(render.surfSimBreakerGamma, 0.4f, 1.2f);
-    // The knob is authored as a TIME (seconds a full stamp takes to dissolve); the kernel
-    // integrates a linear rate.
-    tuning.foamFadeRate = 1.0f / std::clamp(render.surfSimFoamFadeTime, 0.2f, 30.0f);
-    tuning.frontBreakup = std::clamp(render.surfSimFrontBreakup, 0.0f, 1.0f);
-    tuning.runInland = std::clamp(render.surfSimRunInland, 0.0f, 20.0f);
-    tuning.minSpawnDepth = std::clamp(render.surfSimMinSpawnDepth, 0.0f, 10.0f);
     tuning.waveSigma = std::clamp(render.surfSimWaveSigma, 1.5f, 12.0f);
-    tuning.spawnDuration = std::clamp(render.surfSimSpawnDuration, 0.3f, 3.0f);
-    tuning.celerityFloor = std::clamp(render.surfSimCelerityFloor, 0.1f, 1.0f);
-    tuning.breakOnset = std::clamp(render.surfSimBreakOnset, 0.1f, 0.9f);
-    tuning.waveDamping = std::clamp(render.surfSimWaveDamping, 0.0f, 0.4f);
+    // The knob is a TIME, until a tenth of the foam is left; the kernel integrates the rate: ln 10 / time.
+    tuning.foamFadeRate = 2.302585f / std::clamp(render.surfSimFoamFadeTime, 0.2f, 30.0f);
     // The shared contact-foam wind remap (see ShoreFoamWindAmount in the breakup include).
     const Math::float4 wind = GetShoreFoamWindParams();
     tuning.windAmount = std::clamp(
@@ -1083,9 +1067,9 @@ bool OceanRenderable::RecordGraphics(Renderer* renderer, ID3D12GraphicsCommandLi
     }
     setSrv(OCEAN_T_SHORE_SDF, shoreSdfSrv.ptr != 0 ? shoreSdfSrv : fallbackSrv);
 
-    // t15 RETIRED (ocean G-buffer plan S4): the reflection is traced after this draw and composited by
-    // Main_WaterReflection. The table is positional, so the slot keeps a readable stand-in.
-    setSrv(OCEAN_T_RETIRED_15, fallbackSrv);
+    // t15: the surf foam's detail (the lace it tears into and its relief): a file texture. Until ocean G-buffer plan S4 the
+    // slot was the screen-space reflection's.
+    setTexture(OCEAN_T_SURF_FOAM_DETAIL, surfFoamDetailTexture_);
 
     // surf sim injection: t16 height + t17 foam. Fall back so the slots are never garbage; the
     // shader only samples them when surfSimParams.w says a debug view is active (S4 adds the
@@ -2327,35 +2311,19 @@ Math::float4 OceanRenderable::GetSurfSimParams() const
     return params;
 }
 
-// surf sim injection (S4/S6): x = front breakup, y = tail breakup, z = tear patch scale (m),
-// w = wave displacement scale. Zeroed when the sim is off so every consumer's uniform branch
-// keeps the OFF path free.
+// x = the foam's amount, y = how much more of it lies at the sand, w = the wave height's scale in the vertices, the normal and what floats (OceanReadback). Zeroed when
+// the sim is off so every consumer's uniform branch keeps the OFF path free.
 Math::float4 OceanRenderable::GetSurfSimParams2() const
 {
     if (!SurfSimActive() || !surfSim_->IsReady())
     {
         return Math::float4(0.0f, 0.0f, 0.0f, 0.0f);
     }
-    const auto& render = GetRenderConfig();
     return Math::float4(
-        std::clamp(render.surfSimFrontBreakup, 0.0f, 1.0f),
-        std::clamp(render.surfSimTailBreakup, 0.0f, 2.0f),
-        std::clamp(render.surfSimTearScale, 1.0f, 50.0f),
-        std::clamp(render.surfSimDisplacement, 0.0f, 2.0f));
-}
-
-// surf sim injection: x = final foam coverage multiplier, y = cap width (age-curve power).
-Math::float4 OceanRenderable::GetSurfSimParams3() const
-{
-    if (!SurfSimActive() || !surfSim_->IsReady())
-    {
-        return Math::float4(0.0f, 1.0f, 0.0f, 0.0f);
-    }
-    const auto& render = GetRenderConfig();
-    return Math::float4(
-        std::clamp(render.surfSimFoamCoverageMultiplier, 0.0f, 2.0f),
-        std::clamp(render.surfSimCapWidth, 0.25f, 4.0f),
-        0.0f, 0.0f);
+        std::clamp(GetRenderConfig().surfSimFoamAmount, 0.0f, 2.0f),
+        std::clamp(GetRenderConfig().surfSimFoamShore, 0.0f, 4.0f),
+        0.0f,
+        std::clamp(ocean::g_surfDisplacement, 0.0f, 2.0f));
 }
 
 Math::float4 OceanRenderable::GetShoreWetnessParams() const
