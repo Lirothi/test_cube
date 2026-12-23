@@ -102,7 +102,7 @@ json Migrate(json level, bool convertDirectionalLight, Report* report)
         out.erase("directionalLight");
     }
 
-    // The surf sim's knobs, twenty-two before 2026-12-23.
+    // The surf sim's knobs, twenty-two before 2026-12-23, and the boat wake's of its old foam texture.
     if (const auto ocean = out.find("ocean"); ocean != out.end() && ocean->is_object())
     {
         if (const auto render = ocean->find("render"); render != ocean->end() && render->is_object())
@@ -123,6 +123,17 @@ json Migrate(json level, bool convertDirectionalLight, Report* report)
                 // The document names only what the level holds: a key that is not there cannot be set (setEnvironment).
                 if (!render->contains("surfSimFoamShore")) { (*render)["surfSimFoamShore"] = OceanRenderConfig{}.surfSimFoamShore; }
                 note("ocean/render: the surf's retired knobs -> surfSimFoamAmount, surfSimFoamShore");
+            }
+            // The boat wake's foam wears the surf's texture since the same day. A level that names the knobs of its old one
+            // holds a wakeFoamTile in that texture's metres.
+            static constexpr const char* kRetiredWake[] = { "wakeFoamTileVary", "wakeFoamStretch", "wakeFoamSoftness",
+                "wakeFoamBoil", "wakeChurnSize" };
+            std::size_t retiredWake = 0;
+            for (const char* key : kRetiredWake) { retiredWake += render->erase(key); }
+            if (retiredWake != 0)
+            {
+                (*render)["wakeFoamTile"] = OceanRenderConfig{}.wakeFoamTile;
+                note("ocean/render: the wake foam's retired knobs -> wakeFoamTile");
             }
         }
     }

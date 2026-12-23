@@ -195,7 +195,7 @@ private:
     GpuResource spec_;   // the stepped spectrum at 7.5 m and in deep water
     GpuResource free_;   // the free height, R16F: the readback's copy
     GpuResource jac_;    // the free height's Jacobian terms (crest foam): spectrum, then space
-    GpuResource foam_[2]; // RGBA16F, in turn: last step's and this step's (x foam, yz the way it was laid times it)
+    GpuResource foam_[2]; // RG16F, in turn: last step's and this step's (x the foam that stays, y the bow waves' breakers)
     Microsoft::WRL::ComPtr<ID3D12Resource> footprints_; // upload heap, persistently mapped: kMaxFootprints grids
     float* footprintsMapped_ = nullptr;
     std::uint32_t footprintFloats_ = 0;  // floats a slot

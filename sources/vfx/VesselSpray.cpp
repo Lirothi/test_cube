@@ -23,6 +23,10 @@ namespace
     // spray is whole -- a planing hull's.
     constexpr float kSpraySpeedOn = 3.0f;
     constexpr float kSpraySpeedFull = 12.0f;
+    // The mist is the sheet torn to dust, a fast hull's: at 6 m/s a puff alone hung by the yacht as a grey smudge
+    // (2026-12-23).
+    constexpr float kMistSpeedOn = 8.0f;
+    constexpr float kMistSpeedFull = 14.0f;
     // Where along the waterline the spray leaves: a share of its length aft of the stem (the forward part, where the
     // spray root of a planing hull meets the chine).
     constexpr float kRootFore = 0.05f;
@@ -35,6 +39,7 @@ namespace
     constexpr float kSlamOn = 0.15f;
     constexpr float kSlamSheet = 250.0f;
     constexpr float kSlamMist = 30.0f;
+    constexpr float kSlamMistOn = 0.4f; // and none under this: a few puffs alone are smudges
     // The breaking bow wave's fronts (ocean/OceanWake: the wake's two foam arms) leave the waterline at the spray's
     // root, this far outside it (m).
     constexpr float kBowRootOut = 0.2f;
@@ -301,8 +306,10 @@ void VesselSpray::Sync(RuntimeObjects& objects, const std::vector<physics::Vesse
             // The presets' capacity over their longest life is the most a side can keep alive: the knob scales under it.
             drive(set.sheet[side], set.sheetAlpha, set.sheetSize, sheetRate * std::clamp(params.rate, 0.0f, 1.0f), 0.6f, 1.15f,
                   direction, slam * kSlamSheet, 1.0f);
-            drive(set.mist[side], set.mistAlpha, set.mistSize, mistRate * std::clamp(params.rate * params.mist, 0.0f, 1.0f),
-                  0.2f, 0.5f, Normalized(outward * 0.6f + up * 0.8f), slam * kSlamMist * std::max(params.mist, 0.0f), 2.5f);
+            const float mistShare = std::clamp((speed - kMistSpeedOn) / (kMistSpeedFull - kMistSpeedOn), 0.0f, 1.0f);
+            drive(set.mist[side], set.mistAlpha, set.mistSize, mistRate * mistShare * std::clamp(params.rate * params.mist, 0.0f, 1.0f),
+                  0.2f, 0.5f, Normalized(outward * 0.6f + up * 0.8f),
+                  slam > kSlamMistOn ? slam * kSlamMist * std::max(params.mist, 0.0f) : 0.0f, 2.5f);
             sheetRate_ += set.sheet[side] ? set.sheet[side]->Desc().spawnRate : 0.0f;
             // Where this side's breaking bow wave leaves the waterline: the root's fore end, just outside it.
             const Math::float3 fore = (root.valid ? world(root.u0, root.v0) : hull.position) + outward * (kBowRootOut * scale);

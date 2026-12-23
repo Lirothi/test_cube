@@ -317,7 +317,6 @@ public:
             wakeParams2Handle_ = material->ComputeCBFieldHandle(0, "wakeParams2");
             wakeParams3Handle_ = material->ComputeCBFieldHandle(0, "wakeParams3");
             wakeParams4Handle_ = material->ComputeCBFieldHandle(0, "wakeParams4");
-            wakeParams5Handle_ = material->ComputeCBFieldHandle(0, "wakeParams5");
             bodyShadowParamsHandle_ = material->ComputeCBFieldHandle(0, "bodyShadowParams");
             lampParamsHandle_ = material->ComputeCBFieldHandle(0, "lampParams"); // L7; the surf-sim surface's only
             fogParams0Handle_ = material->ComputeCBFieldHandle(0, "fogParams0");
@@ -400,7 +399,6 @@ public:
             wakeParams2Handle_ = {};
             wakeParams3Handle_ = {};
             wakeParams4Handle_ = {};
-            wakeParams5Handle_ = {};
             bodyShadowParamsHandle_ = {};
             lampParamsHandle_ = {};
             fogParams0Handle_ = {};
@@ -495,9 +493,6 @@ public:
         UpdateUniform(owner, wakeParams2Handle_, material, owner_.GetWakeParams2(), cbData);
         UpdateUniform(owner, wakeParams3Handle_, material, owner_.GetWakeParams3(), cbData);
         UpdateUniform(owner, wakeParams4Handle_, material, owner_.GetWakeParams4(), cbData);
-        UpdateUniform(owner, wakeParams5Handle_, material,
-                      Math::float4(std::clamp(owner_.GetRenderConfig().wakeFoamCap, 0.5f, 1.0f),
-                                   std::clamp(owner_.GetRenderConfig().wakeFoamTileVary, 0.0f, 0.4f), 0.0f, 0.0f), cbData);
         UpdateUniform(owner, bodyShadowParamsHandle_, material,
                       Math::float4(std::clamp(ocean::g_sunShadowBody, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f), cbData);
         // L7: RecordGraphics decided both with the table, just before this.
@@ -604,7 +599,6 @@ private:
     Material::CBFieldHandle wakeParams2Handle_{};
     Material::CBFieldHandle wakeParams3Handle_{};
     Material::CBFieldHandle wakeParams4Handle_{};
-    Material::CBFieldHandle wakeParams5Handle_{};
     Material::CBFieldHandle bodyShadowParamsHandle_{};
     Material::CBFieldHandle lampParamsHandle_{};
     Material::CBFieldHandle skyParamsHandle_{};
@@ -731,7 +725,6 @@ void OceanRenderable::Init(Renderer* renderer,
     loadTexture(foamTrailTexture_, L"textures/ocean/FoamTrail.png", Texture2D::Usage::LinearData);
     loadTexture(shoreFoamBreakupMaskTexture_, L"textures/ocean/ContactFoam.png", Texture2D::Usage::LinearData);
     loadTexture(shoreFoamAlbedoTexture_, L"textures/ocean/ShoreFoamAlbedo.png", Texture2D::Usage::AlbedoSRGB);
-    loadTexture(wakeFoamDetailTexture_, L"textures/ocean/WakeFoam.png", Texture2D::Usage::LinearData);
     loadTexture(surfFoamDetailTexture_, L"textures/ocean/SurfFoam.png", Texture2D::Usage::LinearData);
     // Caustic atlases are linear data. The authored grid is independent of the image dimensions.
     causticsLoadedPath_ = GetRenderConfig().causticsTexture;
@@ -1121,8 +1114,7 @@ bool OceanRenderable::RecordGraphics(Renderer* renderer, ID3D12GraphicsCommandLi
     // t28: the water masks' columns -- the plan, for ocean.waterMask:3 (read only under WaterMaskCB's hull count); before the
     // first mask the inert dummy BUFFER.
     setSrv(OCEAN_T_WATER_MASK_COLUMNS, waterMaskSrv_.ptr != 0 ? waterMaskSrv_ : renderer->VsmDummyBufferSrv());
-    // t29: the boat wake's foam detail (the lace it thins into, the churned white water's relief): a file texture.
-    setTexture(OCEAN_T_WAKE_FOAM_DETAIL, wakeFoamDetailTexture_);
+    setTexture(OCEAN_T_RETIRED_29, surfFoamDetailTexture_); // the wake's own foam texture until 2026-12-23: a stand-in
     // t30: the lids' two nearest crossings a pixel (Main_WaterMask, left pixel-readable there and declared so by
     // Main_Transparent); read only under WaterMaskCB's w bit 1, which is set only on a frame that drew them.
     setSrv(OCEAN_T_WATER_MASK_CROSSINGS, (waterMaskLidFlags_ & 2u) != 0u && waterMaskCrossingsSrv_.ptr != 0 ? waterMaskCrossingsSrv_ : fallbackSrv);
@@ -1811,19 +1803,15 @@ Math::float4 OceanRenderable::GetWakeParams3() const
 {
     // y: seconds since the field's step (ocean::g_wakeStepHz) -- the surface carries the height on by the velocity that far.
     const float sinceStep = wake_ && ocean::g_wakeExtrapolate ? wake_->SecondsSinceStep(renderElapsedTime_) : 0.0f;
-    // z: metres of water a tile of the wake's foam texture covers; w: the same for the churn's relief.
+    // z: metres of water a tile of the foam covers; w: the most of the water the densest of it covers.
     return Math::float4(std::clamp(GetRenderConfig().wakeChurn, 0.0f, 1.0f), sinceStep,
                         std::clamp(GetRenderConfig().wakeFoamTile, 0.2f, 16.0f),
-                        std::clamp(GetRenderConfig().wakeChurnSize, 0.5f, 16.0f));
+                        std::clamp(GetRenderConfig().wakeFoamCap, 0.5f, 1.0f));
 }
 
 Math::float4 OceanRenderable::GetWakeParams4() const
 {
-    // The wake foam's look (ocean/OceanWakeKnobs.h): x the streaks' stretch, y the lace's edge softness, z the boil's
-    // speed (m/s), w the aeration's strength.
-    const OceanRenderConfig& render = GetRenderConfig();
-    return Math::float4(std::clamp(render.wakeFoamStretch, 1.0f, 8.0f), std::clamp(render.wakeFoamSoftness, 0.02f, 1.0f),
-                        std::clamp(render.wakeFoamBoil, 0.0f, 0.5f), std::clamp(render.wakeAeration, 0.0f, 1.0f));
+    return Math::float4(std::clamp(GetRenderConfig().wakeAeration, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
 }
 
 void OceanRenderable::OnMaterialHotReload(Renderer* renderer)

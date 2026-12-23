@@ -8709,6 +8709,13 @@ void TestAnOldLevelIsReadAsTodays()
     Check(surf({ { "surfSimFoamAmount", 0.5 }, { "surfSimFoamShore", 0.25 }, { "surfSimCapWidth", 1.0 } }) ==
               Json{ { "surfSimFoamAmount", 0.5 }, { "surfSimFoamShore", 0.25 } },
           "a level's own foam amount and shore win");
+    // The boat wake's foam took the surf's texture the same day: five knobs of its own go, its tile was the old one's metres.
+    Check(surf({ { "wakeFoamTile", 2.0 }, { "wakeFoamStretch", 1.0 }, { "wakeFoamSoftness", 0.14 }, { "wakeFoamBoil", 0.06 },
+                 { "wakeFoamTileVary", 0.3 }, { "wakeChurnSize", 4.0 }, { "wakeChurn", 0.5 } }) ==
+              Json{ { "wakeFoamTile", OceanRenderConfig{}.wakeFoamTile }, { "wakeChurn", 0.5 } },
+          "the wake's retired knobs go, its tile is today's, those that live stay");
+    Check(surf({ { "wakeFoamTile", 6.0 }, { "wakeChurn", 0.5 } }) == Json{ { "wakeFoamTile", 6.0 }, { "wakeChurn", 0.5 } },
+          "a tile set for today's texture stays");
     Check(surf({ { "windSpeed", 4.0 } }) == Json{ { "windSpeed", 4.0 } }, "an ocean that never had them is left alone");
 
     // The editor's document holds the migrated level: its Post Process object carries what moved.

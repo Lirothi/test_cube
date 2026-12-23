@@ -512,7 +512,6 @@ ocean.wakeBowWiden r
 ocean.wakeBowWidth r
 ocean.wakeBreaking r
 ocean.wakeChurn r
-ocean.wakeChurnSize r
 ocean.wakeCrestCoverage r
 ocean.wakeCrestFoam r
 ocean.wakeDamping r
@@ -521,15 +520,11 @@ ocean.wakeDisplacement r
 ocean.wakeEnabled r
 ocean.wakeExtrapolate r
 ocean.wakeFoam r
-ocean.wakeFoamBoil r
 ocean.wakeFoamCap r
 ocean.wakeFoamFade r
 ocean.wakeFoamFadeDense r
-ocean.wakeFoamSoftness r
 ocean.wakeFoamSpread r
-ocean.wakeFoamStretch r
 ocean.wakeFoamTile r
-ocean.wakeFoamTileVary r
 ocean.wakeHz r
 ocean.wakeNormal r
 ocean.wakeShore r

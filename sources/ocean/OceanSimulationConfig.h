@@ -167,8 +167,8 @@ struct OceanRenderConfig
     float wakeCrestFoam = 1.0f;    // Crest's Wave Foam Strength on the wake's steep crests (0..5)
     float wakeCrestCoverage = 0.55f; // Crest's Wave Foam Coverage: det J under it breaks (0.55 = the Stokes limit, 0..1)
     float wakeChurn = 1.0f;        // the churned white water's relief: lumps and grey cavities (0 = a smooth sheet, 0..1)
-    float wakeFoamTile = 3.0f;     // m of water a tile of the wake's foam texture covers: the lace's scale (its largest
-                                   // cells a fifth of it); drawn without a repeat (0.2..16)
+    float wakeFoamTile = 1.2f;     // m of water a tile of the wake's foam covers (textures/ocean/SurfFoam.png, the surf's): holes
+                                   // of an eighth of it at most; drawn without a repeat (0.2..16)
     // The breaking bow wave: the wake's two foam arms (OceanWake's fronts), from the bow's shoulders outward.
     float wakeBowFoam = 1.0f;      // their foam: 1 = a fresh front of a planing hull leaves white water (0 = no arms, 0..4)
     float wakeBowSpread = 1.0f;    // how fast they run outward: 1 = the diverging wave's own speed, the arms on its crest (0.25..4)
@@ -185,13 +185,8 @@ struct OceanRenderConfig
                                    // 5 m along at 16 m/s (0 = whole from the hull, 0..2)
     // The wake foam's look on the surface (ocean_surface_surf_sim.hlsli WakeFoamCoverage) and in its field.
     float wakeFoamSpread = 0.3f;   // m2/s the laid foam spreads sideways at (a trail 2-3 m wider after 10 s; 0..1)
-    float wakeAeration = 0.4f;     // the bubbles under the foam: the light turquoise scar's strength (0..1)
-    float wakeFoamStretch = 3.5f;  // the lace is drawn out this many times along the way it was laid (1 = round, 1..8)
-    float wakeFoamSoftness = 0.14f; // the lace's edge between foam and water, in the gaussian's units (0.02..1)
-    float wakeFoamBoil = 0.06f;    // m/s the pattern's patches slide against each other (0 = frozen, 0..0.5)
-    float wakeFoamTileVary = 0.15f; // each patch of the pattern (a hexagon of its tiling) is drawn at the tile x (1 +- this) (0..0.4: past it a patch would show its tile twice)
+    float wakeAeration = 0.65f;    // the bubbles under the foam: the light turquoise scar's strength (0..1)
     float wakeFoamCap = 0.93f;     // the most of the water the densest foam covers: under 1 solid white water keeps holes (0.5..1)
-    float wakeChurnSize = 4.0f;    // m of water a tile of the churn's relief covers, its own scale (at least wakeFoamTile; 0.5..16)
     // A boat's spray (vfx/VesselSpray): lit drops off a planing hull's chines, every boat's.
     bool sprayEnabled = true;
     float sprayRate = 0.7f;        // of what the presets can keep alive (0..1)

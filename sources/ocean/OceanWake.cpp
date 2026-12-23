@@ -384,8 +384,8 @@ void OceanWake::EnsureResources(Renderer* renderer)
     // readback ring carries a quarter of the bytes.
     texDesc.Format = DXGI_FORMAT_R16_FLOAT;
     create(free_, L"Ocean.WakeFreeHeight");
-    // The foam: x 0..2, yz the way it was laid times it (the surface's streaks).
-    texDesc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    // The foam: x 0..2, what stays; y the bow waves' breakers of this step.
+    texDesc.Format = DXGI_FORMAT_R16G16_FLOAT;
     create(foam_[0], L"Ocean.WakeFoam0");
     create(foam_[1], L"Ocean.WakeFoam1");
 

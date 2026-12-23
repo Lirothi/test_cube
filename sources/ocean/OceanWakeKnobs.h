@@ -24,9 +24,9 @@ struct WakeKnob
     const char* section; // not null: a heading drawn before this knob
 };
 
-inline const std::array<WakeKnob, 27>& WakeKnobs()
+inline const std::array<WakeKnob, 22>& WakeKnobs()
 {
-    static const std::array<WakeKnob, 27> knobs = { {
+    static const std::array<WakeKnob, 22> knobs = { {
         // ---- how much foam, and for how long ----
         { "wakeFoam", &OceanRenderConfig::wakeFoam, 0.0f, 2.0f, 0.01f, "Foam amount",
           "All of the wake's foam on the water at once.\n0 = no foam at all, 1 = as simulated, 2 = twice as dense.",
@@ -57,28 +57,13 @@ inline const std::array<WakeKnob, 27>& WakeKnobs()
           nullptr },
         // ---- what the foam looks like ----
         { "wakeFoamTile", &OceanRenderConfig::wakeFoamTile, 0.2f, 16.0f, 0.02f, "Pattern size (m)",
-          "Metres of water one tile of the foam texture covers.\nSmaller = fine feathery lace (2-3 looks right from the air). Bigger = large cells and thick strands\n(4 reads well from the helm, 8+ are slabs). No visible repeat at any size.",
+          "Metres of water one tile of the foam texture covers.\nSmaller = fine lace with small holes. Bigger = large clots and holes. 1.2 = holes up to 15 cm\n(the surf's foam is the same texture at 6.5). No visible repeat at any size.",
           "Wake foam: the pattern" },
-        { "wakeFoamTileVary", &OceanRenderConfig::wakeFoamTileVary, 0.0f, 0.4f, 0.002f, "Pattern size variation",
-          "How much the pattern's size differs from patch to patch of the wake (each patch about half a tile across).\n0 = one size everywhere. 0.15 = each patch somewhere between 15 % smaller and 15 % bigger. 0.4 = fine lace\nnext to coarse.",
-          nullptr },
-        { "wakeFoamStretch", &OceanRenderConfig::wakeFoamStretch, 1.0f, 8.0f, 0.02f, "Streak stretch",
-          "How much the pattern is drawn out along the way the boat went.\n1 = round cells, 3.5 = streaks, 8 = long thin threads.",
-          nullptr },
-        { "wakeFoamSoftness", &OceanRenderConfig::wakeFoamSoftness, 0.02f, 1.0f, 0.005f, "Edge softness",
-          "How soft the border between foam and water is.\nLow = crisp, hard-edged strands. High = blurry, half-transparent foam.",
-          nullptr },
-        { "wakeFoamBoil", &OceanRenderConfig::wakeFoamBoil, 0.0f, 0.5f, 0.002f, "Boil speed (m/s)",
-          "How fast patches of the pattern slide against each other, so the foam seems to boil and crawl.\n0 = a frozen pattern.",
-          nullptr },
         { "wakeFoamCap", &OceanRenderConfig::wakeFoamCap, 0.5f, 1.0f, 0.002f, "Solid white limit",
           "The most of the water the densest foam may cover.\n1 = fresh white water is a solid white slab. 0.93 = even the densest foam keeps small holes\nwith milky water in them (froth, not paint). Lower = more and bigger holes.",
           nullptr },
         { "wakeChurn", &OceanRenderConfig::wakeChurn, 0.0f, 1.0f, 0.01f, "White water relief",
           "How strongly fresh solid white water is shaded as lumps (lit by the sun from one side, grey creases).\n0 = a flat white sheet, 1 = full relief.",
-          nullptr },
-        { "wakeChurnSize", &OceanRenderConfig::wakeChurnSize, 0.5f, 16.0f, 0.02f, "Relief size (m)",
-          "The scale of those lumps: metres of water one tile of the relief covers (its big boils are about\na seventh of it). Small = fine grain, reads as plaster. 4-6 = boils of half a metre, as behind a propeller.\nNot smaller than Pattern size.",
           nullptr },
         // ---- the bow wave's two arms ----
         { "wakeBowFoam", &OceanRenderConfig::wakeBowFoam, 0.0f, 4.0f, 0.01f, "Arms amount",

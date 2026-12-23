@@ -369,8 +369,8 @@ private:
     Math::float4 GetWakeParams() const;  // xy: window centre, z: 1 / half extent (0 = no field), w: displacement scale
     Math::float4 GetWakeParams2() const; // x: texel world size, y: normal strength, z: debug view, w: foam
     Math::float4 GetWakeParams3() const; // x: the white water's relief (wakeChurn), y: seconds since the field's step,
-                                         // z: the foam texture's tile (m, wakeFoamTile), w: the relief's (m, wakeChurnSize)
-    Math::float4 GetWakeParams4() const; // the wake foam's look: x stretch, y edge softness, z boil m/s, w aeration
+                                         // z: the foam's tile (m, wakeFoamTile), w: its most cover (wakeFoamCap)
+    Math::float4 GetWakeParams4() const; // x: the aeration under the foam (wakeAeration)
     // The wake's free height for OceanReadback when frame `frame` stepped it (and the surface reads it), else null.
     ID3D12Resource* GetWakeFreeHeightResource(std::uint64_t frame) const;
     // The surf sim's height for OceanReadback when frame `frame` handed it over and the surface displaces by it, else null.
@@ -512,8 +512,7 @@ private:
     Texture2D foamTrailTexture_;
     Texture2D shoreFoamBreakupMaskTexture_;
     Texture2D shoreFoamAlbedoTexture_;
-    Texture2D surfFoamDetailTexture_; // the surf's foam (tools/gen_surf_foam.py): R lace, G height, BA its slope
-    Texture2D wakeFoamDetailTexture_; // the boat wake's foam (tools/gen_wake_foam.py): R lace, G churn height, BA its slope
+    Texture2D surfFoamDetailTexture_; // the surf's and the wake's foam (tools/gen_surf_foam.py): R lace, G height, BA its slope
     std::unique_ptr<Texture2D> causticsTexture_;
     std::string causticsLoadedPath_;
     bool causticsTextureReady_ = false;

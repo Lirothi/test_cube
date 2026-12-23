@@ -17,7 +17,9 @@
 //   - the surf's knobs of before 2026-12-23 in "ocean"/"render" (twenty-two; eight are left, OceanRenderConfig::surfSim*):
 //     the retired ones go -- a name nobody reads would still be set, by hand or by the model -- and a foam multiplier
 //     becomes "surfSimFoamAmount", 0 where it was 0, else 1 (its 2 was the old foam's gain, not twice today's);
-//     "surfSimFoamShore" comes with its default.
+//     "surfSimFoamShore" comes with its default;
+//   - the boat wake's knobs of its old foam texture beside them (five, 2026-12-23): they go, and "wakeFoamTile", metres of
+//     that texture, takes today's default.
 // It is idempotent: a level in today's format comes back unchanged.
 #include <string>
 #include <vector>

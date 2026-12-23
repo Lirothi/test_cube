@@ -164,8 +164,8 @@ touched shader at every step; feature stays default-OFF throughout)
   strength and the other knobs is HISTORY: none of them is left.
   - *The mask*: `textures/ocean/SurfFoam.png`, made by `tools/gen_surf_foam.py` (~9 s; `--preview file.png` draws it at
     several shares). The generator carries bubbles on a surface that wells up, sinks and turns, and ranks a place by their
-    density at three sizes: the thick lives longer than the thin. The wake's cells (`WakeFoam.png`) thin into threads,
-    which is why the surf does not share them. `/textures/**` is ignored by git: add a new one with `git add -f`.
+    density at three sizes: the thick lives longer than the thin. A boat's wake wears the same
+    mask since the same day (its own thinned into threads). `/textures/**` is ignored by git: add a new one with `git add -f`.
   - *The foam field is a SHARE of the water*, 0..1, as the wake's: `SurfFoamCoverage` lays three hexagon windows a pixel
     (no repeat) and a large copy of the lace (17 m: the clearings seen from above). It wears its own white and relief and
     joins the whitecaps' coverage, no longer the contact foam's slot and albedo.

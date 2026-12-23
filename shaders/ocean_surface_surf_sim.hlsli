@@ -107,15 +107,14 @@ cbuffer OceanCB : TC_REGISTER(b, OCEAN_B_OCEAN)
     float4 sunShapeParams;             // x: the light's angular RADIUS (rad, UE's half apex) for the sphere-light glint (OceanSunSpecular), y: its soft radius (UE SoftSourceRadius), zw: reserved
     // A boat's wake (ocean/OceanWake, t26, its foam t27): xy window centre, z 1 / half extent (0 = no field this frame), w
     // the height's scale in the vertices; wakeParams2 x texel metres, y the slope's scale in the normal (1 = true), z debug
-    // view (1 the height, 2 the foam), w the foam's strength (0 = none); wakeParams3 x the white water's relief (WakeChurn,
+    // view (1 the height, 2 the foam), w the foam's strength (0 = none); wakeParams3 x the white water's relief (wakeChurn,
     // 0 = a smooth sheet), y seconds since the field's step (ocean.wakeHz: WakeHeight carries the height on by the
-    // field's vertical velocity), z metres of water a tile of the foam's detail texture covers (wakeFoamTile), w the same
-    // for the churned white water's relief (wakeChurnSize).
+    // field's vertical velocity), z metres of water a tile of the foam covers (wakeFoamTile), w the most of the water the
+    // densest foam covers (wakeFoamCap); wakeParams4 x the aeration's strength (wakeAeration), yzw spare.
     float4 wakeParams;
     float4 wakeParams2;
     float4 wakeParams3;
-    float4 wakeParams5;                // x the most of the water the densest wake foam covers (wakeFoamCap), y how far a hexagon's own scale strays from the tile (wakeFoamTileVary: x (1 +- y)), zw reserved
-    float4 wakeParams4;                // the wake foam's look (OceanWakeKnobs.h): x the streaks' stretch, y the lace's edge softness, z the boil's speed (m/s), w the aeration's strength
+    float4 wakeParams4;
     // x how much of the geometric sun shadow the water's BODY takes (ocean.sunShadowBody, 1 = all, as the glint), yzw reserved.
     float4 bodyShadowParams;
     // L7, the lamps on the water (ocean_lamps.hlsli): x 1 = they light it (ocean.lamps, and this frame bound their buffers
@@ -148,19 +147,17 @@ Texture2D ShoreDepthTexture : TC_REGISTER(t, OCEAN_T_SHORE_DEPTH);
 // surf sim injection (debug views): the shore SDF already rides the shared table at t14; the
 // legacy surface never read it before. x: metres to the waterline (negative inland), y: depth.
 Texture2D<float2> ShoreSdfTexture : TC_REGISTER(t, OCEAN_T_SHORE_SDF);
-// The surf foam's detail (tools/gen_surf_foam.py, textures/ocean/SurfFoam.png, kSurfFoamTile m a tile): R the lace as a
-// gaussianised rank, G the foam's height, BA its slope along u and v (0.5 + slope / (2 kSurfFoamSlopeMax)).
+// The white water's detail, the surf's and a boat's wake's (tools/gen_surf_foam.py, textures/ocean/SurfFoam.png,
+// kSurfFoamTile m a tile and the wake's wakeFoamTile): R the lace as a
+// gaussianised rank, G the foam's height, BA its slope along u and v (0.5 + slope / (2 kFoamSlopeMax)).
 Texture2D<float4> SurfFoamDetailTex : TC_REGISTER(t, OCEAN_T_SURF_FOAM_DETAIL);
 // surf sim injection: the sim's height field (x: height m, y: vertical velocity) and its surf
 // foam field (r: coverage).
 Texture2D<float2> SurfSimWaveTex : TC_REGISTER(t, OCEAN_T_SURF_SIM_WAVE);
 Texture2D<float> SurfSimFoamTex : TC_REGISTER(t, OCEAN_T_SURF_SIM_FOAM);
 Texture2D<float4> WakeTex : TC_REGISTER(t, OCEAN_T_WAKE); // the boat wake's field: x height (m), y vertical velocity
-Texture2D<float4> WakeFoamTex : TC_REGISTER(t, OCEAN_T_WAKE_FOAM); // its foam: x 0..2 (1 and over fresh white water), yz the way it was laid
-                                               // times x, w the bow waves' breakers as they stand now
-// The wake foam's detail (tools/gen_wake_foam.py, textures/ocean/WakeFoam.png, wakeFoamTile m a tile): R the lace as a gaussianised
-// rank, G the churned white water's height, BA its slope along u and v (0.5 + slope / (2 kWakeFoamSlopeMax)).
-Texture2D<float4> WakeFoamDetailTex : TC_REGISTER(t, OCEAN_T_WAKE_FOAM_DETAIL);
+Texture2D<float2> WakeFoamTex : TC_REGISTER(t, OCEAN_T_WAKE_FOAM); // its foam: x 0..2 (1 and over fresh white water), y the bow
+                                               // waves' breakers as they stand now
 RWTexture2D<uint> ShoreWetnessStampMap : TC_REGISTER(u, OCEAN_U_WETNESS_STAMP);
 SamplerState LinearWrapSampler : TC_REGISTER(s, OCEAN_S_LINEAR_WRAP);
 SamplerState LinearClampSampler : TC_REGISTER(s, OCEAN_S_LINEAR_CLAMP);
@@ -705,33 +702,20 @@ float ContactFoam(float4 positionNDC, float viewDepth, float2 worldUV, float2 wo
     return coverage * saturate(foamParams2.y * 10.0f);
 }
 
-// ---- A boat's wake foam (ocean/OceanWake): the white water and trail a moving hull leaves, its bow wave's two arms, the
-// steep crests ----
-// The field is smooth at its 0.5 m texels; its value is read as the SHARE of the water the foam covers, not as an opacity:
-// a pixel is foam where the value's rank exceeds the LACE's there -- WakeFoamDetailTex.r (tools/gen_wake_foam.py): filaments
-// at three scales with rafts of bubbles between them, equalised so a value v covers the share v, stored gaussianised --
-// so 1 and over covers the water and 0.2 leaves the stoutest filaments, the lace a dissolving trail is in the photographs
-// (as an opacity the trail was a solid sheet: owner, "the trail is incredibly dense").
-//
-// NO REPEAT (2026-11-10, owner: "even the tile shows on the trail"): the lace was the contact foam's noise at a 1.8 m
-// tile (its streaks at 6.3 m), the churn's relief the same texture at 0.7 and 0.3 m and the foam's albedo a 1 m tile --
-// three grids on a trail tens of metres long. Now a hex tiling (Mikkelsen 2022, "Practical Real-Time Hex-Tiling"): the
-// water is cut into hexagons (kWakeFoamHexShare of the tile across), each shows its own window of the tile (wakeParams3.z
-// metres of water: OceanRenderConfig::wakeFoamTile, 3 by default; a random offset, drifting
-// its own way: neighbours slide against each other and the foam boils), and a pixel blends the three nearest. The lace
-// is blended as Heitz & Neyret blend (2018): gaussian values, the variance kept, so the blend has the tile's own
-// contrast and the share a value covers stays that value.
-// STREAKS: a window is drawn out wakeParams4.x times along the way the foam at its hexagon was laid (the field's yz), a
-// pure stretch along that way, no turn -- a window turned with the way sheared wherever the way bent, and popped when a
-// hexagon's first foam gave it a way. Round where nothing says which way (the crests' foam).
-// FAR AWAY the texture's mips lose the lace's variance and the cover goes to the value itself (the share): the edge's
-// softness is the variance lost (measured on the tile's mip chain), in the gaussian's units.
-// The AERATION is the bubbles a trail leaves under the surface, the lighter turquoise scar that outlasts the white, seen
-// from a drone as well as from the boat (FoamData.aeration).
-static const float kWakeFoamHexShare = 0.475f; // the hexagons' spacing, a share of the tile (wakeParams3.z m of water)
-static const float kWakeFoamSlopeMax = 160.0f; // tools/gen_wake_foam.py SLOPE_MAX -- MUST MATCH
-// wakeParams4: x a streak this many times longer than wide (3.5), y the lace's edge in the gaussian's units (0.14:
-// 10-90 % over 2.56 of it), z m/s a hexagon's window drifts, each its own way (0.06), w the aeration's strength (0.4).
+// ---- White water: the surf's and a boat's wake's, one sheet of foam ----
+// A sim's foam field (ocean/OceanSurfSim, ocean/OceanWake) is smooth at its 0.5-1 m texels; its value is read as the SHARE of
+// the water under foam, not as an opacity, and torn here, per pixel, by the lace of SurfFoamDetailTex (tools/gen_surf_foam.py):
+// bubbles gathered by a surface that wells up and sinks -- a sheet with rounded holes, then a net with lumps at its knots, as
+// photographs from above show both. Until 2026-12-23 each had its own: the surf "long torn strips that turn into thin threads",
+// the wake a web of white threads (owner, of the surf's new sheet: "I like this mask and the albedo", use them for the boats).
+// NO REPEAT: a hex tiling (Mikkelsen 2022, "Practical Real-Time Hex-Tiling"): the water is cut into hexagons
+// (kFoamHexShare of the tile across), each shows its own window of the tile -- its place, its turn, its size (+- 20 %), its
+// slow drift, thicker or thinner by its own whim, so that a front is not one even band -- and a pixel blends the three
+// nearest. The lace is blended as Heitz & Neyret blend (2018): gaussian values, the variance kept, so the blend has the
+// tile's own contrast and the share a value covers stays that value.
+// FAR AWAY the texture's mips lose the lace's variance and the cover goes to the share itself: the edge's softness is the
+// variance lost (measured on the tile's mip chain), in the gaussian's units.
+static const float kFoamHexShare = 0.475f; // the hexagons' spacing, a share of the tile
 
 uint WakeHashU(uint x)
 {
@@ -754,7 +738,7 @@ float4 WakeCellRandom(int2 cell)
 // barycentrics), sharpened.
 void FoamHexagons(float2 baseXZ, float tile, out int2 cell0, out int2 cell1, out int2 cell2, out float3 weights)
 {
-    const float2 skewed = float2(baseXZ.x - 0.57735027f * baseXZ.y, 1.15470054f * baseXZ.y) / (tile * kWakeFoamHexShare);
+    const float2 skewed = float2(baseXZ.x - 0.57735027f * baseXZ.y, 1.15470054f * baseXZ.y) / (tile * kFoamHexShare);
     const int2 base = (int2)floor(skewed);
     const float2 f = frac(skewed);
     const float upper = step(1.0f, f.x + f.y); // which of the cell's two triangles
@@ -772,7 +756,7 @@ void FoamHexagons(float2 baseXZ, float tile, out int2 cell0, out int2 cell1, out
 
 float2 FoamHexagonCentre(int2 cell, float tile)
 {
-    return float2((float)cell.x + 0.5f * (float)cell.y, 0.8660254f * (float)cell.y) * (tile * kWakeFoamHexShare);
+    return float2((float)cell.x + 0.5f * (float)cell.y, 0.8660254f * (float)cell.y) * (tile * kFoamHexShare);
 }
 
 // How much of a pixel foam covers that covers `share` of the water, where the lace (a gaussian rank) is `lace`, read at mip
@@ -787,71 +771,180 @@ float FoamLaceCover(float share, float lace, float lod, float softness)
     return 1.0f / (1.0f + exp(-1.702f * (rank - lace) / spread));
 }
 
-// What the wake's foam gives a pixel (WakeFoamCoverage).
-struct WakeFoamSample
+static const float kFoamSlopeMax = 80.0f;      // tools/gen_surf_foam.py SLOPE_MAX -- MUST MATCH
+static const float kFoamPatches = 0.45f;       // how far a window's own thickness strays, the gaussian's units
+static const float kFoamDrift = 0.05f;         // m/s, each window its own way: the foam creeps, never as one sheet
+static const float kFoamRelief = 0.0154f;      // the height of the thick foam over the thin, tiles (0.10 m at the surf's 6.5 m)
+static const float kFoamBroadTile = 2.6f;      // tiles: the same lace again, large -- the clearings and drifts seen from above
+static const float kFoamBroad = 0.6f;          // how much of it, against the lace
+// The foam up close is bubbles (2026-12-23, owner: "no bubbles as in ShoreFoamAlbedo, thick as shaving foam"): that texture,
+// a window's own turn and place of it. Where the foam is thin the bubbles' walls are white and the water shows in them; where
+// it is thick they only shade it. They fade out before a big one is two pixels wide.
+static const float kFoamBubbleTile = 1.6f;     // m a tile: bubbles of 1 to 8 cm
+static const float kFoamBubbles = 1.0f;        // 0 none .. 1
+static const float kFoamBubbleShade = 0.35f;   // how dark a hollow is on thick foam
+static const float kFoamOpacity = 0.7f;        // how fast foam hides the water with its thickness (the gaussian's units)
+// The same of a boat's wake, seen from farther off (2026-12-23, beside GTA VI's yacht from above and photographs: a fine
+// grain, no pure white, the water through the thin of it).
+static const float kWakeBubbleTile = 2.0f;
+static const float kWakeBubbleShade = 0.4f;
+static const float kWakeOpacity = 0.6f;
+static const float kWakeSoftness = 0.35f;      // the lace's edge, the gaussian's units (the surf's 0.2)
+static const float kWakeWhite = 0.82f;         // its albedo: at 1 the sunlit foam is past the tone curve's white, all one
+
+// What a sheet of foam gives a pixel.
+struct FoamSheet
 {
-    float coverage; // the share of the pixel the foam covers
-    float aeration; // the bubbles under it: the underwater foam's colour (FoamData.aeration)
-    float churn;    // how much of it is churned white water, 0..1 -- it wears the relief below
-    float height;   // the churned white water's relief, 0..1 (lumps with creases between them)
-    float2 slope;   // its slope, heights per metre along world x and z
+    float coverage; // the share of the pixel it covers
+    float height;   // the thick rims high, the thin between them low, 0..1
+    float2 slope;   // its slope, tiles of height a tile, along world x and z
+    float shade;    // the bubbles' own light and dark, about 1
 };
 
-// One hexagon's window of the detail texture at this pixel: x the lace (the gaussian's units), y the relief's height,
-// zw its slope (heights per metre, world x z); `lod` the mip the lace is read at. The relief is read only where the
-// pixel wears it (`relief`: fresh white water), at ITS OWN scale (wakeParams3.w m a tile, at least the lace's): at the
-// lace's it was a grain of centimetres, and a slab of solid white water behind a turning hull read as plaster (owner:
-// "this cringe patch with the bump").
-float4 WakeFoamWindow(int2 cell, float2 baseXZ, float2 baseDx, float2 baseDy, bool relief, out float lod)
+// Foam on water that churns is never one picture: its holes open and close and the eddies wind it. The two phases of a flow
+// map (Vlachos 2010; Naughty Dog's Uncharted, GDC 2012): a window is carried by the eddies' velocity through its cycle, comes
+// in and goes out, and its other phase, half a cycle off, shows another place of the tile. The gaussians add by their
+// variance, so the change has no beat, and every hexagon has its own clock.
+static const float kFoamCycle = 4.0f;          // s a window lives (+- 20 %)
+
+// One hexagon's window at this pixel: x the lace (the gaussian's units), y the height, zw the slope (world). `bubble`: the
+// bubbles' walls against their hollows, 0 on the mean, read while `bubbles` is over 0. `phase` 0 or 1 of a churning sheet,
+// `churn` the eddies' velocity here (m/s), `strength` how much of the window shows now; phase -1: a sheet that only creeps.
+float4 FoamSheetWindow(int2 cell, int phase, float2 churn, float tile, float2 baseXZ, float2 baseDx, float2 baseDy,
+                       float bubbles, float bubbleTile, out float strength, out float lod, out float bubble)
 {
-    const float tile = max(wakeParams3.z, 0.05f);
-    const float2 cellXZ = FoamHexagonCentre(cell, tile);
-    const float4 random = WakeCellRandom(cell);
-    // The way the foam at the hexagon was laid: the window is squeezed along it (S = I + squeeze way way^T, symmetric).
-    const float4 laid = WakeFoamTex.SampleLevel(LinearClampSampler, WakeUV(cellXZ), 0);
-    const float wayLength = length(laid.yz);
-    const float2 way = wayLength > 1e-5f ? laid.yz / wayLength : float2(1.0f, 0.0f);
-    const float oneWay = saturate(wayLength / max(laid.x, 1e-4f)) * saturate(laid.x * 8.0f);
-    const float squeeze = 1.0f / lerp(1.0f, max(wakeParams4.x, 1.0f), oneWay) - 1.0f;
-    // Each hexagon draws its window at its own scale, the tile x (1 +- wakeParams5.y) (owner: "not one tiling, +-15 %
-    // for different parts of the tail"): the lace is finer here and coarser there, and no seam -- the blends are the
-    // tiling's own. The relief takes the same factor.
-    const float own = 1.0f + (random.w * 2.0f - 1.0f) * clamp(wakeParams5.y, 0.0f, 0.4f);
-    const float invTile = 1.0f / (tile * own);
-    const float2 local = baseXZ - cellXZ;
+    float4 random = WakeCellRandom(cell);
+    strength = 1.0f;
+    if (phase >= 0)
+    {
+        const float turns = simulationParams.z / (kFoamCycle * (0.8f + 0.4f * random.w)) + random.z + 0.5f * (float)phase;
+        const float age = frac(turns);
+        strength = sin(3.14159265f * age);
+        strength *= strength; // two patterns at once are neither: the change is short
+        baseXZ -= churn * ((age - 0.5f) * kFoamCycle);
+        random.xy = frac(random.xy + float2(0.75487767f, 0.56984029f) * (floor(turns) * 2.0f + (float)phase)); // the R2 sequence
+    }
+    const float invTile = 1.0f / (tile * (0.8f + 0.4f * random.w));
     float s, c;
     sincos(random.z * 6.2831853f, s, c);
-    // The window's metres: squeezed along the way, drifting.
-    const float2 metres = local + way * (squeeze * dot(way, local)) + float2(c, s) * (wakeParams4.z * simulationParams.z);
-    const float2 metresDx = baseDx + way * (squeeze * dot(way, baseDx));
-    const float2 metresDy = baseDy + way * (squeeze * dot(way, baseDy));
-    const float2 uvDx = metresDx * invTile;
-    const float2 uvDy = metresDy * invTile;
-    const float lace = (WakeFoamDetailTex.SampleGrad(AnisotropicWrapSampler, metres * invTile + random.xy, uvDx, uvDy).r - 0.5f) * 6.0f;
+    const float2x2 turn = float2x2(c, -s, s, c);
+    const float2 metres = baseXZ - FoamHexagonCentre(cell, tile) + float2(c, s) * (kFoamDrift * simulationParams.z);
+    const float2 uvDx = mul(turn, baseDx) * invTile;
+    const float2 uvDy = mul(turn, baseDy) * invTile;
+    const float4 t = SurfFoamDetailTex.SampleGrad(AnisotropicWrapSampler, mul(turn, metres) * invTile + random.xy, uvDx, uvDy);
     lod = log2(max(sqrt(length(uvDx) * length(uvDy)) * 1024.0f, 1.0f));
-    float height = 0.0f;
-    float2 slope = float2(0.0f, 0.0f);
+    bubble = 0.0f;
     [branch]
-    if (relief)
+    if (bubbles > 0.0f)
     {
-        const float invRelief = 1.0f / (max(wakeParams3.w, tile) * own);
-        const float4 t = WakeFoamDetailTex.SampleGrad(AnisotropicWrapSampler, metres * invRelief + random.yx + 0.37f,
-                                                     metresDx * invRelief, metresDy * invRelief);
-        const float2 slopeUv = (t.ba - 0.5f) * (2.0f * kWakeFoamSlopeMax);             // heights per tile, along u and v
-        slope = (slopeUv + way * (squeeze * dot(way, slopeUv))) * invRelief;          // S^T = S: heights per metre, world
-        height = t.g;
+        const float invBubble = 1.0f / bubbleTile;
+        const float2 at = mul(turn, metres) * invBubble + random.yx;
+        const float3 t3 = ShoreFoamAlbedoTex.SampleGrad(AnisotropicWrapSampler, at, mul(turn, baseDx) * invBubble,
+                                                        mul(turn, baseDy) * invBubble).rgb;
+        bubble = (dot(t3, float3(0.3333f, 0.3333f, 0.3333f)) - 0.75f) * 4.5f; // linear: mean 0.75, deviation 0.15
     }
-    return float4(lace, height, slope);
+    const float whim = (frac(random.x * 7.0f + random.y * 13.0f) * 2.0f - 1.0f) * kFoamPatches;
+    return float4((t.r - 0.5f) * 6.0f + whim, t.g, mul((t.ba - 0.5f) * (2.0f * kFoamSlopeMax * tile * invTile), turn));
 }
+
+// The lace's large copy at this pixel, `tile` metres to a tile of it: r its rank, g its height.
+float2 FoamBroad(float tile, float2 baseXZ, float2 baseDx, float2 baseDy)
+{
+    const float invBroad = 1.0f / tile;
+    return SurfFoamDetailTex.SampleGrad(AnisotropicWrapSampler, baseXZ.yx * invBroad, baseDx.yx * invBroad,
+                                        baseDy.yx * invBroad).rg;
+}
+
+// The foam that covers `share` of the water here; `tile` metres of water to a tile of the lace, `large` its FoamBroad.
+// `alive` (a literal): a sheet that churns by `churn`, the eddies' velocity here (m/s), at twice the reads.
+FoamSheet SampleFoamSheet(float share, float tile, float2 large, bool alive, float2 churn, float2 baseXZ, float2 baseDx,
+                          float2 baseDy)
+{
+    int2 cell0, cell1, cell2;
+    float3 weights;
+    FoamHexagons(baseXZ, tile, cell0, cell1, cell2, weights);
+    // A boat's wake is seen from farther off than the surf: larger bubbles, more of the water through the thin foam.
+    const float bubbleTile = alive ? kWakeBubbleTile : kFoamBubbleTile;
+    const float bubbleShade = alive ? kWakeBubbleShade : kFoamBubbleShade;
+    const float opacity = alive ? kWakeOpacity : kFoamOpacity;
+    const float softness = alive ? kWakeSoftness : 0.2f;
+    // A big bubble is 1/20 of its tile; the texture's own pixels are 1/512.
+    const float bubbleLod = log2(max(sqrt(length(baseDx) * length(baseDy)) * (512.0f / bubbleTile), 1.0f));
+    const float bubbles = kFoamBubbles * saturate((4.5f - bubbleLod) * 0.5f);
+    const int2 cells[3] = { cell0, cell1, cell2 };
+    float4 sum = 0.0f;     // the windows by their weights: x the lace, y the height, zw the slope
+    float variance = 0.0f; // the lace's: gaussians add, their variances too
+    float amount = 0.0f;
+    float lod = 0.0f;
+    float bubble = 0.0f;
+    [unroll]
+    for (int i = 0; i < 3; ++i)
+    {
+        [unroll]
+        for (int phase = 0; phase < (alive ? 2 : 1); ++phase)
+        {
+            float strength, windowLod, windowBubble;
+            const float4 t = FoamSheetWindow(cells[i], alive ? phase : -1, churn, tile, baseXZ, baseDx, baseDy, bubbles,
+                                             bubbleTile, strength, windowLod, windowBubble);
+            const float w = weights[i] * strength;
+            sum += w * t;
+            variance += w * w;
+            amount += w;
+            lod += w * windowLod;
+            bubble += w * windowBubble;
+        }
+    }
+    const float mean = 1.0f / amount;
+    lod *= mean;
+    bubble *= mean * bubbles;
+    const float broad = (large.r - 0.5f) * 6.0f;
+    // Gaussians added: the variance stays 1.
+    const float lace = (sum.x * rsqrt(variance) + broad * kFoamBroad) * rsqrt(1.0f + kFoamBroad * kFoamBroad);
+    const float whole = clamp(share, 0.002f, 0.998f);
+    // The edge frays along the bubbles: a wall holds where a hollow has let go.
+    const float cover = FoamLaceCover(whole, lace - 0.35f * bubble, lod, softness);
+    // How thick the foam is here, over its edge, and what of the water that hides. A film a bubble deep hides it with the
+    // walls alone; far off, where the lace is under a pixel, the mean of the same.
+    const float thick = max(log(whole / (1.0f - whole)) * (1.0f / 1.702f) - lace, 0.0f) + 0.25f + 0.6f * share;
+    const float hides = 1.0f - exp(-opacity * thick * max(1.0f + 1.3f * bubble / (0.5f + thick), 0.05f));
+    FoamSheet result;
+    result.coverage = saturate(cover * hides);
+    result.height = sum.y * mean;
+    result.slope = sum.zw * mean;
+    result.shade = (alive ? kWakeWhite : 1.0f) * (1.0f + bubbleShade * clamp(bubble, -1.5f, 0.6f));
+    return result;
+}
+
+// The sheet on the water: white, its thick rims lit and shaded by their own slope, darker down in the thin of it. `own` its
+// share of all the foam at the pixel, `relief` 0..1 how much of the relief it wears.
+void WearFoamSheet(inout FoamData data, FoamSheet sheet, float own, float relief)
+{
+    const float w = relief * own;
+    data.albedo = lerp(data.albedo, sheet.shade.xxx, own);
+    data.normal = normalize(data.normal - float3(sheet.slope.x, 0.0f, sheet.slope.y) * (kFoamRelief * w));
+    data.albedo *= lerp(1.0f, lerp(0.78f, 1.0f, smoothstep(0.0f, 0.6f, sheet.height)), w);
+}
+
+// ---- A boat's wake (ocean/OceanWake): the white water and trail a moving hull leaves, its bow wave's two arms, the steep
+// crests ----
+// wakeParams3: x the relief's strength (wakeChurn), z the lace's tile (m, wakeFoamTile), w the most of the water the densest
+// foam covers (wakeFoamCap); wakeParams4.x the aeration's strength.
+static const float kWakeFoamGain = 2.0f;   // how fast the share of the water under foam comes in with the field's foam
+static const float kWakeClotTile = 6.5f;   // m a tile of the large copy: the clots and clearings, whatever the lace's own size
+static const float kWakeClotThin = 0.35f;  // the bow wave's arms between their clots,
+static const float kWakeClotThick = 1.6f;  // and in them: times the arm's foam
+static const float kWakeEddyTile = 10.0f;  // m a tile of the eddies: the lace's own height, blurred (mip 7: swirls of 3-4 m)
+static const float kWakeEddySpeed = 0.1f;  // m/s an eddy's water moves per unit of that height's slope (its deviation is 2)
+struct WakeFoamSample
+{
+    FoamSheet sheet;
+    float aeration; // the bubbles under it: the underwater foam's colour (FoamData.aeration)
+    float relief;   // 0..1: churned white water wears the relief, the lace of a dissolving trail is a flat film
+};
 
 WakeFoamSample WakeFoamCoverage(float2 baseXZ, float2 baseDx, float2 baseDy)
 {
-    WakeFoamSample result;
-    result.coverage = 0.0f;
-    result.aeration = 0.0f;
-    result.churn = 0.0f;
-    result.height = 0.0f;
-    result.slope = float2(0.0f, 0.0f);
+    WakeFoamSample result = (WakeFoamSample)0;
     [branch]
     if (wakeParams.z <= 0.0f || wakeParams2.w <= 0.0f)
     {
@@ -862,109 +955,55 @@ WakeFoamSample WakeFoamCoverage(float2 baseXZ, float2 baseDx, float2 baseDy)
     {
         return result;
     }
-    // x the foam that stays (the trail, the lace), w the bow waves' breakers as they stand now (the two arms).
-    const float4 laid = WakeFoamTex.SampleLevel(LinearClampSampler, wakeUV, 0);
-    const float foam = laid.x + laid.w * WakeBowGate(baseXZ);
-    if (foam <= 1e-3f)
+    // x the foam that stays (the trail, the lace), y the bow waves' breakers as they stand now (the two arms).
+    // Half a texel round: one bilinear tap drew the 0.5 m texels as steps along an arm's edge.
+    const float kHalfTexel = 0.5f / 512.0f;
+    const float2 laid = 0.25f *
+        (WakeFoamTex.SampleLevel(LinearClampSampler, wakeUV + float2(-kHalfTexel, -kHalfTexel), 0).xy +
+         WakeFoamTex.SampleLevel(LinearClampSampler, wakeUV + float2(kHalfTexel, -kHalfTexel), 0).xy +
+         WakeFoamTex.SampleLevel(LinearClampSampler, wakeUV + float2(-kHalfTexel, kHalfTexel), 0).xy +
+         WakeFoamTex.SampleLevel(LinearClampSampler, wakeUV + float2(kHalfTexel, kHalfTexel), 0).xy);
+    if (laid.x + laid.y <= 1e-3f)
     {
         return result;
     }
-    int2 cell0, cell1, cell2;
-    float3 weights;
-    FoamHexagons(baseXZ, max(wakeParams3.z, 0.05f), cell0, cell1, cell2, weights);
-    // Churned where it is fresh white water (1 and over); the lace of a dissolving trail is a flat film.
-    const float churned = smoothstep(0.4f, 1.2f, foam);
-    const bool relief = churned > 0.0f && wakeParams3.x > 0.0f;
-    float lod0, lod1, lod2;
-    const float4 t0 = WakeFoamWindow(cell0, baseXZ, baseDx, baseDy, relief, lod0);
-    const float4 t1 = WakeFoamWindow(cell1, baseXZ, baseDx, baseDy, relief, lod1);
-    const float4 t2 = WakeFoamWindow(cell2, baseXZ, baseDx, baseDy, relief, lod2);
-    // The lace: gaussian values blended with their variance kept.
-    const float lace = (weights.x * t0.x + weights.y * t1.x + weights.z * t2.x) * rsqrt(dot(weights, weights));
-    const float lod = weights.x * lod0 + weights.y * lod1 + weights.z * lod2;
-    // The value is the share. The densest foam covers wakeParams5.x of the water at most (wakeFoamCap, 0.93): the clearest
-    // few per cent of the lace stay holes, milky water in them -- froth. Whole (1), fresh white water was a slab of one white.
-    const float share = clamp(foam, 0.002f, min(wakeParams5.x, 0.998f));
-    const float coverage = FoamLaceCover(share, lace, lod, max(wakeParams4.y, 0.01f));
+    const float tile = max(wakeParams3.z, 0.05f);
+    const float2 large = FoamBroad(kWakeClotTile, baseXZ, baseDx, baseDy);
+    // An arm is a breaker, not a ribbon: clots of a metre, thick and thin (GTA VI's yacht from above, photographs).
+    const float foam = laid.x + laid.y * WakeBowGate(baseXZ) * lerp(kWakeClotThin, kWakeClotThick, large.g * large.g);
+    // The share levels off toward the cap: cut at it, everything over was one flat white.
+    const float share = wakeParams3.w * (1.0f - exp(-kWakeFoamGain * foam));
+    if (share <= 2e-3f)
+    {
+        return result;
+    }
+    // The eddies the hull leaves: the curl of a height is a flow without sources. Fresh white water churns, old lace creeps.
+    const float2 eddy = (SurfFoamDetailTex.SampleLevel(LinearWrapSampler, baseXZ.yx * (1.0f / kWakeEddyTile), 7.0f).ba - 0.5f) *
+        (2.0f * kFoamSlopeMax);
+    const float2 churn = float2(eddy.x, -eddy.y) * (kWakeEddySpeed * lerp(0.35f, 1.0f, smoothstep(0.1f, 1.0f, foam)));
+    result.sheet = SampleFoamSheet(share, tile, large, true, churn, baseXZ, baseDx, baseDy);
     const float edge = WakeWindowEdgeFade(wakeUV) * wakeParams2.w;
-    result.coverage = saturate(coverage * edge);
-    // The aeration goes with the foam, linearly: sqrt(foam) lifted the trace the field's spreading leaves round the lace
-    // (a few hundredths) into a milky halo wider than the trail (owner: "what is this whitish halo round the foam?").
-    result.aeration = saturate(foam * 2.0f) * wakeParams4.w * edge;
-    result.churn = churned * result.coverage;
-    // The churned white water's relief (photographs of a prop wash: boils of half a metre with smaller lumps on them and
-    // grey creases between, not a smooth white sheet), from the same three windows at the relief's own scale: the height
-    // and its slope, baked into the texture -- their mips average a far pixel's to a mean grey and no relief, as it
-    // should be.
-    result.height = weights.x * t0.y + weights.y * t1.y + weights.z * t2.y;
-    result.slope = weights.x * t0.zw + weights.y * t1.zw + weights.z * t2.zw;
+    result.sheet.coverage = saturate(result.sheet.coverage * edge);
+    // The bubbles under the surface go with the share: more of them than of the foam was a milky halo round the trail.
+    result.aeration = share * wakeParams4.x * edge;
+    result.relief = smoothstep(0.4f, 1.2f, foam) * saturate(wakeParams3.x);
     return result;
 }
 
-// ---- The surf's foam (ocean/OceanSurfSim): the white water a breaking wave leaves behind it ----
-// The sim's foam field is the SHARE of the water under foam, as the wake's: smooth at its ~1 m texels, torn here, per pixel,
-// by the lace of SurfFoamDetailTex. That texture is the surf's own (2026-12-23, owner: "long torn strips that turn into thin
-// threads"): bubbles gathered by a surface that wells up and sinks -- a sheet with rounded holes, then a net with lumps at
-// its knots, as photographs from above show it; the wake's even cells thin into long threads. Its height is of the same bubbles, so one fetch a
-// window reads the lace and the relief. The tiling is the wake's (hexagons, three windows a pixel, no repeat); a window is
-// turned at random, sized +- 20 %, and thicker or thinner by its own whim, so that a front is not one even band.
+// ---- The surf (ocean/OceanSurfSim): the white water a breaking wave leaves behind it ----
 static const float kSurfFoamTile = 6.5f;       // metres of water a tile covers: holes of 0.13 to 0.8 m
-static const float kSurfFoamSlopeMax = 80.0f;  // tools/gen_surf_foam.py SLOPE_MAX -- MUST MATCH
 static const float kSurfFoamCap = 0.82f;       // the share the foam behind the crest covers at most: the last holes stay
 static const float kSurfFoamCrest = 0.98f;     // the same on the crest itself, a white roller with no holes yet
-static const float kSurfFoamPatches = 0.45f;   // how far a window's own thickness strays, the gaussian's units
-static const float kSurfFoamDrift = 0.05f;     // m/s, each window its own way: the foam creeps, never as one sheet
-static const float kSurfFoamRelief = 0.10f;    // m: the height of the thick foam over the thin, on a breaker
 static const float kSurfFoamFlat = 0.6f;       // m of water: shallower, the foam is a flat film the relief goes from
 static const float kSurfFoamShoreDepth = 0.9f; // m of water: from here to the sand the holes close (surfSimParams2.y)
 static const float kSurfFoamAeration = 0.2f;   // the bubbles under fresh foam (FoamData.aeration)
-static const float kSurfFoamBroadTile = 17.0f; // m: the same lace again, large -- the clearings and drifts seen from above
-static const float kSurfFoamBroad = 0.6f;      // how much of it, against the lace
-// The foam up close is bubbles (2026-12-23, owner: "no bubbles as in ShoreFoamAlbedo, thick as shaving foam"): that texture,
-// a window's own turn and place of it. Where the foam is thin the bubbles' walls are white and the water shows in them; where
-// it is thick they only shade it. They fade out before a big one is two pixels wide.
-static const float kSurfFoamBubbleTile = 1.6f; // m a tile: bubbles of 1 to 8 cm
-static const float kSurfFoamBubbles = 1.0f;    // 0 none .. 1
-static const float kSurfFoamBubbleShade = 0.35f; // how dark a hollow is on thick foam
-static const float kSurfFoamOpacity = 0.7f;    // how fast foam hides the water with its thickness (the gaussian's units)
 
-// What the surf's foam gives a pixel.
 struct SurfFoamSample
 {
-    float coverage; // the share of the pixel it covers
+    FoamSheet sheet;
     float aeration;
-    float fresh;    // 0..1: how much of it is thick white water that wears the relief
-    float height;   // 0..1
-    float2 slope;   // heights per metre along world x and z
-    float shade;    // the bubbles' own light and dark, about 1
+    float relief; // 0..1: thick white water wears the relief; over the shallows and behind the breaker the foam is flat
 };
-
-// One hexagon's window at this pixel: x the lace (the gaussian's units), y the height, zw the slope (world). `bubble`: the
-// bubbles' walls against their hollows, 0 on the mean, read while `bubbles` is over 0.
-float4 SurfFoamWindow(int2 cell, float2 baseXZ, float2 baseDx, float2 baseDy, float bubbles, out float lod, out float bubble)
-{
-    const float4 random = WakeCellRandom(cell);
-    const float invTile = 1.0f / (kSurfFoamTile * (0.8f + 0.4f * random.w));
-    float s, c;
-    sincos(random.z * 6.2831853f, s, c);
-    const float2x2 turn = float2x2(c, -s, s, c);
-    const float2 metres = baseXZ - FoamHexagonCentre(cell, kSurfFoamTile) + float2(c, s) * (kSurfFoamDrift * simulationParams.z);
-    const float2 uvDx = mul(turn, baseDx) * invTile;
-    const float2 uvDy = mul(turn, baseDy) * invTile;
-    const float4 t = SurfFoamDetailTex.SampleGrad(AnisotropicWrapSampler, mul(turn, metres) * invTile + random.xy, uvDx, uvDy);
-    lod = log2(max(sqrt(length(uvDx) * length(uvDy)) * 1024.0f, 1.0f));
-    bubble = 0.0f;
-    [branch]
-    if (bubbles > 0.0f)
-    {
-        const float2 at = mul(turn, metres) * (1.0f / kSurfFoamBubbleTile) + random.yx;
-        const float3 t3 = ShoreFoamAlbedoTex.SampleGrad(AnisotropicWrapSampler, at, mul(turn, baseDx) * (1.0f / kSurfFoamBubbleTile),
-                                                        mul(turn, baseDy) * (1.0f / kSurfFoamBubbleTile)).rgb;
-        bubble = (dot(t3, float3(0.3333f, 0.3333f, 0.3333f)) - 0.75f) * 4.5f; // linear: mean 0.75, deviation 0.15
-    }
-    const float whim = (frac(random.x * 7.0f + random.y * 13.0f) * 2.0f - 1.0f) * kSurfFoamPatches;
-    return float4((t.r - 0.5f) * 6.0f + whim, t.g, mul((t.ba - 0.5f) * (2.0f * kSurfFoamSlopeMax * invTile), turn));
-}
 
 SurfFoamSample SurfFoamCoverage(float2 baseXZ, float2 baseDx, float2 baseDy, float depth)
 {
@@ -994,40 +1033,12 @@ SurfFoamSample SurfFoamCoverage(float2 baseXZ, float2 baseDx, float2 baseDy, flo
     {
         return result;
     }
-    int2 cell0, cell1, cell2;
-    float3 weights;
-    FoamHexagons(baseXZ, kSurfFoamTile, cell0, cell1, cell2, weights);
-    // A big bubble is 1/20 of its tile; the texture's own pixels are 1/512.
-    const float bubbleLod = log2(max(sqrt(length(baseDx) * length(baseDy)) * (512.0f / kSurfFoamBubbleTile), 1.0f));
-    const float bubbles = kSurfFoamBubbles * saturate((4.5f - bubbleLod) * 0.5f);
-    float lod0, lod1, lod2;
-    float3 bubble3;
-    const float4 t0 = SurfFoamWindow(cell0, baseXZ, baseDx, baseDy, bubbles, lod0, bubble3.x);
-    const float4 t1 = SurfFoamWindow(cell1, baseXZ, baseDx, baseDy, bubbles, lod1, bubble3.y);
-    const float4 t2 = SurfFoamWindow(cell2, baseXZ, baseDx, baseDy, bubbles, lod2, bubble3.z);
-    const float bubble = dot(weights, bubble3) * bubbles;
-    const float invBroad = 1.0f / kSurfFoamBroadTile;
-    const float broad = (SurfFoamDetailTex.SampleGrad(AnisotropicWrapSampler, baseXZ.yx * invBroad, baseDx.yx * invBroad,
-                                                      baseDy.yx * invBroad).r - 0.5f) * 6.0f;
-    // Gaussians added: the variance stays 1.
-    const float lace = ((weights.x * t0.x + weights.y * t1.x + weights.z * t2.x) * rsqrt(dot(weights, weights)) +
-                        broad * kSurfFoamBroad) * rsqrt(1.0f + kSurfFoamBroad * kSurfFoamBroad);
-    const float lod = weights.x * lod0 + weights.y * lod1 + weights.z * lod2;
     const float edge = SurfSimWindowEdgeFade(simUV) * smoothstep(2e-3f, 0.02f, share);
-    const float whole = min(share, 0.998f);
-    // The edge frays along the bubbles: a wall holds where a hollow has let go.
-    const float cover = FoamLaceCover(whole, lace - 0.35f * bubble, lod, 0.2f);
-    // How thick the foam is here, over its edge, and what of the water that hides. A film a bubble deep hides it with the
-    // walls alone; far off, where the lace is under a pixel, the mean of the same.
-    const float thick = max(log(whole / (1.0f - whole)) * (1.0f / 1.702f) - lace, 0.0f) + 0.25f + 0.6f * share;
-    const float hides = 1.0f - exp(-kSurfFoamOpacity * thick * max(1.0f + 1.3f * bubble / (0.5f + thick), 0.05f));
-    result.coverage = saturate(cover * edge * hides);
-    result.shade = 1.0f + kSurfFoamBubbleShade * clamp(bubble, -1.5f, 0.6f);
+    result.sheet = SampleFoamSheet(share, kSurfFoamTile, FoamBroad(kFoamBroadTile * kSurfFoamTile, baseXZ, baseDx, baseDy), false,
+                                   float2(0.0f, 0.0f), baseXZ, baseDx, baseDy);
+    result.sheet.coverage *= edge;
     result.aeration = share * kSurfFoamAeration * edge;
-    // The relief is the breaker's; over the shallows and in what is left behind it the foam is flat.
-    result.fresh = smoothstep(0.25f, 0.75f, share) * saturate(depth * (1.0f / kSurfFoamFlat));
-    result.height = weights.x * t0.y + weights.y * t1.y + weights.z * t2.y;
-    result.slope = weights.x * t0.zw + weights.y * t1.zw + weights.z * t2.zw;
+    result.relief = smoothstep(0.25f, 0.75f, share) * saturate(depth * (1.0f / kSurfFoamFlat));
     return result;
 }
 
@@ -1054,11 +1065,11 @@ FoamData GetFoamData(FoamInput input, uint cascadesCount)
     // A boat's wake foam joins the whitecaps (their albedo): it is white water on open sea, not the shore's. Its
     // aeration joins the underwater foam.
     const WakeFoamSample wakeFoam = WakeFoamCoverage(input.worldUV, input.worldUVdx, input.worldUVdy);
-    data.coverage.x = saturate(data.coverage.x + wakeFoam.coverage);
+    data.coverage.x = saturate(data.coverage.x + wakeFoam.sheet.coverage);
     // The surf's joins the same way.
     const SurfFoamSample surfFoam = SurfFoamCoverage(input.worldUV, input.worldUVdx, input.worldUVdy,
                                                      input.shoreMapDepth);
-    data.coverage.x = saturate(data.coverage.x + surfFoam.coverage);
+    data.coverage.x = saturate(data.coverage.x + surfFoam.sheet.coverage);
     data.aeration = max(wakeFoam.aeration, surfFoam.aeration);
 
     float contactCoverage = 0.0f;
@@ -1077,30 +1088,16 @@ FoamData GetFoamData(FoamInput input, uint cascadesCount)
     // in the distance without DLSS.
     float2 uv = input.worldUV * 1.0f;
     data.albedo = FoamAlbedoTex.SampleGrad(AnisotropicWrapSampler, uv, input.worldUVdx, input.worldUVdy).rgb;
-    // The wake's own white (not the whitecaps' 1 m tile, which showed as a grid on a trail), and its churned white water:
-    // its lumps tilt the foam's normal (the sun lights their faces, a low sun leaves their backs grey) and its creases are
-    // darker (in the lumps' shadow, seeing less sky) -- by the wake's share of the foam.
+    // The wake's and the surf's own white, not the whitecaps' 1 m tile, which showed as a grid.
     [branch]
-    if (wakeFoam.coverage > 1e-3f)
+    if (wakeFoam.sheet.coverage > 1e-3f)
     {
-        const float wakeShare = saturate(wakeFoam.coverage / max(data.coverage.x, 1e-3f));
-        data.albedo = lerp(data.albedo, float3(1.0f, 1.0f, 1.0f), wakeShare);
-        const float w = wakeFoam.churn * saturate(wakeParams3.x) * wakeShare;
-        // 30 % under the first cut twice (owner, 2026-11-07: "take the normal down 30 %"; 2026-11-09: "another 30 %"): the
-        // first cut's 15 cm lumps and crevices at 0.65 -> 10.5 cm / 0.755 -> 7.35 cm / 0.8285.
-        const float kRelief = 0.0735f; // m: the lumps' height
-        data.normal = normalize(data.normal - float3(wakeFoam.slope.x, 0.0f, wakeFoam.slope.y) * (kRelief * w));
-        data.albedo *= lerp(1.0f, lerp(0.8285f, 1.0f, smoothstep(0.0f, 0.5f, wakeFoam.height)), w);
+        WearFoamSheet(data, wakeFoam.sheet, saturate(wakeFoam.sheet.coverage / max(data.coverage.x, 1e-3f)), wakeFoam.relief);
     }
-    // The surf's foam: white, its thick rims lit and shaded by their own slope, darker down in the thin of it.
     [branch]
-    if (surfFoam.coverage > 1e-3f)
+    if (surfFoam.sheet.coverage > 1e-3f)
     {
-        const float surfShare = saturate(surfFoam.coverage / max(data.coverage.x, 1e-3f));
-        const float w = surfFoam.fresh * surfShare;
-        data.albedo = lerp(data.albedo, surfFoam.shade.xxx, surfShare);
-        data.normal = normalize(data.normal - float3(surfFoam.slope.x, 0.0f, surfFoam.slope.y) * (kSurfFoamRelief * w));
-        data.albedo *= lerp(1.0f, lerp(0.78f, 1.0f, smoothstep(0.0f, 0.6f, surfFoam.height)), w);
+        WearFoamSheet(data, surfFoam.sheet, saturate(surfFoam.sheet.coverage / max(data.coverage.x, 1e-3f)), surfFoam.relief);
     }
     // The shore strip wears the SHORE foam albedo (same asset and sliders as the modern
     // surface), blended in by its share of the total coverage so simulated whitecap foam
@@ -1667,8 +1664,8 @@ PSOut PSMain(VSOutput input)
         {
             if (wakeParams2.z > 1.5f) // 2: the foam field, white on dark (1 = fresh white water), the tear not applied
             {
-                const float4 laid = WakeFoamTex.SampleLevel(LinearClampSampler, wakeUV, 0);
-                const float f = laid.x + laid.w * WakeBowGate(input.baseXZ);
+                const float2 laid = WakeFoamTex.SampleLevel(LinearClampSampler, wakeUV, 0).xy;
+                const float f = laid.x + laid.y * WakeBowGate(input.baseXZ);
                 outColor.rgb = float3(saturate(f), saturate(f), saturate(f) * 0.8f + 0.08f);
             }
             else

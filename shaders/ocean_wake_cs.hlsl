@@ -54,9 +54,9 @@ RWTexture2D<float4> Field : register(u1);  // x height, y vertical velocity, z f
 RWTexture2D<float4> Spec : register(u2);   // 7.5 m and deep
 RWTexture2D<float> Free : register(u3);    // the free height alone, for the CPU's copy (R16F)
 RWTexture2D<float4> Jac : register(u4);    // the free height's Jacobian terms: xy k_x^2/|k| + i k_z^2/|k|, z k_x k_z/|k|
-RWTexture2D<float4> FoamPrev : register(u5); // last step's foam (RGBA16F: x the foam that stays, yz the way it was laid
-                                             // times it, w the bow waves' breakers as they stand this step: not kept)
-RWTexture2D<float4> FoamNext : register(u6); // this step's, which the surface reads
+RWTexture2D<float2> FoamPrev : register(u5); // last step's foam (RG16F: x the foam that stays, y the bow waves' breakers as
+                                             // they stand this step: not kept)
+RWTexture2D<float2> FoamNext : register(u6); // this step's, which the surface reads
 
 float2 WorldOf(uint2 coord)
 {
@@ -90,11 +90,10 @@ float FootprintAt(uint offset, uint along, uint across, float gu, float gv)
     return sum;
 }
 
-// Metres of water head the hulls press down at `xz`, and the way the hulls pressing there head (weighted by their head).
-float HullPressure(float2 xz, out float2 way)
+// Metres of water head the hulls press down at `xz`.
+float HullPressure(float2 xz)
 {
     float head = 0.0f;
-    way = float2(0.0f, 0.0f);
     for (uint h = 0; h < HullCount; ++h)
     {
         const float4 a = Hulls[h * 3u + 0u];
@@ -109,17 +108,9 @@ float HullPressure(float2 xz, out float2 way)
         {
             continue;
         }
-        const float d = FootprintAt((uint)c.w, (uint)c.y, (uint)c.z, gu, gv) * b.x;
-        head += d;
-        way += d * a.zw;
+        head += FootprintAt((uint)c.w, (uint)c.y, (uint)c.z, gu, gv) * b.x;
     }
     return head * Strength;
-}
-
-float HullPressure(float2 xz)
-{
-    float2 way;
-    return HullPressure(xz, way);
 }
 
 // Metres of water at `world` from the shore depth map (the surf sim's WaterDepthAt): deep off the map, on its far plane
@@ -152,11 +143,10 @@ void Pack(uint3 id : SV_DispatchThreadID)
     {
         return;
     }
-    float2 way;
-    const float head = HullPressure(WorldOf(id.xy), way);
+    const float head = HullPressure(WorldOf(id.xy));
     float2 hv = float2(0.0f, 0.0f);
     float headBefore = head;
-    float4 foam = float4(0.0f, 0.0f, 0.0f, 0.0f); // x the foam, yz the way it was laid times it (its streaks' direction)
+    float foam = 0.0f;
     if (Clear == 0u)
     {
         const int2 src = int2(id.xy) + int2(ShiftX, ShiftY);
@@ -167,9 +157,9 @@ void Pack(uint3 id : SV_DispatchThreadID)
             headBefore = last.w;
             // The foam spreads (nu dt / texel^2 of the 4-neighbour Laplacian, its neighbours clamped to the window).
             const int hi = (int)Resolution - 1;
-            const float4 f = FoamPrev[uint2(src)];
-            const float4 around = FoamPrev[uint2(clamp(src + int2(1, 0), 0, hi))] + FoamPrev[uint2(clamp(src - int2(1, 0), 0, hi))] +
-                                  FoamPrev[uint2(clamp(src + int2(0, 1), 0, hi))] + FoamPrev[uint2(clamp(src - int2(0, 1), 0, hi))];
+            const float f = FoamPrev[uint2(src)].x;
+            const float around = FoamPrev[uint2(clamp(src + int2(1, 0), 0, hi))].x + FoamPrev[uint2(clamp(src - int2(1, 0), 0, hi))].x +
+                                 FoamPrev[uint2(clamp(src + int2(0, 1), 0, hi))].x + FoamPrev[uint2(clamp(src - int2(0, 1), 0, hi))].x;
             foam = f + FoamDiffusion * (around - 4.0f * f);
         }
     }
@@ -188,23 +178,17 @@ void Pack(uint3 id : SV_DispatchThreadID)
     // Two stages, as a breaking crest's foam has (whitecap stage A, seconds; the residual patch, tens of seconds): the
     // denser the white water, the faster it goes -- a trail is solid only just behind the transom and dissolves into
     // the lace that lingers.
-    // The way it was laid rides with it (yz, times the foam), so the surface draws the trail's streaks along the hull's
-    // path, through a turn too.
-    foam *= exp(-(FoamFade + FoamFadeDense * max(foam.x, 0.0f)) * DeltaTime);
+    foam *= exp(-(FoamFade + FoamFadeDense * max(foam, 0.0f)) * DeltaTime);
     float breaker = 0.0f; // the bow waves' breakers at this texel, this step
     if (DeltaTime > 0.0f)
     {
         const float rise = head - headBefore;
         const float still = WashThreshold * DeltaTime;
-        const float wash = 2.0f * WashStrength * (max(-rise - still, 0.0f) + WashBow * max(rise - still, 0.0f));
-        const float wayLength = length(way);
-        foam.x += wash;
-        foam.yz += wayLength > 1e-6f ? wash * (way / wayLength) : float2(0.0f, 0.0f);
+        foam += 2.0f * WashStrength * (max(-rise - still, 0.0f) + WashBow * max(rise - still, 0.0f));
         // The breaking bow waves (OceanWake::StepFronts): each front is a line through its points, from the hull's
         // waterline out along the arm. The breaker stands ON it: a band with a sharp toe ahead of the line (outward) and a
         // tail behind, of the foam and width its points carry (both run down along the arm: the wave breaks less the
-        // further it has gone) -- this step's alone (w). Under it a thinner residue goes into the foam that stays, streaked
-        // along the front: the lace between the arm and the trail. The nearest piece of a front draws it -- summed, two
+        // further it has gone) -- this step's alone (y). Under it a thinner residue goes into the foam that stays: the lace between the arm and the trail. The nearest piece of a front draws it -- summed, two
         // pieces would both draw their joint.
         const float2 p = WorldOf(id.xy);
         const uint fronts = min(FrontCount, (uint)MAX_FRONTS);
@@ -218,7 +202,6 @@ void Pack(uint3 id : SV_DispatchThreadID)
             const uint count = min((uint)info.x, (uint)MAX_FRONT_POINTS);
             float best = 0.0f;
             float bestRate = 0.0f;
-            float2 bestWay = float2(0.0f, 0.0f);
             // By pieces: a texel walks only the segments of the pieces whose box it lies in.
             [loop] for (uint i = 0u; i + 1u < (uint)MAX_FRONT_POINTS; ++i)
             {
@@ -253,27 +236,23 @@ void Pack(uint3 id : SV_DispatchThreadID)
                     // lets it in over a gate that rides with the hull, every frame).
                     const float come = info.w > 0.0f ? smoothstep(0.0f, info.w, (float)i + t - 0.5f) : 1.0f;
                     bestRate = band * come * info.z / halfWidth;
-                    bestWay = way;
                 }
             }
             breaker = max(breaker, best);
-            foam.x += bestRate * DeltaTime;
-            foam.yz += bestRate * DeltaTime * bestWay;
+            foam += bestRate * DeltaTime;
         }
     }
-    foam.w = breaker;
     if (edge < 2.0f || any(!isfinite(hv))) // Crest's NaN guard: one bad value would spread over the whole spectrum
     {
         hv = float2(0.0f, 0.0f);
     }
-    if (edge < 2.0f || any(!isfinite(foam)))
+    if (edge < 2.0f || !isfinite(foam) || !isfinite(breaker))
     {
-        foam = float4(0.0f, 0.0f, 0.0f, 0.0f);
+        foam = 0.0f;
+        breaker = 0.0f;
     }
     Work[id.xy] = float4(hv, head, 0.0f);
-    // Over 2 the white water is scaled down whole, its way with it (the breakers, w, are this step's own).
-    const float3 kept = foam.x > 2.0f ? foam.xyz * (2.0f / foam.x) : max(foam.xyz, float3(0.0f, -2.0f, -2.0f));
-    FoamNext[id.xy] = float4(kept, foam.w);
+    FoamNext[id.xy] = float2(clamp(foam, 0.0f, 2.0f), breaker);
 }
 
 // One mode turned through omega * dt about the equilibrium; returns h' + i v' as one complex number.
@@ -392,10 +371,8 @@ void Compose(uint3 id : SV_DispatchThreadID)
     // 0.55 is a Gerstner wave at the Stokes limit, a k = 0.44 -- the crest breaks. Land holds none.
     const float4 j = Jac[id.xy];
     const float det = (1.0f - j.x) * (1.0f - j.y) - j.z * j.z;
-    // The crest's foam keeps the way the trail's was laid (it adds none: away from a hull nothing says which way).
-    float4 foam = FoamNext[id.xy];
+    float2 foam = FoamNext[id.xy];
     foam.x += 5.0f * DeltaTime * CrestStrength * saturate(CrestCoverage - det);
     foam *= saturate(depth / 0.1f);
-    FoamNext[id.xy] = all(isfinite(foam)) ? float4(foam.x > 2.0f ? foam.xyz * (2.0f / foam.x) : foam.xyz, foam.w)
-                                          : float4(0.0f, 0.0f, 0.0f, 0.0f);
+    FoamNext[id.xy] = all(isfinite(foam)) ? float2(min(foam.x, 2.0f), foam.y) : float2(0.0f, 0.0f);
 }

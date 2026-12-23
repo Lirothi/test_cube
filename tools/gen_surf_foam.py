@@ -1,9 +1,10 @@
-"""gen_surf_foam.py [out.png] [--preview file.png]: the surf's foam texture (textures/ocean/SurfFoam.png), ours.
+"""gen_surf_foam.py [out.png] [--preview file.png]: the white water's foam texture (textures/ocean/SurfFoam.png), ours.
 
 One seamless 1024^2 RGBA8 image, linear data, read by ocean_surface_surf_sim.hlsli SurfFoamCoverage over kSurfFoamTile
-metres of water. The surf's foam is not the wake's (tools/gen_wake_foam.py): photographs from above show a SHEET with
-rounded holes of every size; they grow and meet until a net with lumps at its knots is left, and that lets go last. The
-wake's cells are even and thin into long threads.
+metres of water. Photographs from above show a SHEET with
+rounded holes of every size; they grow and meet until a net with lumps at its knots is left, and that lets go last. A
+boat's wake wears it too (WakeFoamCoverage, wakeFoamTile metres) since 2026-12-23; its own texture before that was an even
+net that thinned into long threads.
 
 So the foam is made the way it forms. Bubbles float on a surface that wells up in some places and sinks in others: where
 it wells up they are pushed off and a hole opens, where it sinks they gather into a thick, lumpy rim. 1536^2 bubbles start
@@ -26,13 +27,10 @@ import sys
 import numpy as np
 from PIL import Image
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from gen_wake_foam import inverse_normal_cdf, rank_uniform  # noqa: E402
-
 N = 1024
 BUBBLES = 1536  # a side
 SEED = 7
-SLOPE_MAX = 80.0  # heights per texture width at the encoding's ends -- MUST MATCH kSurfFoamSlopeMax in the shader
+SLOPE_MAX = 80.0  # heights per texture width at the encoding's ends -- MUST MATCH kFoamSlopeMax in the shader
 # The flows, in turn: the finest and the coarsest cell (cycles a tile), how far a bubble rides (tiles, rms), the steps.
 FLOWS = ((20, 50, 0.005, 4), (9, 18, 0.012, 7), (4, 9, 0.018, 8), (30, 110, 0.0012, 2))
 SWIRL = 0.35  # the curl part's share of the gradient part
@@ -41,6 +39,35 @@ LACE = (0.9, 0.8, 0.2)  # the density at three widths, fine to wide: more of the
 FREQ = np.fft.fftfreq(N) * N
 FX, FY = np.meshgrid(FREQ, FREQ, indexing="ij")
 RADIUS = np.sqrt(FX * FX + FY * FY)
+
+
+def rank_uniform(field):
+    """The field's ranks, 0..1: a flat histogram."""
+    order = np.argsort(field, axis=None, kind="stable")
+    ranks = np.empty(field.size)
+    ranks[order] = (np.arange(field.size) + 0.5) / field.size
+    return ranks.reshape(field.shape)
+
+
+def inverse_normal_cdf(p):
+    """Acklam's rational approximation (relative error under 1.2e-9)."""
+    a = [-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02, 1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00]
+    b = [-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02, 6.680131188771972e+01, -1.328068155288572e+01]
+    c = [-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00, -2.549732539343734e+00, 4.374664141464968e+00, 2.938163982698783e+00]
+    d = [7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00, 3.754408661907416e+00]
+    p = np.clip(p, 1.0e-6, 1.0 - 1.0e-6)
+    out = np.empty_like(p)
+    low = p < 0.02425
+    high = p > 1.0 - 0.02425
+    mid = ~(low | high)
+    q = np.sqrt(-2.0 * np.log(p[low]))
+    out[low] = (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0)
+    q = np.sqrt(-2.0 * np.log(1.0 - p[high]))
+    out[high] = -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0)
+    q = p[mid] - 0.5
+    r = q * q
+    out[mid] = (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1.0)
+    return out
 
 
 def spectral_noise(rng, beta, lo, hi):

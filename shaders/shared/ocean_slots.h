@@ -42,7 +42,7 @@
 #define OCEAN_T_WAKE 26                  // the boat wake's field (ocean/OceanWake)
 #define OCEAN_T_WAKE_FOAM 27
 #define OCEAN_T_WATER_MASK_COLUMNS 28
-#define OCEAN_T_WAKE_FOAM_DETAIL 29
+#define OCEAN_T_RETIRED_29 29            // the wake's own foam texture until 2026-12-23; the table is positional, a stand-in fills it
 #define OCEAN_T_WATER_MASK_CROSSINGS 30
 // L7 (docs/light_grid_plan.md): the lamps on the water -- LightManager's two buffers and the light grid that walks them
 // (the frame's, or the one-cell grid; glass t4 / t5 / t15 / t16). The surf-sim surface only (ocean_lamps.hlsli).
