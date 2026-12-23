@@ -1123,6 +1123,13 @@ namespace
     {
         ImGui::SeparatorText("Surface color");
         waterType();
+        drag("Water brightness", render.bodyBrightness, 0.01f, 0.0f, ocean::kBodyBrightnessMax);
+        if (ImGui::IsItemHovered())
+        {
+            ImGui::SetTooltip("How bright the water's own colour is, over the water type's: 1 = the type's own.\n"
+                              "An art knob: Water type does not change it. 2 opens the dark troughs against the sun,\n"
+                              "3 and more reads as a pool looking down. Lamps over deep water glow by it too.");
+        }
         drawColor("Deep scatter tint", render.deepScatterColor);
         drawColor("Subsurface tint", render.sssColor);
         drawColor("Diffuse tint", render.diffuseColor);

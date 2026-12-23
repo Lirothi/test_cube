@@ -203,4 +203,11 @@ bool MatchesWaterType(const OceanRenderConfig& render)
     }
     return true;
 }
+
+Math::float4 BodyColour(const OceanRenderConfig& render)
+{
+    const Math::float4& tint = render.deepScatterColor;
+    const float brightness = render.bodyBrightness;
+    return Math::float4(tint.x * brightness, tint.y * brightness, tint.z * brightness, tint.w);
+}
 } // namespace ocean

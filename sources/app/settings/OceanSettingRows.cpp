@@ -243,6 +243,10 @@ const SettingDesc kOceanRows[] = {
     TC_SETTING_RANGE("ocean.chlorophyll", Float, SettingLevelOwned, ocean::kWaterChlorophyllMin, ocean::kWaterChlorophyllMax,
                      [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { ocean::ApplyWaterType(cfg, value); }); },
                      [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->waterChlorophyll); return true; }),
+    // The art multiplier on the body's light (OceanRenderConfig::bodyBrightness): 1 = the water type's own colour.
+    TC_SETTING_RANGE("ocean.bodyBrightness", Float, SettingLevelOwned, 0.0f, ocean::kBodyBrightnessMax,
+                     [](SettingContext& c, float value) { return EditOceanConfig(c, [&](OceanRenderConfig& cfg) { cfg.bodyBrightness = value; }); },
+                     [](SettingContext& c, float& out) { const OceanRenderConfig* cfg = OceanConfig(c); if (!cfg) { return false; } out = AsFloat(cfg->bodyBrightness); return true; }),
     // The light through a crest (ocean_surface_common.hlsli SubsurfaceScattering: its strength, the lobe's spread,
     // where a crest begins) and out of the faces turned to the eye (OceanFaceGlow) -- the Inspector's "Subsurface
     // scattering" rows, to weigh them on a view.

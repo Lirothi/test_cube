@@ -57,6 +57,8 @@ namespace OceanRenderConfigJson
         // The knob's position alone: the colours are the file's (ocean::ApplyWaterType is the knob).
         render.waterChlorophyll = Math::Clamp(ReadFloat(object, "waterChlorophyll", render.waterChlorophyll),
             ocean::kWaterChlorophyllMin, ocean::kWaterChlorophyllMax);
+        render.bodyBrightness = Math::Clamp(ReadFloat(object, "bodyBrightness", render.bodyBrightness),
+            0.0f, ocean::kBodyBrightnessMax);
         render.foamTint = ReadFloat4(object, "foamTint", render.foamTint);
 
         render.specularStrength = std::max(
@@ -615,6 +617,7 @@ namespace OceanRenderConfigJson
         out["sssColor"] = WriteFloat4(render.sssColor);
         out["diffuseColor"] = WriteFloat4(render.diffuseColor);
         out["waterChlorophyll"] = render.waterChlorophyll;
+        out["bodyBrightness"] = render.bodyBrightness;
         out["foamTint"] = WriteFloat4(render.foamTint);
 
         out["specularStrength"] = render.specularStrength;

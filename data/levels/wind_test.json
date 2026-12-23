@@ -39344,6 +39344,7 @@
       ],
       "absorptionDepthScale": 10.0,
       "absorptionGradientType": 0.0,
+      "bodyBrightness": 2.0,
       "cascadeFadeScale": 20.0,
       "causticsBias": 0.0,
       "causticsColumns": 4,

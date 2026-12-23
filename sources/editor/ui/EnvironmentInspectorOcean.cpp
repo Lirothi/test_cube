@@ -296,6 +296,11 @@ void EnvironmentInspector::OceanSections::SurfaceColor()
     if (ImGui::CollapsingHeader("Surface color", ImGuiTreeNodeFlags_DefaultOpen))
     {
         renderWaterType();
+        renderDrag("Water Brightness", render.bodyBrightness, 0.01f, 0.0f, ocean::kBodyBrightnessMax);
+        if (ImGui::IsItemHovered())
+            ImGui::SetTooltip("How bright the water's own colour is, over the water type's: 1 = the type's own.\n"
+                              "An art knob: Water Type does not change it. 2 opens the dark troughs against the sun,\n"
+                              "3 and more reads as a pool looking down. Lamps over deep water glow by it too.");
         renderColor("Deep Scatter Tint", render.deepScatterColor);
         renderColor("Subsurface Tint", render.sssColor);
         renderColor("Diffuse Tint", render.diffuseColor);

@@ -22,6 +22,10 @@ struct OceanRenderConfig
     // knob, `ocean.chlorophyll`). The knob's position and no more: a file's colours are what loads, and a colour
     // changed by hand since shows the knob as "custom".
     float waterChlorophyll = 1.0f;
+    // An art multiplier on the light the body sends back (ocean::BodyColour): deepScatterColor stays the water type's, so
+    // the "Water Type" knob does not undo it. 1 = the type's own; above it the dark troughs open up, 3 and more reads as
+    // a pool looking down (docs/agents/lighting.md "The Water Body's Colour").
+    float bodyBrightness = 1.0f;
     Math::float4 foamTint = Math::float4(1.0f, 1.0f, 1.0f, 1.0f);
 
     float specularStrength = 1.1f;

@@ -1250,6 +1250,36 @@ void TestAWaterTypeIsTheToolsColours()
         "a chlorophyll past the span is the span's end");
 }
 
+// The body's brightness is an art knob of its own (OceanRenderConfig::bodyBrightness): the water shows the type's colour
+// times it, the "Water Type" knob moved after it leaves it alone and is not "custom" for it, a level without the key
+// takes 1, a saved one reads back, a file's value past the span is the span's end.
+void TestTheWaterTypeKeepsTheBodysBrightness()
+{
+    OceanRenderConfig render;
+    Check(render.bodyBrightness == 1.0f && ocean::BodyColour(render).y == render.deepScatterColor.y,
+        "the compiled body is the water type's own colour");
+    render.bodyBrightness = 2.0f;
+    ocean::ApplyWaterType(render, 0.3f);
+    const Math::float4 shown = ocean::BodyColour(render);
+    Check(render.bodyBrightness == 2.0f, "the Water Type knob leaves the body's brightness alone");
+    Check(ocean::MatchesWaterType(render), "a brighter body is still its water type's, not custom");
+    Check(shown.x == 2.0f * render.deepScatterColor.x && shown.y == 2.0f * render.deepScatterColor.y
+            && shown.z == 2.0f * render.deepScatterColor.z && shown.w == render.deepScatterColor.w,
+        "the water shows the type's colour times the brightness");
+    OceanRenderConfig read;
+    OceanRenderConfigJson::ApplyOverrides(OceanRenderConfigJson::ToJson(render), read);
+    Check(read.bodyBrightness == 2.0f && ocean::MatchesWaterType(read), "a saved brightness reads back beside its water type");
+    OceanRenderConfig untouched;
+    OceanRenderConfigJson::ApplyOverrides(Json{ { "waterChlorophyll", 1.0 } }, untouched);
+    Check(untouched.bodyBrightness == 1.0f, "a level without bodyBrightness takes 1");
+    OceanRenderConfig beyond;
+    OceanRenderConfigJson::ApplyOverrides(Json{ { "bodyBrightness", 99.0 } }, beyond);
+    OceanRenderConfig below;
+    OceanRenderConfigJson::ApplyOverrides(Json{ { "bodyBrightness", -1.0 } }, below);
+    Check(beyond.bodyBrightness == ocean::kBodyBrightnessMax && below.bodyBrightness == 0.0f,
+        "a brightness past the span is the span's end");
+}
+
 // The shading normal's slope scale is the level's (OceanRenderConfig::normalScale; a constant 1.5 in the shader until
 // 2026-12-10): the default is 1, the cascades' own slopes, and a level without the key takes it; a saved one reads
 // back, a file's value past the span is the span's end.
@@ -1288,6 +1318,7 @@ int main()
     {
         TestComponents();
         TestAWaterTypeIsTheToolsColours();
+        TestTheWaterTypeKeepsTheBodysBrightness();
         TestTheNormalScaleIsTheLevels();
         TestPanelRegistryIsTheList(); // R10.1
         std::puts("Inspector regression: construct CPU context");

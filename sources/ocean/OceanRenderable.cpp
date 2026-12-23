@@ -36,6 +36,7 @@
 #include "rendering/wind/WindState.h" // W8: g_windFreeze pins the shared wind/ocean clock
 #include "shaders/shared/shader_types.h"
 #include "shaders/shared/water_mask_lid.h" // LidCB's fields, once (R5.3)
+#include "ocean/OceanWaterType.h" // BodyColour
 #include "shaders/shared/ocean_water_mask.h" // WaterMaskCB's fields, once (R5.3)
 
 using Microsoft::WRL::ComPtr;
@@ -2114,7 +2115,7 @@ Math::float4 OceanRenderable::GetSubsurfaceParams() const
     const OceanRenderConfig& render = GetRenderConfig();
     // y: the light out of the faces turned to the eye (OceanFaceGlow), as the shader takes it -- a share of the
     // scatter colour, sssColor. The level's faceGlowStrength counts in the body's brightness instead (at 1 a face
-    // turned straight to the eye adds the luminance deepScatterColor sends): the scatter colour is a path's
+    // turned straight to the eye adds the luminance ocean::BodyColour sends): the scatter colour is a path's
     // transmittance, some hundred times the body's reflectance, and a strength that was its share would have its
     // whole use below 0.05 and mean another glow for every water type. The slot held the sky lobe's strength
     // (skyScatterStrength) until 2026-12-09 -- ocean_surface_common.hlsli says why the light through a crest has
@@ -2125,7 +2126,7 @@ Math::float4 OceanRenderable::GetSubsurfaceParams() const
     };
     const float scatter = luminance(render.sssColor);
     const float faceGlow =
-        scatter > 1.0e-6f ? render.faceGlowStrength * luminance(render.deepScatterColor) / scatter : 0.0f;
+        scatter > 1.0e-6f ? render.faceGlowStrength * luminance(ocean::BodyColour(render)) / scatter : 0.0f;
     return Math::float4(
         render.sunScatterStrength,
         faceGlow,
@@ -2525,7 +2526,7 @@ Math::float4 OceanRenderable::GetSunShapeParams() const
 
 Math::float4 OceanRenderable::GetDeepScatterColor() const
 {
-    return GetRenderConfig().deepScatterColor;
+    return ocean::BodyColour(GetRenderConfig());
 }
 
 Math::float4 OceanRenderable::GetSssColor() const

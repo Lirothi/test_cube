@@ -920,6 +920,15 @@ from `python tools/water_color.py [chl ...]` (its header names every source); `-
   `--keys 1` to six decimals, the compiled water is Chl 1's, a round trip through the JSON; with the particles'
   scatter 0.30 -> 0.31 it FAILS at "water type Chl 0.100000: the body is the tool's pi x Rrs". A number changed
   in the tool is changed in the `.cpp` too.
+- **Water Brightness** (2026-12-23, owner: the Water Type knob must not break the brighter water he picked, "put it into an
+  art knob beside it"). `OceanRenderConfig::bodyBrightness`, key `bodyBrightness`, `ocean.bodyBrightness` (0-10, 1 = the
+  type's own), the row under "Water Type (Chl)" in the Inspector and in Ocean Controls. `ocean::BodyColour` = `deepScatterColor` x
+  it is what the shader gets (no shader change), the faces' glow counts in it too; `ApplyWaterType` leaves it alone and
+  `MatchesWaterType` does not read it. A brighter sea is this knob, never a hand-scaled `deepScatterColor`. wind_test holds 2: the
+  troughs against the sun go from black to green; 3 and up reads as a pool looking down; the shallows hardly change, the light
+  under a lamp over deep water glows more. Against the frame of the doubled colour 0.58 % of the owner's view moved (the
+  floor's size), against x1 20.6 %. Gate: `inspector_regression` `TestTheWaterTypeKeepsTheBodysBrightness`; with
+  `ApplyWaterType` setting it back to 1 it FAILS at "the Water Type knob leaves the body's brightness alone".
 - **The atoll's skirt ends 12 m down** (`tools/gen_island.py`: `skirt_depth` -12 at a radius of 185 m, and no bed
   past it). 12 m of water does not hide a sand bed (owner: "12 m is deep enough not to see the bed, with waves
   all the more"): by the shallow-water form -- above the surface 0.52 x albedo / pi x T over the path down and up,
@@ -1090,6 +1099,31 @@ ocean a little dark at these settings and this view? look at the references and 
   (the Ocean Optics Web Book's "Surface Reflectance Factors": 0.028 of the sky at 40 degrees from the nadir under a
   light wind, a table by wind, sun and view) -- the sum above is that factor under our sky. An image search for the
   view (the sun ahead and high, an island, from a deck) returned sunsets and generated pictures: nothing to measure.
+
+## The Sun's Path on the Water -- a Physical Glint Tried and Taken Back
+
+Owner, 2026-12-23, of wind_test at 15:00 toward the sun (`--cam-pos=44.01,7.52,247.61
+--cam-rot=0.0093,0.9570,0.0308,-0.2884`, the sun 33.6 degrees up): "isn't the water a little dark against the sun?", then
+"fix the path"; shown the result: "I don't like the change, the path looked better before it". The path is `OceanSunSpecular`
+as it was. Do not put the arm below back for its numbers.
+
+- **What was tried.** Cox and Munk's sum in place of GGX: a Gaussian of the slopes a pixel's normal has lost (the
+  spectrum's energy by octave through the pixel's footprint) over the area the mesh's triangle shows the eye. On the sun's
+  axis the glint (the probe, EV100 14.9) went from 0.56 / 0.78 / 0.94 / 0.70 at 2 / 7 / 10 / 20 degrees under the sun to 2.70 /
+  1.73 / 1.41 / 0.77, the sum for the spectrum's own slopes being 2.90 / 1.92 / 1.53 / 0.79. The sum was met; the look was not: a white
+  sheet far off where there had been sparkles.
+- **Why the right sum looks wrong here: the slopes under it.** The spectrum's mean square slope is 0.076 at 4.5 m/s, Cox
+  and Munk's 0.026: that sea's path is 10-12 degrees wide and about half as bright. By cascade 0.0108 is in waves over 9.4 m, 0.0400 in
+  9.4-0.88 m, 0.0240 in 0.88-0.08 m, 0.0021 under 8 cm: under 30 cm at most a fifth (an estimate), where an oil slick, which kills the
+  ripples, cuts a real sea's slopes two or three times. A photograph ("Lighthouses at Capo Ferro 03", Wikimedia Commons, the sun at
+  36.6 degrees, EV100 17) shows a scatter of points; ours, before the arm and with it, is patches near.
+- **OPEN, the owner's call: the body has no 1/pi.** `Refraction` adds the sun's illuminance to a sky that is already E/pi
+  (`waterLight`; the probe reads 2.41 where E x entry + sky is 2.48 and E x entry / pi + sky 0.88), so the body is ~2.8
+  times its own `pi x Rrs`. The lamps' body line has the same form (read, not measured). Put right in a trial and taken
+  back: his view beside the path 5 % darker, looking 35 degrees down 30 % darker and less green (sRGB levels 10 / 28 / 35
+  -> 11 / 19 / 26). `waterChlorophyll` 2 and the preset's tints were picked by eye over the body as it is.
+- **wind_test shows the body at x2 (owner, 2026-12-23, from a sheet of x1 .. x6):** `bodyBrightness` 2, so ~5.6 times its own
+  `pi x Rrs` -- "Water Brightness" in "The Water Body's Colour".
 
 ## The World Light Grid -- the Ray Hits' Lamps
 
